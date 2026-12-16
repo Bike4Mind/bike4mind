@@ -2,6 +2,7 @@ import type { ChatToolCall } from '@shared/chat';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME } from '@shared/questions';
+import { isDesktopWideShellRule } from '@shared/permissions';
 import type { ApprovalPendingDecision, PendingDecision, PendingDecisionKind } from '@shared/pendingDecisions';
 import { chatAllowLabel } from '../../approvalModes';
 import { summarizeInput } from '../../toolRows';
@@ -95,6 +96,7 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
     hasDiff ||
     call.approvalChoice !== undefined ||
     call.approvalIrreversible === true ||
+    call.approvalRules?.some(isDesktopWideShellRule) === true ||
     (call.approvalParts?.length ?? 0) > 0 ||
     // Cards with a form of their own rather than a yes or no.
     call.name === ASK_USER_TOOL_NAME ||

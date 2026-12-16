@@ -235,7 +235,7 @@ describe('SceneDialogue', () => {
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    expect(document.activeElement).toBe(el('chat-tool-approve-always'));
+    expect(document.activeElement).toBe(el('chat-tool-approve-once'));
     await act(async () => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
@@ -244,8 +244,8 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue')).not.toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(chat.respondToApproval).not.toHaveBeenCalled();
-    await act(async () => button('chat-tool-approve-once').click());
-    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'once' });
+    await act(async () => button('chat-tool-approve-always').click());
+    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'always' });
   });
 
   it('opens the session and minimizes by key', async () => {

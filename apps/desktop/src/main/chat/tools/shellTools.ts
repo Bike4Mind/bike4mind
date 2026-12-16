@@ -61,6 +61,8 @@ import {
   gitUnread,
   githubLoginAllowed,
   githubLoginUse,
+  hasNpmPack,
+  hasPipTargetInstall,
   installCallFacts,
   namesGhAuth,
   networkNeed,
@@ -680,7 +682,6 @@ export async function shellApproval(
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
-    // Leaving a profile, the full sandbox or only the guard, is consented to each time.
     const escape =
       (offered || guardable) &&
       leavesSandbox(input, {
@@ -770,8 +771,9 @@ export async function shellApproval(
     needsNetwork && !signingRisk && nesting === null && scan.commands.some(entry => entry.gitFolder !== undefined)
       ? await remoteUrlsForCall(scan, context)
       : undefined;
+  const npmPack = needsNetwork && hasNpmPack(scan);
   const networkProxyable =
-    needsNetwork && !signingRisk && nesting === null && networkNeed(scan, remoteConfig) === 'proxyable';
+    needsNetwork && !signingRisk && nesting === null && networkNeed(scan, remoteConfig, npmPack) === 'proxyable';
   const planned = {
     offered,
     guardable,
@@ -783,9 +785,6 @@ export async function shellApproval(
   const nixDaemon = sandboxPlanFor(planned) === 'full' && nixDaemonCall(scan);
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   if (nixDaemon) rememberNixDaemonCall(planKey);
-  // Whether the sandbox settles what the scan could not follow. A call holding the Nix daemon socket is not: the
-  // daemon fetches over the network for it, and what it runs inherits the socket.
-  const contained = sandboxed && !gitUnread(scan) && !nixDaemon;
 
   // The program-running settings the call's own words give git, and whether its config writes are git's own.
   const ownGitProgram = gitOwnProgram(scan.commands, scan);
@@ -816,11 +815,6 @@ export async function shellApproval(
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   const leavesForProtected = writesProtected && !scan.readOnly;
-  const launchPlan = sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
-  if (leavesForProtected) rememberSandboxPlan(planKey, launchPlan);
-  // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
-  // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
-  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
@@ -829,7 +823,6 @@ export async function shellApproval(
   // XDG_CONFIG_HOME or GIT_DIR is pointed at), a git program it set up, or a check that failed. Asked in Approve for
   // me outside the full sandbox, where it would run with the network and the user's logins.
   const sessionCode = (!!script && script.names.length > 0) || sessionGitProgram || scriptCheckFailed;
-  const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyCandidate = networkProxyable && tool === 'bash_execute';
@@ -852,27 +845,47 @@ export async function shellApproval(
         installCallFacts(scan, startDirectory, context.roots)
       )
     : null;
+  const pipTarget = routable && hasPipTargetInstall(scan);
   const githubLogin =
     routable &&
+    !npmPack &&
     githubLoginUse(scan, remoteConfig) !== 'none' &&
     githubLoginAllowed(scan, command) &&
     // No login for a call that runs code this session set up, nor for one that could not be checked.
     !sessionHooks &&
     !sessionCode &&
-    proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
+    proxyDeferral(scan, context.roots, { github: true, installs, pipTarget }, undefined, undefined, remoteConfig) ===
+      null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate
-    ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }, undefined, undefined, remoteConfig)
+    ? proxyDeferral(
+        scan,
+        context.roots,
+        { github: githubLogin, installs, pipTarget },
+        undefined,
+        undefined,
+        remoteConfig
+      )
     : null;
   const proxied = routable && proxyDeferred === null;
+  const sandboxOnly = proxied && (pipTarget || npmPack);
+  // An approval based on containment must keep the full profile even if its proxy route is lost.
+  const launchPlan = sandboxOnly ? 'full' : sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
+  if (leavesForProtected || sandboxOnly) rememberSandboxPlan(planKey, launchPlan);
   if (proxied) {
     rememberProxyRoute(planKey, {
       github: githubLogin,
+      ...(pipTarget ? { pipTarget: true } : {}),
+      ...(sandboxOnly ? { sandboxOnly: true } : {}),
       ...(installs?.kind === 'inside'
         ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
         : {}),
     });
   }
+  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
+  const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
+  // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
+  const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -1011,7 +1024,7 @@ export async function shellApproval(
           shellReason(
             'unfollowable',
             'Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.',
-            // The sandbox bounds where it can act whatever it runs; see `gitUnread` for the exception.
+            // Keep unchecked parts from borrowing a broader shell allowance.
             { auto: unfollowable && !contained, full: unfollowable && !contained }
           ),
         ]
@@ -1204,9 +1217,9 @@ export async function shellApproval(
     ...(unchecked ? { unchecked: true as const } : {}),
     ...(scan.potentialOutbound !== false ? { outbound: true as const } : {}),
     // An answer given before signing came into play must not carry over to a call that signs.
-    // Leaving the sandbox is consented to each time, never remembered.
+    // Leaving the sandbox cannot use a chat allowance. It has a separate Desktop rule.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
-    ...(offered ? { sandboxed } : {}),
+    ...(offered ? { sandboxed: sandboxed || sandboxOnly } : {}),
     ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(proxyDeferred ? { proxyDeferred } : {}),
@@ -1534,10 +1547,12 @@ export const bashExecute: ToolDefinition = {
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
       let ranTwice = false;
-      if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
+      if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
         if (typeof proxied === 'string') return proxied;
         context.reportSandboxNetwork?.(proxied);
+        if (proxyRoute.sandboxOnly)
+          throw new Error(`The sandboxed command could not start with the network proxy (${proxied.fallback}).`);
         ranTwice = proxyRoute.install !== undefined && RAN_BEFORE_FALLBACK.has(proxied.fallback);
       }
       const asked = plan === 'full' && requestsUnsandboxed(input);
@@ -1712,7 +1727,7 @@ async function runProxied(
   try {
     let outcome: CommandOutcome;
     try {
-      const env = await commandEnv(launch);
+      const env = await commandEnv(launch, route.pipTarget ? { PIP_NO_CACHE_DIR: '1' } : undefined);
       denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
       // Not movable: a run in the background could not fall back, so the planned run keeps the move offer.
       outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, bashExecuteRunOptions);
@@ -1732,9 +1747,10 @@ async function runProxied(
     const fallback = context.signal.aborted
       ? null
       : proxiedRunFallback({ outcome, connections, denials, install: install !== null });
-    if (fallback) return { networkHosts: hosts, fallback, ...installReport };
+    if (fallback && !route.sandboxOnly) return { networkHosts: hosts, fallback, ...installReport };
     context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport });
-    return capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
+    const result = redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch);
+    return capOutputMiddle(fallback ? `${result}\n\nSandbox proxy reported ${fallback}.` : result);
   } finally {
     denialWatch?.release();
     await launch.cleanup();

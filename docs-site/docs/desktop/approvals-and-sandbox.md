@@ -17,7 +17,7 @@ Pick a mode from the mode pill in the composer:
 | Mode | What it does |
 | --- | --- |
 | **Ask for approval** | Always ask before running a command or changing a file. |
-| **Approve for me** | Runs everything except the always-ask list, repeated calls, leaving the sandbox, a signed-in site (once per site), and what your ask rules name. |
+| **Approve for me** | Runs commands and edits with prompts for the always-ask list, repeated calls, outbound shell writes or leaving the sandbox without a standing allow, a signed-in site (once per site), and what your ask rules name. |
 | **Full access** | Runs commands and edits without asking, except deletes that cannot be undone and the other actions that always ask, such as changes to protected settings. Commands can read any file on this computer and reach the internet. |
 
 Things to know about the modes:
@@ -39,7 +39,9 @@ When a call needs your approval, a card shows what the agent wants to do.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
-- An action that cannot be undone has no menu: it can only be allowed once. The menu is also missing on a call that Desktop asks about every time, such as a shell command that runs outside the sandbox.
+- A shell command that needs approval to run outside the sandbox offers **Always allow**. This saves the `SandboxEscape` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
+- A shell command that needs approval to send a change to another service offers **Always allow**. This saves the `OutboundWrite` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore prompts for outbound shell writes.
+- An irreversible action can only be allowed once.
 
 To keep a record, choose **Help > Export approval log...**.
 
