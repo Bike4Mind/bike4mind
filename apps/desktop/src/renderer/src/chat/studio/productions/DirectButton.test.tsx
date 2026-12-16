@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ProductionContextAdded,
   ProductionDirectApi,
   ProductionDirectState,
   ProductionsApi,
@@ -38,9 +39,18 @@ const state = (overrides: Partial<ProductionDirectState> = {}): ProductionDirect
   ...overrides,
 });
 
-const library: Pick<ProductionsApi, 'libraryImages' | 'image'> = {
-  libraryImages: vi.fn(async () => ok([{ id: PHOTO, fileName: 'shoe.png', createdAt: '2026-01-01T00:00:00Z' }])),
+const added = (overrides: Partial<ProductionContextAdded> = {}): ProductionContextAdded => ({
+  files: [{ fileId: PHOTO, name: 'shoe.png', image: true }],
+  folder: null,
+  skipped: [],
+  ...overrides,
+});
+
+const library: Library = {
   image: vi.fn(async () => ok(null)),
+  addContext: vi.fn(async () => ok(added())),
+  clearLinkedFolder: vi.fn(async () => ok(null)),
+  linkedFolder: vi.fn(async () => ok(null)),
 };
 
 let root: Root | null = null;
@@ -60,7 +70,7 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
-type Library = Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
+type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
 
 function Harness({
   directApi,
@@ -121,15 +131,13 @@ describe('DirectButton', () => {
     expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe('Saved brief');
     type('studio-production-direct-brief-input', 'A shoe ad');
     await click('studio-production-direct-step-music-checkbox');
-    await click('studio-production-direct-product-btn');
-    await click(`production-library-picker-item-${PHOTO}`);
-    await click('production-library-picker-add-btn');
+    await click('studio-production-direct-context-add-btn');
     await click('studio-production-direct-submit-btn');
     expect(directApi.start).toHaveBeenCalledWith({
       id: ID,
       brief: 'A shoe ad',
       steps: { music: false },
-      productFileId: PHOTO,
+      productFileIds: [PHOTO],
     });
     expect(onDirected).toHaveBeenCalledWith('fresh', 'Direct this production: shoe');
     expect(byTestId('studio-production-direct-dialog')).toBeNull();
@@ -207,42 +215,89 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-dialog')).toBeNull();
   });
 
-  it('starts with a product photo uploaded from this computer', async () => {
-    const directApi = api(state({ brief: 'A shoe ad' }));
-    const uploadImage = vi.fn(async () => ok({ fileId: PHOTO, name: 'shoe.png' }));
-    await render(directApi, vi.fn(), { ...library, uploadImage });
-    await click('studio-production-direct-btn');
-    await click('direct-dialog-product-photo-upload-btn');
-    expect(uploadImage).toHaveBeenCalledTimes(1);
-    expect(byTestId('studio-production-direct-product-thumb')).not.toBeNull();
-    await click('studio-production-direct-submit-btn');
-    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, productFileId: PHOTO });
-  });
-
-  it('shows progress while the photo uploads, then the error on failure', async () => {
-    let finish: (value: ProductionsResult<null>) => void = () => {};
-    const uploadImage = vi.fn(() => new Promise<ProductionsResult<null>>(resolve => (finish = resolve)));
-    await render(api(state({ brief: 'x' })), vi.fn(), { ...library, uploadImage });
-    await click('studio-production-direct-btn');
-    await click('direct-dialog-product-photo-upload-btn');
-    expect(byTestId('direct-dialog-product-photo-upload-progress')).not.toBeNull();
-    const submit = () => byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
-    const cancel = () => byTestId('studio-production-direct-cancel-btn') as HTMLButtonElement;
-    expect(submit().disabled).toBe(true);
-    expect(cancel().disabled).toBe(true);
-    await act(async () => finish({ ok: false, error: { kind: 'failed', message: 'Too big' } }));
-    expect(byTestId('direct-dialog-product-photo-upload-progress')).toBeNull();
-    expect(byTestId('direct-dialog-product-photo-upload-error')?.textContent).toBe('Too big');
-    expect(submit().disabled).toBe(false);
-    expect(cancel().disabled).toBe(false);
-    expect(byTestId('studio-production-direct-product-thumb')).toBeNull();
-  });
-
-  it('hides the upload action when the bridge has no upload', async () => {
+  it('titles the field Product context with a single add control', async () => {
     await render(api(state()));
     await click('studio-production-direct-btn');
-    expect(byTestId('studio-production-direct-product-btn')).not.toBeNull();
+    expect(byTestId('studio-production-direct-product')?.textContent).toContain('Product context (optional)');
+    expect(byTestId('studio-production-direct-context-add-btn')).not.toBeNull();
+    expect(byTestId('studio-production-direct-product-btn')).toBeNull();
     expect(byTestId('direct-dialog-product-photo-upload-btn')).toBeNull();
+  });
+
+  it('lists several files and a folder, and sends images and other files apart', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    const doc = 'd'.repeat(24);
+    const addContext = vi.fn(async () =>
+      ok<ProductionContextAdded | null>(
+        added({
+          files: [
+            { fileId: PHOTO, name: 'shoe.png', image: true },
+            { fileId: doc, name: 'spec.pdf', image: false },
+          ],
+          folder: '/work/shoe',
+        })
+      )
+    );
+    await render(directApi, vi.fn(), { ...library, addContext });
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-context-add-btn');
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('/work/shoe');
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('spec.pdf');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({
+      id: ID,
+      brief: 'A shoe ad',
+      steps: {},
+      productFileIds: [PHOTO],
+      contextFileIds: [doc],
+    });
+  });
+
+  it('removes a file before starting', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-context-add-btn');
+    await click(`studio-production-direct-context-remove-${PHOTO}-btn`);
+    expect(byTestId('studio-production-direct-context-list')).toBeNull();
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {} });
+  });
+
+  it('shows a linked folder that survived reopening and unlinks it', async () => {
+    const linkedFolder = vi.fn(async () => ok<string | null>('/work/shoe'));
+    const clearLinkedFolder = vi.fn(async () => ok(null));
+    await render(api(state()), vi.fn(), { ...library, linkedFolder, clearLinkedFolder });
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('/work/shoe');
+    await click('studio-production-direct-context-folder-remove-btn');
+    expect(clearLinkedFolder).toHaveBeenCalledWith({ id: ID });
+    expect(byTestId('studio-production-direct-context-list')).toBeNull();
+  });
+
+  it('shows progress while adding, then the skipped reason', async () => {
+    let finish: (value: ProductionsResult<ProductionContextAdded | null>) => void = () => {};
+    const addContext = vi.fn(
+      () => new Promise<ProductionsResult<ProductionContextAdded | null>>(resolve => (finish = resolve))
+    );
+    await render(api(state({ brief: 'x' })), vi.fn(), { ...library, addContext });
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-context-add-btn');
+    expect(byTestId('studio-production-direct-context-progress')).not.toBeNull();
+    const submit = () => byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    await act(async () =>
+      finish(ok(added({ files: [], skipped: [{ name: 'big.png', reason: 'Choose a file up to 25 MB.' }] })))
+    );
+    expect(byTestId('studio-production-direct-context-progress')).toBeNull();
+    expect(byTestId('studio-production-direct-context-error')?.textContent).toContain('big.png');
+    expect(submit().disabled).toBe(false);
+  });
+
+  it('hides the control when the bridge has no addContext', async () => {
+    await render(api(state()), vi.fn(), { image: library.image });
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-context-add-btn')).toBeNull();
   });
 
   it('shows why a start failed and keeps the dialog open', async () => {
