@@ -19,9 +19,11 @@ import {
   formatDirectCredits,
   isOptionalDirectStep,
 } from '@shared/directSteps';
+import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
+import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductPhotoField } from './ProductPhotoField';
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
@@ -44,11 +46,17 @@ function StepsPicker({
   steps,
   onChange,
   disabled,
+  voiceLocal = false,
+  voice = DEFAULT_KOKORO_VOICE,
+  onVoiceChange,
 }: {
   state: ProductionDirectState;
   steps: DirectorSteps;
   onChange: (steps: DirectorSteps) => void;
   disabled: boolean;
+  voiceLocal?: boolean;
+  voice?: string;
+  onVoiceChange?: (voice: string) => void;
 }) {
   const plan = useMemo(() => directShotPlan(state.template, state.durationMs), [state.template, state.durationMs]);
   const { estimate, unavailable } = useMemo(
@@ -74,6 +82,9 @@ function StepsPicker({
             <FormHelperText sx={{ ml: 3.5, mt: 0 }}>
               {missing ? 'Not available on your account' : optional ? detail : `${detail} (always runs)`}
             </FormHelperText>
+            {key === 'voiceover' && voiceLocal && !missing && directorStepOn(steps, key) && onVoiceChange && (
+              <KokoroVoiceSelect value={voice} onChange={onVoiceChange} disabled={disabled} />
+            )}
           </Stack>
         );
       })}
