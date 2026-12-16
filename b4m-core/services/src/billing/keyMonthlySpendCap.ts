@@ -109,12 +109,12 @@ export async function recordKeySpend(
 ): Promise<void> {
   if (!apiKeyId || !Number.isFinite(credits) || credits <= 0) return;
   const period = monthlySpendPeriod(now);
-  await db.userApiKeys.incrementSpend(apiKeyId, credits, period);
   const key = await db.userApiKeys.findSpendState(apiKeyId);
   if (!key) {
     await db.oauthGrants.incrementMonthlySpendById(apiKeyId, credits, period);
     return;
   }
+  await db.userApiKeys.incrementSpend(apiKeyId, credits, period);
   if (key.oauthClientId) await db.oauthGrants.incrementMonthlySpend(key.userId, key.oauthClientId, credits, period);
 }
 
