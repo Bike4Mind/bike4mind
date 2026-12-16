@@ -1,4 +1,5 @@
-import type { OperationName } from '@bike4mind/mcp-server';
+import { OPERATIONS, type OperationName } from '@bike4mind/mcp-server';
+import { premiumApiRouteLoaders } from '@server/premium-generated/premiumApiRouteLoaders.generated';
 
 /** A route's default export, typed loosely: next-connect routers take express types the dispatcher only shims. */
 export type RouteModule = {
@@ -27,6 +28,9 @@ export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | und
   return Math.floor(Number(match[1]) * UNITS[(match[2] ?? 'b').toLowerCase()]);
 }
 
+export const OPTIONAL_ROUTE = 'optional-route' as const;
+export type HandlerEntry = RouteLoader | typeof OPTIONAL_ROUTE | null;
+
 /**
  * The route module each MCP operation dispatches to in-process. Keyed by the OPERATIONS map in
  * b4m-core/mcp-server/src/transport/operations.ts; `satisfies` fails the build when an operation is added there
@@ -34,6 +38,8 @@ export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | und
  * except sendChatMessage, which loads the in-process-only ./sendChatMessageRoute (the chat turn handler without the
  * deprecation headers).
  * `null` marks an operation whose route has not landed (PENDING_ROUTES in mcpOperationScopeGateLedger.ts).
+ * OPTIONAL_ROUTE marks one served by an add-on route a deployment may not link (OPTIONAL_ROUTES there); it resolves
+ * through the generated premiumApiRouteLoaders map by OPERATIONS[op].path.
  */
 export const OPERATION_HANDLERS = {
   listWhatsNew: () => import('@pages/api/v1/whats-new'),
@@ -116,4 +122,21 @@ export const OPERATION_HANDLERS = {
   startAgentExecution: () => import('@pages/api/v1/agent-executions/index'),
   getAgentExecution: () => import('@pages/api/v1/agent-executions/[id]/index'),
   cancelAgentExecution: () => import('@pages/api/v1/agent-executions/[id]/cancel'),
-} as const satisfies Record<OperationName, RouteLoader | null>;
+} as const satisfies Record<OperationName, HandlerEntry>;
+
+/**
+ * The loader for `operation`, or why there is none: `pending` (its route has not landed) or `absent` (an optional
+ * route this deployment does not serve).
+ */
+export function resolveRouteLoader(
+  operation: OperationName,
+  handlers: Partial<Record<OperationName, HandlerEntry>> = OPERATION_HANDLERS,
+  optionalRoutes: Readonly<Record<string, RouteLoader>> = premiumApiRouteLoaders
+): RouteLoader | 'pending' | 'absent' {
+  const entry = handlers[operation];
+  if (entry === OPTIONAL_ROUTE)
+    return Object.hasOwn(optionalRoutes, OPERATIONS[operation].path)
+      ? optionalRoutes[OPERATIONS[operation].path]
+      : 'absent';
+  return entry ?? 'pending';
+}
