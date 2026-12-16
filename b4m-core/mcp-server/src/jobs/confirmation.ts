@@ -1,4 +1,4 @@
-import { uuidSchema } from '../ids';
+import { isObjectId, uuidSchema } from '../ids';
 import { isTransientStatus, type JobKind, type JobStatus } from './types';
 
 // GET /api/v1/mcp-confirmations/{id} (mcpConfirmations.contract.ts in @bike4mind/common). `executing`, and any
@@ -11,6 +11,14 @@ const STATE: Record<string, JobStatus['state']> = {
   expired: 'failed',
   withdrawn: 'cancelled',
 };
+
+/** An approved agent run (agentRunConfirmation.ts on the server) names the run it started: wait on it next. */
+function withNextJob(json: unknown): unknown {
+  const body = json as { operation?: unknown; result?: { execution_id?: unknown } } | undefined;
+  const executionId = body?.result?.execution_id;
+  if (body?.operation !== 'startAgentExecution' || !isObjectId(executionId)) return json;
+  return { ...body, next_job: `agent_run:${executionId}` };
+}
 
 export const confirmationJob: JobKind = {
   kind: 'confirmation',
@@ -30,7 +38,7 @@ export const confirmationJob: JobKind = {
     return {
       state,
       ...(state === 'failed' ? { error: `Confirmation ${String(body.status)}.${reason}` } : {}),
-      result: res.json,
+      result: withNextJob(res.json),
     };
   },
 
