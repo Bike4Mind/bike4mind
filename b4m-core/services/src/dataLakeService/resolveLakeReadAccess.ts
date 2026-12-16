@@ -75,7 +75,8 @@ export function resolveReadGrant(
   return grants.some(g => {
     if (g.principalType === 'user') return !!ctx.userId && g.principalId === ctx.userId;
     if (g.principalType === 'organization') return orgIds.includes(g.principalId);
-    return g.role === 'reader' && spaceIds.includes(g.principalId);
+    if (g.principalType === 'space') return g.role === 'reader' && spaceIds.includes(g.principalId);
+    return false;
   });
 }
 
@@ -94,16 +95,25 @@ export function resolveReadGrant(
  * (see resolveReadGrant). This arm covers rows written before that rule existed, and any producer
  * that forgets it.
  *
+ * A SPACE grant on an org lake counts only for a caller who is a member of that org, so Space
+ * membership narrows an org lake's audience and never widens it (Space membership is not org-bound,
+ * and a Space's parent can change after the grant). On a personal lake it counts as written.
+ *
  * MUST STAY EQUIVALENT to the per-granting-org repo arms built from `LakeGrantReach.orgGrantedLakes`
- * (DataLakeModel `orgGrantArms`): that is the same rule on the id-resolution path, which has no
- * second gate behind it.
+ * (DataLakeModel `orgGrantArms`) and to the Space arm of `grantedLakeReachFor`: that is the same
+ * rule on the id-resolution path, which has no second gate behind it.
  */
 export const containedGrants = <T extends LakeGrant>(
   lake: Pick<IDataLakeDocument, 'organizationId'>,
-  grants: readonly T[]
+  grants: readonly T[],
+  callerOrganizationIds: readonly string[] = []
 ): T[] => {
   const lakeOrgId = lake.organizationId ? String(lake.organizationId) : '';
-  return grants.filter(g => g.principalType !== 'organization' || g.principalId === lakeOrgId);
+  return grants.filter(g => {
+    if (g.principalType === 'organization') return g.principalId === lakeOrgId;
+    if (g.principalType === 'space') return !lakeOrgId || callerOrganizationIds.includes(lakeOrgId);
+    return true;
+  });
 };
 
 /** The decomposed read decision: the legacy arm, the new read-grant arm, and what each would allow. */
@@ -149,7 +159,7 @@ export function resolveLakeReadAccess(
   const legacy = classifyLakeAccess(lake, ctx, grants);
   // Only the read-grant arm is contained. `classifyLakeAccess` gets the raw rows: its grant use is
   // the owner/curator MANAGE rung (canManageLake), which has its own org rules.
-  const readGrantAllows = resolveReadGrant(ctx, containedGrants(lake, grants));
+  const readGrantAllows = resolveReadGrant(ctx, containedGrants(lake, grants, ctx.organizationIds ?? []));
   const resolvedAllowed = legacy.allowed || readGrantAllows;
   return {
     allowed: opts.enforceReadGrants ? resolvedAllowed : legacy.allowed,
@@ -247,8 +257,12 @@ export async function resolveEnforceReadGrants(
   return (await resolveEnforceReadGrantsResult(settings, logger, turnScope)).enforced;
 }
 
-/** Grant-repo slice the id resolution needs: one principal's active grants. */
-type PrincipalGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listByPrincipal'>;
+/**
+ * Grant-repo slice the id resolution needs: one principal's active grants, plus the Space reader
+ * lakes with their org. Without `listSpaceReaderLakes` no Space grant reaches anything.
+ */
+type PrincipalGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listByPrincipal'> &
+  Partial<Pick<IDataLakeAccessGrantRepository, 'listSpaceReaderLakes'>>;
 
 /**
  * Lake ids the caller can reach via an active grant, SPLIT BY PRINCIPAL because the two halves earn
@@ -288,9 +302,9 @@ export interface LakeGrantReach {
  * this signature's arguments by hand. An argument the key omits merges two call sites that meant to
  * differ - and the sites that differ, differ on exactly the security floor (see that key's doc).
  *
- * SPACE reader grants (for a live Space in `spaceIds`) join the user arm under `includeReaders`: a
- * Space has no org to AND against, and `refuseGrantWrite` already limits an org lake to Spaces
- * inside that org, so the grant row is the authorization, as for a user grant.
+ * SPACE reader grants (for a live Space in `spaceIds`) resolve under `includeReaders`. On a personal
+ * lake they join the user arm. On an org lake they join that org's arm, and only when the caller is
+ * a member of it - the same rule as `containedGrants`.
  */
 export const grantedLakeReachFor = async (
   userId: string,
@@ -311,14 +325,11 @@ export const grantedLakeReachFor = async (
     }
   }
 
-  if (includeReaders && spaceIds.length > 0) {
-    const spaceRowSets = await Promise.all(
-      spaceIds.map(spaceId => grants.listByPrincipal('space', spaceId, { activeAsOf }))
-    );
-    for (const row of spaceRowSets.flat()) {
-      if (row.role === 'reader') ids.add(row.dataLakeId);
-    }
-  }
+  const spaceLakes =
+    includeReaders && spaceIds.length > 0 && grants.listSpaceReaderLakes
+      ? await grants.listSpaceReaderLakes([...spaceIds], { activeAsOf })
+      : [];
+  for (const lake of spaceLakes) if (!lake.lakeOrganizationId) ids.add(lake.dataLakeId);
 
   // Org-principal grants resolve only under enforce: membership in an org holding ANY grant on a
   // lake grants read (mirrors the gate's org read arm). One query per membership org - bounded by
@@ -338,6 +349,13 @@ export const grantedLakeReachFor = async (
         byOrg.set(orgId, bucket);
       }
     }
+  }
+
+  for (const { dataLakeId, lakeOrganizationId: orgId } of spaceLakes) {
+    if (!orgId || ids.has(dataLakeId) || !organizationIds.includes(orgId)) continue;
+    const bucket = byOrg.get(orgId) ?? new Set<string>();
+    bucket.add(dataLakeId);
+    byOrg.set(orgId, bucket);
   }
 
   return {

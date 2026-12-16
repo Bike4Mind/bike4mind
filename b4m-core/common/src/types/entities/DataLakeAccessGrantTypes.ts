@@ -174,6 +174,11 @@ export interface IDataLakeAccessGrantRepository extends IBaseRepository<IDataLak
   removeGrant(dataLakeId: string, principalType: DataLakePrincipalType, principalId: string): Promise<boolean>;
   /** Revoke every grant a principal holds, across all lakes (a deleted Space). Returns the removed count. */
   removeAllForPrincipal(principalType: DataLakePrincipalType, principalId: string): Promise<number>;
+  /** Lakes holding an active reader grant for any of these Spaces, each with the lake's org (null when personal). */
+  listSpaceReaderLakes(
+    spaceIds: string[],
+    opts?: { activeAsOf?: Date }
+  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null }[]>;
   /** Stamp `recipientAcknowledgedAt` on an existing grant. Returns whether a row matched. */
   acknowledgeGrant(
     dataLakeId: string,

@@ -135,6 +135,11 @@ describe('resolveReadGrant - the new explicit read-grant arm (user + org princip
     expect(resolveReadGrant(ctx({ userId: 'u1', spaceIds: ['s1'] }), [grant('curator', 's1', 'space')])).toBe(false);
   });
 
+  it('false for a principal type it does not know', () => {
+    const unknown = { principalType: 'team', principalId: 'u1', role: 'reader' } as unknown as LakeGrant;
+    expect(resolveReadGrant(ctx({ userId: 'u1', spaceIds: ['u1'] }), [unknown])).toBe(false);
+  });
+
   it('false for a grant belonging to a different user', () => {
     expect(resolveReadGrant(ctx({ userId: 'u1' }), [grant('reader', 'u2')])).toBe(false);
   });
@@ -313,7 +318,42 @@ describe('containedGrants - org containment asserted at read time', () => {
   });
 });
 
+describe('containedGrants - Space grants', () => {
+  const spaceGrant = [grant('reader', 's1', 'space')];
+
+  it('keeps a Space grant on a personal lake', () => {
+    expect(containedGrants(lake({ organizationId: undefined }), spaceGrant)).toEqual(spaceGrant);
+  });
+
+  it('keeps a Space grant on an org lake for a member of that org', () => {
+    expect(containedGrants(lake({ organizationId: 'orgA' }), spaceGrant, ['orgA'])).toEqual(spaceGrant);
+  });
+
+  it('drops a Space grant on an org lake for a caller outside that org', () => {
+    expect(containedGrants(lake({ organizationId: 'orgA' }), spaceGrant, ['orgB'])).toEqual([]);
+    expect(containedGrants(lake({ organizationId: 'orgA' }), spaceGrant)).toEqual([]);
+  });
+});
+
 describe('resolveLakeReadAccess - the org read arm is contained to the lake own org', () => {
+  it('denies a Space member outside the org on an org lake, and admits an org member', () => {
+    const orgLake = lake({ organizationId: 'orgA', requiredUserTag: 'TagIDoNotHold' });
+    const spaceGrant = [grant('reader', 's1', 'space')];
+
+    const outsider = resolveLakeReadAccess(orgLake, ctx({ userId: 'u1', spaceIds: ['s1'] }), spaceGrant, {
+      enforceReadGrants: true,
+    });
+    expect(outsider.allowed).toBe(false);
+
+    const member = resolveLakeReadAccess(
+      orgLake,
+      ctx({ userId: 'u1', spaceIds: ['s1'], organizationIds: ['orgA'] }),
+      spaceGrant,
+      { enforceReadGrants: true }
+    );
+    expect(member.allowed).toBe(true);
+  });
+
   // The property the write path was supposed to hold (see resolveReadGrant): enforcement ships
   // before that writer exists, so the gate asserts it itself. A member of orgA holding an orgA
   // grant on a lake that belongs to orgB must not be admitted by the grant arm.
@@ -397,40 +437,51 @@ describe('grantedLakeReachFor - the two reach sets earn different bypasses', () 
   });
 
   describe('space grants', () => {
-    const spaceRepo = (spaceRows: unknown[]) => ({
-      listByPrincipal: vi.fn(async (type: string) => (type === 'space' ? spaceRows : [])) as never,
-    });
-    const spaceRow = (dataLakeId: string, role: string) => ({
-      dataLakeId,
-      role,
-      principalType: 'space',
-      principalId: 's1',
+    const spaceRepo = (lakes: { dataLakeId: string; lakeOrganizationId?: string | null }[]) => ({
+      listByPrincipal: vi.fn(async () => []) as never,
+      listSpaceReaderLakes: vi.fn(async () => lakes) as never,
     });
 
-    it('adds space reader rows to grantedLakeIds under includeReaders', async () => {
-      const grants = spaceRepo([spaceRow('spaceLake', 'reader')]);
+    it('adds a personal Space lake to grantedLakeIds under includeReaders', async () => {
+      const grants = spaceRepo([{ dataLakeId: 'spaceLake', lakeOrganizationId: null }]);
       expect(await grantedLakeReachFor('u1', [], grants, true, ['s1'])).toEqual({
         grantedLakeIds: ['spaceLake'],
         orgGrantedLakes: {},
       });
-      expect(grants.listByPrincipal).toHaveBeenCalledWith('space', 's1', { activeAsOf: expect.any(Date) });
+      expect(grants.listSpaceReaderLakes).toHaveBeenCalledWith(['s1'], { activeAsOf: expect.any(Date) });
+    });
+
+    it('puts an org Space lake under that org when the caller is a member', async () => {
+      const grants = spaceRepo([{ dataLakeId: 'orgLake', lakeOrganizationId: 'orgA' }]);
+      expect(await grantedLakeReachFor('u1', ['orgA'], grants, true, ['s1'])).toEqual({
+        grantedLakeIds: [],
+        orgGrantedLakes: { orgA: ['orgLake'] },
+      });
+    });
+
+    it('drops an org Space lake when the caller is not in that org', async () => {
+      const grants = spaceRepo([{ dataLakeId: 'orgLake', lakeOrganizationId: 'orgA' }]);
+      expect(await grantedLakeReachFor('u1', ['orgB'], grants, true, ['s1'])).toEqual({
+        grantedLakeIds: [],
+        orgGrantedLakes: {},
+      });
+    });
+
+    it('reaches nothing when the repo has no listSpaceReaderLakes', async () => {
+      const grants = { listByPrincipal: vi.fn(async () => []) as never };
+      expect(await grantedLakeReachFor('u1', ['orgA'], grants, true, ['s1'])).toEqual({
+        grantedLakeIds: [],
+        orgGrantedLakes: {},
+      });
     });
 
     it('holds space rows back without includeReaders and never queries for them', async () => {
-      const grants = spaceRepo([spaceRow('spaceLake', 'reader')]);
+      const grants = spaceRepo([{ dataLakeId: 'spaceLake', lakeOrganizationId: null }]);
       expect(await grantedLakeReachFor('u1', [], grants, false, ['s1'])).toEqual({
         grantedLakeIds: [],
         orgGrantedLakes: {},
       });
-      expect(grants.listByPrincipal).not.toHaveBeenCalledWith('space', expect.anything(), expect.anything());
-    });
-
-    it('ignores a space curator row', async () => {
-      const grants = spaceRepo([spaceRow('spaceLake', 'curator')]);
-      expect(await grantedLakeReachFor('u1', [], grants, true, ['s1'])).toEqual({
-        grantedLakeIds: [],
-        orgGrantedLakes: {},
-      });
+      expect(grants.listSpaceReaderLakes).not.toHaveBeenCalled();
     });
   });
 
@@ -524,8 +575,9 @@ describe('grantedLakeReachForTurn - one read per turn per distinct argument set'
 
   it('does NOT share an entry across differing spaceIds', async () => {
     const grants = {
-      listByPrincipal: vi.fn(async (type: string, id: string) =>
-        type === 'space' ? [row(`lake-${id}`, 'reader', 'space', id)] : []
+      listByPrincipal: vi.fn(async () => []) as never,
+      listSpaceReaderLakes: vi.fn(async (ids: string[]) =>
+        ids.map(id => ({ dataLakeId: `lake-${id}`, lakeOrganizationId: null }))
       ) as never,
     };
     const scope = turn();

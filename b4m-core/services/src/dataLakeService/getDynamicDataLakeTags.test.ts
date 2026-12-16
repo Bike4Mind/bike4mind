@@ -1337,7 +1337,7 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
       organizationIds?: string[];
       orgRows?: Record<string, unknown[]>;
       spaceIds?: string[];
-      spaceRows?: Record<string, unknown[]>;
+      spaceLakes?: { dataLakeId: string; lakeOrganizationId: string | null }[];
     } = {}
   ): DataLakeAccessContext => ({
     db: {
@@ -1354,8 +1354,9 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
       // org-reach test would pass on a row production cannot mint.
       dataLakeAccessGrants: {
         listByPrincipal: vi.fn(async (type: string, id: string) =>
-          type === 'user' ? rows : type === 'space' ? (over.spaceRows?.[id] ?? []) : (over.orgRows?.[id] ?? [])
+          type === 'user' ? rows : (over.orgRows?.[id] ?? [])
         ),
+        listSpaceReaderLakes: vi.fn(async () => over.spaceLakes ?? []),
       } as never,
       ...(over.spaceIds === undefined
         ? {}
@@ -1443,11 +1444,11 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
   });
 
   it('reaches a lake granted reader to a Space the caller belongs to, under enforce', async () => {
-    const spaceRow = { dataLakeId: 'theirs', principalType: 'space', principalId: 's1', role: 'reader' } as never;
+    const spaceLake = { dataLakeId: 'theirs', lakeOrganizationId: null };
     const ctxWithSpaceGrant = grantCtx([theirGatedLake], [], {
       enforce: true,
       spaceIds: ['s1'],
-      spaceRows: { s1: [spaceRow] },
+      spaceLakes: [spaceLake],
     });
 
     const res = await getDynamicDataLakeAccess(ctxWithSpaceGrant);
@@ -1464,11 +1465,11 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
   });
 
   it('does not resolve Space membership while reader grants are held back', async () => {
-    const spaceRow = { dataLakeId: 'theirs', principalType: 'space', principalId: 's1', role: 'reader' } as never;
+    const spaceLake = { dataLakeId: 'theirs', lakeOrganizationId: null };
     const ctxOff = grantCtx([theirGatedLake], [], {
       enforce: false,
       spaceIds: ['s1'],
-      spaceRows: { s1: [spaceRow] },
+      spaceLakes: [spaceLake],
     });
 
     const res = await getDynamicDataLakeAccess(ctxOff);
