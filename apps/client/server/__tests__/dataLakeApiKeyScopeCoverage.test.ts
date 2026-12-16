@@ -77,6 +77,7 @@ const JWT_ONLY_ROUTES = new Set([
   '[id]/proposals/host-counts.ts',
   '[id]/research/configs/[configId]/sites.ts',
   '[id]/follow.ts',
+  '[id]/platform.ts',
   '[id]/feed.ts',
   '[id]/grant-offers.ts',
   '[id]/my-grant.ts',

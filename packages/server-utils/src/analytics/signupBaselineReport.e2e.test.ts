@@ -9,6 +9,7 @@ let server: Awaited<ReturnType<typeof createMongoServer>>;
 beforeAll(async () => {
   server = await createMongoServer();
   await mongoose.connect(server.getUri());
+  await User.init();
 });
 
 afterAll(async () => {
@@ -35,6 +36,7 @@ it('runs the read-only census against persisted data without leaking content or 
     accountIds.map((_id, index) => ({
       _id,
       createdAt: signup,
+      username: `person${index}`,
       email: index === 2 ? 'person@staff.example.org' : `person${index}@example.org`,
       acquisition: { signupMethod: 'google', capturedAt: signup },
       currentCredits: 999999,
@@ -141,7 +143,9 @@ it('runs the read-only census against persisted data without leaking content or 
 it('reads message attempts once across multiple account batches', async () => {
   const createdAt = at('2026-11-01T10:00:00Z');
   const accountIds = Array.from({ length: 501 }, () => new mongoose.Types.ObjectId());
-  await User.collection.insertMany(accountIds.map(_id => ({ _id, createdAt, email: `${_id}@example.org` })));
+  await User.collection.insertMany(
+    accountIds.map(_id => ({ _id, createdAt, username: String(_id), email: `${_id}@example.org` }))
+  );
   await Quest.collection.insertMany(
     [accountIds[0], accountIds[500]].map((userId, index) => ({
       _id: idAt(createdAt),
