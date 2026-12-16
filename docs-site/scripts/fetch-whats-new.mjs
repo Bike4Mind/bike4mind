@@ -12,7 +12,7 @@ const TIMEOUT_MS = 180_000;
 const emptySnapshot = () => ({
   web: { fetchedAt: null, entries: [] },
   desktop: { fetchedAt: null, entries: [] },
-  cli: { fetchedAt: null, entries: [], dates: {} },
+  cli: { fetchedAt: null, entries: [], dates: {}, unpublished: [] },
 });
 
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -40,7 +40,13 @@ async function main() {
   const sources = [
     ['web', () => fetchWeb({ fetchImpl: timedFetch, now })],
     ['desktop', () => fetchDesktop({ fetchImpl: timedFetch, now })],
-    ['cli', () => fetchCli({ fetchImpl: timedFetch, now, publishTimes: snapshot.cli.dates ?? {}, fetchMissingTimes: true })],
+    ['cli', () => fetchCli({
+        fetchImpl: timedFetch,
+        now,
+        publishTimes: snapshot.cli.dates ?? {},
+        fetchMissingTimes: true,
+        unpublished: snapshot.cli.unpublished ?? [],
+      })],
   ];
   const results = await Promise.allSettled(sources.map(([, run]) => run()));
 
@@ -51,9 +57,9 @@ async function main() {
       console.warn(`[whats-new] ${name}: fetch failed, keeping the last snapshot (${result.reason?.message ?? result.reason})`);
       return;
     }
-    const { entries, dates, floorDate } = result.value;
+    const { entries, dates, unpublished, floorDate } = result.value;
     if (floorDate) console.warn(`[whats-new] ${name}: older than ${floorDate} not fetched (page limit reached)`);
-    snapshot[name] = { fetchedAt: now.toISOString(), entries, ...(dates && { dates }) };
+    snapshot[name] = { fetchedAt: now.toISOString(), entries, ...(dates && { dates }), ...(unpublished && { unpublished }) };
     console.log(`[whats-new] ${name}: ${entries.length} entries`);
     updated = true;
   });
