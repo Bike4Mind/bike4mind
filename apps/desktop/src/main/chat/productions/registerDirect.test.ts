@@ -94,6 +94,32 @@ describe('Direct main half', () => {
     expect(result.ok && result.value.prompt).toContain(`Product photo (Files id): ${photo}`);
   });
 
+  it('saves picked images into the brand kit for an ad', async () => {
+    const saveBrandKit = vi.fn(async () => undefined);
+    const photo = 'e'.repeat(24);
+    await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      saveBrandKit,
+      ...extras(),
+    }).start({ id: ID, brief: 'A shoe ad', productFileIds: [photo] });
+    expect(saveBrandKit).toHaveBeenCalledTimes(1);
+    expect(saveBrandKit).toHaveBeenCalledWith(ID, expect.objectContaining({ productFileIds: [photo] }));
+  });
+
+  it('never saves a brand kit for a short film', async () => {
+    const saveBrandKit = vi.fn(async () => undefined);
+    await createDirect({
+      getProduction: async () => ({ ...composition, template: 'short_film' }) as StudioCompositionResponse,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      saveBrandKit,
+      ...extras(),
+    }).start({ id: ID, brief: 'A film', productFileIds: ['e'.repeat(24)] });
+    expect(saveBrandKit).not.toHaveBeenCalled();
+  });
+
   it('leaves unchanged steps alone', async () => {
     const deps = {
       getProduction: async () => composition,

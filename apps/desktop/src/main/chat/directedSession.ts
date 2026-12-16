@@ -45,13 +45,17 @@ export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
   briefing: StudioDirectorBriefing | undefined,
-  localSteps: readonly string[] = []
+  localSteps: readonly string[] = [],
+  linkedFolder?: string | null
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
   const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
+  const folderLine = linkedFolder
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
+    : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${local}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${local}`,
   };
 }
 

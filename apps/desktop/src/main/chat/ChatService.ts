@@ -262,6 +262,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
@@ -6321,7 +6322,8 @@ export class ChatService {
           ),
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
-          localSteps
+          localSteps,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
@@ -6329,7 +6331,8 @@ export class ChatService {
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
               directorBriefing,
-              localSteps
+              localSteps,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );

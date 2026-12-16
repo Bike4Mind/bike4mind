@@ -189,6 +189,17 @@ describe('productions upload image', () => {
   });
 });
 
+describe('productions add context', () => {
+  it('answers a drop of more than 50 paths with a plain message', async () => {
+    const { handlers } = setup();
+    const paths = Array.from({ length: 51 }, (_, i) => `/tmp/file-${i}.png`);
+    expect(await handlers.get(IPC_CHANNELS.productionsAddContext)!({}, { id: ID, paths })).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'Add up to 50 files or folders at a time.' },
+    });
+  });
+});
+
 describe('registerProductions', () => {
   it.each(valid)('%s passes a valid request to the service', async (method, channel, request) => {
     const { handlers, spies } = setup();

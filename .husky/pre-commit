@@ -54,6 +54,12 @@ if ! node scripts/check-user-lookup-projection.mjs; then
   FINAL_EXIT_CODE=1
 fi
 
+# Check staged source for the MongoDB driver's client-side operation timeout
+echo "Running MongoDB timeoutMS check..."
+if ! bash scripts/check-no-mongo-timeoutms.sh --staged; then
+  FINAL_EXIT_CODE=1
+fi
+
 # Check for account-tied IDs in shippable code (open-core readiness)
 echo "Running account-tied ID check..."
 if ! bash scripts/check-no-account-ids.sh --staged; then

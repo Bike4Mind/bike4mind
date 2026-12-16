@@ -83,6 +83,11 @@ vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async orig => ({
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
   apiKeyAnomalyDetection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+// Fire-and-forget write: with no connection here it would warn in the middle of an unrelated assertion.
+vi.mock('@server/users/recordUserActivity', async orig => ({
+  ...(await orig<typeof import('@server/users/recordUserActivity')>()),
+  recordUserActivity: vi.fn(),
+}));
 vi.mock('@server/middlewares/clientUsage', () => ({
   clientUsageMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));

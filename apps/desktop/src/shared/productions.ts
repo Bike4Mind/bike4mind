@@ -223,6 +223,8 @@ export const productionDirectRequestSchema = z
     productFileId: productionIdSchema.optional(),
     /** Saved on this computer for the production; absent leaves the saved choice alone. */
     modes: directStepModesSchema.optional(),
+    productFileIds: z.array(productionIdSchema).max(20).optional(),
+    contextFileIds: z.array(productionIdSchema).max(50).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -294,6 +296,30 @@ export interface ProductionsPlanningApi {
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
   /** Picks a PNG, JPEG or WebP in the native dialog and uploads it to Files; null when cancelled. */
   uploadImage?(): Promise<ProductionsResult<ProductionUploadedImage | null>>;
+  /**
+   * Product context: with no `paths` opens one native dialog for files and folders, else adds the dropped paths.
+   * Files upload to Files; a folder becomes the production's linked folder. Null when the dialog is cancelled.
+   */
+  addContext?(request: ProductionContextRequest): Promise<ProductionsResult<ProductionContextAdded | null>>;
+  /** Unlinks the production's linked folder. */
+  clearLinkedFolder?(ref: ProductionRef): Promise<ProductionsResult<null>>;
+  /** The production's linked folder, or null. */
+  linkedFolder?(ref: ProductionRef): Promise<ProductionsResult<string | null>>;
+}
+
+export const productionContextRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    paths: z.array(z.string().min(1).max(4096)).max(50, 'Add up to 50 files or folders at a time.').optional(),
+  })
+  .strict();
+export type ProductionContextRequest = z.infer<typeof productionContextRequestSchema>;
+
+export interface ProductionContextAdded {
+  files: Array<{ fileId: string; name: string; image: boolean }>;
+  /** The folder now linked to the production, when one was picked. */
+  folder: string | null;
+  skipped: Array<{ name: string; reason: string }>;
 }
 
 export interface ProductionUploadedImage {

@@ -51,7 +51,8 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { decryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 
-const SETTING_NAME = 'whatsNewHighlightsConfig';
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+const SETTING_FILTER: Record<string, unknown> = { settingName: 'whatsNewHighlightsConfig' };
 
 // LLM configuration
 const DEFAULT_LLM_MODEL = ChatModels.GPT6_LUNA;
@@ -769,7 +770,7 @@ async function uploadMarkdownSnippet(
  * Get highlights configuration from AdminSettings
  */
 async function getHighlightsConfig(): Promise<WhatsNewHighlightsConfig | null> {
-  const setting = await AdminSettings.findOne({ settingName: SETTING_NAME });
+  const setting = await AdminSettings.findOne(SETTING_FILTER);
   if (!setting?.settingValue) return null;
   return setting.settingValue as unknown as WhatsNewHighlightsConfig;
 }
@@ -783,7 +784,7 @@ async function updateSettingsStatus(
   correlationId: string
 ): Promise<void> {
   await AdminSettings.findOneAndUpdate(
-    { settingName: SETTING_NAME },
+    SETTING_FILTER,
     {
       $set: {
         'settingValue.lastStatus': status,

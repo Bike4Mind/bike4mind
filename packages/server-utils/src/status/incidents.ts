@@ -108,7 +108,7 @@ async function writeGuarded(
   const after = await StatusIncident.findOneAndUpdate(
     { publicId: before.publicId, version: before.version },
     { ...update, $inc: { version: 1 } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<StatusIncidentDoc>();
   if (after) return { before, after };
   throw staleVersion((await findIncident(before.publicId)) ?? before);
@@ -393,7 +393,7 @@ export async function correctUpdate(
       $push: { 'updates.$[u].editHistory': { at: now, editorId, body: target.body } },
       $inc: { version: 1 },
     },
-    { new: true, runValidators: true, arrayFilters: [{ 'u.updateId': updateId }] }
+    { returnDocument: 'after', runValidators: true, arrayFilters: [{ 'u.updateId': updateId }] }
   ).lean<StatusIncidentDoc>();
   if (after) return { before: doc, after };
   throw staleVersion((await findIncident(publicId)) ?? doc);
@@ -474,7 +474,7 @@ export async function addInternalNote(
   const after = await StatusIncident.findOneAndUpdate(
     { publicId },
     { $push: { internalNotes: { at: now, authorId, body } } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<StatusIncidentDoc>();
   if (!after) throw new NotFoundError('Incident not found');
   return after;

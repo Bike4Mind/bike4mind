@@ -99,6 +99,13 @@ describe('toolsForRequest', () => {
     expect(findTool('generate_video')).toBeDefined();
   });
 
+  it('offers a directed session the skill tool next to the production tools', () => {
+    const directed = names({ roots: [], media: true, host: false, skills: true, production: true });
+    expect(directed).toContain('skill');
+    expect(directed).toContain('production_storyboard');
+    expect(names({ roots: [], media: true, host: false, production: true })).not.toContain('skill');
+  });
+
   it('offers a Studio session the generation tools and nothing else, whatever else is on', () => {
     const everything = {
       studio: true,

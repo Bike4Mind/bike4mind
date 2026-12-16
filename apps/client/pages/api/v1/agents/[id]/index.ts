@@ -56,7 +56,7 @@ const updateRoute = nextRouteForContract(updateAgentContract, {
 
   const updated = await agentRepository.update(
     { id, ...changes },
-    reset.length ? { new: true, unset: reset } : { new: true }
+    reset.length ? { returnDocument: 'after', unset: reset } : { returnDocument: 'after' }
   );
   if (!updated) throw new NotFoundError('Agent not found');
 

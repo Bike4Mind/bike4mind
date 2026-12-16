@@ -94,7 +94,7 @@ class DeepAgentHandoffRepository extends BaseRepository<IDeepAgentHandoff> {
     const result = await this.model.findOneAndUpdate(
       { agentId: handoff.agentId },
       nextWakeAt ? { $set: { ...handoff, nextWakeAt } } : { $set: handoff, $unset: { nextWakeAt: '' } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     );
     return result.toObject();
   }
@@ -131,7 +131,7 @@ class DeepAgentHandoffRepository extends BaseRepository<IDeepAgentHandoff> {
       const doc = await this.model.findOneAndUpdate(
         { nextWakeAt: { $lte: now } },
         { $set: { nextWakeAt: leaseUntil } },
-        { sort: { nextWakeAt: 1 }, new: false }
+        { sort: { nextWakeAt: 1 }, returnDocument: 'before' }
       );
       if (!doc) break;
       claimed.push(doc.agentId);

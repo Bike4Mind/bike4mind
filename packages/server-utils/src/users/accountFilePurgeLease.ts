@@ -44,7 +44,7 @@ export async function claimAccountFilePurgeLease(
         'accountFilePurge.leaseExpiresAt': new Date(now.getTime() + 15 * 60_000),
       },
     },
-    { new: true, projection: { _id: 1 } }
+    { returnDocument: 'after', projection: { _id: 1 } }
   ).lean();
   if (!claimed) throw new Error('Account file purge is busy or its User retry anchor is missing');
   const filter = () => ({

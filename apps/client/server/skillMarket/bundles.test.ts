@@ -159,7 +159,11 @@ describe('createBundle', () => {
 describe('updateBundle / deleteBundle', () => {
   it('edits members but never the plugin name', async () => {
     const bundle = await updateBundle(admin, BUNDLE, { name: 'Renamed', listingIds: [L2], pluginName: 'hijack' });
-    expect(h.bundleUpdate).toHaveBeenCalledWith(BUNDLE, { $set: { name: 'Renamed', listingIds: [L2] } }, { new: true });
+    expect(h.bundleUpdate).toHaveBeenCalledWith(
+      BUNDLE,
+      { $set: { name: 'Renamed', listingIds: [L2] } },
+      { returnDocument: 'after' }
+    );
     expect(bundle.pluginName).toBe('team-starter-pack');
   });
 

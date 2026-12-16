@@ -76,6 +76,9 @@ export class OperationsModelUnavailableError extends Error {
   }
 }
 
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+const OPERATIONS_MODEL_FILTER: Record<string, unknown> = { settingName: 'operationsModel' };
+
 export class OperationsModelService {
   private static logger = new Logger({ metadata: { service: 'OperationsModelService' } });
 
@@ -261,11 +264,7 @@ export class OperationsModelService {
       let setting;
       try {
         setting = await Promise.race([
-          AdminSettings.findOne({
-            settingName: 'operationsModel',
-          })
-            .lean()
-            .exec(),
+          AdminSettings.findOne(OPERATIONS_MODEL_FILTER).lean().exec(),
           new Promise((_, reject) => setTimeout(() => reject(new Error('Database timeout')), 5000)),
         ]);
       } catch (dbError) {
@@ -487,7 +486,7 @@ export class OperationsModelService {
     // backend), and that must not overwrite the admin's choice.
     try {
       await AdminSettings.findOneAndUpdate(
-        { settingName: 'operationsModel' },
+        OPERATIONS_MODEL_FILTER,
         {
           $setOnInsert: {
             settingName: 'operationsModel',
@@ -582,7 +581,7 @@ export class OperationsModelService {
   static async updateOperationsModel(config: OperationsModelConfig): Promise<void> {
     try {
       await AdminSettings.findOneAndUpdate(
-        { settingName: 'operationsModel' },
+        OPERATIONS_MODEL_FILTER,
         {
           settingName: 'operationsModel',
           settingValue: config,
@@ -602,9 +601,7 @@ export class OperationsModelService {
    */
   static async getOperationsModelConfig(): Promise<OperationsModelConfig | null> {
     try {
-      const setting = await AdminSettings.findOne({
-        settingName: 'operationsModel',
-      });
+      const setting = await AdminSettings.findOne(OPERATIONS_MODEL_FILTER);
 
       return setting ? (setting.settingValue as unknown as OperationsModelConfig) : null;
     } catch (error) {

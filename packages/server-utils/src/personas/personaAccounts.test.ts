@@ -352,7 +352,7 @@ describe('persona login codes', () => {
         $unset: { personaLoginCodeHash: 1, personaLoginCodeExpiresAt: 1 },
         $push: { loginRecords: { $each: [expect.objectContaining(CLIENT)], $position: 0, $slice: 15 } },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 

@@ -309,7 +309,7 @@ describe('withdrawSpaceListings', () => {
     expect(h.listingWithdraw).toHaveBeenCalledWith(
       { _id: 'l1', status: { $nin: ['withdrawn', 'delisted'] } },
       expect.objectContaining({ $set: expect.objectContaining({ status: 'withdrawn' }), $unset: { activeSlot: 1 } }),
-      { new: false }
+      { returnDocument: 'before' }
     );
     expect(h.proposalUpdateMany).toHaveBeenCalledTimes(1);
     expect(h.proposalUpdateMany).toHaveBeenCalledWith(

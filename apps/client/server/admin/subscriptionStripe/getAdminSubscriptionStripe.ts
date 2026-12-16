@@ -1,5 +1,6 @@
 import type Stripe from 'stripe';
 import type { Logger } from '@bike4mind/observability';
+import { CreditHolderType } from '@bike4mind/common';
 import { BillingEventModel, CreditTransaction, mongoose } from '@bike4mind/database';
 import { getStripe, isStripeConfigured } from '@bike4mind/server-utils/integrations/stripe/stripe';
 import { Subscription } from '@bike4mind/server-utils/models/Subscription';
@@ -107,7 +108,7 @@ const creditsByKey = async (doc: OwnedSubscription, keys: string[]): Promise<Map
   if (keys.length === 0) return new Map();
   const rows = await CreditTransaction.find({
     ownerId: doc.ownerId,
-    ownerType: doc.ownerType,
+    ownerType: doc.ownerType === 'User' ? CreditHolderType.User : CreditHolderType.Organization,
     type: 'subscription',
     stripePaymentIntentId: { $in: keys },
   })

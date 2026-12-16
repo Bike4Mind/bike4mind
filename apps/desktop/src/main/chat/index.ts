@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
+import { configureLinkedFolderStore } from './productions/linkedFolder';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
@@ -385,6 +386,7 @@ export function registerChat(
   const composerDrafts = new ComposerDraftStore(join(userData, 'composer-drafts.json'));
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
+  configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
@@ -738,6 +740,7 @@ export function registerChat(
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
     probeLocal: () => probeLocalSteps(),
+    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {

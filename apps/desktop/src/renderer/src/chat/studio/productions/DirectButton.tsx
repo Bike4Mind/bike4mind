@@ -28,7 +28,7 @@ import {
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
-import { ProductPhotoField } from './ProductPhotoField';
+import { ProductContextField, type ContextFile } from './ProductContextField';
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
@@ -159,13 +159,13 @@ export function useDirectLauncher({
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
+  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
   const [steps, setSteps] = useState<DirectorSteps>({});
   const [modes, setModes] = useState<DirectStepModes>({});
-  const [product, setProduct] = useState<{ id: string; fileName: string } | null>(null);
+  const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
@@ -173,7 +173,7 @@ export function useDirectLauncher({
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
-    setProduct(null);
+    setContextFiles([]);
     setDialog({ status: 'loading' });
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
       ok: false as const,
@@ -214,8 +214,13 @@ export function useDirectLauncher({
         id: productionId,
         brief: trimmed,
         steps,
-        ...(product ? { productFileId: product.id } : {}),
         ...(state?.local ? { modes } : {}),
+        ...(isAd && contextFiles.some(file => file.image)
+          ? { productFileIds: contextFiles.filter(file => file.image).map(file => file.fileId) }
+          : {}),
+        ...(contextFiles.some(file => !file.image)
+          ? { contextFileIds: contextFiles.filter(file => !file.image).map(file => file.fileId) }
+          : {}),
       });
       if (!result.ok) {
         setError(result.error.message);
@@ -266,24 +271,18 @@ export function useDirectLauncher({
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
-                    <Typography level="title-sm">Product photo (optional)</Typography>
-                    <ProductPhotoField
+                    <Typography level="title-sm">Product context (optional)</Typography>
+                    <ProductContextField
+                      productionId={productionId}
                       api={library}
-                      fileId={product?.id ?? null}
-                      label={product?.fileName ?? 'Product photo'}
-                      thumbSize={48}
                       disabled={starting}
-                      pickLabels={{ empty: 'Choose photo', set: 'Change photo' }}
-                      onChange={setProduct}
+                      onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
-                      testIds={{
-                        thumb: 'studio-production-direct-product-thumb',
-                        pick: 'studio-production-direct-product-btn',
-                        upload: 'direct-dialog-product-photo-upload-btn',
-                        progress: 'direct-dialog-product-photo-upload-progress',
-                        error: 'direct-dialog-product-photo-upload-error',
-                      }}
                     />
+                    <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+                      Images become the product photo. Other files and a project folder give the director ideas for the
+                      shots.
+                    </Typography>
                   </Stack>
                 )}
                 <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
