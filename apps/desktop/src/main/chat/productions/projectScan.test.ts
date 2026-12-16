@@ -87,6 +87,12 @@ describe('scan read and skip rules', () => {
     expect(ignored('private.html')).toBe(true);
     expect(ignored('src/private.html')).toBe(false);
     expect(ignored('src/index.css')).toBe(false);
+    const globbed = gitignoreMatcher('**/index.html\n[Tt]heme.css\n');
+    expect(globbed('index.html')).toBe(true);
+    expect(globbed('public/index.html')).toBe(true);
+    expect(globbed('src/Theme.css')).toBe(true);
+    expect(globbed('theme.css')).toBe(true);
+    expect(globbed('scheme.css')).toBe(false);
   });
 
   it('checks containment on real paths', () => {
@@ -101,6 +107,30 @@ describe('scan read and skip rules', () => {
     expect(cleanText(`token ${'x'.repeat(40)}`)).toBeUndefined();
     expect(cleanText('Write to someone@example.com')).toBeUndefined();
     expect(cleanText('  Plan <b>hikes</b> &amp; trips ')).toBe('Plan hikes & trips');
+  });
+
+  it.each([
+    'AWS key AKIAIOSFODNN7EXAMPLE here',
+    'connect postgres://admin:hunter2@localhost:5432/app',
+    'cache at redis://:pw@127.0.0.1:6379',
+    'mail jane&#64;example.com',
+    'mail jane&#x40;example.com',
+    `token ${'x'.repeat(32)}`,
+  ])('drops %s', text => {
+    expect(cleanText(text)).toBeUndefined();
+  });
+
+  it('keeps a run one short of the long-token threshold', () => {
+    expect(cleanText(`id ${'x'.repeat(31)}`)).toBe(`id ${'x'.repeat(31)}`);
+  });
+
+  it('stays linear on a long unbroken run', () => {
+    expect(cleanText('ab.'.repeat(80_000))?.length).toBe(160);
+    expect(cleanText('<'.repeat(240_000))?.length).toBe(160);
+  });
+
+  it('strips a tag longer than the output', () => {
+    expect(cleanText(`<span class="${'px-4 '.repeat(100)}">Find your trail</span>`)).toBe('Find your trail');
   });
 });
 
@@ -184,13 +214,27 @@ describe('scanProjectFolder', () => {
 
   it('does not follow a symlink out of the folder or onto a refused name', async () => {
     const outside = await project({ 'README.md': '# Outside\n\nThis text lives outside the linked folder.' });
-    const root = await project({ '.env': 'SECRET=1' });
+    const root = await project({
+      '.env': ':root { --brand: #654321; }',
+      '.gitignore': 'private/\n',
+      'private/theme.css': ':root { --brand: #13579b; }',
+    });
     await symlink(join(outside, 'README.md'), join(root, 'README.md'));
     await symlink(join(root, '.env'), join(root, 'styles.css'));
+    await symlink(join(root, 'private/theme.css'), join(root, 'style.css'));
     const scan = await scanProjectFolder(root);
     expect(scan.summary).toBeUndefined();
     expect(scan.name).not.toBe('Outside');
     expect(scan.colors).toEqual([]);
+  });
+
+  it('follows only .css stylesheet links from the page', async () => {
+    const root = await project({
+      'index.html': '<link rel="stylesheet" href="/settings.json"><link rel="stylesheet" href="/theme.css?v=2">',
+      'public/settings.json': ':root { --brand: #abcabc; }',
+      'public/theme.css': ':root { --brand: #0a0b0c; }',
+    });
+    expect((await scanProjectFolder(root)).colors).toEqual(['#0a0b0c']);
   });
 
   it('still scans text and colours with no runnable page', async () => {

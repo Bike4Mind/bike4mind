@@ -4,9 +4,10 @@ import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
 
 /**
  * Reads a linked project folder for a Studio production with plain code and no model call: a short fixed list of
- * files (package.json, README, index.html, the theme stylesheets, the Tailwind config) and the logo's path. Nothing
- * outside that list is opened, so build output, lock files, tests, `.env` and key material are never read. The
- * result feeds Direct's project kit (projectKit.ts) and is shaped for the Brief's pre-fill.
+ * files (package.json, README, index.html, the theme stylesheets plus up to three `.css` files index.html links, the
+ * Tailwind config) and the logo's path. Nothing outside that list is opened, so build output, lock files, tests,
+ * `.env` and key material are never read. The result feeds Direct's project kit (projectKit.ts) and is shaped for
+ * the Brief's pre-fill.
  */
 
 export interface ProjectScan {
@@ -86,20 +87,40 @@ export function isInsideFolder(root: string, path: string): boolean {
   return fromRoot !== '' && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
 }
 
-const globToRegExp = (glob: string): string =>
-  glob
-    .split('**')
-    .map(part =>
-      part
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]')
-    )
-    .join('.*');
+function globToRegExp(glob: string): string {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]!;
+    if (char === '*') {
+      if (glob[i + 1] !== '*') {
+        out += '[^/]*';
+        continue;
+      }
+      i++;
+      if (glob[i + 1] === '/') {
+        i++;
+        out += '(.*/)?';
+      } else out += '.*';
+    } else if (char === '?') out += '[^/]';
+    else if (char === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end === -1) {
+        out += '\\[';
+        continue;
+      }
+      out += `[${glob
+        .slice(i + 1, end)
+        .replace(/^!/, '^')
+        .replace(/\\/g, '\\\\')}]`;
+      i = end;
+    } else out += char.replace(/[.+^${}()|[\]\\]/, '\\$&');
+  }
+  return out;
+}
 
 /**
- * A conservative .gitignore reading: every non-negated pattern hides what it names. Ignored files are often local
- * secrets, so over-matching is the safe side.
+ * A conservative reading of the root .gitignore only (nested ones and .git/info/exclude are not read): every
+ * non-negated pattern hides what it names. Ignored files are often local secrets, so over-matching is the safe side.
  */
 export function gitignoreMatcher(text: string): (relativePath: string) => boolean {
   const rules: RegExp[] = [];
@@ -121,21 +142,41 @@ export function gitignoreMatcher(text: string): (relativePath: string) => boolea
 const SECRET_LINE = /(api[_-]?key|secret|token|passw|bearer|authorization|private[_-]?key)\s*[:=]/i;
 const LONG_TOKEN = /[A-Za-z0-9_+/=-]{32,}/;
 const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/i;
+const URL_USERINFO = /\b[a-z][\w+.-]*:\/\/[^\s/@]*:[^\s/@]*@/i;
+const AWS_KEY_ID = /\b(AKIA|ASIA)[A-Z0-9]{16}\b/;
+// Only `max` characters are ever emitted, so the credential checks see only this much past it: EMAIL backtracks
+// quadratically on a long unbroken run. The margin still covers a token straddling the cut.
+const CLEAN_MARGIN = 64;
+
+const codePoint = (value: number): string => (value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : ' ');
 
 /** One line of plain text, or undefined when it is empty or looks like a credential or personal data. */
 export function cleanText(value: string | undefined, max = TEXT_MAX): string | undefined {
   if (!value) return undefined;
   const text = value
-    .replace(/<[^>]*>/g, ' ')
+    // `[^<>]` keeps the strip linear on a run of unclosed `<`.
+    .replace(/<[^<>]*>/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d{1,7});/g, (_, digits: string) => codePoint(Number(digits)))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, hex: string) => codePoint(parseInt(hex, 16)))
     .replace(/\s+/g, ' ')
-    .trim();
-  if (!text || SECRET_LINE.test(text) || LONG_TOKEN.test(text) || EMAIL.test(text)) return undefined;
+    .trim()
+    .slice(0, max + CLEAN_MARGIN);
+  if (
+    !text ||
+    SECRET_LINE.test(text) ||
+    LONG_TOKEN.test(text) ||
+    AWS_KEY_ID.test(text) ||
+    URL_USERINFO.test(text) ||
+    EMAIL.test(text)
+  ) {
+    return undefined;
+  }
   return text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text;
 }
 
@@ -162,6 +203,7 @@ export function parseReadme(text: string): { title?: string; summary?: string } 
     if (!lines.length) continue;
     const prose = lines
       .join(' ')
+      .slice(0, SUMMARY_MAX * 4)
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
       .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/[*_`]/g, '');
@@ -455,7 +497,9 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
   const readmeFacts = readme ? parseReadme(readme.text) : {};
   const pageFacts = page ? parseHtml(page.text) : undefined;
 
-  const linkedSheets = page ? pageFacts!.stylesheets.flatMap(href => pageReference(page.name, href)) : [];
+  const linkedSheets = page
+    ? pageFacts!.stylesheets.flatMap(href => pageReference(page.name, href)).filter(name => /\.css$/i.test(name))
+    : [];
   const sheets = (
     await Promise.all([...new Set([...linkedSheets, ...STYLESHEETS])].map(name => reader.text(name)))
   ).filter((text): text is string => text !== null);
