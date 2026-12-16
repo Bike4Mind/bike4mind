@@ -139,7 +139,7 @@ export interface PromptScenario {
   textStreamingBudgetSec?: number;
 }
 
-/** One `POST /api/ai/llm` completion the page made during a timed attempt. */
+/** One `POST /api/v1/turns` completion the page made during a timed attempt. */
 export interface CompletionRef {
   /** The completion's quest id: the key its `[ToolRound]` log lines carry. */
   questId: string;
