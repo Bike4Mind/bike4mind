@@ -6,7 +6,7 @@
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start --port 3010 --no-open",
-    "build": "node scripts/check-docs-content.mjs && node scripts/fetch-whats-new.mjs && docusaurus build",
+    "build": "node scripts/check-docs-content.mjs && node scripts/fetch-whats-new.mjs && docusaurus build && node scripts/check-search-index.mjs",
     "check:content": "node scripts/check-docs-content.mjs",
     "fetch:whats-new": "node scripts/fetch-whats-new.mjs",
     "test:content": "node --test scripts/*.test.mjs",
