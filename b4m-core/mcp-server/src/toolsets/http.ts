@@ -12,16 +12,16 @@ export function apiError(res: TransportResponse, fallback: string): string {
   return typeof error === 'string' && error.trim() ? error : fallback;
 }
 
-/**
- * The statuses every route answers alike, in words a model can act on: a 403 naming `required_scopes` is the key's
- * missing scope, any other 403 the route's own reason. Tools map 404 and their own codes before calling this.
- */
 /** A 403 from the API key scope gate, which names the scopes the route needs. */
 export function isScopeRefusal(res: TransportResponse): boolean {
   const scopes = (res.json as { required_scopes?: unknown } | undefined)?.required_scopes;
   return res.status === 403 && Array.isArray(scopes) && scopes.length > 0;
 }
 
+/**
+ * The statuses every route answers alike, in words a model can act on: a 403 naming `required_scopes` is the key's
+ * missing scope, any other 403 the route's own reason. Tools map 404 and their own codes before calling this.
+ */
 export function httpFailure(res: TransportResponse, action: string, scope: string): string {
   if (res.status === 403) {
     if (isScopeRefusal(res)) return `${action} was refused: the key needs ${scope}.`;
