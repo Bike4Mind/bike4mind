@@ -259,6 +259,13 @@ describe('reading shell text as bash does', () => {
       // D: a substitution whose text spans the closing line
       'cat <<EOF\n$(echo a\nEOF\n)\ngit push --force\nEOF',
       'cat <<EOF\n$(echo a\nEOF\n); git push --force\nEOF',
+      // B and C with only a newline after the closing line: the parse reads the last command as body text
+      'cat <<EOF|k\n$(x)\nEOF\n',
+      'cat <<EOF;k\n$(x)\nEOF\n',
+      'cat <<EOF&&k\n$(x)\nEOF\n',
+      'cat <<EOF|k\n$HOME\nEOF\n',
+      "cat <<$'EOF'\n\nEOF\necho $(k)",
+      'cat <<$"EOF"\nx\nEOF\necho $(k)',
       // no closing line
       'cat <<EOF\nbody\ngit push --force',
     ])('is read as unreadable, and Bash(cat:*) does not cover %j', async command => {
