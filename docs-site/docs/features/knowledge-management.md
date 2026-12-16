@@ -278,7 +278,8 @@ opens an **Access and members** dialog answering the two questions a lake owner 
     On the instrumented lake-backed article and file read paths, an admin's ordinary-member
     access must be resolved completely before content is returned. If bypass is needed, the
     audit write must also succeed. A failed access lookup or required audit write returns an
-    error, instead of serving content with a missing or guessed bypass record.
+    error, instead of serving content with a missing or guessed bypass record. Older unmarked events do not prove that no
+    bypass occurred.
 
   - **Candidate-cap pressure** - how many chat turns that searched this lake ran against a
     truncated candidate list, because more documents matched than the forced-retrieval candidate

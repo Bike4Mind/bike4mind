@@ -79,7 +79,7 @@ An item rule is a short condition, for example "the author works for a named com
 
 A rule can never add anything. It never removes content that is already in the lake. A rule that cannot be checked never blocks an item and never adds one. If the item would otherwise be added automatically, it goes to review instead.
 
-You can have up to 10 rules, each up to 300 characters. Rule checks use the relevance model, so they count toward the cost ceiling. Rules apply from the next run.
+You can have up to 10 rules, each up to 300 characters. Rule checks use the relevance model, so they count toward the cost ceiling. Rules are not a control against an author who writes a page to fool the checker: the check is a single model call over the page text. Rules apply from the next run.
 
 A search result blocked by a rule is not remembered, so each run that finds it checks it again. A feed item blocked by a rule is marked settled and is not checked again unless a setting in the feed check below changes.
 

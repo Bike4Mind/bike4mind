@@ -88,7 +88,7 @@ Use the `slackFileUrl` parameter to attach a file shared in Slack: when you conf
 
 | Tool | Description | Key Parameters |
 |---|---|---|
-| `jira_list_boards` | List Jira boards visible to you, optionally filtered by type (`scrum`, `kanban` or `simple`) | `projectKeyOrId`, `type`, `name`, `startAt`, `maxResults` |
+| `jira_list_boards` | List Jira boards visible to you, optionally filtered by type (`scrum`, `kanban` or `simple`); requires a Jira Software license | `projectKeyOrId`, `type`, `name`, `startAt`, `maxResults` |
 | `jira_get_board` | Get details of a specific board | `boardId` |
 | `jira_list_sprints` | List sprints with state filtering (`future`, `active`, `closed`, `future,active` or `active,closed`) | `boardId`, `state`, `startAt`, `maxResults` |
 | `jira_get_sprint` | Get details of a specific sprint | `sprintId` |
