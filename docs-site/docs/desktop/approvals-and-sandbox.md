@@ -33,14 +33,14 @@ Things to know about the modes:
 
 When a call needs your approval, a card shows what the agent wants to do.
 
-- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Delete them** and **Keep them** for several) for a delete that cannot be undone.
-- The menu beside **Allow once** has more choices:
+- **Allow in this chat** is the primary action on standard approval cards. Choose **Allow once** from the menu to run just this call, or **Don't run** to refuse it. Once-only calls, file edits, generations, and irreversible deletes have a one-time primary action.
+- The menu beside the primary action shows the choices available for that call:
   - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
 - A shell command that needs approval to run outside the sandbox offers **Always allow**. This saves the `SandboxEscape` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
-- A shell command that needs approval to send a change to another service offers **Always allow**. This saves the `OutboundWrite` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore prompts for outbound shell writes.
+- A shell command that needs approval to send a change to another service offers **Always allow**. This saves the `OutboundWrite` rule for outbound shell writes to any host or service, in every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore prompts for outbound shell writes.
 - Each saved shell rule covers only its own effect. Other effects in the same command still follow the chat's approval mode and may require approval.
 - An irreversible action can only be allowed once.
 

@@ -15,7 +15,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { chatAllowLabel } from './approvalModes';
+import { chatAllowLabel, defaultsToChatApproval } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -242,7 +242,7 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
           {desktopWide
-            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes')).join(' or ')} in every chat. Remove ${selectableRules.join(' or ')} in Settings > Permissions to ask again.`
+            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Remove ${selectableRules.join(' or ')} in Settings > Permissions to ask again.`
             : siteHosts(call.approvalRules)
               ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
               : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
@@ -389,7 +389,7 @@ function ApprovalPrompt({
   const approvalText = shownApprovalDetail(call) || argument;
   const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
   const generation = isGeneration(call.name);
-  const allowInChatByDefault = !noAlways && !diff && !generation;
+  const allowInChatByDefault = defaultsToChatApproval(call);
   const onceLabel = irreversible
     ? deleteManyQuestion(call)
       ? 'Delete them'

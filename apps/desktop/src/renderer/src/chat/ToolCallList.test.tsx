@@ -171,6 +171,11 @@ describe('ToolCallList', () => {
     expect(html).toContain('saves Bash(gh pr create:*) to Settings &gt; Permissions, so no session asks again');
   });
 
+  it('says the outbound standing rule covers any host or service', () => {
+    const html = markup([awaiting({ approvalRules: [OUTBOUND_WRITE_RULE] })]);
+    expect(html).toContain('outbound shell writes to any host or service in every chat');
+  });
+
   describe("the agent's summary on a command card", () => {
     const summaryOf = (html: string) =>
       /data-testid="chat-tool-approval-summary"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;

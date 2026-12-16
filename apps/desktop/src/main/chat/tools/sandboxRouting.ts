@@ -393,8 +393,16 @@ export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls, sandboxOnl
     if (!commandProxyable(parsed.program, args)) return 'not-proxyable';
   }
   if (!any) return 'none';
-  // An incomplete scan can use the allowlisted proxy when there is no route outside the full profile.
-  if (sandboxOnly && !gitUnread(scan)) return 'proxyable';
+  // The full profile contains unresolved paths, but it cannot tell what unread code sends over the proxy.
+  if (sandboxOnly) {
+    const unreadProgram =
+      unreadCode ||
+      scan.unreadCode ||
+      scan.startupCode ||
+      scan.programPathUnplaced ||
+      scan.commands.some(entry => entry.opaque !== undefined);
+    return unreadProgram || scan.argumentsAfterRedirect || gitUnread(scan) ? 'not-proxyable' : 'proxyable';
+  }
   // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
   const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
   return unread ? 'not-proxyable' : 'proxyable';
