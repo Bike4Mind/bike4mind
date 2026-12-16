@@ -656,12 +656,11 @@ AgentSchema.plugin(softDeletePlugin);
 // Scope discriminator validation. Exactly one of userId, organizationId,
 // or isSystem must be set. Enforced at the model layer because Mongoose doesn't
 // have a native "exactly one of" constraint.
-AgentSchema.pre('validate', function (next) {
+AgentSchema.pre('validate', function () {
   const scopes = [Boolean(this.userId), Boolean(this.organizationId), Boolean(this.isSystem)];
   const setCount = scopes.filter(Boolean).length;
   if (setCount !== 1) {
-    next(new Error('IAgent must have exactly one of: userId, organizationId, isSystem'));
-    return;
+    throw new Error('IAgent must have exactly one of: userId, organizationId, isSystem');
   }
 
   // Normalize trigger words to lowercase so the case-insensitive
@@ -669,8 +668,6 @@ AgentSchema.pre('validate', function (next) {
   if (this.isModified('triggerWords') && Array.isArray(this.triggerWords)) {
     this.triggerWords = this.triggerWords.map((tw: string) => tw.toLowerCase());
   }
-
-  next();
 });
 
 AgentSchema.index({ 'heartbeatConfig.enabled': 1, 'heartbeatConfig.lastHeartbeatAt': 1 });

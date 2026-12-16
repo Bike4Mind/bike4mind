@@ -3007,7 +3007,7 @@ export const authProviderDedupeKey = (strategy: AuthStrategy, id: string | null)
 // the freshest tokens. Complements the same-strategy collapse in
 // oauthAccountLink.ts applyAccountLink(), which covers the updateOne link path
 // this save hook never sees.
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   const providers = this.authProviders;
   if (Array.isArray(providers) && providers.length > 1) {
     const lastIndexByKey = new Map<string, number>();
@@ -3018,14 +3018,12 @@ UserSchema.pre('save', function (next) {
       );
     }
   }
-  next();
 });
 
 // Derived from _id, so it never changes after create; insert paths that skip document middleware
 // (insertMany, bulkWrite) are covered by the backfill migration rather than this hook.
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.isNew && !this.providerEndUserId) this.providerEndUserId = toProviderEndUserId(String(this._id));
-  next();
 });
 
 // Stripe-customer resolution for business metrics.
@@ -3433,13 +3431,12 @@ function syncMailboxKeyInUpdate(this: Query<unknown, IUserDocument>) {
 UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], syncMailboxKeyInUpdate);
 
 // The document-save counterpart of syncMailboxKeyInUpdate (User.create / doc.save()).
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.isNew || this.isModified('email')) this.mailboxKey = mailboxKeyOf(this.email) ?? undefined;
-  next();
 });
 
 // The document-save counterpart of encryptTotpSecretInUpdate (User.create / doc.save()).
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.mfa?.totpSecret && !isEncrypted(this.mfa.totpSecret) && this.isModified('mfa.totpSecret')) {
     this.mfa.totpSecret = encryptAtRest(this.mfa.totpSecret);
   }
@@ -3447,7 +3444,6 @@ UserSchema.pre('save', function (next) {
   if (pendingCodes && !isEncrypted(pendingCodes) && this.isModified('mfa.pendingBackupCodes')) {
     this.mfa!.pendingBackupCodes = encryptAtRest(pendingCodes);
   }
-  next();
 });
 
 export const User =

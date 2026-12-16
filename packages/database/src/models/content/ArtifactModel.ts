@@ -248,17 +248,15 @@ ArtifactSchema.index(
 );
 
 // Pre-save middleware to update timestamps
-ArtifactSchema.pre('save', function (next) {
+ArtifactSchema.pre('save', function () {
   if (this.isModified() && !this.isNew) {
     this.updatedAt = new Date();
   }
-  next();
 });
 
 // Pre-update middleware
-ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function (next) {
+ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function () {
   this.set({ updatedAt: new Date() });
-  next();
 });
 
 // Virtual for checking if artifact is deleted

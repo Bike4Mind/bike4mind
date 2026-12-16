@@ -240,7 +240,7 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
       await assertSharingChange(current, changes);
     }
   });
-  schema.pre('bulkWrite', function (next, operations: unknown[]) {
+  schema.pre('bulkWrite', function (operations: unknown[]) {
     for (const operation of operations) {
       if (!isRecord(operation)) continue;
       for (const kind of ['updateOne', 'updateMany']) {
@@ -259,7 +259,6 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         throw new ForbiddenError('Shared or organization-bound content must be created through the model.');
       }
     }
-    next();
   });
 }
 
