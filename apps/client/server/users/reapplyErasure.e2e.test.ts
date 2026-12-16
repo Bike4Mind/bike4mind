@@ -450,7 +450,6 @@ describe('reapplyErasure after a simulated restore', () => {
     } finally {
       endConnections.mockRestore();
     }
-    void insertRows;
   });
 
   it('repeats an admin erasure in full when the restored row shows a scheduled admin deletion', async () => {
