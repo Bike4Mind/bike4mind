@@ -444,6 +444,8 @@ const api: DesktopApi = {
     listArtifactVersions: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifactVersions, artifactId),
     readArtifactVersion: (artifactId: string, version: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactVersion, artifactId, version),
+    readArtifactThumbnail: (artifactId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactThumbnail, artifactId),
     publishArtifact: (request: ChatArtifactPublishRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatPublishArtifact, request),
     readArtifactPublishState: (artifactId: string) =>

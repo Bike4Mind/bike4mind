@@ -7,6 +7,7 @@ import {
   type ArtifactLibraryPage,
   type ArtifactListFacets,
   type ArtifactPageOrphanReason,
+  type DailyViewBucket,
   type IArtifactDocument,
   type PublishScopeTier,
   type PublishVisibility,
@@ -52,6 +53,8 @@ type LivePageRow = {
   visibility: PublishVisibility;
   gateKind?: ArtifactAccessGateKind | null;
   viewCount?: number;
+  dailyViews?: DailyViewBucket[];
+  lastViewedAt?: Date | null;
   publishedAt?: Date | null;
   thumbnailKey?: string | null;
 };
@@ -64,6 +67,8 @@ const LIVE_PAGE_PROJECTION = {
   slug: 1,
   visibility: 1,
   viewCount: 1,
+  dailyViews: 1,
+  lastViewedAt: 1,
   publishedAt: 1,
   gateKind: '$accessGate.kind',
   thumbnailKey: '$thumbnail.key',
@@ -133,6 +138,9 @@ function pageRowsPipeline(
     {
       $project: {
         ...pageRowProjection({ withSearchTerms: true }),
+        // The live state's trend, not part of the page-settings row: stripped in toPageEntry.
+        dailyViews: 1,
+        lastViewedAt: 1,
         rowKind: { $literal: 'page' },
         isLive: { $literal: true },
         id: '$publicId',
@@ -291,6 +299,8 @@ async function toPageEntry(raw: Record<string, unknown>): Promise<ArtifactLibrar
     type,
     createdAt,
     orphanReason,
+    dailyViews,
+    lastViewedAt,
     ...pageFields
   } = raw;
   const { row, thumbnailKey } = finishPageRow(pageFields);
@@ -311,7 +321,16 @@ async function toPageEntry(raw: Record<string, unknown>): Promise<ArtifactLibrar
     title: projected.title,
     createdAt: toIso(createdAt),
     updatedAt: toIso(projected.updatedAt ?? createdAt),
-    live: toLiveState({ ...projected, gateKind: projected.gateKind ?? null }, 1, thumbnailUrl),
+    live: toLiveState(
+      {
+        ...projected,
+        gateKind: projected.gateKind ?? null,
+        dailyViews: dailyViews as DailyViewBucket[] | undefined,
+        lastViewedAt: lastViewedAt as Date | null | undefined,
+      },
+      1,
+      thumbnailUrl
+    ),
     page,
     orphanReason: (orphanReason ?? null) as ArtifactPageOrphanReason | null,
   };

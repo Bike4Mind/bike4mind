@@ -8,7 +8,7 @@ import {
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { Artifact, artifactRepository, Project, PublishedArtifact, Session } from '@bike4mind/database';
 import { artifactService } from '@bike4mind/services';
-import type { ArtifactListPageRow } from '@bike4mind/common';
+import { utcDayKey, type ArtifactListPageRow } from '@bike4mind/common';
 
 vi.mock('../publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: vi.fn(async (publicId: string) => `https://thumbs.test/${publicId}`),
@@ -43,6 +43,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all([
     Artifact.deleteMany({}),
     PublishedArtifact.deleteMany({}),
@@ -222,6 +223,46 @@ describe('artifact list - live state', () => {
     });
     expect(JSON.stringify(result)).not.toContain('secret-hash');
     expect(JSON.stringify(result)).not.toContain('passphraseHash');
+  });
+
+  it('carries the 7-day view trend and last view of the newest live page, on artifact and page rows', async () => {
+    // Pin to midday UTC so a run that crosses midnight cannot move the expected day keys.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
+    const daysAgo = (n: number) => utcDayKey(new Date(Date.now() - n * 86_400_000));
+    const lastViewedAt = new Date(Date.now() - 3_600_000);
+    const dailyViews = [
+      { day: daysAgo(9), count: 50 },
+      { day: daysAgo(6), count: 2 },
+      { day: daysAgo(1), count: 4 },
+      { day: daysAgo(0), count: 1 },
+    ];
+    await seedArtifacts([seedArtifact('published'), seedArtifact('draft')]);
+    await publish('published', { dailyViews, lastViewedAt });
+    await publish('', { title: 'reply', source: { kind: 'reply', sessionId: 's1', messageId: 'm1' }, dailyViews });
+
+    for (const params of [{}, { includePages: true }, { includePages: true, liveStatus: 'live' }]) {
+      const result = await list(params);
+      const byTitle = Object.fromEntries(result.artifacts.map(row => [row.title, row]));
+
+      expect(byTitle.published.live).toMatchObject({
+        viewsLast7Days: [2, 0, 0, 0, 0, 4, 1],
+        lastViewedAt: lastViewedAt.toISOString(),
+      });
+      if (params.includePages) {
+        expect(byTitle.reply.live).toMatchObject({ viewsLast7Days: [2, 0, 0, 0, 0, 4, 1], lastViewedAt: null });
+      }
+      expect(JSON.stringify(result)).not.toContain('dailyViews');
+    }
+  });
+
+  it('zero-fills the trend of a page with no recorded views', async () => {
+    await seedArtifacts([seedArtifact('quiet')]);
+    await publish('quiet');
+
+    const result = await list();
+
+    expect(result.artifacts[0].live).toMatchObject({ viewsLast7Days: [0, 0, 0, 0, 0, 0, 0], lastViewedAt: null });
   });
 
   it('does not treat a deleted page, a page another user owns, or a page in an org the owner left as live', async () => {
