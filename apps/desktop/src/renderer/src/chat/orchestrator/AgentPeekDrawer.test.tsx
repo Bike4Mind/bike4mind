@@ -12,7 +12,7 @@ import type {
   ChatToolCall,
 } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
+import { AgentPeekDrawer, ReplyBox, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
 import { inheritancePolicy, type WorkerTask } from '@shared/orchestration';
 import { assignPersonas } from '@shared/agentPersona';
@@ -389,6 +389,41 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello', typedText: 'hello' });
     expect(query('thread-queued-list')).toBeNull();
     expect(input().value).toBe('');
+  });
+
+  it('leaves Escape alone in the peek drawer reply box', async () => {
+    await renderDrawer(agentFixture('a1'));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      input().dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('stops a running turn on Escape only when the reply box opts in', async () => {
+    const stop = vi.fn();
+    const renderBox = (streaming: boolean) =>
+      themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming, stop }}
+        />
+      );
+    const pressEscape = () =>
+      act(async () => {
+        input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+    await renderBox(false);
+    await pressEscape();
+    expect(stop).not.toHaveBeenCalled();
+    themed.unmount();
+    await renderBox(true);
+    await pressEscape();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it('sends once when Enter is pressed twice before the first send settles', async () => {
