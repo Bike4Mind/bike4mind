@@ -21,7 +21,9 @@ import {
 import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
+import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import {
+  CONFIDENCE_OVERRIDES_FORBIDDEN,
   resolveRunOrg,
   startAgentExecution,
   type StartAgentExecutionInput,
@@ -173,7 +175,10 @@ export async function requestAgentRunConfirmation(input: {
   if (!(await sessionRepository.findByIdAndUserId(input.body.session_id, input.userId))) {
     throw new NotFoundError('Session not found');
   }
-  // The org and billing refusals the start would give, so the owner is never asked to approve a run that cannot start.
+  // The refusals the start would give, so the owner is never asked to approve a run that cannot start.
+  if (input.body.confidence_overrides && adminRoleWithheldFor(input.apiKeyInfo)) {
+    assertAgentRunStarted(CONFIDENCE_OVERRIDES_FORBIDDEN);
+  }
   const org = await resolveRunOrg(
     {
       userId: input.userId,

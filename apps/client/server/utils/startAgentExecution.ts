@@ -216,6 +216,13 @@ export type StartAgentExecutionResult =
       dispatchUnconfirmed?: true;
     };
 
+/** Refuses confidence overrides from a non-admin, and from any key without the admin scope. */
+export const CONFIDENCE_OVERRIDES_FORBIDDEN = {
+  ok: false,
+  reason: 'confidence_overrides_forbidden',
+  message: 'Only an admin can set confidence overrides',
+} as const satisfies StartAgentExecutionResult;
+
 export async function startAgentExecution(
   input: StartAgentExecutionInput,
   logger: Logger
@@ -225,11 +232,7 @@ export async function startAgentExecution(
   // A key without the admin scope does not carry its owner's admin role (see withholdAdminRole).
   if (input.confidenceOverrides && (adminRoleWithheldFor(input.apiKeyInfo) || !(await isAdminUser(userId)))) {
     logger.warn('[Start] Non-admin caller sent confidenceOverrides', { userId });
-    return {
-      ok: false,
-      reason: 'confidence_overrides_forbidden',
-      message: 'Only an admin can set confidence overrides',
-    };
+    return CONFIDENCE_OVERRIDES_FORBIDDEN;
   }
 
   // Validate session ownership before creating anything.
@@ -590,14 +593,6 @@ type RunBillingOrg =
   { ok: true; organizationId: string | undefined } | Extract<StartAgentExecutionResult, { ok: false }>;
 
 /**
- * The org a run bills, or undefined for the caller personally.
- *
- * An org-billed API key bills its own org on every transport, whether or not the start names one, by
- * the same rule as the v1 media routes (resolveApiKeyBillingOrg). Anyone else bills the org they
- * name, which must be one they belong to: without this, a caller could pass another tenant's
- * organizationId and bill that org's credit pool.
- */
-/**
  * The org the run bills and the org's tool allowlist, the refusals a start gives before it writes anything.
  * Exported so the MCP-key route can refuse these before it parks a run for its owner's approval.
  */
@@ -628,6 +623,14 @@ export async function resolveRunOrg(
   return billing;
 }
 
+/**
+ * The org a run bills, or undefined for the caller personally.
+ *
+ * An org-billed API key bills its own org on every transport, whether or not the start names one, by
+ * the same rule as the v1 media routes (resolveApiKeyBillingOrg). Anyone else bills the org they
+ * name, which must be one they belong to: without this, a caller could pass another tenant's
+ * organizationId and bill that org's credit pool.
+ */
 async function resolveRunBillingOrg(
   input: Pick<StartAgentExecutionInput, 'userId' | 'apiKeyInfo' | 'organizationId'>,
   logger: Logger

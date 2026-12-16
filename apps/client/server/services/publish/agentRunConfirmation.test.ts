@@ -17,7 +17,15 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ UserApiKey: { exists: m.keyExists } }));
 vi.mock('./publishedPageUrl', () => ({ absolutePublishUrl: (path: string) => `https://app.test${path}` }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: m.start, resolveRunOrg: m.resolveRunOrg }));
+vi.mock('@server/utils/startAgentExecution', () => ({
+  startAgentExecution: m.start,
+  resolveRunOrg: m.resolveRunOrg,
+  CONFIDENCE_OVERRIDES_FORBIDDEN: {
+    ok: false,
+    reason: 'confidence_overrides_forbidden',
+    message: 'Only an admin can set confidence overrides',
+  },
+}));
 
 import {
   CONNECTOR_AGENT_RUN_REFUSED,
@@ -119,6 +127,14 @@ describe('requestAgentRunConfirmation', () => {
     expect(m.createConfirmation).not.toHaveBeenCalled();
   });
 
+  it('refuses confidence overrides from a key without the admin scope, parking nothing', async () => {
+    await expect(request({ body: body({ confidence_overrides: { web_fetch: 0.9 } }) })).rejects.toMatchObject({
+      statusCode: 403,
+      message: 'Only an admin can set confidence overrides',
+    });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['org_tool_not_allowed', 'Tools not allowed by your organization: web_fetch'],
     ['billing_organization_mismatch', 'This key bills another organization'],
@@ -142,7 +158,8 @@ describe('requestAgentRunConfirmation', () => {
 });
 
 describe('replayAgentRunConfirmation', () => {
-  const apiKeyInfo = { keyId: KEY, scopes: ['ai:chat'] } as never;
+  const unpaidAccountLimits = { requestsPerMinute: 5, requestsPerDay: 50, tokensPerMinute: 0, maxConcurrent: 1 };
+  const apiKeyInfo = { keyId: KEY, scopes: ['ai:chat'], ownerUntrusted: true, unpaidAccountLimits } as never;
   const frozen = { body: body(), model: 'model-1', approvedTools: ['web_fetch'] };
 
   it('starts the run with only the approved outbound tool allowed, isolated from user integrations', async () => {
@@ -155,7 +172,13 @@ describe('replayAgentRunConfirmation', () => {
       model: 'model-1',
       enabledTools: ['web_fetch', 'math_evaluate'],
       disableUserIntegrations: true,
-      apiKeyInfo: { keyId: KEY, scopes: ['ai:chat'], explicitScopeOnly: true },
+      apiKeyInfo: {
+        keyId: KEY,
+        scopes: ['ai:chat'],
+        explicitScopeOnly: true,
+        ownerUntrusted: true,
+        unpaidAccountLimits,
+      },
     });
     expect(input.deniedTools).not.toContain('web_fetch');
     expect(input.deniedTools).toEqual(expect.arrayContaining(['web_search', 'delegate_to_agent']));
