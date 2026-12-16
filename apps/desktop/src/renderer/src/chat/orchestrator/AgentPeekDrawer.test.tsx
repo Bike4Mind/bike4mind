@@ -12,7 +12,7 @@ import type {
   ChatToolCall,
 } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
+import { AgentPeekDrawer, ReplyBox, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
 import { inheritancePolicy, type WorkerTask } from '@shared/orchestration';
 import { assignPersonas } from '@shared/agentPersona';
@@ -391,6 +391,45 @@ describe('AgentPeekDrawer', () => {
     expect(input().value).toBe('');
   });
 
+  it('leaves Escape alone in the peek drawer reply box', async () => {
+    await renderDrawer(agentFixture('a1'));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      input().dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('stops a running turn on Escape only when the reply box opts in', async () => {
+    const stop = vi.fn();
+    const renderBox = (streaming: boolean) =>
+      themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming, stop }}
+        />
+      );
+    const pressEscape = (init: KeyboardEventInit = {}) =>
+      act(async () => {
+        input().dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+        );
+      });
+    await renderBox(false);
+    await pressEscape();
+    expect(stop).not.toHaveBeenCalled();
+    themed.unmount();
+    await renderBox(true);
+    await pressEscape({ isComposing: true });
+    expect(stop, 'Escape that cancels an IME candidate').not.toHaveBeenCalled();
+    await pressEscape();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it('sends once when Enter is pressed twice before the first send settles', async () => {
     let finish: (value: unknown) => void = () => {};
     chat.sendMessage.mockReturnValue(new Promise(resolve => (finish = resolve)));
@@ -534,6 +573,88 @@ describe('AgentPeekDrawer', () => {
     expect(el('orchestrator-peek-error').textContent).toBe(returned.returned.detail);
     expect(el('attachment-row').textContent).toContain('notes.txt');
     expect(input().value).toBe('hello');
+  });
+
+  it('puts a returned text-only queued message back in the box', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.sendMessage.mockResolvedValueOnce({ ok: true, queued: true, message });
+    await renderDrawer(agentFixture('a1'));
+    await typeAndSend('use the second clip');
+    expect(input().value).toBe('');
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(query('thread-queued-list')).toBeNull();
+    expect(input().value).toBe('use the second clip');
+  });
+
+  it('puts back a message queued before the box mounted when Stop hands it back', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.getQueuedMessages.mockResolvedValue([message]);
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(input().value).toBe('use the second clip');
+  });
+
+  it.each([false, true])(
+    'puts back every draft the Stop return hands back (before the first queue read: %s)',
+    async beforeRead => {
+      const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+      const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+      let finishRead: (messages: ChatQueuedMessage[]) => void = () => {};
+      chat.getQueuedMessages.mockReturnValue(new Promise(resolve => (finishRead = resolve)));
+      await themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming: true, stop: () => undefined }}
+        />
+      );
+      if (!beforeRead) await act(async () => finishRead([first, second]));
+      await act(async () =>
+        queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+      );
+      if (beforeRead) await act(async () => finishRead([]));
+      expect(input().value).toBe('first\n\nsecond');
+    }
+  );
+
+  it('puts back every draft a Stop return handed back while Send was pending, once and in order', async () => {
+    const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+    const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+    let finishSend: (value: unknown) => void = () => {};
+    chat.sendMessage.mockReturnValue(new Promise(resolve => (finishSend = resolve)));
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await typeInto(input(), 'hello');
+    await pressEnter();
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+    );
+    await act(async () => finishSend({ ok: true, messageId: 'x' }));
+    expect(input().value).toBe('first\n\nsecond');
   });
 
   it('shows the error when the send is refused or throws', async () => {
