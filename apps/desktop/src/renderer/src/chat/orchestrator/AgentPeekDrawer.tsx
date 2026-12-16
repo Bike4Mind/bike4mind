@@ -288,8 +288,8 @@ export function ReplyBox({
   const restoreQueued = useCallback(
     (id: string, returned: NonNullable<ChatQueueEvent['returned']>) => {
       const message = returned.messages.find(entry => entry.id === id);
-      if (!message?.attachments?.length) return;
-      restore(message.attachments);
+      if (!message) return;
+      if (message.attachments?.length) restore(message.attachments);
       setText(current => [message.text, current].filter(Boolean).join('\n\n'));
       if (returned.detail) setError(returned.detail);
     },

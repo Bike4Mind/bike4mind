@@ -571,6 +571,19 @@ describe('AgentPeekDrawer', () => {
     expect(input().value).toBe('hello');
   });
 
+  it('puts a returned text-only queued message back in the box', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.sendMessage.mockResolvedValueOnce({ ok: true, queued: true, message });
+    await renderDrawer(agentFixture('a1'));
+    await typeAndSend('use the second clip');
+    expect(input().value).toBe('');
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(query('thread-queued-list')).toBeNull();
+    expect(input().value).toBe('use the second clip');
+  });
+
   it('shows the error when the send is refused or throws', async () => {
     chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Signed out' });
     await renderDrawer(agentFixture('a1'));
