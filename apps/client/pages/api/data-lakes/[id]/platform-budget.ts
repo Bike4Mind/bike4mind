@@ -1,4 +1,5 @@
 import { baseApi } from '@server/middlewares/baseApi';
+import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { dataLakeService } from '@bike4mind/services';
 import { withTransaction, dataLakeRepository, dataLakeAccessGrantRepository } from '@bike4mind/database';
@@ -16,7 +17,7 @@ const Input = z.object({ researchBudgetMonthlyUsd: z.number().min(0).finite().nu
  * Platform admin only, platform lakes only. A number of zero or more, or null to fall back to the
  * default setting.
  */
-const handler = baseApi({ auth: 'jwtOnly' })
+const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .put(async (req: Request, res) => {
     const { id } = req.query as { id: string };
