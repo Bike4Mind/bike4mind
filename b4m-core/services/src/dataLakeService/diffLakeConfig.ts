@@ -51,6 +51,7 @@ const GATE_FIELDS = new Set<LakeConfigChangeField>(['requiredUserTag', 'required
 function normalizeValue(field: LakeConfigChangeField, raw: unknown): LakeConfigLiteralValue | undefined {
   if (BOOLEAN_FIELDS.has(field)) return !!raw;
   if (raw === undefined || raw === null) return undefined;
+  if (raw instanceof Date) return raw.toISOString();
   // Gate fields keep whitespace, matching lakeMatchesAccess's truthiness - see the note above.
   if (typeof raw === 'string' && GATE_FIELDS.has(field)) return raw === '' ? undefined : raw;
   if (typeof raw === 'string') return raw.trim() === '' ? undefined : raw;
