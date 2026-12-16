@@ -18,8 +18,9 @@ vi.mock('./userPath', async importOriginal => ({
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
 
-// A backtick substitution, a `<<-` substitution, an arithmetic expansion or a line continuation in an unquoted here-doc body is misread by
-// the parse, so such a command is unreadable; a quoted one stays literal.
+// A backtick substitution, an arithmetic expansion, a line continuation or an unparsed `$(` (such as on a
+// tab-indented line) in an unquoted here-doc body is misread by the parse, so such a command is unreadable;
+// a quoted one stays literal.
 describe('reading shell text as bash does', () => {
   let base: string;
   let home: string;
@@ -195,6 +196,8 @@ describe('reading shell text as bash does', () => {
       'cat <<-A <<-B\n\t$(git push --force)\n\tA\n\tplain\n\tB',
       'cat <<-OUT\n\t$(cat <<-IN\n\t\tinner\n\tIN\n\t)\n\tOUT',
       'git commit -F - <<-EOF\n\t$(git push --force)\n\tEOF',
+      'cat <<-EOF && true\n\t$(git push --force)\n\tEOF',
+      'echo \u00e9; cat <<-EOF\n\t$(git push --force)\n\tEOF',
     ])('is read as unreadable, and Bash(cat:*) does not cover %j', async command => {
       await unreadable(command);
       expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');

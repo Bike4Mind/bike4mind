@@ -52,8 +52,8 @@ function heredocBodyMisread(redirect: Node, source: string): boolean {
 
 /**
  * Whether the parse of `source` (the whole command, from which `root`'s positions count) may differ from what bash
- * runs in an unquoted here-doc body: a backtick substitution, an arithmetic expansion or a line continuation there
- * (see heredocBodyMisread). The scan then treats the command as unreadable.
+ * runs in an unquoted here-doc body: a backtick substitution, an arithmetic expansion, a line continuation, or a `$(`
+ * that no parsed substitution covers (see heredocBodyMisread). The scan then treats the command as unreadable.
  */
 export function readsUnlikeBash(root: Node, source: string): boolean {
   return root
