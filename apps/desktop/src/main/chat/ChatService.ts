@@ -6380,6 +6380,7 @@ export class ChatService {
           sessionId,
           messageId: replyId,
           content: finalContent,
+          model: message.model,
           stopReason,
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
