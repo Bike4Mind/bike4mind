@@ -302,10 +302,10 @@ test('an authoritative web result stays authoritative at the page limit: no snap
     merged.map((entry) => entry.headline),
     ['Newest']
   );
-  // The partial merge (Desktop) takes the floor day and older from the snapshot, which is what Web must not do.
+  // The Desktop partial merge keeps older snapshot entries.
   assert.deepEqual(
     mergeRefresh([withdrawn], result).map((entry) => entry.headline),
-    ['withdrawn']
+    ['Newest', 'withdrawn']
   );
 });
 
@@ -432,13 +432,17 @@ test('fetchCli only looks up versions above the newest dated one and skips a tag
   assert.ok(refLookups[0].endsWith('@bike4mind/cli@5.7.0'));
 });
 
-test('mergeRefresh keeps the snapshot from the floor day down and the refresh above it', () => {
+test('mergeRefresh prefers the snapshot on a shared floor day and keeps a new floor day', () => {
   const day = (date, headline) => ({ date, headline, items: [], links: [] });
   const snapshot = [day('2026-12-12', 'old-12'), day('2026-12-10', 'old-10'), day('2026-12-09', 'old-09')];
   const fresh = { entries: [day('2026-12-15', 'new-15'), day('2026-12-12', 'new-12')], floorDate: '2026-12-12' };
   assert.deepEqual(
     mergeRefresh(snapshot, fresh).map((entry) => entry.headline),
     ['new-15', 'old-12', 'old-10', 'old-09']
+  );
+  assert.deepEqual(
+    mergeRefresh(snapshot.slice(1), fresh).map((entry) => entry.headline),
+    ['new-15', 'new-12', 'old-10', 'old-09']
   );
   assert.deepEqual(mergeRefresh(snapshot, { entries: fresh.entries, floorDate: null }), fresh.entries);
 });
