@@ -136,13 +136,18 @@ export function registerArtifactProtocol(libDir: string = join(__dirname, ARTIFA
     const url = new URL(request.url);
     const lib = url.host === 'sandbox' ? artifactLibFile(url.pathname) : null;
     if (lib) {
-      return new Response(new Uint8Array(await readFile(join(libDir, lib))), {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/javascript; charset=utf-8',
-          ...FRAME_HEADERS,
-        },
-      });
+      try {
+        return new Response(new Uint8Array(await readFile(join(libDir, lib))), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/javascript; charset=utf-8',
+            ...FRAME_HEADERS,
+          },
+        });
+      } catch (error) {
+        console.warn(`Artifact library ${lib} could not be read: ${String(error)}`);
+        return new Response('Not found', { status: 404, headers: FRAME_HEADERS });
+      }
     }
     return new Response(SANDBOX_HTML, {
       status: 200,

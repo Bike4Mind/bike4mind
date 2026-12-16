@@ -65,6 +65,15 @@ describe('the artifact protocol', () => {
     await expect(response.text()).resolves.toBe('window.React = {};');
   });
 
+  it('answers a listed library the build did not copy with a logged 404', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const response = await get(`b4m-artifact://sandbox${TAILWIND_SCRIPT_PATH}`);
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Content-Security-Policy')).toBe(FRAME_CSP);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('tailwind@3.x.js'));
+    warn.mockRestore();
+  });
+
   it.each([
     'b4m-artifact://sandbox/',
     'b4m-artifact://sandbox/static/lib/secret.js',

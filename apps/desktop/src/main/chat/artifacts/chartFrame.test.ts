@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { ChartTypeSchema } from '@bike4mind/server-utils/app/utils/chartSchemas';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { compileArtifact } from './compile';
 
-const LIBS = resolve(__dirname, '../../../../../client/public');
+const LIBS = resolve(__dirname, '../../../../../client/public/static/lib');
 const PALETTE = {
   background: '#101010',
   text: '#eeeeee',
@@ -31,7 +31,7 @@ async function draw(chart: unknown) {
   const paths = [...compiled.html.matchAll(/<script src="([^"]+)"[^>]*><\/script>/g)];
   let html = compiled.html;
   for (const [tag, path] of paths) {
-    const source = await readFile(`${LIBS}${path}`, 'utf8');
+    const source = await readFile(join(LIBS, basename(path)), 'utf8');
     html = html.replace(tag, () => `<script>${source.replace(/<\/script/gi, '<\\/script')}</script>`);
   }
 
