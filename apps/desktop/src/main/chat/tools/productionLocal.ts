@@ -69,7 +69,7 @@ async function make(
   }
   const workDir = await local.makeWorkDir();
   try {
-    const inputPath = inputFileId ? await local.download(inputFileId, workDir) : undefined;
+    const inputPath = inputFileId ? await local.download(inputFileId, workDir, signal) : undefined;
     const result = await generator.generate({
       ...ask,
       ...(inputPath ? { inputPath } : {}),
