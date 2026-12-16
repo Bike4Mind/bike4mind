@@ -434,6 +434,18 @@ describe('ArtifactLibrary', () => {
       expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"');
     });
 
+    it('sends one request when the confirm button is clicked twice', async () => {
+      const row = artifact(1, { live: LIVE });
+      const dialog = await openDelete(row);
+      const confirm = within(dialog).getByTestId('artifact-delete-confirm-btn');
+
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"'));
+      expect(h.delete).toHaveBeenCalledTimes(1);
+    });
+
     it('names every live page when there are several', async () => {
       const dialog = await openDelete(artifact(1, { live: { ...LIVE, liveCount: 3 } }));
 
