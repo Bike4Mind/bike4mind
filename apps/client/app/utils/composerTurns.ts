@@ -176,7 +176,7 @@ export type ComposerTurnResult = {
  * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
  * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
- * budget for the whole sequence. The quest is a running stub (id, session, status) built from the turn event.
+ * budget for the whole sequence. The quest is the read document, or a running stub when that read fails.
  */
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
@@ -221,8 +221,12 @@ export async function sendComposerTurn(
     }
     throw error;
   }
-  // A stub, not a quest read: a read here can return a running snapshot after the stream has already
-  // finished the quest. The stream frames carry the full document.
-  const quest = { id: started.questId, sessionId: started.sessionId, status: 'running' } as IChatHistoryItemDocument;
+  // The read can return a running snapshot taken before the stream finished; the cache guards tolerate that.
+  // It still lets an already-ended turn reach a new notebook, whose frames are dropped while it is on its
+  // optimistic id. A failed read must not fail a turn that started, so it falls back to a running stub.
+  const stub = { id: started.questId, sessionId: started.sessionId, status: 'running' } as IChatHistoryItemDocument;
+  const { data: quest } = await api
+    .get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, { timeout: remainingMs() })
+    .catch(() => ({ data: stub }));
   return { session, quest, streamingStarted: true };
 }
