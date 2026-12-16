@@ -1,5 +1,4 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { createRehomeLakeMemoryDeps } from '@bike4mind/server-utils/dataLakes/lakeMemoryRehomeDeps';
 import { dataLakeService } from '@bike4mind/services';
@@ -29,7 +28,7 @@ const Input = z.object({ budgetUsd: z.number().finite().min(0).optional() });
  * Platform admin only. Moves a lake the caller solely owns, and whose files are all theirs, to
  * platform ownership. Safe to retry: a lake already transferred finishes any step a failed run left.
  */
-const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
+const handler = baseApi({ auth: 'jwtOnly' })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .post(async (req: Request, res) => {
     const { id } = req.query as { id: string };

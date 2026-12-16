@@ -246,6 +246,28 @@ describe('transferLakeToPlatform', () => {
     expect((await dataLakeGrantOfferRepository.findById(reader.id))?.status).toBe('pending');
   });
 
+  it('demotes an owner added after the eligibility check', async () => {
+    const racing = adapters();
+    const original = racing.db.fabFiles.findLiveDataLakeMembersNotOwnedBy.bind(racing.db.fabFiles);
+    racing.db.fabFiles = Object.assign(Object.create(fabFileRepository), {
+      findLiveDataLakeMembersNotOwnedBy: async (...args: Parameters<typeof original>) => {
+        const result = await original(...args);
+        await dataLakeAccessGrantRepository.upsertGrant({
+          dataLakeId: lakeId,
+          principalType: 'user',
+          principalId: OTHER,
+          role: 'owner',
+          grantedByUserId: ADMIN,
+          expiresAt: null,
+        });
+        return result;
+      },
+    });
+    await dataLakeService.transferLakeToPlatform(actor, lakeId, {}, racing as never);
+    expect(await roleOf(OTHER)).toBe('curator');
+    expect(await roleOf(PLATFORM_LAKES_SYSTEM_USER_ID)).toBe('owner');
+  });
+
   it('finishes a partial transfer on retry', async () => {
     const failing = rehome();
     failing.coverage = {
@@ -258,8 +280,11 @@ describe('transferLakeToPlatform', () => {
     expect(await eventOwners()).toEqual([PLATFORM_LAKES_SYSTEM_USER_ID]);
     expect((await lakeRow())?.lakeMemoryRehomeAt ?? null).toBeNull();
 
+    expect(await events().countDocuments({ action: 'transfer-to-platform' })).toBe(1);
+
     const retry = await transfer();
     expect(retry.changed).toBe(true);
+    expect(await events().countDocuments({ action: 'transfer-to-platform' })).toBe(1);
     expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId: PLATFORM_LAKES_SYSTEM_USER_ID })).toBe(1);
     expect((await createRehomeLakeMemoryDeps().verifyChain(principal, PLATFORM_LAKES_SYSTEM_USER_ID)).ok).toBe(true);
   });
