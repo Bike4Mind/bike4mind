@@ -1,4 +1,5 @@
 import type { Theme } from '@mui/joy/styles';
+import { realPx } from '@client/app/utils/pxToRem';
 import { SIDENAV } from './metrics';
 
 type SidenavTokens = { navItemText?: string; navItemIcon?: string; pinnedBackdrop?: string; filterActiveBg?: string };
@@ -108,7 +109,7 @@ export const navStackSx = {
 export const searchBarSx = (theme: Theme, top: number) =>
   ({
     position: 'sticky',
-    top: `${top}px`,
+    top: realPx(top),
     zIndex: 2,
     display: 'flex',
     flexDirection: 'column',

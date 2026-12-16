@@ -1,4 +1,5 @@
 import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
+import { realPx } from '@client/app/utils/pxToRem';
 import { api } from '@client/app/contexts/ApiContext';
 import { useConfig } from '@client/app/hooks/data/settings';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -896,7 +897,7 @@ const AttachFileButton = ({
                 sx={{
                   position: 'absolute',
                   left: 'calc(100% + 4px)',
-                  top: flyoutTop ?? 0,
+                  top: realPx(flyoutTop ?? 0),
                   // 320px keeps each upload-scope description to two lines (308px is the minimum).
                   width: flyout === 'uploadScope' ? '320px' : '340px',
                   maxHeight: '480px',

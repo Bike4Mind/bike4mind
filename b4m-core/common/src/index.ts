@@ -34,6 +34,7 @@ export * from './claudeModelId';
 export * from './claudeToolCapabilities';
 export * from './deferredTools';
 export * from './promptCache';
+export * from './textSize';
 export * from './openAiCacheWrite';
 export * from './imageProviderUsage';
 export * from './successorCostDelta';

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import EditIcon from '@mui/icons-material/Edit';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import NumbersIcon from '@mui/icons-material/Numbers';
+import { realPx } from '@client/app/utils/pxToRem';
 import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import type { NotebookContentFilter, NotebookOriginFilter } from './sidenavFilters';
@@ -188,10 +189,10 @@ export default function FiltersPanel({
         tabIndex={-1}
         sx={theme => ({
           position: 'fixed',
-          top: place.top,
-          left: place.left,
+          top: realPx(place.top),
+          left: realPx(place.left),
           width: 'max-content',
-          maxWidth: `calc(100vw - ${2 * SCREEN_EDGE}px)`,
+          maxWidth: `calc(100vw - ${realPx(2 * SCREEN_EDGE)})`,
           outline: 'none',
           zIndex: 10001,
           backgroundColor: theme.palette.background.surface,
@@ -201,7 +202,7 @@ export default function FiltersPanel({
           overflow: 'hidden',
           display: 'flex',
           // Five sections can outgrow a short viewport; scroll inside the panel instead of clipping.
-          maxHeight: `calc(100dvh - ${place.top + 2 * SCREEN_EDGE}px)`,
+          maxHeight: `calc(100dvh - ${realPx(place.top + 2 * SCREEN_EDGE)})`,
         })}
       >
         <Box

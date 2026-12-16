@@ -53,7 +53,7 @@ const userSettings = vi.hoisted(() => ({ updatePreferences: vi.fn(), showHelp: f
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({
     updatePreferences: userSettings.updatePreferences,
-    settings: { showHelp: userSettings.showHelp },
+    settings: { showHelp: userSettings.showHelp, textSize: 100 },
   }),
   useServerSettings: () => ({
     serverSettings: [{ settingName: 'EnableCoreTutorials', settingValue: userSettings.tutorials }],
@@ -633,17 +633,18 @@ describe.each([
     }
   });
 
-  it(phone ? 'caps the panel above the cookie bar and scrolls' : 'leaves the panel height uncapped', () => {
+  it(`caps the panel above the cookie bar and scrolls ${phone ? 'all of it' : 'the rows above More'}`, () => {
     openMore();
     const panel = screen.getByTestId('profile-menu-panel');
+    expect(panel).toHaveStyle({ maxHeight: 'calc(calc(100dvh - var(--cookie-banner-height, 0px)) - 96px)' });
+    const rows = screen.getByTestId('profile-menu-scroll');
     if (phone) {
-      expect(panel).toHaveStyle({
-        maxHeight: 'calc(calc(100dvh - var(--cookie-banner-height, 0px)) - 96px)',
-        overflowY: 'auto',
-      });
+      expect(panel).toHaveStyle({ overflowY: 'auto' });
     } else {
-      expect(getComputedStyle(panel).maxHeight).toBe('none');
+      // A scrolling ancestor would clip the flyout that opens beside the panel.
       expect(getComputedStyle(panel).overflowY).not.toBe('auto');
+      expect(rows).toHaveStyle({ overflowY: 'auto' });
+      expect(rows).not.toContainElement(screen.getByTestId('profile-menu-more'));
     }
   });
 
