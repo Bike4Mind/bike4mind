@@ -135,7 +135,11 @@ export function registerProductions(deps: {
   ipc.handle(
     IPC_CHANNELS.productionsAddContext,
     async (_event, raw: unknown): Promise<ProductionsResult<ProductionContextAdded | null>> => {
-      const request = productionContextRequestSchema.parse(raw);
+      const parsed = productionContextRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return { ok: false, error: { kind: 'failed', message: parsed.error.issues[0]?.message ?? 'Invalid request.' } };
+      }
+      const request = parsed.data;
       const scope = sessions.scopeKey();
       const api = auth.getSessionBoundApiClient();
       if (!scope || !api) return { ok: false, error: { kind: 'signed-out', message: 'Sign in to add context.' } };

@@ -72,6 +72,15 @@ describe('addContextPaths', () => {
     expect(result.skipped).toEqual([]);
   });
 
+  it('reports every path past the cap as skipped', async () => {
+    const dir = await workspace();
+    stubUpload();
+    const paths = Array.from({ length: 51 }, (_, i) => join(dir, `missing-${i}.png`));
+    const result = await addContextPaths({ api, productionId: 'p1', paths, stillCurrent: () => true });
+    expect(result.skipped).toHaveLength(51);
+    expect(result.skipped[50]).toEqual({ name: 'missing-50.png', reason: 'Add up to 50 at a time.' });
+  });
+
   it('skips a file of an unsupported type without uploading it', async () => {
     const dir = await workspace();
     await writeFile(join(dir, 'tool.exe'), Buffer.from('MZ binary'));

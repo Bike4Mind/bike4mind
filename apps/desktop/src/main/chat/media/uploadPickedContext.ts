@@ -79,5 +79,8 @@ export async function addContextPaths(options: {
       added.skipped.push({ name, reason: error instanceof Error ? error.message : String(error) });
     }
   }
+  for (const extra of options.paths.slice(MAX_CONTEXT_PATHS)) {
+    added.skipped.push({ name: basename(extra), reason: `Add up to ${MAX_CONTEXT_PATHS} at a time.` });
+  }
   return added;
 }

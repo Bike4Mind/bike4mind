@@ -291,7 +291,10 @@ export interface ProductionsPlanningApi {
 }
 
 export const productionContextRequestSchema = z
-  .object({ id: productionIdSchema, paths: z.array(z.string().min(1).max(4096)).max(50).optional() })
+  .object({
+    id: productionIdSchema,
+    paths: z.array(z.string().min(1).max(4096)).max(50, 'Add up to 50 files or folders at a time.').optional(),
+  })
   .strict();
 export type ProductionContextRequest = z.infer<typeof productionContextRequestSchema>;
 
