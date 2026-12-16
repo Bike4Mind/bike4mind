@@ -443,6 +443,26 @@ describe('production tools', () => {
       const stopped = { ...context, signal: controller.signal } as ToolContext;
       await expect(productionGenerateShotTool.run({ compositionId: ID, animate: false }, stopped)).rejects.toThrow();
     });
+
+    it.each([
+      ['take', { images: 'local' }, productionGenerateShotTool, { compositionId: ID, animate: false }],
+      ['voiceover', { voiceover: 'local' }, productionAddAudioTool, { compositionId: ID }],
+    ] as const)(
+      'leaves the production untouched when Stop lands while the %s upload is pending',
+      async (_label, modes, tool, input) => {
+        const controller = new AbortController();
+        const { client, context, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), modes);
+        let finishUpload: (id: string) => void = () => undefined;
+        vi.mocked(local.upload).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
+        const stopped = { ...context, signal: controller.signal } as ToolContext;
+        const run = tool.run(input, stopped);
+        await vi.waitFor(() => expect(local.upload).toHaveBeenCalled());
+        controller.abort();
+        finishUpload(TAKE);
+        await expect(run).rejects.toThrow();
+        expect(client.updateContent).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('lays out the cut from each shot picture with captions', async () => {

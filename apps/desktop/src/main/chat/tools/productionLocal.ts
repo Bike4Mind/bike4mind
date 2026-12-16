@@ -80,6 +80,7 @@ async function make(
     });
     signal.throwIfAborted();
     const fileId = await local.upload(result);
+    signal.throwIfAborted();
     return {
       fileId,
       ...(result.durationSeconds && result.durationSeconds > 0
@@ -104,10 +105,13 @@ async function patchShot(
   production: ProductionToolContext,
   shotId: string,
   patch: (shot: StudioShot) => StudioShot,
-  action: string
+  action: string,
+  signal: AbortSignal
 ): Promise<void> {
   const current = await production.client.get(production.compositionId);
   const shots = current.shots.map(shot => (shot.id === shotId ? patch(shot) : shot));
+  // Stop must leave the production as it was, even when it lands during the upload or the read above.
+  signal.throwIfAborted();
   await production.client.updateContent(production.compositionId, { shots }, action);
 }
 
@@ -128,7 +132,8 @@ export async function localTake(
     production,
     shot.id,
     ({ clipFileId: _dropped, ...rest }) => ({ ...rest, fileIds: withFile(rest, fileId), chosenFileId: fileId }),
-    'Saving a local take'
+    'Saving a local take',
+    signal
   );
 }
 
@@ -150,7 +155,8 @@ export async function localClip(
     production,
     shot.id,
     entry => ({ ...entry, fileIds: withFile({ ...entry, clipFileId: fileId }, fileId), clipFileId: fileId }),
-    'Saving a local clip'
+    'Saving a local clip',
+    signal
   );
 }
 
@@ -179,10 +185,12 @@ async function writeLane(
   lane: AudioLane,
   clips: StudioAudioClip[],
   totalMs: number,
-  action: string
+  action: string,
+  signal: AbortSignal
 ): Promise<void> {
   const current = await production.client.get(production.compositionId);
   const timeline = withDirectorTracks(current.timeline, { [lane]: clips }, totalMs);
+  signal.throwIfAborted();
   await production.client.updateContent(production.compositionId, { timeline }, action);
 }
 
@@ -223,7 +231,7 @@ async function localVoiceover(
     }
     return audioClip(`${line.shotId}-voice`, line.fileId, line.startMs, Math.min(line.durationMs, roomMs));
   });
-  await writeLane(production, 'voice', clips, totalMs, 'Placing the local voiceover');
+  await writeLane(production, 'voice', clips, totalMs, 'Placing the local voiceover', signal);
   return [...notes, ...failures];
 }
 
@@ -271,7 +279,7 @@ async function localSoundEffects(
     }
   }
   requireSome(clips.length, failures);
-  await writeLane(production, 'sfx', clips, totalMs, 'Placing the local sound effects');
+  await writeLane(production, 'sfx', clips, totalMs, 'Placing the local sound effects', signal);
   return failures;
 }
 
@@ -291,6 +299,7 @@ async function localMusic(
     signal
   );
   const current = await production.client.get(production.compositionId);
+  signal.throwIfAborted();
   const durationMs = Math.min(result.durationMs ?? totalMs, totalMs);
   const fadeOutMs = Math.min(MUSIC_FADE_OUT_MS, Math.floor(durationMs / 2));
   const clip = audioClip('music-bed', result.fileId, 0, durationMs, {
@@ -298,7 +307,7 @@ async function localMusic(
     fadeInMs: Math.min(MUSIC_FADE_IN_MS, durationMs - fadeOutMs),
     fadeOutMs,
   });
-  await writeLane(production, 'music', [clip], totalMs, 'Placing the local music');
+  await writeLane(production, 'music', [clip], totalMs, 'Placing the local music', signal);
   return [];
 }
 
