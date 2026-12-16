@@ -320,6 +320,8 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
   ApiKeyScope.READ_AGENTS,
+  ApiKeyScope.BOB_READ,
+  ApiKeyScope.BOB_RUN,
 ];
 
 /**
@@ -337,6 +339,8 @@ export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
   ApiKeyScope.READ_AGENTS,
+  ApiKeyScope.BOB_READ,
+  ApiKeyScope.BOB_RUN,
 ];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
