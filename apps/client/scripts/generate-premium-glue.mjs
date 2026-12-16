@@ -2652,11 +2652,13 @@ function resolveInfraGlue(packages) {
   }
 
   // An overlay that declares infra but is not imported by sst.config.ts would have its infra
-  // skipped, and the next deploy would remove what it had created.
+  // skipped, and the next deploy would remove what it had created. A tree without sst.config.ts
+  // (the Docker image builds) deploys no infra, so there is nothing to check.
   const expectedDirs = getExpectedInfraOverlayDirs();
+  const deploysInfra = existsSync(join(REPO_ROOT, 'sst.config.ts'));
   const unclaimed = expectedDirs.filter(dir => !presentByDir.has(dir));
   for (const [dir, pkg] of presentByDir) {
-    if (!expectedDirs.includes(dir)) {
+    if (deploysInfra && !expectedDirs.includes(dir)) {
       throw new Error(
         `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra under glue name "${dir}" ` +
           `but sst.config.ts has no matching import, so its infra would not be wired. Either add ` +

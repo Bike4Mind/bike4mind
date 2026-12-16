@@ -95,6 +95,12 @@ describe('infra glue naming', () => {
     expect(existsSync(join(clientRoot, 'app/premium-generated'))).toBe(false);
   });
 
+  it('skips the import check in a tree without sst.config.ts', () => {
+    writeOverlay({ infraGlueName: 'neutral-a' });
+    const result = runCodegen();
+    expect(result.status).toBe(0);
+  });
+
   it('fails when two overlays claim the same glue name', () => {
     writeOverlay({ infraGlueName: 'neutral-a' });
     writeOverlay({ infraGlueName: 'neutral-a' }, 'other', '@bike4mind/premium-other');
