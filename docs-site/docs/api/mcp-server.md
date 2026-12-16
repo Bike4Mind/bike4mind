@@ -30,14 +30,9 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
 - **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts.** (`notebooks:write`).
 - **Also upload, change and delete files in your library** (`files:write`).
-<<<<<<< HEAD
-- **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
-- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research** (`datalake:write`).
-- **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat` or `ai:generate`.
-=======
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects.** (`projects:write`).
 - **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** (`datalake:write`).
->>>>>>> origin/main
+- **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat` or `ai:generate`.
 
 Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
@@ -208,11 +203,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-<<<<<<< HEAD
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the eight opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
-=======
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
->>>>>>> origin/main
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the eight opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
