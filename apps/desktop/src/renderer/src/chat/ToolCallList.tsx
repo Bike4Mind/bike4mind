@@ -1,3 +1,4 @@
+import { isWebToolCallId } from '@shared/claudeImport';
 import { useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -935,6 +936,16 @@ function ToolCallDetail({ call }: { call: ChatToolCall }) {
             />
           )}
         </Stack>
+      )}
+      {isWebToolCallId(call.id) && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          sx={{ mt: 0.75 }}
+          data-testid="chat-tool-detail-web-origin"
+        >
+          Ran on Bike4Mind web
+        </Typography>
       )}
     </Box>
   );

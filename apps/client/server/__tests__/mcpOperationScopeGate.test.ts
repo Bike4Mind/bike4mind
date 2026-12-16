@@ -15,6 +15,7 @@ import { EventEmitter } from 'events';
 import { existsSync, readdirSync } from 'fs';
 import path from 'path';
 import { createMocks } from 'node-mocks-http';
+import { OPERATION_HANDLERS } from '../mcp/hosted/operationHandlers';
 
 const { mockValidate, mockFindUser } = vi.hoisted(() => ({ mockValidate: vi.fn(), mockFindUser: vi.fn() }));
 
@@ -125,10 +126,12 @@ async function fire(op: Operation) {
     /\{(\w+)\}/g,
     (_, name: string) => (params[name] = `5b1f6a0e00000000000000a${Object.keys(params).length}`)
   );
-  const handler = (await import(/* @vite-ignore */ routeFile(op.path)!)).default as (
-    req: unknown,
-    res: unknown
-  ) => Promise<void>;
+  const route = OPERATION_HANDLERS[op.name as keyof typeof OPERATION_HANDLERS];
+  const handler = (
+    op.name === 'sendChatMessage' && route
+      ? (await route()).default
+      : (await import(/* @vite-ignore */ routeFile(op.path)!)).default
+  ) as (req: unknown, res: unknown) => Promise<void>;
   const { req, res } = createMocks(
     {
       method: op.method,

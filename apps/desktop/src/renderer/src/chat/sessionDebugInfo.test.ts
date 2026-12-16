@@ -68,6 +68,22 @@ describe('formatSessionDebugInfo', () => {
     ]);
   });
 
+  it('prints the session engine and the model that ran, beside the selected one when they differ', () => {
+    const text = formatSessionDebugInfo(input({ engine: 'codex', model: 'claude-opus-5-5', ranModel: 'gpt-5.5' }));
+    expect(text).toContain('Engine: codex');
+    expect(text).toContain('Model: gpt-5.5 (selected: claude-opus-5-5)');
+    expect(text).not.toContain('Engine: anthropic');
+  });
+
+  it('prints one model when the one that ran is the selected one, or when none is selected', () => {
+    expect(formatSessionDebugInfo(input({ ranModel: 'claude-opus-5-5' }))).toContain('Model: claude-opus-5-5\n');
+    expect(formatSessionDebugInfo(input({ model: '', ranModel: 'gpt-5.5' }))).toContain('Model: gpt-5.5\n');
+  });
+
+  it('says unknown for an engine nothing names', () => {
+    expect(formatSessionDebugInfo(input({ engine: undefined, ranModel: 'gpt-5.5' }))).toContain('Engine: unknown');
+  });
+
   it('never prints the home folder', () => {
     const text = formatSessionDebugInfo(input({ engine: 'local-gguf', model: '/Users/someone/models/llama.gguf' }));
     expect(text).toContain('Model: ~/models/llama.gguf');

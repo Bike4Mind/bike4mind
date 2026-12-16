@@ -48,7 +48,7 @@ import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
-import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
+import { closingText, lastRanModelOf, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
@@ -2103,7 +2103,10 @@ export function ChatShell({
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
       const reportFailure = (message: string) =>
-        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+        setDeleteFailures(current => [
+          ...current,
+          { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
+        ]);
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
         return;
@@ -2129,7 +2132,14 @@ export function ChatShell({
           setDeletingIds(new Set(pending));
         });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
+  );
+
+  const onDeleteMany = useCallback(
+    (sessionIds: readonly string[]) => {
+      for (const id of sessionIds) if (!pendingDeletions.current.has(id)) onDelete(id, false);
+    },
+    [onDelete]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2386,6 +2396,7 @@ export function ChatShell({
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
           defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
           onDelete={onDelete}
           onClose={() => setDeleteRequest(null)}
         />
@@ -2521,6 +2532,7 @@ export function ChatShell({
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
             onDelete={openDeleteDialog}
+            onDeleteMany={onDeleteMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2777,7 +2789,15 @@ export function ChatShell({
                           : undefined
                       }
                       onCopy={kind =>
-                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                        void sessionCopy.copy(
+                          {
+                            id: persistedId,
+                            model: conversation.session?.model ?? '',
+                            engine: conversation.session?.engine,
+                            lastModel: lastRanModelOf(conversation.messages),
+                          },
+                          kind
+                        )
                       }
                     />
                   )}

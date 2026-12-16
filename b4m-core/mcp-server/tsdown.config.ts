@@ -6,4 +6,6 @@ export default defineConfig({
   dts: true,
   outDir: 'dist',
   clean: false,
+  // ext-tasks ships ESM only (no `require` export), so the CJS build would fail to load it; bundle it in.
+  deps: { alwaysBundle: [/^@modelcontextprotocol\/ext-tasks/] },
 });

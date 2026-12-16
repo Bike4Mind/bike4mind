@@ -449,6 +449,8 @@ export const IPC_CHANNELS = {
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
   claudeImportWatchWebChat: 'claude:watch-web-chat',
+  claudeImportResolveWebParts: 'claude:resolve-web-parts',
+  claudeImportOpenWebPart: 'claude:open-web-part',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
@@ -1568,6 +1570,10 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
+    /** Fetches the files and media of one mirrored web message that are not local yet; see main/claudeImport/webParts. */
+    resolveWebParts(sessionId: string, messageId: string): Promise<import('./chat').ChatWebPartsResult>;
+    /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
+    openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {

@@ -423,6 +423,23 @@ describe('ArtifactLibrary with live pages merged in', () => {
       expect(h.toastSuccess).toHaveBeenCalledWith('Unpublished. The live link no longer works.');
     });
 
+    it('sends one unpublish request when the confirm button is clicked twice', async () => {
+      h.get.mockResolvedValue(page(rows(), { ...FACETS, live: 5, all: 5 }));
+      renderLibrary({ show: 'live' });
+
+      fireEvent.click(await screen.findByTestId('artifact-row-menu-file-1'));
+      fireEvent.click(await screen.findByTestId('artifact-row-menu-unpublish'));
+      const confirm = within(await screen.findByTestId('artifact-unpublish-dialog')).getByTestId(
+        'artifact-unpublish-confirm-btn'
+      );
+
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Unpublished. The live link no longer works.'));
+      expect(h.delete).toHaveBeenCalledTimes(1);
+    });
+
     it('opens Page settings with the stats header', async () => {
       h.get.mockResolvedValue(page(rows(), { ...FACETS, live: 5, all: 5 }));
       renderLibrary({ show: 'live' });

@@ -232,6 +232,14 @@ export const GetFunctionCallResponseSchema = z.object({
   problems: z.array(FunctionProblemSchema).optional(),
 });
 
+export const PollFunctionCallResponseSchema = GetFunctionCallResponseSchema.extend({
+  status: GetFunctionCallResponseSchema.shape.status.describe(
+    '`queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.'
+  ),
+  created_at: z.iso.datetime().optional().describe('When the call was created.'),
+  updated_at: z.iso.datetime().optional().describe('When the call record last changed.'),
+});
+
 export type PublicFunction = z.infer<typeof PublicFunctionSchema>;
 export type PublicFunctionDetail = z.infer<typeof PublicFunctionDetailSchema>;
 export type FunctionStampWire = z.infer<typeof FunctionStampSchema>;

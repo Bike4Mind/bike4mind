@@ -68,7 +68,7 @@ Implementation work: writing code, editing files and running commands.
 
 | Property | Value |
 |----------|-------|
-| **Model** | None set, so `claude-haiku-4-5-20251001` (see [Frontmatter reference](#frontmatter-reference)) |
+| **Model** | None set, so it inherits your session's model (see [Frontmatter reference](#frontmatter-reference)) |
 | **Tools** | Every built-in CLI tool in the session, including `create_file`, `edit_local_file` and `delete_file`. Signed out, the session has no `web_search`, `web_fetch` or `weather_info` |
 | **Iterations** | quick: 6, medium: 16, very_thorough: 30 |
 | **Default thoroughness** | medium |
@@ -158,7 +158,7 @@ and analyze codebases efficiently.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `description` | string | Yes | Short description of the agent's purpose |
-| `model` | string | No | Model id or alias, such as `opus`, `sonnet` or `haiku`. If omitted, the agent runs on `claude-haiku-4-5-20251001`. If it names an alias the CLI does not recognize or a retired model, the CLI prints a warning and the agent runs on the starting agent's model when another agent started it through a skill, otherwise on your default model, and on `claude-haiku-4-5-20251001` when neither is set. A skill that runs in an agent and names a model overrides this field |
+| `model` | string | No | Model id or alias, such as `opus`, `sonnet` or `haiku`. If omitted, the agent inherits a model: the starting agent's model when another agent started it through a skill, otherwise the model your session is running on. If it names an alias the CLI does not recognize or a retired model, the CLI prints a warning and the agent inherits a model the same way. Set a model to keep an agent on a cheaper or stronger one than your session. A skill that runs in an agent and names a model overrides this field |
 | `allowed-tools` | string[] | No | Tools the agent may use; supports `*` wildcards. If omitted, every built-in CLI tool in the session (signed out, the web tools are not added) |
 | `denied-tools` | string[] | No | Tools the agent may not use; supports `*` wildcards and wins over `allowed-tools` |
 | `skills` | string[] | No | Skill names the agent may run with the `skill` tool. If omitted, every skill |
@@ -224,7 +224,7 @@ An agent can still start another agent by running a skill that runs in an agent.
 
 An agent's tool calls go through the same permission checks as the main agent's: the same prompts, trusted tools, denied tools and sandbox. An agent never runs in a more permissive mode than the session that started it. If you change the mode while it runs, it follows the change, up to the mode it started in.
 
-In auto-accept mode its routine calls run without prompts, except these, which still ask: a shell command the CLI rates high-risk, an edit placed by fuzzy matching, retrying a command outside the sandbox after the sandbox denied it, and granting access to a directory outside the workspace. In plan mode its tools that are not read-only are refused, except a write to the plan file.
+In auto-accept mode its calls follow the same rules as the main agent's (see [Auto-accept mode](./tools.md#auto-accept-mode)): file edits and prompt-by-default tools run without prompts, while shell commands, git commits and pushes, skills and MCP tools still ask. An edit placed by fuzzy matching, retrying a command outside the sandbox after the sandbox denied it, and granting access to a directory outside the workspace also ask. In plan mode its tools that are not read-only are refused, except a write to the plan file.
 
 ## Tips
 

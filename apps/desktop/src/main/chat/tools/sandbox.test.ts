@@ -271,6 +271,21 @@ describe('network and launching in the profile', () => {
     expect(profile).not.toContain(`unix-socket (subpath "${realpathSync(tmpdir())}")`);
   });
 
+  it("lets a read-grant call reach its own gh socket and nothing else in the app's socket folder", () => {
+    const profile = buildProfile(
+      ['/Users/someone/code'],
+      [],
+      undefined,
+      undefined,
+      null,
+      [],
+      ['/private/tmp/b4m-gh-x/1.s']
+    );
+
+    expect(profile).toContain('(allow network-outbound (remote unix-socket (literal "/private/tmp/b4m-gh-x/1.s")))');
+    expect(profile).not.toContain('(subpath "/private/tmp/b4m-gh-x")');
+  });
+
   it("allows only the sockets test tools make in the shared temp folders: tsx's pipe and mongod's", () => {
     const profile = buildProfile(['/Users/someone/code'], []);
     const temp = realpathSync(tmpdir()).replace(/[.]/g, '[.]');

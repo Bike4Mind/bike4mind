@@ -189,9 +189,9 @@ Each tool has an approval level that decides when the CLI asks before running it
 | Asks until trusted | `file_read`, `glob_files`, `grep_search`, `weather_info`, `web_search`, `web_fetch` | Asks unless the tool is in `trustedTools`. |
 | Always asks | `bash_execute`, `create_file`, `edit_local_file`, `delete_file`, and every MCP tool | You can allow it for the current session, but you cannot trust it permanently. |
 
-A tool listed in `tools.disabled` in your global configuration, or in `tools.denied` in a trusted project's `.bike4mind/config.json`, cannot be trusted, even for the session.
+A tool listed in `tools.disabled` in your global configuration, or in `tools.denied` in a trusted project's `.bike4mind/config.json`, never runs: the CLI refuses every call to it in every mode, without a prompt.
 
-When the sandbox runs in `auto-allow` mode and is active, a `bash_execute` command that runs inside the sandbox does not ask, unless the tool is denied or the CLI rates the command high-risk. In plan mode, tools that are not read-only are refused, except a write to the plan file.
+When the sandbox runs in `auto-allow` mode and is active, a `bash_execute` command that runs inside the sandbox does not ask, unless the CLI rates the command high-risk. A denied tool is refused even there. In plan mode, tools that are not read-only are refused, except a write to the plan file.
 
 ### Trusted Tools
 

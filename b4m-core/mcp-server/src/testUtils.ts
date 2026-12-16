@@ -49,9 +49,9 @@ export const makeCtx = (over: Partial<ToolContext> = {}): ToolContext => ({
 /** An in-memory client connected to a server carrying every tool, resource and prompt `ctx` allows. */
 export async function connectClient(ctx: ToolContext) {
   const [{ Client }, { InMemoryTransport }, { McpServer }, register, resources, prompts] = await Promise.all([
-    import('@modelcontextprotocol/sdk/client/index.js'),
-    import('@modelcontextprotocol/sdk/inMemory.js'),
-    import('@modelcontextprotocol/sdk/server/mcp.js'),
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+    import('@modelcontextprotocol/server'),
     import('./register'),
     import('./resources'),
     import('./prompts'),

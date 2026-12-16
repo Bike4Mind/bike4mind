@@ -162,7 +162,7 @@ export const aiHolders = {
   },
   DataLakeResearchRun: {
     kind: 'holder',
-    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize' }],
+    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['apiKeyId'] }],
   },
   DataLakeSpendNotification: {
     kind: 'holder',

@@ -5,6 +5,7 @@ import type { ClaudeImportCounts } from '@shared/claudeImport';
 import { deriveTitle, isForkedImport, type SessionStore } from '../chat/SessionStore';
 import type { WebNotebookCursor } from './ImportStateStore';
 import {
+  carryWebParts,
   mapQuests,
   readChangeStamp,
   readNotebook,
@@ -367,7 +368,7 @@ function legacyLastUpdated(version: string): string {
   return version.slice(bar + 1) || version.slice(0, bar);
 }
 
-/** The `lastUpdated` half of a current-form version (`v2|<lastUpdated>|<nameTag>`). */
+/** The `lastUpdated` half of a current-form version (`v3|<lastUpdated>|<nameTag>`). */
 function lastUpdatedOf(version: string): string {
   return version.slice(WEB_VERSION_PREFIX.length, version.lastIndexOf('|'));
 }
@@ -399,7 +400,11 @@ export async function importNotebook(
   if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
 
   const { quests, truncated } = await fetchQuests(deps.api, notebook.id);
-  const { messages, settled } = mapQuests(quests, notebook.updatedAt);
+  const mapped = mapQuests(quests, notebook.updatedAt);
+  const { settled } = mapped;
+  // Re-read: a message viewed while the quests were fetched has stored what it resolved since.
+  const current = existing ? await deps.store.getImported(sessionId, deps.scopeKey) : null;
+  const messages = carryWebParts(mapped.messages, (current ?? existing)?.messages);
   const version = settled && !truncated ? notebook.version : '';
   if (messages.length === 0) {
     // A copy with nothing in it is a chat Desktop just started, whose first turn has not reached the

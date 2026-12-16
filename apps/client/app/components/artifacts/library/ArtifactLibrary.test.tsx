@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   put: vi.fn(),
   publishAndShare: vi.fn(),
   toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
@@ -36,7 +37,7 @@ vi.mock('@client/app/hooks/usePublishShare', () => ({
 vi.mock('@client/app/components/ProfileModal/PublishedArtifactSettings', () => ({
   PublishedArtifactSettings: () => <div data-testid="published-artifact-settings-stub" />,
 }));
-vi.mock('sonner', () => ({ toast: { success: h.toastSuccess, error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: h.toastSuccess, error: h.toastError } }));
 
 import { ArtifactLibrary } from './ArtifactLibrary';
 import { useArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
@@ -132,6 +133,7 @@ describe('ArtifactLibrary', () => {
     h.put.mockReset().mockResolvedValue({ data: {} });
     h.publishAndShare.mockReset();
     h.toastSuccess.mockReset();
+    h.toastError.mockReset();
     useArtifactLibraryView.setState({ view: 'list' });
     latestSearch = {};
   });
@@ -434,6 +436,34 @@ describe('ArtifactLibrary', () => {
       expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"');
     });
 
+    it('sends one request when the confirm button is clicked twice', async () => {
+      const row = artifact(1, { live: LIVE });
+      const dialog = await openDelete(row);
+      const confirm = within(dialog).getByTestId('artifact-delete-confirm-btn');
+
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"'));
+      expect(h.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('allows a retry after the request fails', async () => {
+      h.delete.mockRejectedValueOnce(new Error('boom'));
+      const row = artifact(1, { live: LIVE });
+      const dialog = await openDelete(row);
+      const confirm = within(dialog).getByTestId('artifact-delete-confirm-btn');
+
+      fireEvent.click(confirm);
+      await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(confirm).not.toBeDisabled());
+
+      fireEvent.click(confirm);
+      await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"'));
+      expect(h.delete).toHaveBeenCalledTimes(2);
+      expect(h.toastError).toHaveBeenCalledTimes(1);
+    });
+
     it('names every live page when there are several', async () => {
       const dialog = await openDelete(artifact(1, { live: { ...LIVE, liveCount: 3 } }));
 
@@ -505,6 +535,39 @@ describe('ArtifactLibrary', () => {
 
     await waitFor(() => expect(h.put).toHaveBeenCalledWith(`/api/artifacts/${row.id}`, { title: 'Pricing v2' }));
     expect(h.toastSuccess).toHaveBeenCalledWith('Renamed');
+  });
+
+  it('sends one rename request when the save button is clicked twice', async () => {
+    const row = artifact(1);
+    h.get.mockResolvedValue(page([row], 0, false));
+    renderLibrary();
+
+    fireEvent.click(await screen.findByTestId(`artifact-row-menu-${row.id}`));
+    fireEvent.click(await screen.findByText('Rename'));
+    fireEvent.change(await screen.findByTestId('artifact-rename-input'), { target: { value: 'Pricing v2' } });
+    const save = screen.getByTestId('artifact-rename-save-btn');
+    fireEvent.click(save);
+    fireEvent.click(save);
+
+    await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Renamed'));
+    expect(h.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends one unpublish request when the confirm button is clicked twice', async () => {
+    const row = artifact(1, { live: LIVE });
+    h.get.mockResolvedValue(page([row], 0, false));
+    renderLibrary();
+
+    fireEvent.click(await screen.findByTestId(`artifact-row-menu-${row.id}`));
+    fireEvent.click(await screen.findByText('Unpublish'));
+    const confirm = within(await screen.findByTestId('artifact-unpublish-dialog')).getByTestId(
+      'artifact-unpublish-confirm-btn'
+    );
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(h.toastSuccess).toHaveBeenCalled());
+    expect(h.delete).toHaveBeenCalledTimes(1);
   });
 
   it('opens Rename with the R shortcut from the row menu', async () => {

@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { Client } from '@modelcontextprotocol/client';
+import { type CallToolResult, InMemoryTransport, type McpServer } from '@modelcontextprotocol/server';
 
 // HTTP is mocked at the ApiClient (axios) layer, so the real B4mApiClient builds every request.
 const mockGet = vi.fn();
@@ -111,7 +109,7 @@ function tools(client = new B4mApiClient(BASE, undefined, 'b4m_live_key')) {
     },
   } as unknown as McpServer;
   registerTools(server, client);
-  const extra = { signal: new AbortController().signal, sendNotification: vi.fn() };
+  const extra = { mcpReq: { signal: new AbortController().signal, notify: vi.fn() } };
   return {
     schema: (name: string) => z.object(schemas.get(name)!),
     call: (name: string, args: unknown, callExtra: unknown = extra) =>
@@ -453,7 +451,7 @@ describe('bob_read_site', () => {
       const pending = tools().call(
         'bob_read_site',
         { url: 'acme.io' },
-        { signal: new AbortController().signal, sendNotification, _meta: { progressToken: 'tok' } }
+        { mcpReq: { signal: new AbortController().signal, notify: sendNotification, _meta: { progressToken: 'tok' } } }
       );
       await vi.runAllTimersAsync();
       const result = await pending;
@@ -482,7 +480,7 @@ describe('bob_read_site', () => {
       const pending = tools().call(
         'bob_read_site',
         { url: 'acme.io' },
-        { signal: new AbortController().signal, sendNotification }
+        { mcpReq: { signal: new AbortController().signal, notify: sendNotification } }
       );
       await vi.runAllTimersAsync();
       await pending;
@@ -501,7 +499,7 @@ describe('bob_read_site', () => {
       const pending = tools().call(
         'bob_read_site',
         { url: 'acme.io' },
-        { signal: controller.signal, sendNotification, _meta: { progressToken: 'tok' } }
+        { mcpReq: { signal: controller.signal, notify: sendNotification, _meta: { progressToken: 'tok' } } }
       );
       await vi.runAllTimersAsync();
       const result = await pending;
@@ -679,7 +677,7 @@ describe('bob_compare_sites', () => {
       const pending = tools().call(
         'bob_compare_sites',
         { yourUrl: 'acme.io', theirUrl: 'rival.io' },
-        { signal: new AbortController().signal, sendNotification, _meta: { progressToken: 7 } }
+        { mcpReq: { signal: new AbortController().signal, notify: sendNotification, _meta: { progressToken: 7 } } }
       );
       await vi.runAllTimersAsync();
       await pending;

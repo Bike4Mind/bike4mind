@@ -187,7 +187,7 @@ Commands that run outside the sandbox. The CLI compares the first word of the co
 **Type:** `boolean` | **Default:** `true`
 
 - **`true`:** excluded commands run unsandboxed with the normal permission prompt. When the sandbox denies a command that is not running in the background, the CLI asks before retrying it outside the sandbox.
-- **`false`:** excluded commands are blocked and recorded as violations, and the retry outside the sandbox is not offered.
+- **`false`:** excluded commands are blocked and recorded as violations, and the retry outside the sandbox is not offered. With no sandbox runtime installed, every command the agent runs is blocked until you install one (see [Troubleshooting](./troubleshooting.md)).
 
 ### `allowContainerSockets`
 

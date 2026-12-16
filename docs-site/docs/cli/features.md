@@ -138,7 +138,7 @@ When the OS [sandbox](./sandbox/index.md) denies a command, the CLI asks whether
 - `create_file`, `edit_local_file`, `delete_file` and `bash_execute` cannot be trusted. Their prompt still offers **Allow for this session**, except for a shell command whose scope the CLI cannot determine.
 - MCP tools cannot be trusted either.
 
-In auto-accept mode (Shift+Tab cycles the mode) routine tool calls run without a prompt. When the sandbox is active in `auto-allow` mode, a `bash_execute` command that runs inside it does not ask either. A high-risk shell command always asks, even then. In plan mode, tools that are not read-only are refused instead of prompting.
+In auto-accept mode (Shift+Tab cycles the mode) file edits and prompt-by-default tools run without a prompt; shell commands, git commits and pushes, skills and MCP tools still ask (see [Auto-accept mode](./tools.md#auto-accept-mode)). When the sandbox is active in `auto-allow` mode, a `bash_execute` command that runs inside it does not ask. A high-risk shell command always asks, even then. In plan mode, tools that are not read-only are refused instead of prompting.
 
 ### Trusted tools
 

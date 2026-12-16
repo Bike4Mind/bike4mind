@@ -226,6 +226,19 @@ describe('startResearchRun', () => {
     expect(runs.createRun.mock.calls[1][0]).toMatchObject({ trigger: 'periodic', startedByUserId: null });
   });
 
+  it('records the key that started an on-demand run, and none for a scheduled run', async () => {
+    const { adapters, runs } = makeAdapters();
+
+    await startResearchRun('config-1', lake(), { ...onDemand(), apiKeyId: 'key-1' }, adapters);
+    expect(runs.createRun.mock.calls[0][0]).toMatchObject({ apiKeyId: 'key-1' });
+
+    await startResearchRun('config-1', lake(), onDemand(), adapters);
+    expect(runs.createRun.mock.calls[1][0]).toMatchObject({ apiKeyId: null });
+
+    await startResearchRun('config-1', lake(), PERIODIC, adapters);
+    expect(runs.createRun.mock.calls[2][0]).toMatchObject({ apiKeyId: null });
+  });
+
   // The scheduler reads the reason to decide between "skip and retry soon" and "failed".
   it('names the rail that refused the start', async () => {
     const busy = makeAdapters({ active: 1 });

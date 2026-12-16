@@ -154,6 +154,15 @@ export const OPERATIONS = {
     path: '/api/v1/functions/calls/{call_id}/cancel',
     sdkOperationId: 'cancelFunctionCall',
   },
+  // The `agents` toolset and the `agent_run` job kind.
+  listAgents: { method: 'GET', path: '/api/v1/agents', sdkOperationId: 'listAgents' },
+  startAgentExecution: { method: 'POST', path: '/api/v1/agent-executions', sdkOperationId: 'startAgentExecution' },
+  getAgentExecution: { method: 'GET', path: '/api/v1/agent-executions/{id}', sdkOperationId: 'getAgentExecution' },
+  cancelAgentExecution: {
+    method: 'POST',
+    path: '/api/v1/agent-executions/{id}/cancel',
+    sdkOperationId: 'cancelAgentExecution',
+  },
   listDataLakeResearchConfigs: {
     method: 'GET',
     path: `${LAKE}/research/configs`,

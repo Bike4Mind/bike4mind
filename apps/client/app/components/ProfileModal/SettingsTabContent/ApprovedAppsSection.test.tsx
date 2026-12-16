@@ -190,7 +190,7 @@ describe('ApprovedAppsSection', () => {
     monthSpentCredits: 0,
   };
 
-  it('lists connectors under Connected apps with host, name, last use, ceiling and revoke, but no spend cap', () => {
+  it('lists connectors under Connected apps with host, name, last use, ceiling, spend cap and revoke', () => {
     mockUseOAuthGrants.mockReturnValue({
       data: [{ ...GRANT_A, kind: 'app' }, CONNECTOR],
       isLoading: false,
@@ -214,8 +214,10 @@ describe('ApprovedAppsSection', () => {
       'Publish ceiling: Organization'
     );
     expect(screen.getByTestId(`approved-app-revoke-btn-${CONNECTOR.clientId}`)).toBeTruthy();
-    expect(screen.queryByTestId(`approved-app-spend-cap-btn-${CONNECTOR.clientId}`)).toBeNull();
-    expect(screen.queryByTestId(`approved-app-spend-${CONNECTOR.clientId}`)).toBeNull();
+    expect(screen.getByTestId(`approved-app-spend-cap-btn-${CONNECTOR.clientId}`)).toBeTruthy();
+    expect(screen.getByTestId(`approved-app-spend-${CONNECTOR.clientId}`)).toHaveTextContent(
+      '0 credits this month \u00b7 no monthly cap'
+    );
     // The other app keeps its spend cap, outside the Connected apps list.
     expect(list).not.toHaveTextContent('TestApp');
     expect(screen.getByTestId('approved-app-spend-cap-btn-client-a')).toBeTruthy();

@@ -32,6 +32,7 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also upload, change and delete files in your library** (`files:write`).
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects.** (`projects:write`).
 - **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** (`datalake:write`).
+- **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat` or `ai:generate`.
 
 Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
@@ -202,7 +203,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the eight opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -217,8 +218,11 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 | `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                | `projects:read`; `projects:write` to create       |
 | `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                               | `functions:invoke`                                |
 | `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change`. Runs spend credits. | `datalake:read`, `datalake:write` or `datalake:query` to read; `datalake:write` to change or run |
+| `agents`          | `list_agents`, `run_agent`. Runs spend credits. | `agents:read` to list; `ai:chat` or `ai:generate` to run |
 
 `upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `read_file` fetches a text file (plain text, markdown, CSV, JSON, XML, YAML, source code) for you and returns up to its first 256 KB as text, with `truncated` set when the file is longer. `get_notebook` returns a notebook's details without its turns; `read_notebook` reads the turns. `delete_notebook` never deletes on its own: from an MCP key it returns `needs_confirmation` with a `confirm_url` where you approve the delete, and `wait_for_job` reports the outcome; a connector cannot delete notebooks. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own limits, including the config's `cost_ceiling_micro_usd`.
+
+`run_agent` runs one of your agents (or the default agent) on a message in a notebook you own; without `notebook_id` it starts a new notebook, which needs `notebooks:write` or `ai:generate`. It waits up to `wait_seconds`, then returns an `agent_run` job; `stop_job` stops the run at the end of its current iteration. Web search, web fetch, deep research and blog tools are off unless you name them in `allowed_tools`: then, from an MCP key, `run_agent` returns `needs_confirmation` with a `confirm_url`, and the run starts only once you approve it there. A connector cannot give a run these tools. Agent delegation is never available, media-generation tools need `ai:generate`, and your own connected MCP servers are not used. A run that calls a tool it was not given fails, and the error names the tool. No tool answers a run's permission prompts: a run that stops to ask returns its notebook's `web_url`, where you answer in the app.
 
 ## Scopes
 
@@ -231,7 +235,7 @@ A tool is listed only when your key holds the scope it needs. The `about`, `acco
 - `skills:write` for the four skill tools.
 - For the opt-in toolsets, the scopes in the table under [Opt-in toolsets](#opt-in-toolsets).
 
-An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate`, `skills:write`, `notebooks:write`, `files:write`, `projects:read`, `projects:write` and `datalake:write`. Beyond the scopes a new key starts with, each is held only when you tick it, as listed in [Before you connect](#before-you-connect). It never holds an admin scope or the ability to manage API keys.
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate`, `skills:write`, `notebooks:write`, `files:write`, `projects:read`, `projects:write`, `datalake:write` and `agents:read`. Beyond the scopes a new key starts with, each is held only when you tick it, as listed in [Before you connect](#before-you-connect). It never holds an admin scope or the ability to manage API keys.
 
 ## Exposure ceiling and confirmation
 
@@ -272,7 +276,7 @@ A key with a ceiling never withdraws a listing, or deletes a skill that has one:
 ## Jobs and limits
 
 - `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
-- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, and `research_run:<id>` from `run_research`.
+- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, `research_run:<id>` from `run_research`, and `agent_run:<id>` from `run_agent`. An approved agent-run confirmation names its run as `next_job`.
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.

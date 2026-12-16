@@ -51,7 +51,7 @@ These tools cannot be trusted permanently. They include:
 | `kill_background_shell` | Stop a background shell                       |
 | `skill`                 | Run a skill                                   |
 
-They run without a prompt after you allowed them for the session, or when a `bash_execute` command runs inside the sandbox in its auto-allow mode. A command the CLI rates high-risk, and an edit placed by fuzzy matching, prompt even in auto-accept mode. In plan mode every tool that is not read-only is refused, whatever its category, except a write to the plan file.
+They run without a prompt after you allowed them for the session, or when a `bash_execute` command runs inside the sandbox in its auto-allow mode. In [auto-accept mode](#auto-accept-mode), `create_file`, `edit_local_file` and `delete_file` also run without a prompt; the others still ask. A command the CLI rates high-risk, and an edit placed by fuzzy matching, prompt even then. In plan mode every tool that is not read-only is refused, whatever its category, except a write to the plan file.
 
 ## File operations
 
@@ -364,7 +364,18 @@ A project can deny tools in `.bike4mind/config.json`:
 
 The project list applies only when the folder is trusted. Tools in `tools.disabled` in `~/.bike4mind/config.json` are treated the same way in every folder.
 
-A denied tool cannot be trusted, either with **Always allow** or for the session, so the CLI asks on every call, even for a tool that otherwise runs without a prompt. Choosing **Allow once** or **Allow for this session** runs that one call.
+A denied or disabled tool never runs, in any mode, including auto-accept. The CLI does not prompt for it: the call is refused, and the agent is told the tool is disabled by the configuration. A trusted-tools entry for the same tool does not change this.
+
+### Auto-accept mode
+
+Press Shift+Tab to cycle between normal mode, auto-accept and plan mode. While auto-accept is on, the status bar shows `AUTO ACCEPT: file edits`.
+
+Auto-accept runs these tools without a prompt:
+
+- `create_file`, `edit_local_file` and `delete_file`. The CLI checkpoints a file before one of these writes it, so `/undo` can restore it.
+- Tools in the [prompt by default](#prompt-by-default-can-be-trusted) category, such as `file_read`, `grep_search` and `web_search`.
+
+Everything else still asks: every shell command, `git_commit`, `git_push`, `edit_file`, `write_shell_stdin`, `kill_background_shell`, `skill`, every MCP tool and every hook command. A file edit placed by fuzzy matching also asks, so you can check the span it changes. A tool you allowed for the session keeps running without a prompt, as it does in normal mode.
 
 ## Server-side tools
 
@@ -380,7 +391,7 @@ The CLI config also accepts optional `toolApiKeys.openweather` and `toolApiKeys.
 - The agent can chain tools in one request: "Find all TODO comments, create a summary, and save it to TODO.md".
 - Read the permission preview before you approve a change.
 - Trust read-only tools to speed up exploration.
-- Use a project's `tools.denied` list to keep tools from being trusted in that project.
+- Use a project's `tools.denied` list to stop tools from running in that project.
 
 ## Next steps
 

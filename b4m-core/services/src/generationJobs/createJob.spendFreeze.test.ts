@@ -121,7 +121,12 @@ describe('holdJobCredits monthly key spend cap', () => {
       ),
       incrementSpend: vi.fn(async () => undefined),
     },
-    oauthGrants: { findSpendState: vi.fn(async () => null), incrementMonthlySpend: vi.fn(async () => undefined) },
+    oauthGrants: {
+      findSpendState: vi.fn(async () => null),
+      findSpendStateById: vi.fn(async () => null),
+      incrementMonthlySpend: vi.fn(async () => undefined),
+      incrementMonthlySpendById: vi.fn(async () => undefined),
+    },
   });
 
   it.each([true, false])('refuses before holding anything at the cap (enforceCredits=%s)', async enforceCredits => {

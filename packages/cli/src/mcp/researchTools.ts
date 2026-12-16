@@ -21,8 +21,7 @@ import {
   RESEARCH_UNLISTED_SOURCES,
   normalizeDomainEntry,
 } from '@bike4mind/common';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { B4mApiClient } from './b4mApiClient.js';
 import type { ToolMeta } from './tools.js';
 

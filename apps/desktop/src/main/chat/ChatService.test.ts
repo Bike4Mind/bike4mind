@@ -723,6 +723,13 @@ describe('phase', () => {
       ]);
     });
 
+    it('names the model the reply ran on in its done event', async () => {
+      const service = await serviceWith(false);
+      await runTurn(service, [{ type: 'content', text: 'Hi.' }]);
+
+      expect(events.find(event => event.type === 'done')).toMatchObject({ type: 'done', model: 'test-model' });
+    });
+
     it('announces a call to any tool, not only the ones that write files', async () => {
       const service = await serviceWith(false);
       await runTurn(service, [{ type: 'content', text: '', toolStarted: { name: 'grep_search' } }]);
