@@ -154,8 +154,10 @@ export async function authorizeConnector(
     accessTier === 'nonSpending' ? ['private'] : API_KEY_EXPOSURE_CEILINGS;
 
   const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
-  // Spending scopes the grant does not hold yet: each needs its own opt-in. Ones an earlier consent allowed stay.
-  const optInScopes = scopes.filter(s => isMcpConnectorSpendingScope(s) && !grant?.scopes.includes(s));
+  // Spending scopes the grant does not hold yet, or holds without a cap: each needs its own opt-in and cap.
+  const optInScopes = scopes.filter(
+    s => isMcpConnectorSpendingScope(s) && !(grant?.scopes.includes(s) && grant.monthlySpendCap)
+  );
 
   // Connectors always prompt: the user sees which client asks and what it gets, even with a saved grant.
   if (consent !== true) {

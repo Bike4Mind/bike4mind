@@ -157,7 +157,7 @@ describe('authorizeConnector spending opt-in', () => {
 
     expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
     expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read'] }));
-    expect(h.upsertGrant).toHaveBeenCalledWith(expect.not.objectContaining({ monthlySpendCap: expect.anything() }));
+    expect((h.upsertGrant as Mock).mock.calls[0][0]).not.toHaveProperty('monthlySpendCap');
     expect(h.generateAuthCode).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read'] }));
   });
 
@@ -175,7 +175,14 @@ describe('authorizeConnector spending opt-in', () => {
     await call('me:read ai:chat');
 
     expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read', 'ai:chat'] }));
-    expect(h.upsertGrant).toHaveBeenCalledWith(expect.not.objectContaining({ monthlySpendCap: expect.anything() }));
+    expect((h.upsertGrant as Mock).mock.calls[0][0]).not.toHaveProperty('monthlySpendCap');
+  });
+
+  it('offers a held spending scope again when the grant has no cap', async () => {
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['ai:chat'], monthlySpendCap: null });
+    const res = await call('me:read ai:chat', false);
+
+    expect(res.body).toEqual(expect.objectContaining({ spending_scopes: ['ai:chat'] }));
   });
 
   it('refuses an opt-in without a cap, storing nothing', async () => {
