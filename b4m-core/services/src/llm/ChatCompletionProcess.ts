@@ -273,6 +273,7 @@ import {
 import { ToolDefinition } from './tools/base/types';
 import { ServerAgentStore } from './agents/ServerAgentStore';
 import { createStreamingStatusSender } from './streamingStatusSender';
+import { LiveToolSteps } from './liveToolSteps';
 import {
   AutoNameSessionFeature,
   ChatCompletionFeature,
@@ -2821,6 +2822,9 @@ export class ChatCompletionProcess {
         DISABLE_SERVER_THROTTLING
       );
       cancelPendingStreamingSend = () => throttledSend.cancel();
+
+      const liveToolSteps = new LiveToolSteps();
+      this.statusManager?.setLiveToolSteps(() => liveToolSteps.toFrame());
 
       // Streaming heartbeat: persist quest state to MongoDB every 10s during streaming.
       // Without this, quest.replies and quest.updatedAt stay stale until completion, so a mid-stream
@@ -5512,6 +5516,7 @@ export class ChatCompletionProcess {
         quest.promptMeta!.performance!.firstTokenTime = undefined;
         webSearchBudget.reset();
         toolFailureGuard.reset();
+        liveToolSteps.reset();
       };
 
       logger.info(`⏱️ [${Date.now() - processStartTime}ms] === LLM STREAMING PHASE START ===`);
@@ -6167,6 +6172,9 @@ export class ChatCompletionProcess {
                   );
                   return;
                 }
+
+                // A step that starts or finishes sends a frame itself: no reply text may come with it.
+                if (liveToolSteps.observe(completionInfo)) throttledSend();
 
                 // Handle rapid reply transition when main quest starts
                 // Check if rapid reply content exists (regardless of active state since rapid reply finishes first)
