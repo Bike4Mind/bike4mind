@@ -1,7 +1,6 @@
 import type { Logger } from '@bike4mind/observability';
 import { TiktokenTokenizer } from '../tokenCounting';
-
-export const CHARS_PER_TOKEN = 3.5;
+import { CHARS_PER_TOKEN } from './contextBudget';
 
 export type TokenCounter = (text: string) => Promise<number>;
 
@@ -12,12 +11,17 @@ const COUNT_WINDOW_CHARS = 4_000;
 const MIN_OMITTED_BASE64_CHARS = 2_000;
 
 // Every quantifier before the payload is bounded so a file full of "data:" cannot backtrack.
+// Narrower than the search index's data-URL pattern in fab-pipeline's chunker (it drops any size);
+// keep the two in step when changing what counts as embedded data.
 const EMBEDDED_DATA_URI = new RegExp(
   `data:([\\w.+/-]{1,100})(?:;[\\w.=-]{1,100}){0,5};base64,[A-Za-z0-9+/]{${MIN_OMITTED_BASE64_CHARS},}={0,2}`,
   'g'
 );
 
 let sharedTokenizer: TiktokenTokenizer | undefined;
+
+/** One tokenizer per process: its encoder cache is per instance, so each extra instance holds another encoder. */
+export const getSharedTokenizer = (logger: Logger) => (sharedTokenizer ??= new TiktokenTokenizer({ logger }));
 
 /**
  * Counts in raw tiktoken units, deliberately without tokenEstimateMultiplier: scaled by it, ordinary
@@ -28,7 +32,7 @@ let sharedTokenizer: TiktokenTokenizer | undefined;
 export function attachmentTokenCounter(
   modelId: string,
   logger: Logger,
-  createTokenizer = () => (sharedTokenizer ??= new TiktokenTokenizer({ logger }))
+  createTokenizer = () => getSharedTokenizer(logger)
 ): TokenCounter {
   let hasWarned = false;
   return async text => {
@@ -42,7 +46,7 @@ export function attachmentTokenCounter(
           error instanceof Error ? error.message : error
         );
       }
-      return text.length / CHARS_PER_TOKEN;
+      return Math.ceil(text.length / CHARS_PER_TOKEN);
     }
   };
 }
@@ -75,7 +79,7 @@ export async function headWithinBudget(
   { maxChars, maxTokens }: { maxChars: number; maxTokens: number },
   countTokens: TokenCounter
 ): Promise<{ head: string; tokens: number }> {
-  const candidate = text.slice(0, safeCut(text, Math.floor(maxChars)));
+  const candidate = text.slice(0, safeCut(text, Math.max(0, Math.floor(maxChars))));
   let tokens = 0;
   let start = 0;
   while (start < candidate.length) {

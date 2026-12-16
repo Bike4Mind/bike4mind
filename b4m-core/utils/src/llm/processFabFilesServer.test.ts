@@ -12,9 +12,9 @@ const mockGetFileContent = vi.fn();
 vi.mock('../fabfile', () => ({ getFileContent: (...a: unknown[]) => mockGetFileContent(...a) }));
 
 import { TiktokenTokenizer } from '../tokenCounting';
+import { CHARS_PER_TOKEN } from './contextBudget';
 import { processFabFilesServer, ATTACHMENT_END_DELIMITER } from './utils';
 
-const CHARS_PER_TOKEN = 3.5;
 const MAX_FILE_SIZE = 6000;
 
 const logger = { info: vi.fn(), log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), updateMetadata: vi.fn() };
@@ -769,9 +769,15 @@ describe('processFabFilesServer dense content', () => {
       .mockResolvedValue([]);
     d.db.fabfilechunks.countByFabFileId.mockResolvedValue(3);
 
-    const { userMessages } = await run([vectorizedTextFile('v', 'text-embedding-3-small')], 4000, modelInfo, d);
+    const { userMessages, fullyDeliveredFileIds } = await run(
+      [vectorizedTextFile('v', 'text-embedding-3-small')],
+      4000,
+      modelInfo,
+      d
+    );
 
     expect(mockGetFileContent).not.toHaveBeenCalled();
+    expect(fullyDeliveredFileIds).toEqual([]);
     expect(await tokenizer.countTokens(text(userMessages))).toBeLessThanOrEqual(4000 + FRAMING_TOKENS);
   });
 
@@ -786,6 +792,17 @@ describe('processFabFilesServer dense content', () => {
     expect(fullyDeliveredFileIds).toEqual([]);
     expect(fileNotices).toEqual([expect.objectContaining({ fabFileId: 'page', band: 'truncated', delivered: true })]);
     expect(fileNotices[0].message).toContain('embedded');
+    expect(fileNotices[0].message).not.toContain('too large to send whole');
+  });
+
+  it('leaves embedded data alone in files that are not HTML', async () => {
+    const page = `Notes\n![logo](data:image/png;base64,${base64(3000)})\nEnd`;
+    mockGetFileContent.mockResolvedValue(page);
+
+    const { userMessages, fileNotices } = await run([textFile('notes')], 4000);
+
+    expect(text(userMessages)).toContain(page);
+    expect(fileNotices).toEqual([]);
   });
 
   it('reports both the cut and the omission when an HTML file needs each', async () => {

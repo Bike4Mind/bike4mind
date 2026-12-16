@@ -5,8 +5,13 @@ import {
   embedOne,
 } from '../embeddingProviders/runtime';
 import { stripToolOutputMarker } from '../artifactParser';
-import { assemblyTokenBuffer, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
-import { attachmentTokenCounter, CHARS_PER_TOKEN, headWithinBudget, omitEmbeddedData } from './attachmentTokenBudget';
+import { assemblyTokenBuffer, CHARS_PER_TOKEN, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
+import {
+  attachmentTokenCounter,
+  getSharedTokenizer,
+  headWithinBudget,
+  omitEmbeddedData,
+} from './attachmentTokenBudget';
 import {
   type AttachmentLakeAccess,
   type SessionQuestCursor,
@@ -53,7 +58,7 @@ import { escapeRegex } from '../escapeRegex';
 import { getCachedSignedUrl } from '../cachedSignedUrl';
 import { BadRequestError, CorruptedFileError } from '../errors';
 import { isAxiosError } from 'axios';
-import { ITokenizer, TiktokenTokenizer } from '../tokenCounting';
+import { ITokenizer } from '../tokenCounting';
 import { getFileType } from '../file';
 const MAX_FILE_SIZE = 6000;
 /** Cap on generated images surfaced to the model for editing (keeps the context note small). */
@@ -517,8 +522,6 @@ function replayableToolCalls(functionCalls: RecordedFunctionCall[] | undefined):
 
 export type EmbeddingTokenCounter = (text: string) => Promise<number>;
 
-let embeddingTokenizer: TiktokenTokenizer | undefined;
-
 /**
  * Counts with tiktoken under the embedding model's id (unknown ids fall back to cl100k_base, the
  * OpenAI embedding encoding). If tiktoken cannot load, the UTF-8 byte length is used: every
@@ -529,9 +532,8 @@ const defaultEmbeddingTokenCounter =
   (model: string, logger: Logger): EmbeddingTokenCounter =>
   async text => {
     try {
-      embeddingTokenizer ??= new TiktokenTokenizer({ logger });
       // The tokenizer is shared across requests; route its logs through this caller's logger.
-      return await embeddingTokenizer.countTokens(text, model, logger);
+      return await getSharedTokenizer(logger).countTokens(text, model, logger);
     } catch (error) {
       logger.warn(
         'Embedding token count fell back to UTF-8 byte length',
@@ -2238,6 +2240,7 @@ export async function processFabFilesServer(
 
             logger.log(`[processFabFilesServer] Final max file size: ${finalMaxFileSize}`);
 
+            // Only HTML is scanned: other text types keep their data URIs, bounded by the token cap alone.
             let omittedCount = 0;
             if (file.mimeType === SupportedFabFileMimeTypes.HTML) {
               ({ content: fabContent, omittedCount } = omitEmbeddedData(fabContent));
@@ -2284,6 +2287,7 @@ export async function processFabFilesServer(
               // clear error message if the file fits
               errorMsg = null;
               if (omissionMessage) {
+                // Reuses the 'truncated' band: the file was delivered minus its embedded data.
                 fileNotices.push({
                   fabFileId: file.id,
                   fileName: file.fileName,

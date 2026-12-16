@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attachmentTokenCounter, CHARS_PER_TOKEN, headWithinBudget, omitEmbeddedData } from './attachmentTokenBudget';
+import { attachmentTokenCounter, headWithinBudget, omitEmbeddedData } from './attachmentTokenBudget';
+import { CHARS_PER_TOKEN } from './contextBudget';
 
 const oneTokenPerChar = async (text: string) => text.length;
 const NO_CHAR_LIMIT = Number.MAX_SAFE_INTEGER;
@@ -22,6 +23,7 @@ describe('headWithinBudget', () => {
 
   it.each([
     [0, 0],
+    [-3, 0],
     [3.5, 3],
   ])('floors a character limit of %s to %s', async (maxChars, expected) => {
     const { head } = await headWithinBudget('x'.repeat(10), { maxChars, maxTokens: 100 }, oneTokenPerChar);
@@ -48,9 +50,26 @@ describe('attachmentTokenCounter', () => {
     await count('again');
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
+
+  it('falls back and warns once when a count fails after earlier ones succeeded', async () => {
+    const logger = { warn: vi.fn() };
+    const countTokens = vi.fn().mockResolvedValueOnce(7).mockRejectedValue(new Error('encoder gone'));
+    const count = attachmentTokenCounter('m', logger as never, () => ({ countTokens }) as never);
+
+    expect(await count('first')).toBe(7);
+    expect(await count('x'.repeat(35))).toBe(10);
+    expect(await count('x'.repeat(35))).toBe(10);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('omitEmbeddedData', () => {
+  it('omits a payload of 2000 characters and keeps one of 1999', () => {
+    const uri = (n: number) => `data:image/png;base64,${'A'.repeat(n)}`;
+    expect(omitEmbeddedData(uri(2_000))).toEqual({ content: '[image/png data omitted]', omittedCount: 1 });
+    expect(omitEmbeddedData(uri(1_999))).toEqual({ content: uri(1_999), omittedCount: 0 });
+  });
+
   it('handles several assets and extra data URI parameters', () => {
     const payload = 'A'.repeat(2_000);
     const html = `<a href="data:image/svg+xml;charset=utf-8;base64,${payload}"></a><b src='data:font/woff2;base64,${payload}=='></b>`;
