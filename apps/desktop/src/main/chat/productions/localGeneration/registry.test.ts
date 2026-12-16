@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
-import { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps } from './registry';
+import { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } from './registry';
 
 const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): LocalGenerator => ({
   id,
@@ -36,5 +36,15 @@ describe('local generator registry', () => {
       music: { available: false, reason: 'library missing' },
       soundEffects: { available: false, reason: NO_LOCAL_GENERATOR },
     });
+  });
+
+  it('puts a saved local step back on the cloud once no generator can run it', async () => {
+    const probe = vi.fn(async () => ({ available: true }));
+    const ready = fake('a', 'clips', probe);
+    expect(await usableLocalModes({ clips: 'local', music: 'local' }, [ready])).toEqual({ clips: 'local' });
+    expect(await usableLocalModes({ music: 'local' }, [])).toEqual({});
+    probe.mockClear();
+    expect(await usableLocalModes({}, [ready])).toEqual({});
+    expect(probe).not.toHaveBeenCalled();
   });
 });

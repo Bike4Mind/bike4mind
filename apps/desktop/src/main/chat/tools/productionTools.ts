@@ -569,10 +569,10 @@ const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
 
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
   const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
-  const clips =
-    plan.animate && !runsHere(production, 'clips')
-      ? plan.selected.filter(shot => plan.reanimate || !shot.clipFileId).length
-      : 0;
+  // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
+  const willAnimate = (shot: StudioShot) =>
+    plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
+  const clips = plan.animate && !runsHere(production, 'clips') ? plan.selected.filter(willAnimate).length : 0;
   return { takes, clips };
 }
 

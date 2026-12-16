@@ -63,7 +63,11 @@ export function localProductionContext(
     async download(fileId, workDir, signal) {
       const deadline = Date.now() + SCAN_WAIT_MS;
       let file = await media.getFile(fileId);
-      while (!file.download_url && file.moderation_status === 'pending' && Date.now() < deadline) {
+      while (
+        !file.download_url &&
+        (file.moderation_status === 'pending' || file.moderation_status === 'scanning') &&
+        Date.now() < deadline
+      ) {
         await wait(SCAN_POLL_MS, signal);
         signal?.throwIfAborted();
         file = await media.getFile(fileId);

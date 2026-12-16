@@ -29,13 +29,23 @@ function parse(raw: unknown): Map<string, DirectStepModes> {
 export class DirectModeStore {
   private loading: Promise<Map<string, DirectStepModes>> | null = null;
   private writing: Promise<unknown> = Promise.resolve();
+  private unreadable = false;
 
-  constructor(private readonly path: string) {}
+  constructor(
+    private readonly path: string,
+    private readonly warn: (line: string) => void = () => undefined
+  ) {}
 
   private load(): Promise<Map<string, DirectStepModes>> {
     this.loading ??= readFile(this.path, 'utf8')
       .then(text => parse(JSON.parse(text)))
-      .catch(() => new Map());
+      .catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          this.unreadable = true;
+          this.warn(`DIRECT: could not read the saved step choices; the file is left as it is: ${String(error)}`);
+        }
+        return new Map<string, DirectStepModes>();
+      });
     return this.loading;
   }
 
@@ -53,6 +63,8 @@ export class DirectModeStore {
       if (oldest === undefined) break;
       map.delete(oldest);
     }
+    // Overwriting an unreadable file would lose every other production's choices; new ones last until restart.
+    if (this.unreadable) return;
     const snapshot = JSON.stringify(Object.fromEntries(map));
     const next = this.writing.then(async () => {
       await mkdir(dirname(this.path), { recursive: true });

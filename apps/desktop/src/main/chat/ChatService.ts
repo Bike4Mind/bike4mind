@@ -266,6 +266,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -5981,7 +5982,13 @@ export class ChatService {
       const productionId = normalizeProductionId(session.productionId);
       const directModes =
         api && productionId && this.deps.directModes
-          ? await this.deps.directModes.read(productionId).catch(() => ({}))
+          ? await this.deps.directModes
+              .read(productionId)
+              .then(modes => usableLocalModes(modes))
+              .catch((error: unknown) => {
+                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+                return {};
+              })
           : {};
       const localSteps = localDirectSteps(directModes);
       const production: ProductionToolContext | undefined =

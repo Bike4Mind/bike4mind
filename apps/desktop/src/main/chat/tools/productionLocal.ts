@@ -2,7 +2,13 @@ import { STUDIO_COMPOSITION_LIMITS, type StudioAudioClip, type StudioShot } from
 import { runsLocally } from '@shared/directSteps';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
-import { DEFAULT_SHOT_DURATION_MS, directorClips, layoutShots, withDirectorTracks } from './productionLayout';
+import {
+  DEFAULT_SHOT_DURATION_MS,
+  VOICE_LEAD_IN_MS,
+  directorClips,
+  layoutShots,
+  withDirectorTracks,
+} from './productionLayout';
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
 /**
@@ -217,19 +223,25 @@ async function localVoiceover(
         { step: 'voiceover', shotId: shot.id, line: shot.voiceLine, durationSeconds: durationMs / 1000 },
         signal
       );
-      made.push({ shotId: shot.id, fileId: result.fileId, startMs, durationMs: result.durationMs ?? durationMs });
+      made.push({
+        shotId: shot.id,
+        fileId: result.fileId,
+        startMs: startMs + VOICE_LEAD_IN_MS,
+        durationMs: result.durationMs ?? durationMs,
+      });
     } catch (error) {
       if (signal.aborted) throw error;
       failures.push(`${shot.id} voiceover failed: ${errorText(error)}`);
     }
   }
   requireSome(made.length, failures);
-  const clips = made.map((line, index) => {
+  const clips = made.flatMap((line, index) => {
     const roomMs = (made[index + 1]?.startMs ?? totalMs) - line.startMs;
+    if (roomMs <= 0) return [];
     if (line.durationMs > roomMs) {
       notes.push(`${line.shotId}'s line runs ${((line.durationMs - roomMs) / 1000).toFixed(1)}s long and was cut.`);
     }
-    return audioClip(`${line.shotId}-voice`, line.fileId, line.startMs, Math.min(line.durationMs, roomMs));
+    return [audioClip(`${line.shotId}-voice`, line.fileId, line.startMs, Math.min(line.durationMs, roomMs))];
   });
   await writeLane(production, 'voice', clips, totalMs, 'Placing the local voiceover', signal);
   return [...notes, ...failures];

@@ -431,7 +431,68 @@ describe('production tools', () => {
       expect(requests).toEqual([expect.objectContaining({ step: 'voiceover', shotId: 'shot-1', line: 'Run free' })]);
       expect(result.added).toEqual({ voiceover: true });
       const voice = current().timeline.tracks.find(track => track.id === 'director-voice');
-      expect(voice?.clips).toEqual([expect.objectContaining({ id: 'shot-1-voice', startMs: 0, durationMs: 2000 })]);
+      expect(voice?.clips).toEqual([expect.objectContaining({ id: 'shot-1-voice', startMs: 200, durationMs: 2000 })]);
+    });
+
+    it('asks for credits when a new pick drops a clip that the cloud animates again', async () => {
+      const other = 'd'.repeat(24);
+      const { context } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE, other, CLIP], chosenFileId: TAKE, clipFileId: CLIP })] }),
+        { music: 'local' }
+      );
+      const input = { compositionId: ID, chosenTakes: [{ shotId: 'shot-1', fileId: other }] };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      const prompt = await productionGenerateShotTool.approval?.(input, context);
+      expect(prompt?.detail).toMatch(/animate up to 1 clip/);
+    });
+
+    it('lays a local music bed alone at the fuller level, and under a local voiceover at the lower one', async () => {
+      const alone = withLocal(composition({ shots: [shot()] }), { music: 'local' });
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'calm' } }, alone.context);
+      const bed = alone.current().timeline.tracks.find(track => track.id === 'director-music');
+      expect(bed?.clips).toEqual([
+        expect.objectContaining({
+          id: 'music-bed',
+          startMs: 0,
+          durationMs: 4000,
+          volume: 0.8,
+          fadeInMs: 300,
+          fadeOutMs: 1000,
+        }),
+      ]);
+      const voiced = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), {
+        music: 'local',
+        voiceover: 'local',
+      });
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'calm' } }, voiced.context);
+      const under = voiced.current().timeline.tracks.find(track => track.id === 'director-music');
+      expect(under?.clips).toEqual([expect.objectContaining({ id: 'music-bed', volume: 0.35 })]);
+    });
+
+    it('places a local sound effect at its shot start, capped at five seconds', async () => {
+      const { context, current, requests } = withLocal(composition({ shots: [shot({ durationMs: 8000 })] }), {
+        soundEffects: 'local',
+      });
+      await productionAddAudioTool.run(
+        { compositionId: ID, voiceover: false, soundEffects: [{ shotId: 'shot-1', prompt: 'whoosh' }] },
+        context
+      );
+      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 5 })]);
+      const sfx = current().timeline.tracks.find(track => track.id === 'director-sfx');
+      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 5000 })]);
+    });
+
+    it('asks for credits only for the audio left on the cloud, and runs only that in the cloud', async () => {
+      const { client, context, requests } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), {
+        voiceover: 'local',
+      });
+      const input = { compositionId: ID, music: { prompt: 'calm' } };
+      expect(await productionAddAudioTool.needsApproval?.(input, context)).toBe(true);
+      const prompt = await productionAddAudioTool.approval?.(input, context);
+      expect(prompt?.detail).toMatch(/^Make music for this production/);
+      await productionAddAudioTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['change_music']);
+      expect(requests.map(request => request.step)).toEqual(['voiceover']);
     });
 
     it('rethrows when the turn is stopped mid-render', async () => {

@@ -401,7 +401,7 @@ export function registerChat(
   onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
-  const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'));
+  const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'), line => logger.warn(line));
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -740,6 +740,7 @@ export function registerChat(
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
     probeLocal: () => probeLocalSteps(),
+    warn: line => logger.warn(line),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(

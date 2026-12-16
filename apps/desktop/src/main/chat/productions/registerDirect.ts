@@ -9,6 +9,7 @@ import type { ChatSessionSummary } from '@shared/chat';
 import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
 import {
   normalizeDirectStepModes,
+  usableDirectModes,
   type DirectLocalSteps,
   type DirectPricing,
   type DirectStepModes,
@@ -41,6 +42,7 @@ export interface DirectDeps {
   saveModes?(id: string, modes: DirectStepModes): Promise<void>;
   /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
   probeLocal?(): Promise<DirectLocalSteps>;
+  warn?(line: string): void;
 }
 
 async function settle<T>(work: () => Promise<T>): Promise<ProductionsResult<T>> {
@@ -62,6 +64,12 @@ export function directedSessionFor(sessions: readonly ChatSessionSummary[], prod
 }
 
 export function createDirect(deps: DirectDeps) {
+  const warned =
+    <T>(what: string, fallback: T) =>
+    (error: unknown): T => {
+      deps.warn?.(`DIRECT: could not ${what}: ${String(error)}`);
+      return fallback;
+    };
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
@@ -69,8 +77,8 @@ export function createDirect(deps: DirectDeps) {
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
-          deps.readModes?.(ref.id).catch(() => ({})),
-          deps.probeLocal?.().catch(() => undefined),
+          deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
+          deps.probeLocal?.().catch(warned('check the local generators', undefined)),
         ]);
         const existing = directedSessionFor(sessions, ref.id);
         return {
@@ -91,7 +99,16 @@ export function createDirect(deps: DirectDeps) {
           await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
         }
         if (request.modes && deps.saveModes) {
-          await deps.saveModes(composition.id, normalizeDirectStepModes(request.modes));
+          // Only a step this computer can run now is saved as local; the rest keep their credit card.
+          const local = deps.probeLocal
+            ? await deps.probeLocal().catch(warned('check the local generators', undefined))
+            : undefined;
+          const modes = deps.probeLocal
+            ? local
+              ? usableDirectModes(request.modes, local)
+              : {}
+            : normalizeDirectStepModes(request.modes);
+          await deps.saveModes(composition.id, modes);
         }
         const images = request.productFileIds ?? [];
         let kit = composition.brandKit;
