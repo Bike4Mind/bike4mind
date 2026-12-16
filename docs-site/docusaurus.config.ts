@@ -1,5 +1,5 @@
-import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
+import { codeTheme } from './src/codeTheme';
 import { filterContributing } from './scripts/sidebar-helpers.mjs';
 import type * as Preset from '@docusaurus/preset-classic';
 
@@ -98,6 +98,9 @@ const config: Config = {
       '@easyops-cn/docusaurus-search-local',
       {
         hashed: true,
+        // Docs are served at the root. The plugin's default of /docs matches no page, so no index is built.
+        docsRouteBasePath: '/',
+        indexBlog: false,
         language: ['en'],
         highlightSearchTermsOnTargetPage: true,
         explicitSearchResultPath: true,
@@ -115,35 +118,8 @@ const config: Config = {
       },
       items: [
         {
-          type: 'docSidebar',
-          sidebarId: 'tutorialSidebar',
-          position: 'left',
-          label: 'Documentation',
-          to: '/',
-        },
-        {
           to: '/getting-started',
           label: 'Get started',
-          position: 'left',
-        },
-        {
-          to: '/tutorials',
-          label: 'Tutorials',
-          position: 'left',
-        },
-        {
-          to: '/features/overview',
-          label: 'Features',
-          position: 'left',
-        },
-        {
-          to: '/desktop',
-          label: 'Desktop',
-          position: 'left',
-        },
-        {
-          to: '/cli',
-          label: 'CLI',
           position: 'left',
         },
         {
@@ -164,13 +140,6 @@ const config: Config = {
       ],
     },
     footer: {
-      style: 'dark',
-      logo: {
-        alt: 'Bike4Mind',
-        src: 'img/b4m-wordmark-dark.png',
-        href: 'https://bike4mind.com',
-        width: 220,
-      },
       links: [
         {
           title: 'Docs',
@@ -214,6 +183,10 @@ const config: Config = {
           title: 'More',
           items: [
             {
+              label: 'Website',
+              href: 'https://bike4mind.com',
+            },
+            {
               label: 'App',
               href: 'https://app.bike4mind.com',
             },
@@ -227,8 +200,8 @@ const config: Config = {
       copyright: `Copyright \u00A9 ${new Date().getFullYear()} Bike4Mind, Inc. Built with Docusaurus.`,
     },
     prism: {
-      theme: prismThemes.github,
-      darkTheme: prismThemes.dracula,
+      theme: codeTheme,
+      darkTheme: codeTheme,
       additionalLanguages: ['bash', 'diff', 'json'],
     },
   } satisfies Preset.ThemeConfig,
