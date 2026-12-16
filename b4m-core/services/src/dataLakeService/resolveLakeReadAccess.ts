@@ -67,15 +67,17 @@ export interface LakeAccessLogger {
  * step with the trust rule - a role that gains injection trust has to say so at the point of grant.
  */
 export function resolveReadGrant(
-  ctx: Pick<AccessContext, 'userId' | 'organizationIds'>,
+  ctx: Pick<AccessContext, 'userId' | 'organizationIds' | 'spaceIds'>,
   grants: readonly LakeGrant[]
 ): boolean {
   const orgIds = ctx.organizationIds ?? [];
-  return grants.some(g =>
-    g.principalType === 'user'
-      ? !!ctx.userId && g.principalId === ctx.userId
-      : g.principalType === 'organization' && orgIds.includes(g.principalId)
-  );
+  const spaceIds = ctx.spaceIds ?? [];
+  return grants.some(g => {
+    if (g.principalType === 'user') return !!ctx.userId && g.principalId === ctx.userId;
+    if (g.principalType === 'organization') return orgIds.includes(g.principalId);
+    if (g.principalType === 'space') return g.role === 'reader' && spaceIds.includes(g.principalId);
+    return false;
+  });
 }
 
 /**
@@ -93,16 +95,25 @@ export function resolveReadGrant(
  * (see resolveReadGrant). This arm covers rows written before that rule existed, and any producer
  * that forgets it.
  *
+ * A SPACE grant on an org lake counts only for a caller who is a member of that org, so Space
+ * membership narrows an org lake's audience and never widens it (Space membership is not org-bound,
+ * and a Space's parent can change after the grant). On a personal lake it counts as written.
+ *
  * MUST STAY EQUIVALENT to the per-granting-org repo arms built from `LakeGrantReach.orgGrantedLakes`
- * (DataLakeModel `orgGrantArms`): that is the same rule on the id-resolution path, which has no
- * second gate behind it.
+ * (DataLakeModel `orgGrantArms`) and to the Space arm of `grantedLakeReachFor`: that is the same
+ * rule on the id-resolution path, which has no second gate behind it.
  */
 export const containedGrants = <T extends LakeGrant>(
   lake: Pick<IDataLakeDocument, 'organizationId'>,
-  grants: readonly T[]
+  grants: readonly T[],
+  callerOrganizationIds: readonly string[] = []
 ): T[] => {
   const lakeOrgId = lake.organizationId ? String(lake.organizationId) : '';
-  return grants.filter(g => g.principalType !== 'organization' || g.principalId === lakeOrgId);
+  return grants.filter(g => {
+    if (g.principalType === 'organization') return g.principalId === lakeOrgId;
+    if (g.principalType === 'space') return !lakeOrgId || callerOrganizationIds.includes(lakeOrgId);
+    return true;
+  });
 };
 
 /** The decomposed read decision: the legacy arm, the new read-grant arm, and what each would allow. */
@@ -133,7 +144,13 @@ export interface LakeReadAccessDecision {
 export function resolveLakeReadAccess(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'createdByUserId'
+    | 'ownerKind'
+    | 'releasedAt'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = [],
@@ -142,7 +159,7 @@ export function resolveLakeReadAccess(
   const legacy = classifyLakeAccess(lake, ctx, grants);
   // Only the read-grant arm is contained. `classifyLakeAccess` gets the raw rows: its grant use is
   // the owner/curator MANAGE rung (canManageLake), which has its own org rules.
-  const readGrantAllows = resolveReadGrant(ctx, containedGrants(lake, grants));
+  const readGrantAllows = resolveReadGrant(ctx, containedGrants(lake, grants, ctx.organizationIds ?? []));
   const resolvedAllowed = legacy.allowed || readGrantAllows;
   return {
     allowed: opts.enforceReadGrants ? resolvedAllowed : legacy.allowed,
@@ -240,8 +257,12 @@ export async function resolveEnforceReadGrants(
   return (await resolveEnforceReadGrantsResult(settings, logger, turnScope)).enforced;
 }
 
-/** Grant-repo slice the id resolution needs: one principal's active grants. */
-type PrincipalGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listByPrincipal'>;
+/**
+ * Grant-repo slice the id resolution needs: one principal's active grants, plus the Space reader
+ * lakes with their org. Without `listSpaceReaderLakes` no Space grant reaches anything.
+ */
+type PrincipalGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listByPrincipal'> &
+  Partial<Pick<IDataLakeAccessGrantRepository, 'listSpaceReaderLakes'>>;
 
 /**
  * Lake ids the caller can reach via an active grant, SPLIT BY PRINCIPAL because the two halves earn
@@ -280,12 +301,17 @@ export interface LakeGrantReach {
  * A NEW PARAMETER HERE MUST BE ADDED TO `grantedLakeReachForTurn`'S MEMO KEY, which is built from
  * this signature's arguments by hand. An argument the key omits merges two call sites that meant to
  * differ - and the sites that differ, differ on exactly the security floor (see that key's doc).
+ *
+ * SPACE reader grants (for a live Space in `spaceIds`) resolve under `includeReaders`. On a personal
+ * lake they join the user arm. On an org lake they join that org's arm, and only when the caller is
+ * a member of it - the same rule as `containedGrants`.
  */
 export const grantedLakeReachFor = async (
   userId: string,
   organizationIds: string[],
   grants?: PrincipalGrantLookup,
-  includeReaders = false
+  includeReaders = false,
+  spaceIds: readonly string[] = []
 ): Promise<LakeGrantReach> => {
   if (!grants) return { grantedLakeIds: [], orgGrantedLakes: {} };
   const activeAsOf = new Date();
@@ -298,6 +324,12 @@ export const grantedLakeReachFor = async (
       ids.add(row.dataLakeId);
     }
   }
+
+  const spaceLakes =
+    includeReaders && spaceIds.length > 0 && grants.listSpaceReaderLakes
+      ? await grants.listSpaceReaderLakes([...spaceIds], { activeAsOf })
+      : [];
+  for (const lake of spaceLakes) if (!lake.lakeOrganizationId) ids.add(lake.dataLakeId);
 
   // Org-principal grants resolve only under enforce: membership in an org holding ANY grant on a
   // lake grants read (mirrors the gate's org read arm). One query per membership org - bounded by
@@ -319,11 +351,24 @@ export const grantedLakeReachFor = async (
     }
   }
 
+  for (const { dataLakeId, lakeOrganizationId: orgId } of spaceLakes) {
+    if (!orgId || ids.has(dataLakeId) || !organizationIds.includes(orgId)) continue;
+    const bucket = byOrg.get(orgId) ?? new Set<string>();
+    bucket.add(dataLakeId);
+    byOrg.set(orgId, bucket);
+  }
+
   return {
     grantedLakeIds: Array.from(ids),
     orgGrantedLakes: Object.fromEntries(Array.from(byOrg, ([orgId, lakeIds]) => [orgId, Array.from(lakeIds)])),
   };
 };
+
+/**
+ * The caller's live Space ids, already gated on `EnableSpaces` by the host (core cannot read that
+ * flag). Injected into retrieval contexts beside `db.organizations`; absent means no Space grants.
+ */
+export type LakeSpaceMembership = { liveSpaceIdsForUser(userId: string): Promise<string[]> };
 
 /** Backing store for `grantedLakeReachForTurn` - see its doc for what the key has to cover. */
 const reachByTurn = createScopedAsyncMemo<LakeGrantReach>();
@@ -369,10 +414,13 @@ export const grantedLakeReachForTurn = (
   userId: string,
   organizationIds: string[],
   grants?: PrincipalGrantLookup,
-  includeReaders = false
+  includeReaders = false,
+  spaceIds: readonly string[] = []
 ): Promise<LakeGrantReach> =>
-  reachByTurn(turnScope, JSON.stringify([userId, includeReaders, [...organizationIds].sort()]), () =>
-    grantedLakeReachFor(userId, organizationIds, grants, includeReaders)
+  reachByTurn(
+    turnScope,
+    JSON.stringify([userId, includeReaders, [...organizationIds].sort(), [...spaceIds].sort()]),
+    () => grantedLakeReachFor(userId, organizationIds, grants, includeReaders, spaceIds)
   );
 
 /**
@@ -426,8 +474,9 @@ type LakeGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes'>
  * and zero round trips for a caller who has created none.
  *
  * The verdict itself is delegated to `resolveEffectiveOwnerIds` rather than re-derived, so "who owns
- * this lake" keeps exactly one definition. Passing `{ createdByUserId: userId }` is exact, not a
- * stand-in: every id here came from `findIdsCreatedBy(userId)`, so that IS each lake's creator field.
+ * this lake" keeps exactly one definition. Passing `{ createdByUserId: userId, ownerKind }` is exact, not a
+ * stand-in: every row here came from `findIdsCreatedBy(userId)`, so that IS each lake's creator field.
+ * A platform lake is never owned by a person, so its creator always lands in this set.
  *
  * DEGRADES OPEN, deliberately and in step with its neighbours: with no grant repo wired there are no
  * grants to supersede anyone with, so the caller ALSO loses the grant arm and every `canManage`/`isOwn`
@@ -447,10 +496,13 @@ export const supersededOwnLakeIdsFor = async (
 ): Promise<string[]> => {
   const { userId, isAdmin } = actor;
   if (isAdmin || !userId || !grants) return [];
-  const createdLakeIds = await dataLakes.findIdsCreatedBy(userId);
-  if (createdLakeIds.length === 0) return [];
+  const createdLakes = await dataLakes.findIdsCreatedBy(userId);
+  if (createdLakes.length === 0) return [];
 
-  const rows = await grants.listActiveByLakes(createdLakeIds, { activeAsOf: new Date() });
+  const rows = await grants.listActiveByLakes(
+    createdLakes.map(created => created.id),
+    { activeAsOf: new Date() }
+  );
   const grantsByLakeId = new Map<string, LakeGrant[]>();
   for (const row of rows) {
     const list = grantsByLakeId.get(row.dataLakeId) ?? [];
@@ -458,9 +510,12 @@ export const supersededOwnLakeIdsFor = async (
     grantsByLakeId.set(row.dataLakeId, list);
   }
 
-  return createdLakeIds.filter(
-    lakeId => !resolveEffectiveOwnerIds({ createdByUserId: userId }, grantsByLakeId.get(lakeId) ?? []).includes(userId)
-  );
+  return createdLakes
+    .filter(
+      ({ id, ownerKind }) =>
+        !resolveEffectiveOwnerIds({ createdByUserId: userId, ownerKind }, grantsByLakeId.get(id) ?? []).includes(userId)
+    )
+    .map(({ id }) => id);
 };
 
 /** Backing store for `supersededOwnLakeIdsForTurn` - see its doc for what the key has to cover. */

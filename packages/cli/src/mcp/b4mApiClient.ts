@@ -26,15 +26,12 @@ import {
 
 export const NOTEBOOK_ID_PATTERN = /^[a-f0-9]{24}$/i;
 
-/** Only the route is known here: the solver roster and limits are fetched at runtime. */
-const SOLVER_ROUTE = '/api/premium-optihashi/quantum/solve';
-
 /**
- * The catalog and the key-scope lookup run before the stdio handshake completes, so they must not
+ * The tool manifest and the key-scope lookup run before the stdio handshake completes, so they must not
  * inherit the client's 10-minute default: a hung backend would otherwise stall `initialize` for every
  * user, entitled or not.
  */
-const SOLVER_CATALOG_TIMEOUT_MS = 5 * 1000;
+const STARTUP_REQUEST_TIMEOUT_MS = 5 * 1000;
 
 /** Bob's routes. Bob is deployed apart from the host, so a server may not serve them. */
 const BOB_ROUTE = '/api/premium-bob';
@@ -657,7 +654,7 @@ export class B4mApiClient {
     if (!apiKey) return undefined;
     let response: unknown;
     try {
-      response = await this.client.get<unknown>('/api/user-api-keys', { timeout: SOLVER_CATALOG_TIMEOUT_MS });
+      response = await this.client.get<unknown>('/api/user-api-keys', { timeout: STARTUP_REQUEST_TIMEOUT_MS });
     } catch (error) {
       if (httpFailure(error)?.status === 403) return scopesFromHeader(error);
       throw error;
@@ -669,19 +666,9 @@ export class B4mApiClient {
     return best.length === 1 ? (best[0].scopes ?? []) : [];
   }
 
-  /** GET on the entitlement-gated solver route: the runnable rosters and limits for this caller. */
-  async getSolverCatalog(): Promise<unknown> {
-    return this.client.get<unknown>(SOLVER_ROUTE, { timeout: SOLVER_CATALOG_TIMEOUT_MS });
-  }
-
-  /** POST on the same route: run a bounded solver race. The body is validated server-side. */
-  async runSolverRace(body: Record<string, unknown>): Promise<unknown> {
-    return this.client.post<unknown>(SOLVER_ROUTE, body);
-  }
-
   /** GET the tools the server advertises for this caller (overlay routes the CLI has no code for). */
   async getToolManifest(): Promise<unknown> {
-    return this.client.get<unknown>('/api/mcp/tools', { timeout: SOLVER_CATALOG_TIMEOUT_MS });
+    return this.client.get<unknown>('/api/mcp/tools', { timeout: STARTUP_REQUEST_TIMEOUT_MS });
   }
 
   /** Call a route named by a manifest entry. `query` and `body` are already split by the caller. */

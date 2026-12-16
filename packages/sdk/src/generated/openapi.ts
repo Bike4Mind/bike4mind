@@ -12213,6 +12213,10 @@ export interface components {
       citationStyle?: 'named' | 'indexed';
       temperature?: number;
       maxToolCalls?: number;
+      /** @description Knowledge-base searches allowed per completion. Absent uses the default of 3. */
+      kbMaxSearches?: number;
+      /** @description Knowledge-base retrieves allowed per completion. Absent uses the default of 2. */
+      kbMaxRetrieves?: number;
       autoNamePlaceholder?: string;
       tags?: {
         name: string;
@@ -13045,6 +13049,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13134,6 +13139,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13278,6 +13284,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13366,6 +13373,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13503,6 +13511,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;

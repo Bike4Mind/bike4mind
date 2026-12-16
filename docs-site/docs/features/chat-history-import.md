@@ -2,106 +2,79 @@
 title: Chat History Import
 description: Import your existing chat history from ChatGPT or Claude into Bike4Mind
 sidebar_position: 12
+last_reviewed: 2026-12-16
 tags: [import, chatgpt, claude, migration]
 ---
 
 # Chat History Import
 
-Bring your existing conversations from ChatGPT or Claude into Bike4Mind. Your chat history can be imported and continued as regular notebooks.
+Bring your existing conversations from ChatGPT or Claude into Bike4Mind. Your conversations are imported into your history.
 
 ## Supported Sources
 
 ### OpenAI ChatGPT
-- **Format**: OpenAI conversation export format
-- **File Type**: ZIP file containing conversations.json
-- **Import Method**: File upload or direct URL
+- **File type**: the `.zip` export from ChatGPT, which must contain `conversations.json`
+- **Import method**: file upload, or the URL from the export email (see below)
 
 ### Anthropic Claude
-- **Format**: Claude conversation export format  
-- **File Type**: ZIP file containing conversation data
-- **Import Method**: File upload or direct URL
+- **File type**: the `.zip` export from Claude, which must contain `conversations.json`
+- **Import method**: file upload, or the URL from the export email (see below)
 
 ## How to Import
 
 ### Accessing Import Feature
-1. Open your user profile by clicking on your profile picture
-2. Navigate to the **Settings** tab
-3. Locate the **Import History** section
-4. Click the **Import LLM History** button
+1. Open your profile and select the **Settings** tab (the **General** sub-tab opens by default).
+2. In the **Application Settings** header, click **Import LLM History**.
 
 ### Import Process
-1. **Select Source**: Choose between OpenAI or Claude using the toggle switch
-2. **Upload Method**: Choose one of two options:
-   - **File Upload**: Drag and drop your ZIP file or click to browse
-   - **Direct URL**: Paste a direct link to your exported conversation file
-3. **Validation**: The system validates the URL format for supported sources
-4. **Processing**: Files are uploaded to secure storage and processed asynchronously
-5. **Notification**: You'll receive an inbox notification when import completes or fails
+1. **Select source**: Use the switch to choose **OpenAI** or **Claude**. For OpenAI, the dialog also shows a "Large File Warning" with an optimization script for exports that include voice conversations.
+2. **Provide the export**, either:
+   - **File upload**: Drag and drop your `.zip` file, or click **Choose or drag OpenAI History File** (**Choose or drag Claude History File** when Claude is selected).
+   - **URL**: Paste the link from the export email. The dialog accepts only OpenAI export links and Claude email links, and picks the source from the link; any other URL shows "Invalid import URL format". Your browser downloads the file and then uploads it.
+3. Click **Upload**. The upload is limited to 1 GB.
+4. The file is processed in the background. You get an inbox message when the import succeeds ("LLM historical data import Succeeded") or fails ("LLM history import Failed").
+5. To follow progress, click **View Import History** in the dialog. The list shows each import and lets you retry an import that failed in a way that can be retried, with the retry button (its tooltip reads **Retry import**).
+
+You can run one import at a time. If you start another while one is active, the upload is discarded and you get an "Import Already in Progress" inbox message.
 
 ## Data Handling
 
-### Import Process
-- Uploaded files are processed securely through AWS S3
-- ZIP files are extracted and parsed according to source format
-- Conversation data is validated before import
-- Existing conversations are updated (upserted) to prevent duplicates
+- The `.zip` is stored in a dedicated import bucket, `conversations.json` is read from it, and the conversations are imported in batches of 50.
+- Each conversation becomes a session in your history. Re-importing a conversation updates the existing one (matched by its source conversation ID, within your account) instead of creating a duplicate.
+- A conversation that does not match the expected export format is skipped, and the rest of the import continues.
+- An OpenAI conversation that does match the format but is missing a message node it refers to (its root, a reply or a child message) stops the import with an error. The batch of 50 that contains it is rolled back and later batches are not imported; batches before it stay imported.
 
-### Data Mapping
+### OpenAI Format
+- Conversations are matched by `openaiConversationId`.
+- A user message that has a reply and text becomes a prompt, and the assistant's replies to it are attached to that prompt. Messages are keyed by `openaiMessageId`.
+- Only text parts are imported.
 
-#### OpenAI Format
-- Conversations mapped using `openaiConversationId`
-- Messages linked via `openaiMessageId`
-- Preserves parent-child message relationships
-- Maintains conversation threading structure
-
-#### Claude Format
-- Conversations mapped using `claudeConversationId`
-- Messages linked via `claudeMessageId`
-- Consolidates alternating human/assistant messages
-- Preserves conversation flow and context
-
-### Data Storage
-- All imported conversations become part of your session history
-- Messages are stored with original source identifiers
-- Conversation metadata is preserved
-- Integration with existing chat functionality
+### Claude Format
+- Conversations are matched by `claudeConversationId`.
+- Messages are keyed by `claudeMessageId`.
+- Alternating human and assistant messages are combined into prompt-and-reply records. Messages with no text are skipped.
 
 ## Limitations
 
-### Current Restrictions
-- **File Size**: Subject to upload limits
-- **Format Support**: Only supports official export formats from OpenAI and Claude
-- **Artifact Handling**: Claude artifacts (code, documents) are not yet fully processed
-
-### Known Issues
-- Claude artifact embeddings (`<antArtifact>` tags) require manual processing
-- Large conversation histories may take time to process
-- Network timeouts may affect URL-based imports
+- **File size**: 1 GB per upload.
+- **Format support**: Only the `conversations.json` export from OpenAI and Claude is read.
+- **Claude artifacts**: Artifact markup (`<antArtifact>` tags) is not converted. It stays in the imported message text.
 
 ## Troubleshooting
 
-### Common Issues
-1. **Invalid File Format**: Ensure you're uploading the correct ZIP file from the AI service
-2. **Upload Failure**: Check your internet connection and file size
-3. **Processing Timeout**: Large files may require multiple attempts
-4. **Missing Conversations**: Verify the export was complete from the source service
-
-### Support
-- Check your inbox notifications for import status updates
-- Contact support if imports consistently fail
-- Provide error messages and source service details when reporting issues
+1. **Import failed**: Read the inbox message. It says whether to export your history again and upload the new file, or to try again later and contact support.
+2. **Missing conversations**: Check that the export from the source service was complete. Conversations that fail validation are skipped.
+3. **Large OpenAI exports**: Use the optimization script offered in the dialog to shrink exports with voice conversations before you upload.
 
 ## Privacy and Security
 
-- All uploads are encrypted in transit and at rest
-- Files are processed in secure, isolated environments
-- Original export files are not retained after processing
-- Imported data follows the same privacy controls as native conversations
+- After a successful import, the uploaded `.zip` is deleted from storage.
+- Imported conversations belong to your account.
 
 ---
 
 ## Related Features
 
-- [Notebooks](./notebooks.md) - Where imported chats appear
+- [Notebooks](./notebooks.md) - Notebooks overview
 - [Notebook Export & Import](./notebook-export-import.md) - Export your notebooks
 - [Profile & Settings](./profile-settings.md) - Access import settings

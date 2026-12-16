@@ -492,7 +492,9 @@ describe('runChunkRescueSweep convergence-pause wiring (#2120/#2157)', () => {
 
     await runSweep();
 
-    expect(h.dataLakeSelect).toHaveBeenCalledWith('_id datalakeTag fileTagPrefix createdByUserId organizationId');
+    expect(h.dataLakeSelect).toHaveBeenCalledWith(
+      '_id datalakeTag fileTagPrefix createdByUserId ownerKind organizationId'
+    );
   });
 
   it.each([

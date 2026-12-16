@@ -8,11 +8,17 @@ export const REQUEST_DIRECTORY_TOOL_NAME = 'request_directory';
 
 /**
  * What became of a request. 'already' never showed a card: the folder was inside a root before
- * the call. 'cancelled' is a stop, an interrupt or a new message closing the card unanswered.
+ * the call. 'readable' never showed one either: the folder was inside a read-only root (an installed
+ * skill folder, or where a link in a shared folder or skill points), so it is read but not written.
+ * 'cancelled' is a stop, an interrupt or a new message closing the card unanswered.
  */
 export type DirectoryRequestOutcome =
   /** `linked`: the places links directly inside the folder point at, which it also reads (home shown as `~`). */
-  { status: 'granted'; linked?: string[] } | { status: 'already' } | { status: 'declined' } | { status: 'cancelled' };
+  | { status: 'granted'; linked?: string[] }
+  | { status: 'already' }
+  | { status: 'readable' }
+  | { status: 'declined' }
+  | { status: 'cancelled' };
 
 export function parseDirectoryOutcome(value: unknown): DirectoryRequestOutcome | null {
   const status = (value as { status?: unknown } | null)?.status;
@@ -21,7 +27,9 @@ export function parseDirectoryOutcome(value: unknown): DirectoryRequestOutcome |
     const paths = Array.isArray(linked) ? linked.filter((path): path is string => typeof path === 'string') : [];
     return paths.length > 0 ? { status, linked: paths } : { status };
   }
-  return status === 'already' || status === 'declined' || status === 'cancelled' ? { status } : null;
+  return status === 'already' || status === 'readable' || status === 'declined' || status === 'cancelled'
+    ? { status }
+    : null;
 }
 
 /** How many linked locations a grant row names before it says "and N more". */

@@ -1,6 +1,7 @@
 import { buildDataLakeAccessContext, type AccessContext, type LakeDigestRecipient } from '@bike4mind/common';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { getUserEntitlements } from '../entitlements/index';
+import { liveSpaceIdsForUser } from './lakeSpaceMembership';
 
 /**
  * Member access context for a stored digest recipient (no request in hand). Shared by the digest
@@ -23,6 +24,7 @@ export function buildLakeDigestRecipientContext(recipient: LakeDigestRecipient):
           serviceAccountOrganizationId: recipient.serviceAccountOrganizationId,
         }),
       administeredOrgIds: () => organizationRepository.findIdsWithAdminRights(recipient.id),
+      spaceIds: () => liveSpaceIdsForUser(recipient.id),
     },
     { asMember: true }
   );

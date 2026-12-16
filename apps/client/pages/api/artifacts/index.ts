@@ -17,6 +17,7 @@ import {
 } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
+import { artifactLibraryQuery } from '@server/services/artifacts/artifactLibraryQuery';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
 import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
@@ -49,6 +50,8 @@ const ListArtifactsSchema = z.object({
   liveStatus: ArtifactLiveStatusFilterSchema.optional(),
   access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
   facets: queryBool,
+  // Merge in the live pages with no artifact row and order live first; the web library sends it.
+  includePages: queryBool,
 });
 
 const CreateArtifactSchema = z.object({
@@ -150,6 +153,7 @@ const handler = baseApi({
         },
         liveState: artifactLiveStateReader,
         sources: artifactSourceReader,
+        library: artifactLibraryQuery,
       });
 
       return res.json(result);

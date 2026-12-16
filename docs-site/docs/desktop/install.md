@@ -2,6 +2,7 @@
 title: Install Desktop
 description: Download and install Bike4Mind Desktop on macOS, Windows, or Linux, and keep it up to date
 sidebar_position: 2
+last_reviewed: 2026-12-16
 tags: [desktop, install]
 ---
 
@@ -46,8 +47,6 @@ The macOS build is a beta signed with a self-signed certificate. It is not Devel
 2. Open Bike4Mind. A copy downloaded in a browser needs your approval the first time.
 3. Go to **Privacy & Security** and select **Open Anyway**.
 
-macOS may ask for your login password once on the first launch so the app can read its saved sign-in.
-
 ### Windows
 
 Run `setup.exe`. The one installer covers x64 and ARM64 PCs. It is not code signed yet, so SmartScreen shows a warning the first time it runs.
@@ -69,24 +68,20 @@ AppImages need FUSE 2. On Ubuntu or Debian, install it with `sudo apt install li
 
 ## Requirements for Code projects
 
-Use git 2.26 or newer for projects you open in Code.
+Use git 2.26 or newer. Desktop's git commands that contact a remote can fail on older versions. When a Code session starts and Desktop cannot update `origin/main`, the error asks for git 2.26 or newer.
 
 ## Updates
 
-### macOS
-
-macOS in-app updates are enabled from Desktop 0.360.0 on. Desktop offers each update; it never downloads or installs one without you:
+Desktop offers each update; it never downloads or installs one without you:
 
 1. When a new version is available, a notice with an **Update** button appears. You can also open **Settings > About and updates**, which shows your version and what changed, and select **Download and update** there.
-2. When the download finishes, select **Restart and install**.
+2. When the download finishes, select **Restart to update** in the notice, or **Restart and install** in **About and updates**.
 
-Desktop checks 15 seconds after launch and every 6 hours after that; select **Check again** in **About and updates** to check now. If an agent is still working when you restart, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
+Desktop checks 15 seconds after launch and every 6 hours after that; select **Check again** in **About and updates** to check now. If work is still running when you restart, such as a session that is replying, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
 
-If **About and updates** says "This build does not check for updates.", your copy was installed before in-app updates: run the install command once more. Your chats and settings are kept, and after that one reinstall Desktop offers updates in the app.
+On macOS and Linux, rerunning the install command also updates.
 
-### Linux
-
-Rerun the install command to update.
+If **About and updates** says "This build does not check for updates.", this copy has no update feed, as with a copy installed before in-app updates existed. On macOS, run the install command once more to get a build that offers updates. The script replaces only the app itself.
 
 ## Quitting
 

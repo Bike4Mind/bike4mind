@@ -41,6 +41,7 @@ vi.mock('@bike4mind/services', () => ({
     detectLakeInconsistenciesModel: h.detectLakeInconsistenciesModel,
     recordLakeFindings: h.recordLakeFindings,
     MODEL_INCONSISTENCY_DETECTOR: 'model',
+    isPlatformLake: (lakeDoc: { ownerKind?: string }) => lakeDoc.ownerKind === 'platform',
     ContradictionSettlementError: h.ContradictionSettlementError,
     // The real resolver, not a stub: the point of the owner tests below is that this handler routes
     // spend through the same owner rule as the rest of the lake surface, so stubbing it would assert
@@ -70,6 +71,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUserById },
 }));
 
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 import { AI_ACCESS_REVOKED_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { dispatch } from './lakeInconsistencyModelDetection';
@@ -142,6 +144,22 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
       { systemModel: true, operation: 'lake_inconsistency_detection' }
     );
     expect(h.detectLakeInconsistenciesModel.mock.calls[0][1].meter).toBe('owner-meter');
+  });
+
+  it('runs a platform lake on platform keys with a record-only meter under the platform principal', async () => {
+    h.findById.mockResolvedValue({ ...lake, ownerKind: 'platform' });
+    h.listGrantsByLake.mockResolvedValue([{ principalType: 'user', principalId: 'someone', role: 'owner' }]);
+
+    await invoke();
+
+    expect(h.getEffectiveLLMApiKeys).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
+    expect(h.createCompletionMeter).toHaveBeenCalledExactlyOnceWith(
+      { id: PLATFORM_LAKES_SYSTEM_USER_ID },
+      expect.anything(),
+      'data lake inconsistency detection',
+      { systemModel: true, operation: 'lake_inconsistency_detection', recordOnly: { dataLakeId: 'lakeDoc1' } }
+    );
+    expect(h.detectLakeInconsistenciesModel.mock.calls[0][1].endUserId).toBe(PLATFORM_LAKES_SYSTEM_USER_ID);
   });
 
   it('drops the run, releasing the lease, when the owner account is gone', async () => {

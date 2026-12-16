@@ -88,9 +88,18 @@ import {
   useShadowDetections,
   type ShadowDetectionBulkVerdictResult,
   type CampaignGroupRow,
+  type DetectionAccountActivityRow,
   type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
+import { AccountSpendLine } from './AccountSpendLine';
+import {
+  DetectionBulkSuspendButton,
+  DetectionBulkSuspendDialog,
+  bulkSuspendNotice,
+  bulkSuspendPlan,
+  type BulkSuspendPlan,
+} from './DetectionBulkSuspend';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
 import { signupCorroborationText } from './signupCorroborationText';
 import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
@@ -206,6 +215,7 @@ export type DetectionContext = {
   reviewers: ReviewerNames;
   briefs: ReadonlyMap<string, DetectionCaseBrief>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
+  activity: ReadonlyMap<string, DetectionAccountActivityRow>;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
 };
@@ -303,10 +313,10 @@ export const groupByAccount = (
     .map(([userId, members]) => ({ userId, rows: members }));
 };
 
+/** The account's own facts; its balance and activity are AccountSpendLine's. */
 export const formatAccountFacts = (account: ShadowDetectionAccount): string =>
   [
     account.signupMethod,
-    account.currentCredits === null ? null : `balance ${account.currentCredits.toLocaleString()} credits`,
     account.activeApiKeys > 0
       ? `${account.activeApiKeys.toLocaleString()} API ${account.activeApiKeys === 1 ? 'key' : 'keys'}`
       : null,
@@ -398,29 +408,47 @@ const UserLink: React.FC<{ userId: string; testId: string }> = ({ userId, testId
   </Link>
 );
 
-/** An account link with its status, signup method, balance and active API key count as they are now. */
+type AccountLineContext = Pick<DetectionContext, 'accounts' | 'caseAccounts' | 'activity'>;
+
+/**
+ * An account link with its status, signup method and active API key count as they are now, and under it
+ * its balance, spend, key use and signup grant (AccountSpendLine).
+ */
 const AccountLine: React.FC<{
   userId: string;
-  account: ShadowDetectionAccount | undefined;
+  context: AccountLineContext;
   linkTestId: string;
   testId: string;
-}> = ({ userId, account, linkTestId, testId }) => (
-  <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }} data-testid={testId}>
-    <UserLink userId={userId} testId={linkTestId} />
-    {account && (
-      <StatusChip
-        tone={ACCOUNT_STATUS_DISPLAY[account.status].tone}
-        label={ACCOUNT_STATUS_DISPLAY[account.status].label}
-        data-testid={`${testId}-status`}
-      />
-    )}
-    {account && formatAccountFacts(account) && (
-      <Typography level="body-xs" noWrap sx={muted} data-testid={`${testId}-facts`}>
-        {formatAccountFacts(account)}
-      </Typography>
-    )}
-  </Stack>
-);
+}> = ({ userId, context, linkTestId, testId }) => {
+  const account = context.accounts.get(userId);
+  return (
+    <Stack gap={0.125} sx={{ minWidth: 0 }} data-testid={testId}>
+      <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }}>
+        <UserLink userId={userId} testId={linkTestId} />
+        {account && (
+          <StatusChip
+            tone={ACCOUNT_STATUS_DISPLAY[account.status].tone}
+            label={ACCOUNT_STATUS_DISPLAY[account.status].label}
+            data-testid={`${testId}-status`}
+          />
+        )}
+        {account && formatAccountFacts(account) && (
+          <Typography level="body-xs" noWrap sx={muted} data-testid={`${testId}-facts`}>
+            {formatAccountFacts(account)}
+          </Typography>
+        )}
+      </Stack>
+      {account && (
+        <AccountSpendLine
+          balance={account.currentCredits}
+          spent30d={context.caseAccounts.get(userId)?.spent30d}
+          activity={context.activity.get(userId)}
+          testId={`${testId}-spend`}
+        />
+      )}
+    </Stack>
+  );
+};
 
 // A truncated scan can come back with no peer ids and still mean more signups exist, so it still shows.
 const hasBurstPeers = (peers: ShadowDetectionBurstPeers | undefined): peers is ShadowDetectionBurstPeers =>
@@ -463,7 +491,7 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
         <AccountLine
           key={userId}
           userId={userId}
-          account={context.accounts.get(userId)}
+          context={context}
           linkTestId={`shadow-detection-user-link-${row.id}-${userId}`}
           testId={`shadow-detection-account-${row.id}-${userId}`}
         />
@@ -787,8 +815,8 @@ export const relatedCountLabel = (count: number, listTruncated: boolean, groupTr
 const CampaignGroupEvidence: React.FC<{
   group: CampaignGroupRow;
   now: number;
-  accounts: DetectionContext['accounts'];
-}> = ({ group, now, accounts }) => (
+  context: AccountLineContext;
+}> = ({ group, now, context }) => (
   <Stack gap={1} data-testid="shadow-detection-campaign-group" sx={{ minWidth: 0 }}>
     <Typography level="body-xs" sx={muted}>
       Accounts ({group.totals.direct.toLocaleString()} direct, {group.totals.transitive.toLocaleString()} transitive,{' '}
@@ -802,7 +830,7 @@ const CampaignGroupEvidence: React.FC<{
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <AccountLine
               userId={member.userId}
-              account={accounts.get(member.userId)}
+              context={context}
               linkTestId={`shadow-detection-dialog-user-link-${member.userId}`}
               testId={`shadow-detection-dialog-account-${member.userId}`}
             />
@@ -881,7 +909,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
   now,
   context,
 }) => {
-  if (row.group) return <CampaignGroupEvidence group={row.group} now={now} accounts={context.accounts} />;
+  if (row.group) return <CampaignGroupEvidence group={row.group} now={now} context={context} />;
   const peers = context.burstPeers.get(row.id);
   const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
@@ -896,7 +924,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
           <AccountLine
             key={userId}
             userId={userId}
-            account={context.accounts.get(userId)}
+            context={context}
             linkTestId={`shadow-detection-dialog-user-link-${userId}`}
             testId={`shadow-detection-dialog-account-${userId}`}
           />
@@ -922,7 +950,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
             <AccountLine
               key={userId}
               userId={userId}
-              account={context.accounts.get(userId)}
+              context={context}
               linkTestId={`shadow-detection-dialog-user-link-${userId}`}
               testId={`shadow-detection-dialog-account-${userId}`}
             />
@@ -1521,6 +1549,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [grading, setGrading] = useState<Grading | null>(null);
   const [selection, setSelection] = useState<AdminSelection>(EMPTY_SELECTION);
   const [bulkGrading, setBulkGrading] = useState<readonly ShadowDetectionRow[] | null>(null);
+  const [bulkSuspend, setBulkSuspend] = useState<BulkSuspendPlan | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [groupAccounts, setGroupAccounts] = useState(false);
   const [sort, setSort] = useState<DataTableSort>();
@@ -1547,6 +1576,7 @@ export const ShadowDetectionsTab: React.FC = () => {
     setSelectionFilterKey(filterKey);
     setSelection(EMPTY_SELECTION);
     setBulkGrading(null);
+    setBulkSuspend(null);
     setGrading(null);
     setNotice(null);
   }
@@ -1556,6 +1586,7 @@ export const ShadowDetectionsTab: React.FC = () => {
     setSettledFilterKey(filterKey);
     setSelection(EMPTY_SELECTION);
     setBulkGrading(null);
+    setBulkSuspend(null);
     setGrading(null);
   }
 
@@ -1565,6 +1596,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const reviewers = detections.data?.reviewers;
   const briefs = detections.data?.briefs;
   const caseAccounts = detections.data?.caseAccounts;
+  const accountActivity = detections.data?.accountActivity;
   const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
   const context = useMemo<DetectionContext>(
     () => ({
@@ -1574,10 +1606,21 @@ export const ShadowDetectionsTab: React.FC = () => {
       reviewers: new Map((reviewers ?? []).map(reviewer => [reviewer.userId, reviewer.name])),
       briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
+      activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
     }),
-    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts, campaignNests, detections.data?.truncated]
+    [
+      listed,
+      accounts,
+      burstPeers,
+      reviewers,
+      briefs,
+      caseAccounts,
+      accountActivity,
+      campaignNests,
+      detections.data?.truncated,
+    ]
   );
   // Account grouping is the opt-in alternative to campaign nesting: a table row sits in one group only.
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
@@ -1624,7 +1667,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <AccountLine
               userId={group.userId}
-              account={context.accounts.get(group.userId)}
+              context={context}
               linkTestId={`shadow-detection-group-user-link-${group.userId}`}
               testId={`shadow-detection-group-account-${group.userId}`}
             />
@@ -1655,6 +1698,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         ),
       }));
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
+  const suspendPlan = bulkSuspendPlan(selectedRows);
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
   // `selection.ids`, and counting it would arm a bulk dialog with nothing to grade.
   const listedSelection: AdminSelection =
@@ -1951,6 +1995,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             </Button>
           )}
         </AdminPermissionAction>
+        <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
       </BulkActionBar>
       {grading && (
         <VerdictDialog
@@ -1975,6 +2020,16 @@ export const ShadowDetectionsTab: React.FC = () => {
           initialReason={grading.prefill === 'accept' ? ACCEPTED_AI_REASON : undefined}
           initialOverriding={grading.prefill === 'override'}
           advisoryAssessmentId={grading.advisoryAssessmentId}
+        />
+      )}
+      {bulkSuspend && (
+        <DetectionBulkSuspendDialog
+          plan={bulkSuspend}
+          onClose={() => setBulkSuspend(null)}
+          onDone={outcome => {
+            setSelection(EMPTY_SELECTION);
+            setNotice(bulkSuspendNotice(bulkSuspend, outcome));
+          }}
         />
       )}
       {bulkGrading && (

@@ -1,4 +1,4 @@
-import type { AdminErasureCollection } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type AdminErasureCollection } from '@bike4mind/common';
 import { FabFile, mongoose, withTransaction } from '@bike4mind/database';
 import { findPersonalOrganizationIds, personalFilter, purgePersonalLakeById } from '../users/purgeAccountContent';
 import { findOrganizationFileIds } from '../users/purgeAccountFiles';
@@ -89,6 +89,7 @@ export function assertErasableWithoutAccount(subject: DataSubject, registry: Dat
 export class SubjectErasureExecutor {
   private readonly matcher: SubjectMatcher;
   private personalWorkspaces: Promise<ReadonlySet<string>> | undefined;
+  private createdLakes: Awaited<ReturnType<SubjectMatcher['createdLakes']>> = [];
   private readonly parents: ReadonlySet<string>;
   private readonly deferred = new Map<string, Operation[]>();
 
@@ -105,7 +106,12 @@ export class SubjectErasureExecutor {
 
   /** Erases what the registry decides and returns those decisions, counted per collection. */
   async run(): Promise<AdminErasureCollection[]> {
+    if (this.subject.userId === PLATFORM_LAKES_SYSTEM_USER_ID) {
+      throw new Error('The platform lakes system user cannot be erased');
+    }
     this.deferred.clear();
+    // Before the first batch: the DataLake batch clears the creator these lakes are matched by.
+    if (this.registry.FabFile) this.createdLakes = await this.matcher.createdLakes();
     const plan = new SubjectErasurePlan(this.subject, this.registry, this.session);
     const collections = await plan.collections(this.assertLease, (model, entries) => this.write(model, entries));
     for (const model of orderParentsFirst(this.registry).reverse()) {
@@ -176,7 +182,8 @@ export class SubjectErasureExecutor {
         await lakes.updateMany({ $or: clauses }, { $currentDate: { updatedAt: true } }, { session });
       }
       const owner = this.accountId('delete a file');
-      if ((await findOrganizationFileIds([FabFile.hydrate(file)], owner)).has(String(file._id))) return false;
+      const kept = await findOrganizationFileIds([FabFile.hydrate(file)], owner, this.createdLakes);
+      if (kept.has(String(file._id))) return false;
       await this.assertLease();
       const chunks = this.registry.FabFileChunk;
       if (chunks?.kind === 'viaParent' && chunks.parent === 'FabFile') {

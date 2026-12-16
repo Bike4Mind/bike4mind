@@ -47,7 +47,12 @@ import type {
   AttachmentUploadProgress,
   AttachmentUploadResult,
   ChatArtifactContent,
+  ChatArtifactAccessChange,
+  ChatArtifactActionResult,
   ChatArtifactCounts,
+  ChatArtifactCountsQuery,
+  ChatArtifactDownloadResult,
+  ChatArtifactUnpublishResult,
   ChatArtifactLibrary,
   ChatArtifactListQuery,
   ChatArtifactVersionContent,
@@ -354,8 +359,14 @@ export const IPC_CHANNELS = {
   chatArtifactCounts: 'chat:artifact-counts',
   chatListArtifactVersions: 'chat:list-artifact-versions',
   chatReadArtifactVersion: 'chat:read-artifact-version',
+  chatReadArtifactThumbnail: 'chat:read-artifact-thumbnail',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
+  chatRenameArtifact: 'chat:rename-artifact',
+  chatSetArtifactAccess: 'chat:set-artifact-access',
+  chatDeleteArtifact: 'chat:delete-artifact',
+  chatUnpublishArtifact: 'chat:unpublish-artifact',
+  chatDownloadArtifact: 'chat:download-artifact',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
   chatListVideoJobs: 'chat:list-video-jobs',
@@ -1242,14 +1253,16 @@ export interface DesktopApi {
      * `error` on the result, which the place renders (see ChatArtifactLibrary).
      */
     listArtifacts(query?: ChatArtifactListQuery): Promise<ChatArtifactLibrary>;
-    /** How many artifacts the account has per origin. Never rejects. */
-    artifactCounts(): Promise<ChatArtifactCounts>;
+    /** How many artifacts the account has per origin and per type. Never rejects. */
+    artifactCounts(query?: ChatArtifactCountsQuery): Promise<ChatArtifactCounts>;
     /** One artifact's body, fetched when the user opens its row. Never rejects. */
     readArtifact(artifactId: string): Promise<ChatArtifactContent>;
     /** Every stored version of one artifact, newest first. Never rejects. */
     listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
     /** One stored version's body. Never rejects. */
     readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
+    /** The live page's thumbnail as a data: URL, or null when there is none to draw. Never rejects. */
+    readArtifactThumbnail(artifactId: string): Promise<string | null>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
@@ -1267,6 +1280,25 @@ export interface DesktopApi {
      * artifact has never been published.
      */
     readArtifactPublishState(artifactId: string): Promise<ChatArtifactPublish | null>;
+    /** Retitle a library artifact (`PUT /api/artifacts/:id`). Never rejects. */
+    renameArtifact(artifactId: string, title: string): Promise<ChatArtifactActionResult>;
+    /**
+     * Change who can open a live page in place (`PATCH /api/publish/artifacts/:publicId`), so its
+     * link and any older page stay consistent. Never rejects.
+     */
+    setArtifactAccess(change: ChatArtifactAccessChange): Promise<ChatArtifactActionResult>;
+    /**
+     * Soft-delete a library artifact. With `unpublish`, the server also takes down its live pages.
+     * Never rejects.
+     */
+    deleteArtifact(artifactId: string, unpublish: boolean): Promise<ChatArtifactActionResult>;
+    /**
+     * Take down EVERY live page published from the artifact, in one request
+     * (`DELETE /api/publish/artifacts?sourceArtifactId=`), however many there are. Never rejects.
+     */
+    unpublishArtifact(artifactId: string): Promise<ChatArtifactUnpublishResult>;
+    /** Save the artifact's current body to a file the user picks in a save dialog. Never rejects. */
+    downloadArtifact(artifactId: string): Promise<ChatArtifactDownloadResult>;
     /** Which publish step is in flight, so a large bundle is not a frozen card. */
     onArtifactPublishProgress(listener: (progress: ChatArtifactPublishProgress) => void): () => void;
     /**

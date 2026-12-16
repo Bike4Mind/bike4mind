@@ -88,6 +88,7 @@ const SNAPSHOT_FIELDS = {
   datalakeTag: 1,
   fileTagPrefix: 1,
   createdByUserId: 1,
+  ownerKind: 1,
   organizationId: 1,
   requiredPassageTokenTarget: 1,
   // Subpaths rather than the whole field, so this scan asks for exactly what `storedInconsistency`
@@ -114,6 +115,7 @@ type SweepLake = Pick<
   | 'datalakeTag'
   | 'fileTagPrefix'
   | 'createdByUserId'
+  | 'ownerKind'
   | 'organizationId'
   | 'requiredPassageTokenTarget'
   | 'inconsistencyReport'

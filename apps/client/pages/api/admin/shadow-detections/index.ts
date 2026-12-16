@@ -4,12 +4,14 @@ import {
   shadowDetectionListQuerySchema,
   shadowDetectionListSchema,
 } from '@bike4mind/common';
-import { shadowDetectionRepository } from '@bike4mind/database';
+import { shadowDetectionRepository, userRepository } from '@bike4mind/database';
+import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { loadCaseBriefs, type CaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { adminApi } from '@server/middlewares/adminApi';
+import { findDetectionAccountActivity } from '@server/admin/detectionAccountActivity';
 import { respond } from '@server/utils/respond';
 
 const ONE_MINUTE_MS = 60_000;
@@ -17,8 +19,9 @@ export const SHADOW_DETECTIONS_RATE_LIMIT = 60;
 
 /**
  * The admin Detections page: what the abuse detectors would have done (shadow detections), newest
- * first, with per-detector, per-policy verdict counts, the current state of the accounts they name and
- * a deterministic case brief per detection. A failed brief read leaves the briefs out, not the page.
+ * first, with per-detector, per-policy verdict counts, the current state and API key and grant activity
+ * of the accounts they name and a deterministic case brief per detection. A failed brief or activity read leaves
+ * that part out, not the page.
  * Read-only; grading is POST ./verdict (one) or ./bulk-verdict (several).
  */
 const handler = adminApi({
@@ -36,6 +39,18 @@ const handler = adminApi({
         shadowDetectionRepository.summarize(),
       ]);
       const { accounts, burstPeers, reviewers } = await shadowDetectionRepository.listContext(data);
+      const activityRead = findDetectionAccountActivity(
+        accounts.map(account => account.userId),
+        {
+          lastApiKeyUseByUserIds: ids => userApiKeyRepository.lastUsedAtByUserIds(ids),
+          signupGrantReceivedByIds: ids => userRepository.signupGrantReceivedByIds(ids),
+        }
+      ).catch((error: unknown) => {
+        req.logger.warn('Detection account activity could not be read; listing without it', {
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
+        return [];
+      });
       const { caseAccounts, briefs } = await loadCaseBriefs({
         items: data,
         burstPeers,
@@ -50,12 +65,14 @@ const handler = adminApi({
         });
         return { caseAccounts: [], briefs: [] };
       });
+      const accountActivity = await activityRead;
       res.setHeader('Cache-Control', 'private, no-store');
       respond(res, shadowDetectionListSchema, {
         data,
         truncated,
         summary,
         accounts,
+        accountActivity,
         burstPeers,
         reviewers,
         caseAccounts,

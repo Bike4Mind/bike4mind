@@ -42,6 +42,9 @@ const send = (invalidateQueries: ReturnType<typeof vi.fn>) =>
     skipRapidReply: true,
   } as unknown as HandlerArgs);
 
+// The composer defaults to turns; these suites cover the legacy /api/ai/llm path unless a block opts back in.
+beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
+
 describe('handleLLMCommand - a model turned off after the picker loaded', () => {
   beforeEach(() => {
     post.mockReset();

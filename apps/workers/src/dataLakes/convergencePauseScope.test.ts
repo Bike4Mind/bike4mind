@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { z } from 'zod';
-import { provenancePayloadShape, shouldHaltConvergence, SettingScopeLevel } from '@bike4mind/common';
+import {
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  provenancePayloadShape,
+  shouldHaltConvergence,
+  SettingScopeLevel,
+} from '@bike4mind/common';
 import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils';
 import {
   buildChunkRescueMessage,
@@ -79,6 +84,16 @@ beforeEach(() => {
 });
 
 describe('buildScopedLakeFilter (which lakes an override set can reach)', () => {
+  it('reaches platform lakes through an owner-rung row for the platform principal', () => {
+    expect(buildScopedLakeFilter([row(SettingScopeLevel.Owner, PLATFORM_LAKES_SYSTEM_USER_ID, 'true')])).toEqual({
+      $or: [
+        { createdByUserId: { $in: [PLATFORM_LAKES_SYSTEM_USER_ID] } },
+        { organizationId: { $in: [PLATFORM_LAKES_SYSTEM_USER_ID] } },
+        { ownerKind: 'platform' },
+      ],
+    });
+  });
+
   it('addresses a lake-rung row by id', () => {
     expect(buildScopedLakeFilter([row(SettingScopeLevel.Lake, LAKE_A, 'true')])).toEqual({
       $or: [{ _id: { $in: [LAKE_A] } }],

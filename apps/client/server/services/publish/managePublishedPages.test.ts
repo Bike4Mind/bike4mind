@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HTTPError } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
@@ -124,6 +124,10 @@ beforeEach(() => {
 });
 
 describe('listPublishedPages', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const row = (overrides: Record<string, unknown>) => ({ publicId: 'p', title: 'T', ownerId: 'owner-1', ...overrides });
 
   it.each(['previous-owner', 'owner-1'])(
@@ -169,6 +173,48 @@ describe('listPublishedPages', () => {
     mocks.aggregate.mockResolvedValueOnce([{ rows, total: [{ n: 1 }] }]);
     const admin = await listPublishedPages({ user: { id: 'admin', isAdmin: true } });
     expect(admin.items[0]).toHaveProperty('ownerId', 'someone');
+  });
+
+  it('gives owner-scoped rows the 7-day view trend and last view, never the raw buckets', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
+    const today = new Date().toISOString().slice(0, 10);
+    const lastViewedAt = new Date('2026-01-02T03:04:05Z');
+    mocks.aggregate.mockResolvedValueOnce([
+      { rows: [row({ dailyViews: [{ day: today, count: 4 }], lastViewedAt })], total: [{ n: 1 }] },
+    ]);
+    const result = await listPublishedPages({ user: OWNER, sourceArtifactId: 'a-1' });
+    expect(result.items[0]).toMatchObject({
+      viewsLast7Days: [0, 0, 0, 0, 0, 0, 4],
+      lastViewedAt: lastViewedAt.toISOString(),
+    });
+    expect(result.items[0]).not.toHaveProperty('dailyViews');
+    const [pipeline] = mocks.aggregate.mock.calls[0] as [Array<Record<string, Record<string, unknown>>>];
+    const projection = (pipeline[1].$facet.rows as Array<Record<string, Record<string, unknown>>>).find(
+      stage => stage.$project
+    )?.$project;
+    expect(projection).toMatchObject({ dailyViews: 1, lastViewedAt: 1 });
+  });
+
+  it('leaves the view trend off a browse listing', async () => {
+    mocks.aggregate.mockResolvedValueOnce([{ rows: [row({ ownerId: 'someone' })], total: [{ n: 1 }] }]);
+    const result = await listPublishedPages({ user: OWNER });
+    expect(result.items[0]).not.toHaveProperty('viewsLast7Days');
+    expect(result.items[0]).not.toHaveProperty('lastViewedAt');
+    const [pipeline] = mocks.aggregate.mock.calls[0] as [Array<Record<string, Record<string, unknown>>>];
+    const projection = (pipeline[1].$facet.rows as Array<Record<string, Record<string, unknown>>>).find(
+      stage => stage.$project
+    )?.$project;
+    expect(projection).not.toHaveProperty('dailyViews');
+  });
+
+  it('leaves the view trend off an admin browse listing too', async () => {
+    mocks.aggregate.mockResolvedValueOnce([
+      { rows: [row({ ownerId: 'someone', dailyViews: [{ day: '2026-01-01', count: 3 }] })], total: [{ n: 1 }] },
+    ]);
+    const result = await listPublishedPages({ user: { id: 'admin', isAdmin: true } });
+    expect(result.items[0]).not.toHaveProperty('viewsLast7Days');
+    expect(result.items[0]).not.toHaveProperty('dailyViews');
   });
 
   it('signs a thumbnail only for the callers own rows on mine and computes facets', async () => {

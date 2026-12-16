@@ -32,6 +32,7 @@ import { Logger } from '@bike4mind/observability';
 import { assertOwnerHasCredits, assertKeySpendWithinCap, apiKeyService } from '@bike4mind/services';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { executeCompletion, resolveOpenAiBareModelAlias } from '@bike4mind/services/cliCompletions';
 import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
 import {
@@ -393,6 +394,7 @@ async function buildEmbedServerTools(args: {
       users: ownerScopedUsers,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       organizations: organizationRepository,
       usageEvents: usageEventRepository,

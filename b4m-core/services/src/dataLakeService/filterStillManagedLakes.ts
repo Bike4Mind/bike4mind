@@ -66,7 +66,7 @@ export async function filterStillManagedLakes(
   const trustCreatorRung = !!db.dataLakeAccessGrants;
   return lakes.filter(lake =>
     canManageLake(
-      trustCreatorRung ? lake : { createdByUserId: '', organizationId: lake.organizationId },
+      trustCreatorRung ? lake : { createdByUserId: '', ownerKind: lake.ownerKind, organizationId: lake.organizationId },
       actor,
       grantResolver.get(lake.id)
     )

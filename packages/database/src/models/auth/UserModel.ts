@@ -1000,6 +1000,23 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
   }
 
+  async findActiveAdminEmails(limit: number): Promise<Array<{ id: string; email: string }>> {
+    const docs = await this.model
+      .find({
+        isAdmin: true,
+        isSystem: { $ne: true },
+        isBanned: { $ne: true },
+        deletedAt: { $exists: false },
+        deletion: null,
+        email: { $nin: [null, ''] },
+      })
+      .sort({ _id: 1 })
+      .limit(limit)
+      .select('email')
+      .lean({ virtuals: true });
+    return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
   async findDigestRecipientsByIds(ids: string[]): Promise<LakeDigestRecipient[]> {
     if (ids.length === 0) return [];
     const docs = await this.model
@@ -1251,6 +1268,24 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       moderation: d.moderation?.status ? { status: d.moderation.status } : null,
       currentCredits: d.currentCredits ?? 0,
     }));
+  }
+
+  /**
+   * Whether each user's staged signup grant has paid any credits; users without a staged grant (created
+   * before grants were staged) or with one still pending email verification (nothing released yet) are absent.
+   */
+  async signupGrantReceivedByIds(ids: string[]): Promise<Record<string, boolean>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return {};
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) }, signupGrant: { $exists: true, $ne: null } })
+      .select('signupGrant.stage signupGrant.creditsReleased')
+      .lean();
+    return Object.fromEntries(
+      docs
+        .filter(doc => doc.signupGrant?.stage !== 'pending_email')
+        .map(doc => [String(doc._id), (doc.signupGrant?.creditsReleased ?? 0) > 0])
+    );
   }
 
   async searchCollections(

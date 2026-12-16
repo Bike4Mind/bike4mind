@@ -66,7 +66,7 @@ import {
 } from '@shared/ipc';
 import type { McpMutationResult, McpServerInput, McpServersState } from '@shared/mcp';
 import { NO_SKILLS } from '@shared/skills';
-import type { AuthService } from '../auth';
+import { onAuthStateChanged, type AuthService } from '../auth';
 import { createMainLogger } from '../logger';
 import { LocalContextPreference } from './LocalContextPreference';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
@@ -385,7 +385,14 @@ export function registerChat(
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
-  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), logger);
+  const accountScopeKey = () => {
+    const scope = sessionScopeFor(auth.getState());
+    return scope ? sessionScopeKey(scope) : null;
+  };
+  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
+    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+  });
+  onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
   const localSizing = localContextSizing({
@@ -1141,13 +1148,34 @@ export function registerChat(
   });
 
   ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
-  ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, () => artifactLibrary.counts());
+  ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, (_event, query: unknown) => artifactLibrary.counts(query));
+  ipcMain.handle(IPC_CHANNELS.chatRenameArtifact, (_event, artifactId: unknown, title: unknown) =>
+    artifactLibrary.rename(artifactId, title)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatSetArtifactAccess, (_event, change: unknown) => artifactLibrary.setAccess(change));
+  ipcMain.handle(IPC_CHANNELS.chatDeleteArtifact, (_event, artifactId: unknown, unpublish: unknown) =>
+    artifactLibrary.delete(artifactId, unpublish)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatUnpublishArtifact, (_event, artifactId: unknown) =>
+    artifactLibrary.unpublish(artifactId)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatDownloadArtifact, (event, artifactId: unknown) =>
+    artifactLibrary.download(artifactId, async suggestedName => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const options = { defaultPath: join(app.getPath('downloads'), suggestedName) };
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    })
+  );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifact, (_event, artifactId: string) => artifactLibrary.read(artifactId));
   ipcMain.handle(IPC_CHANNELS.chatListArtifactVersions, (_event, artifactId: string) =>
     artifactLibrary.listVersions(artifactId)
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
     artifactLibrary.readVersion(artifactId, version)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactThumbnail, (_event, artifactId: string) =>
+    artifactLibrary.readThumbnail(artifactId)
   );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
@@ -1393,10 +1421,7 @@ export function registerChat(
     userData,
     store,
     attachments,
-    scopeKey: () => {
-      const scope = sessionScopeFor(auth.getState());
-      return scope ? sessionScopeKey(scope) : null;
-    },
+    scopeKey: accountScopeKey,
     pickModel: () => service.modelForNewSession().catch(() => undefined),
     webChatModels: async () => {
       const catalog = await service.listWebChatModels().catch(() => null);

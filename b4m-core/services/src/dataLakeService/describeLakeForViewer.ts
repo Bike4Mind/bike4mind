@@ -5,7 +5,7 @@ import { canManageLake, isEffectiveOwner, type LakeGrant } from './manageRule';
 
 type ViewerLake = Pick<
   IDataLakeDocument,
-  'id' | 'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
+  'id' | 'createdByUserId' | 'ownerKind' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
 >;
 
 export interface DescribeLakeForViewerDeps {

@@ -40,7 +40,8 @@ export function ArtifactSourceLine({ artifact }: { artifact: SourceFields }) {
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
         color="neutral"
         underline="hover"
-        sx={{ fontWeight: 500, color: 'inherit', textDecorationColor: 'currentColor' }}
+        // Inline, not Joy's inline-flex, so a long name is cut by the line's ellipsis instead of vanishing.
+        sx={{ display: 'inline', fontWeight: 500, color: 'inherit', textDecorationColor: 'currentColor' }}
         data-testid="artifact-source-link"
       >
         {artifact.sourceName || `Untitled ${source.kind}`}

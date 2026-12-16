@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { DataLakeStatus } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type DataLakeStatus } from '@bike4mind/common';
 
 // Isolate the service's own logic (policy selection, member fetch, truncation, capping) from the
 // cached platform-settings read. scopeForLake stays real - the service passes it straight through.
@@ -646,6 +646,7 @@ describe('computeLakeMemoryHealth', () => {
   const memoryLake = {
     datalakeTag: 'datalake:acme',
     createdByUserId: 'u1',
+    ownerKind: undefined as 'platform' | undefined,
     lakeMemoryEnabled: true,
     lakeMemoryExtractionAt: null as Date | null,
     lakeMemoryCursor: null as string | null,
@@ -666,6 +667,16 @@ describe('computeLakeMemoryHealth', () => {
     const db = memoryDb({ lastBuiltAt: '2026-09-01T00:00:00.000Z', factCount: 5, sourceDocumentCount: 2 }, false);
     const health = await computeLakeMemoryHealth(memoryLake, db as never);
     expect(health.state).toBe('platform-off');
+  });
+
+  it('reads a platform lake coverage under the platform principal, not the creator', async () => {
+    const db = memoryDb(NO_COVERAGE);
+    await computeLakeMemoryHealth({ ...memoryLake, ownerKind: 'platform' }, db as never);
+    expect(db.memoryLedger.aggregateLakeMemoryCoverage).toHaveBeenCalledWith(
+      'lake',
+      memoryLake.datalakeTag,
+      PLATFORM_LAKES_SYSTEM_USER_ID
+    );
   });
 
   it('returns lake-off when the platform is enabled but the lake opted out', async () => {
