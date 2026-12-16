@@ -288,6 +288,27 @@ test('fetchWeb result is authoritative: an empty feed replaces the snapshot with
   assert.deepEqual(mergeRefresh(snapshot, result), []);
 });
 
+test('an authoritative web result stays authoritative at the page limit: no snapshot note older than the walk survives', async () => {
+  const fetchImpl = async () =>
+    jsonResponse({
+      data: [note('v2', '2026-12-15T05:00:00Z', 'Newest', [{ category: 'new', text: 'a', importance: 1 }])],
+      next_cursor: 'more',
+    });
+  const result = await fetchWeb({ fetchImpl, now: NOW, pageSize: 1, maxPages: 1 });
+  assert.equal(result.floorDate, '2026-12-15');
+  const withdrawn = { date: '2026-12-10', headline: 'withdrawn', items: [], links: [] };
+  const merged = mergeRefresh([withdrawn], result, { authoritative: true });
+  assert.deepEqual(
+    merged.map((entry) => entry.headline),
+    ['Newest']
+  );
+  // The partial merge (Desktop) takes the floor day and older from the snapshot, which is what Web must not do.
+  assert.deepEqual(
+    mergeRefresh([withdrawn], result).map((entry) => entry.headline),
+    ['withdrawn']
+  );
+});
+
 test('fetchWeb rejects on an HTTP error or an unexpected shape', async () => {
   await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({}, false, 503), now: NOW }), /503/);
   await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({ nope: 1 }), now: NOW }), /unexpected shape/);
