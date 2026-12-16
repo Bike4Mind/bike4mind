@@ -1,10 +1,18 @@
+@import '@fontsource-variable/inter';
+
 /**
- * Global styles. Infima variable overrides below match the Bike4Mind app
- * brand palette (app.bike4mind.com): primary interactive blue #0B6BCB,
- * hover #0959AA, accent #3b82f6, dark navy #0A3D50.
+ * Global styles: a neutral, minimal theme. Surfaces and text are greys, and the Bike4Mind app blue
+ * (#0B6BCB) is reserved for links. Prefer Infima variables here over overriding component markup.
  */
 
 :root {
+  --docs-ink: #18181b;
+  --docs-text: #3f3f46;
+  --docs-muted: #6b6b74;
+  --docs-line: #ececee;
+  --docs-surface: #f6f6f7;
+  --docs-background: #fff;
+
   --ifm-color-primary: #0b6bcb;
   --ifm-color-primary-dark: #0a60b7;
   --ifm-color-primary-darker: #0959aa;
@@ -12,13 +20,36 @@
   --ifm-color-primary-light: #1e79d6;
   --ifm-color-primary-lighter: #2b82db;
   --ifm-color-primary-lightest: #3b82f6;
-  --ifm-code-font-size: 95%;
-  --ifm-footer-background-color: #0a3d50;
   --docusaurus-highlighted-code-line-bg: rgba(11, 107, 203, 0.1);
+
+  --ifm-font-family-base: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --ifm-font-size-base: 15px;
+  --ifm-line-height-base: 1.7;
+  --ifm-font-weight-bold: 600;
+  --ifm-heading-font-weight: 600;
+  --ifm-h1-font-size: 2.1rem;
+  --ifm-h2-font-size: 1.4rem;
+  --ifm-h3-font-size: 1.1rem;
+  --ifm-code-font-size: 87%;
+
+  --ifm-global-radius: 8px;
+  --ifm-navbar-height: 56px;
+  --ifm-navbar-shadow: none;
+  --ifm-menu-color-background-active: transparent;
+  --ifm-menu-color-background-hover: transparent;
+  --ifm-table-stripe-background: transparent;
+  --ifm-footer-background-color: transparent;
 }
 
-/* Lighter blues in dark mode for contrast on dark backgrounds. */
-[data-theme='dark'] {
+/* Infima sets its dark surfaces on html[data-theme='dark'], so a bare [data-theme='dark'] loses. */
+html[data-theme='dark'] {
+  --docs-ink: #f4f4f5;
+  --docs-text: #c4c4cc;
+  --docs-muted: #94949e;
+  --docs-line: #242428;
+  --docs-surface: #18181b;
+  --docs-background: #0e0e10;
+
   --ifm-color-primary: #5ba1f0;
   --ifm-color-primary-dark: #3b82f6;
   --ifm-color-primary-darker: #2e7de8;
@@ -29,18 +60,198 @@
   --docusaurus-highlighted-code-line-bg: rgba(91, 161, 240, 0.15);
 }
 
-/* Keep the footer navy in both themes (its text is already light). */
-[data-theme='dark'] .footer--dark {
-  --ifm-footer-background-color: #0a2e40;
+:root,
+html[data-theme='dark'] {
+  --ifm-background-color: var(--docs-background);
+  --ifm-background-surface-color: var(--docs-background);
+  --ifm-navbar-background-color: var(--docs-background);
+  --ifm-font-color-base: var(--docs-text);
+  --ifm-heading-color: var(--docs-ink);
+  --ifm-breadcrumb-color-active: var(--docs-muted);
+  --ifm-menu-color: var(--docs-muted);
+  --ifm-menu-color-active: var(--docs-ink);
+  --ifm-navbar-link-color: var(--docs-muted);
+  --ifm-navbar-link-hover-color: var(--docs-ink);
+  --ifm-table-border-color: var(--docs-line);
+  /* Also draws the sidebar divider. */
+  --ifm-toc-border-color: transparent;
+}
+
+/* Navbar */
+.navbar {
+  border-bottom: 1px solid var(--docs-line);
+}
+
+.navbar__title {
+  font-weight: 600;
+  color: var(--docs-ink);
+}
+
+.navbar__link {
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.navbar .navbar__search-input {
+  height: 34px;
+  border: 1px solid var(--docs-line);
+  border-radius: var(--ifm-global-radius);
+  background-color: var(--docs-surface);
+}
+
+/* Sidebar */
+.theme-doc-sidebar-menu {
+  font-size: 0.9rem;
+}
+
+.menu__link {
+  font-weight: 400;
+}
+
+.menu__link:hover {
+  color: var(--docs-ink);
+}
+
+.menu__link--active:not(.menu__link--sublist) {
+  font-weight: 600;
+}
+
+.menu__caret::before,
+.menu__link--sublist-caret::after {
+  background-size: 1.1rem;
+  opacity: 0.5;
 }
 
 /* Audience headings (Use, Build, Run, Contribute) that group categories in sidebars.ts. */
-.sidebar-audience-heading {
-  margin-top: 1rem;
+/* .menu__list scopes this above Infima's list-item margin. */
+.menu__list .sidebar-audience-heading {
+  margin-top: 1.5rem;
   padding: 0.25rem var(--ifm-menu-link-padding-horizontal);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--ifm-color-emphasis-600);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--docs-ink);
+}
+
+/* Content */
+.theme-doc-markdown,
+.pagination-nav {
+  max-width: 44rem;
+}
+
+.markdown {
+  --ifm-h1-vertical-rhythm-bottom: 1;
+  --ifm-h2-vertical-rhythm-top: 2.6;
+}
+
+.markdown h1:first-child {
+  --ifm-h1-font-size: 2.1rem;
+}
+
+.markdown :is(h1, h2, h3, h4) {
+  letter-spacing: -0.02em;
+}
+
+.markdown strong {
+  color: var(--docs-ink);
+}
+
+.markdown :not(pre) > code {
+  border: 1px solid var(--docs-line);
+  border-radius: 5px;
+  background: var(--docs-surface);
+}
+
+.theme-code-block {
+  border: 1px solid var(--docs-line);
+  box-shadow: none;
+}
+
+.markdown table {
+  font-size: 0.9rem;
+}
+
+.markdown table :is(th, td) {
+  border-width: 0 0 1px;
+  text-align: left;
+}
+
+.markdown table thead tr {
+  border-bottom: 0;
+}
+
+.breadcrumbs__link {
+  --ifm-breadcrumb-item-background-active: transparent;
+  padding-inline: 0;
+  font-size: 0.82rem;
+  color: var(--docs-muted);
+}
+
+.table-of-contents {
+  font-size: 0.82rem;
+}
+
+.table-of-contents__link {
+  color: var(--docs-muted);
+}
+
+.table-of-contents__link--active {
+  font-weight: 500;
+  color: var(--docs-ink);
+}
+
+.pagination-nav__link {
+  border-color: var(--docs-line);
+}
+
+/* Callouts: one neutral surface; only the icon carries the type's color. */
+.theme-admonition {
+  --ifm-alert-background-color: var(--docs-surface);
+  --ifm-alert-background-color-highlight: var(--docs-line);
+  --ifm-alert-border-color: var(--docs-line);
+  --ifm-alert-foreground-color: var(--docs-text);
+  --ifm-alert-border-left-width: 1px;
+  --ifm-alert-border-width: 1px;
+  --docs-callout-icon: var(--docs-muted);
+  border: 1px solid var(--docs-line);
+  box-shadow: none;
+}
+
+.theme-admonition-tip {
+  --docs-callout-icon: var(--ifm-color-success-dark);
+}
+
+.theme-admonition-info {
+  --docs-callout-icon: var(--ifm-color-primary);
+}
+
+.theme-admonition-warning,
+.theme-admonition-caution {
+  --docs-callout-icon: var(--ifm-color-warning-darkest);
+}
+
+.theme-admonition-danger {
+  --docs-callout-icon: var(--ifm-color-danger);
+}
+
+.theme-admonition [class*='admonitionHeading'] {
+  color: var(--docs-ink);
+  text-transform: none;
+}
+
+.theme-admonition [class*='admonitionIcon'] svg {
+  fill: var(--docs-callout-icon);
+}
+
+/* Footer */
+.footer {
+  --ifm-footer-color: var(--docs-muted);
+  --ifm-footer-link-color: var(--docs-muted);
+  --ifm-footer-title-color: var(--docs-ink);
+  padding-block: 2.5rem;
+  border-top: 1px solid var(--docs-line);
+  font-size: 0.85rem;
+}
+
+.footer__copyright {
+  font-size: 0.8rem;
 }
