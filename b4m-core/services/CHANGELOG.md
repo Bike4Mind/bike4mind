@@ -1,5 +1,41 @@
 # @bike4mind/services
 
+## 33.9.0
+
+### Minor Changes
+
+- [#10454](https://github.com/Bike4Mind/bike4mind/pull/10454) [`4e070cc`](https://github.com/Bike4Mind/bike4mind/commit/4e070cc2e0d7b07209c50e9b3d9715e9af8d2911) Thanks [@onoya](https://github.com/onoya)! - merge Live Artifacts into Artifacts, default to Live
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10481](https://github.com/Bike4Mind/bike4mind/pull/10481) [`a7642f5`](https://github.com/Bike4Mind/bike4mind/commit/a7642f55a6f442e2b58f2547037226c4a724e714) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform owner kind, system principal and erasure guards
+
+- [#10484](https://github.com/Bike4Mind/bike4mind/pull/10484) [`bacc28a`](https://github.com/Bike4Mind/bike4mind/commit/bacc28a1ab8edcdeb4faf76c2fea8b9acd443c43) Thanks [@ken-b4m](https://github.com/ken-b4m)! - refuse connectors, transfer and curator archive/demote/delete on platform lakes
+
+- [#10485](https://github.com/Bike4Mind/bike4mind/pull/10485) [`ea96971`](https://github.com/Bike4Mind/bike4mind/commit/ea96971df09782254b27666f48d52ff101832d21) Thanks [@ken-b4m](https://github.com/ken-b4m)! - bill nobody for platform lake memory and key it to the principal
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+- [#10488](https://github.com/Bike4Mind/bike4mind/pull/10488) [`418bbbe`](https://github.com/Bike4Mind/bike4mind/commit/418bbbe41c894d09b5220784bfdd782eea519233) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lakes stay Private until released, across every read path
+
+- [#10490](https://github.com/Bike4Mind/bike4mind/pull/10490) [`ce6ff8e`](https://github.com/Bike4Mind/bike4mind/commit/ce6ff8eb2e4d23ca7f85a8b18e235806794f3893) Thanks [@ken-b4m](https://github.com/ken-b4m)! - one-click List-Unsubscribe header
+
+- [#10491](https://github.com/Bike4Mind/bike4mind/pull/10491) [`8a9d9a7`](https://github.com/Bike4Mind/bike4mind/commit/8a9d9a7b49129dd8f134a59d7aef0ee8b916d766) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let a lake manager share a lake with a Space as reader
+
+### Patch Changes
+
+- [#10483](https://github.com/Bike4Mind/bike4mind/pull/10483) [`a9ee12c`](https://github.com/Bike4Mind/bike4mind/commit/a9ee12c8f8d86c65e32018d36afe4a642e231a11) Thanks [@ken-b4m](https://github.com/ken-b4m)! - show used-up links, hold inherited join offers and mark withdrawn listings
+
+- Updated dependencies [[`ca221ff`](https://github.com/Bike4Mind/bike4mind/commit/ca221ffb5bab6c39b62588d953318c30b1604ffa), [`4e070cc`](https://github.com/Bike4Mind/bike4mind/commit/4e070cc2e0d7b07209c50e9b3d9715e9af8d2911), [`a6fece0`](https://github.com/Bike4Mind/bike4mind/commit/a6fece0755399d8e146eed047c1b4e7add6804aa), [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b), [`46f05fc`](https://github.com/Bike4Mind/bike4mind/commit/46f05fcc22bbde4b809bc53698e8a6cbf4c3771d), [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a), [`a7642f5`](https://github.com/Bike4Mind/bike4mind/commit/a7642f55a6f442e2b58f2547037226c4a724e714), [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a), [`418bbbe`](https://github.com/Bike4Mind/bike4mind/commit/418bbbe41c894d09b5220784bfdd782eea519233), [`ce6ff8e`](https://github.com/Bike4Mind/bike4mind/commit/ce6ff8eb2e4d23ca7f85a8b18e235806794f3893), [`8a9d9a7`](https://github.com/Bike4Mind/bike4mind/commit/8a9d9a7b49129dd8f134a59d7aef0ee8b916d766)]:
+  - @bike4mind/common@35.9.0
+  - @bike4mind/agents@1.11.3
+  - @bike4mind/auth@1.5.26
+  - @bike4mind/db-core@1.1.14
+  - @bike4mind/fab-pipeline@4.0.16
+  - @bike4mind/llm-adapters@2.15.2
+  - @bike4mind/mcp@2.3.16
+  - @bike4mind/utils@13.4.9
+
 ## 33.8.1
 
 ### Patch Changes
