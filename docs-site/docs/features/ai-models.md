@@ -42,10 +42,10 @@ The lists below cover the main models Bike4Mind ships with. Your model picker sh
 
 ### Anthropic Models (Claude)
 
-Anthropic models are listed from both the Anthropic API and AWS Bedrock, except Claude Fable 5.2, which is available through the Anthropic API only, and Claude Opus 4.5 and Claude Opus 4.1, which are available through AWS Bedrock only.
+Anthropic models are listed from both the Anthropic API and AWS Bedrock, except the Claude Fable models, which are available through the Anthropic API only, and Claude Opus 4.5, which is available through AWS Bedrock only.
 
 - **Claude Fable 5.2**, **Claude Fable 5.1**, and **Claude Fable 5** - Built for complex, long-running agentic tasks. Their safety classifiers can decline some requests, including benign security or life-sciences work; when that happens the request continues on a Claude Opus fallback model rather than failing.
-- **Claude Opus 5.5**, **Claude Opus 5**, **Claude Opus 4.8**, **Claude Opus 4.7**, **Claude Opus 4.6**, **Claude Opus 4.5** (AWS Bedrock), and **Claude Opus 4.1** (AWS Bedrock)
+- **Claude Opus 5.5**, **Claude Opus 5**, **Claude Opus 4.8**, **Claude Opus 4.7**, **Claude Opus 4.6**, and **Claude Opus 4.5** (AWS Bedrock)
 - **Claude Sonnet 5.5**, **Claude Sonnet 5**, **Claude Sonnet 4.6**
 - **Claude Haiku 5.5** - Anthropic's fastest model, for high-volume, latency-sensitive work
 - **Claude Haiku 4.5**
@@ -104,7 +104,6 @@ The model picker hides a model from the date shown. Move saved notebooks, agents
 
 | Model | Hidden from the picker on |
 |-------|---------------------------|
-| Claude Opus 4.1 (AWS Bedrock) | 2027-01-08 |
 | GPT-4o and GPT-4o Mini | 2027-01-14 |
 | GPT-Image-2 | 2027-02-10 |
 | Gemini 2.5 Flash Image | 2027-03-15 |
