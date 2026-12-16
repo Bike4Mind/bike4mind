@@ -28,7 +28,7 @@ Select **Save future-run defaults** to keep your choices. They apply when you ne
 
 The preset is experimental and opt-in. It never applies on its own.
 
-**Use current Sonnet workers, inherited review** fills in the role selectors:
+**Use current Sonnet workers, inherited review** fills in the role selectors. It also clears **Permitted spawn overrides** and the upgrade models and roles, so set them again before you save:
 
 - Implementation and exploration use the newest available Sonnet model that supports tools.
 - Review stays on **Inherit parent model**.
@@ -41,7 +41,7 @@ A cheaper model costs less per request, but a helper may need more attempts to f
 
 A helper that cannot finish its task can ask for a stronger model. You decide whether it gets one:
 
-- Under **Models available for an approved task upgrade**, choose the models a helper may be upgraded to. Under **Allowed upgrade roles**, choose which roles may be upgraded. A request outside these lists cannot be approved.
+- Under **Models available for an approved task upgrade**, choose the models a helper may be upgraded to. In the roles selector under the same heading, choose which roles may be upgraded. A request outside these lists cannot be approved.
 - Desktop always asks first. Automatic upgrades are not available.
 - A model cannot approve an upgrade. Only you can, from the helper's agent details.
 
@@ -72,9 +72,9 @@ A run with no budget has no run-level limit. Your account balance and any organi
 
 ### When the budget runs low or out
 
-The run shows a notice once when it has committed 80% of its budget. When the budget runs out, the run pauses:
+The run shows a notice once per budget when it has committed 80% of that budget. When the budget runs out, the run pauses:
 
-- The thread shows "Paused - run budget used". Requests from every agent in the run are refused without being sent, and the work so far is kept.
+- The thread shows "Paused - run budget used". New turns from every agent in the run are refused without being sent, and the work so far is kept. A request already running finishes, and the server refuses any round that no longer fits.
 - Enter a higher number in **New budget** and select **Raise and resume**. The run continues with the sessions the budget had stopped.
 - A budget can only be raised. Buying credits does not raise it.
 - A run that started without a budget cannot be given one. Turn Orchestrate off and on, and enter a budget when you start the new run.
@@ -83,7 +83,7 @@ The run shows a notice once when it has committed 80% of its budget. When the bu
 
 The budget is a strong limit, not an exact one.
 
-- Before a request runs, it claims the most its first round can cost from the budget. Requests running at the same time cannot together be admitted past it, and a claim goes back to the run when its request finishes, fails or is abandoned.
+- Before a request runs, it claims up to the most its next round can cost from the budget. Requests running at the same time cannot together be admitted past it, and a claim goes back to the run when its request finishes, fails or is abandoned.
 - Claims are priced from an estimate of the input. A request that costs more than it claimed is still charged what it cost, so a run can end up over its budget by at most that estimate miss for each request in flight when it stops.
 - A run can pause while credits remain, when the next request's claim does not fit in what is left. When Desktop can read the run's usage, the pause message shows what has been spent, what is reserved and what is left.
 - The budget bounds credits charged. It does not replace your account balance or an organization's member limits, which apply on their own.
