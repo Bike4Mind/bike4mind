@@ -375,7 +375,7 @@ Auto-accept runs these tools without a prompt:
 - `create_file`, `edit_local_file` and `delete_file`. The CLI checkpoints a file before one of these writes it, so `/undo` can restore it.
 - Tools in the [prompt by default](#prompt-by-default-can-be-trusted) category, such as `file_read`, `grep_search` and `web_search`.
 
-Everything else still asks: every shell command, `write_shell_stdin`, `kill_background_shell`, `skill`, every MCP tool and every hook command. A file edit placed by fuzzy matching also asks, so you can check the span it changes. A tool you allowed for the session keeps running without a prompt, as it does in normal mode.
+Everything else still asks: every shell command, `git_commit`, `git_push`, `edit_file`, `write_shell_stdin`, `kill_background_shell`, `skill`, every MCP tool and every hook command. A file edit placed by fuzzy matching also asks, so you can check the span it changes. A tool you allowed for the session keeps running without a prompt, as it does in normal mode.
 
 ## Server-side tools
 
