@@ -204,7 +204,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
           $or: [{ refreshingUntil: { $exists: false } }, { refreshingUntil: null }, { refreshingUntil: { $lte: now } }],
         },
         { $set: { refreshingUntil: lockUntil } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .select('+accessToken +refreshToken');
     return result?.toJSON() ?? null;

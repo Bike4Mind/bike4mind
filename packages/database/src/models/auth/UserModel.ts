@@ -517,7 +517,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const user = await this.model.findOneAndUpdate(
       { _id: userId },
       { $pull: { tags: PENDING_FREE_CREDITS_TAG }, $set: { pendingCreditGrant: null } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return user?.toJSON() ?? null;
   }
@@ -640,7 +640,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       const doc = await this.model.findOneAndUpdate(
         { email },
         { $setOnInsert: { ...defaults, email } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       return doc!;
     } catch (err: unknown) {
@@ -733,7 +733,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   async atomicRecordMfaFailedAttempt(userId: string): Promise<IUserDocument | null> {
     const now = new Date();
     const result = await this.model.findOneAndUpdate({ _id: userId }, mfaAttemptPipeline(now), {
-      new: true,
+      returnDocument: 'after',
       updatePipeline: true,
     });
     return result ? result.toJSON() : null;
@@ -750,7 +750,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const result = await this.model.findOneAndUpdate(
       { _id: userId, $or: [{ 'mfa.lockedUntil': null }, { 'mfa.lockedUntil': { $lte: now } }] },
       mfaAttemptPipeline(now),
-      { new: true, updatePipeline: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     if (result) return { reserved: true, user: result.toJSON() };
     // Locked (or gone): report the current lockout state without counting another attempt.
@@ -875,7 +875,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         },
         $unset: { 'mfa.lastFailedAttempt': 1, 'mfa.lockedUntil': 1, 'mfa.pendingBackupCodes': 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result ? result.toJSON() : null;
   }
@@ -910,7 +910,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         },
         { $unset: ['mfa.totpSecret', 'mfa.pendingBackupCodes', 'mfa.lastFailedAttempt', 'mfa.lockedUntil'] },
       ],
-      { new: true, updatePipeline: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return result ? result.toJSON() : null;
   }
@@ -1313,7 +1313,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           ...(options?.updateLastCreditsPurchasedAt ? { lastCreditsPurchasedAt: new Date() } : {}),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result;
   }
@@ -1365,7 +1365,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: false, projection: { currentCredits: 1 }, updatePipeline: true }
+      { returnDocument: 'before', projection: { currentCredits: 1 }, updatePipeline: true }
     );
     if (!before) return 0;
     return Math.min(credits, Math.max(before.currentCredits ?? 0, 0));
@@ -1390,7 +1390,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: true, updatePipeline: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
   }
 
@@ -1542,7 +1542,11 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   async incrementTokenVersion(userId: string): Promise<number> {
-    const updated = await this.model.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } }, { new: true });
+    const updated = await this.model.findByIdAndUpdate(
+      userId,
+      { $inc: { tokenVersion: 1 } },
+      { returnDocument: 'after' }
+    );
     // A null result means the user was deleted between the caller's findById and this $inc.
     // Falling back to 0 would report a successful revoke that never happened - fail loudly instead.
     if (!updated) throw new NotFoundError(`User ${userId} not found`);
@@ -1569,7 +1573,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -1592,7 +1596,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           'moderation.throttledUntil': status === 'throttled' ? (options?.throttledUntil ?? null) : null,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -2023,7 +2027,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.model.findOneAndUpdate(
       { _id: userId },
       { $set: { 'moderation.appealedAt': new Date(), 'moderation.appealText': appealText } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -2378,7 +2382,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           ],
         },
         { $set: { lastBriefStartedAt: now } },
-        { new: false, projection: { lastBriefStartedAt: 1 }, runValidators: true }
+        { returnDocument: 'before', projection: { lastBriefStartedAt: 1 }, runValidators: true }
       )
       .lean<{ lastBriefStartedAt?: Date | null }>()
       .exec();

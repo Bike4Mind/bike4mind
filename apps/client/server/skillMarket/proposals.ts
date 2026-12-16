@@ -109,7 +109,7 @@ export async function proposeUpdate(
     SkillListingProposal.findOneAndUpdate(
       open,
       { $set: { ...fields, note: fields.note ?? '' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
   let proposal = await replace();
@@ -184,7 +184,7 @@ export async function decideProposal(
     const stamped = await SkillListingProposal.findOneAndUpdate(
       { _id: proposalId, status: 'open' },
       { $set: { status: 'withdrawn', decidedByUserId: user.id, decidedAt: new Date() } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!stamped) throw gone();
     return toPlain(stamped);
@@ -211,7 +211,7 @@ export async function decideProposal(
     const stamped = await SkillListingProposal.findOneAndUpdate(
       { _id: proposalId, status: 'open', contentHash: decision.contentHash },
       { $set: { status: 'declined', decidedByUserId: user.id, decidedAt: new Date(), decisionNote: decision.note } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!stamped) throw await changedOrGone();
     await notifyUser(
@@ -244,7 +244,7 @@ export async function decideProposal(
         ...(decision.note ? { decisionNote: decision.note } : {}),
       },
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!claimed) throw await changedOrGone();
 
@@ -285,7 +285,7 @@ export async function decideProposal(
   const result = await SkillListingProposal.findOneAndUpdate(
     { _id: proposalId, status: 'accepted' },
     { $set: { resultVersionId: version.id } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   return toPlain(result ?? claimed);
 }

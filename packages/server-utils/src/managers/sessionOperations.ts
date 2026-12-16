@@ -167,7 +167,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
         status: 'stopped',
         statusMessage: 'Generation cancelled by user',
       },
-      { new: true } // Return the updated document
+      { returnDocument: 'after' } // Return the updated document
     );
     return stopped ?? quest;
   }

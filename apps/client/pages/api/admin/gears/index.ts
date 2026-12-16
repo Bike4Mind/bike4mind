@@ -80,7 +80,7 @@ const handler = adminApi({
     const updated = await GearOverride.findOneAndUpdate(
       { key },
       { $set: { ...fields, updatedBy: String(req.user.id) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     ).lean();
     const previousFields: Record<string, unknown> = { ...previous };
     await recordAdminActionFromRequest(req, {

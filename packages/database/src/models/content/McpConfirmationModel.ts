@@ -153,7 +153,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, userId, ...live(now) },
       { $set: { status: 'executing', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -171,7 +171,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, userId, ...live(now) },
       { $set: { status: 'declined', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -179,7 +179,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, ...by, ...live(now) },
       { $set: { status: 'withdrawn', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -201,7 +201,7 @@ export const mcpConfirmationRepository = {
           error: 'The action was interrupted; it may or may not have run',
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -230,7 +230,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, status: 'pending', expiresAt: { $lte: now } },
       { $set: { status: 'expired' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 };

@@ -179,7 +179,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
       (unsetOperand
         ? { ...extraOps, $set: setData, $unset: unsetOperand }
         : { ...extraOps, $set: setData }) as mongoose.UpdateQuery<T>,
-      { new: true, ...queryOptions }
+      { returnDocument: 'after', ...queryOptions }
     );
     // Only attach an explicit session when one is set. Passing `.session(null)` tells Mongoose "no
     // session", which overrides the global `transactionAsyncLocalStorage` propagation and silently
@@ -213,7 +213,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
       ...(versioned ? { $inc: { __v: 1 } } : {}),
     } as mongoose.UpdateQuery<T>;
 
-    const query = this.model.findOneAndUpdate(filter, update, { new: true, ...queryOptions });
+    const query = this.model.findOneAndUpdate(filter, update, { returnDocument: 'after', ...queryOptions });
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity (see `_plainUpdate`).
     if (this._txn) {

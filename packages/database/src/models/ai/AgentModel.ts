@@ -157,7 +157,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async incrementCredits(agentId: string, credits: number): Promise<IAgentDocument | null> {
-    return this.agentModel.findByIdAndUpdate(agentId, { $inc: { currentCredits: credits } }, { new: true });
+    return this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $inc: { currentCredits: credits } },
+      { returnDocument: 'after' }
+    );
   }
 
   /**
@@ -169,7 +173,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     const doc = await this.agentModel.findOneAndUpdate(
       { _id: agentId, currentCredits: { $gt: 0 } },
       { $set: { currentCredits: 0 } },
-      { new: false } // return pre-update value to know what was claimed
+      { returnDocument: 'before' } // return pre-update value to know what was claimed
     );
     return doc?.currentCredits ?? 0;
   }
@@ -178,7 +182,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     return this.agentModel.findByIdAndUpdate(
       agentId,
       { $inc: { 'tavernStats.xp': xpGained, 'tavernStats.questsCompleted': 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -188,7 +192,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async incrementQuestsPosted(agentId: string): Promise<IAgentDocument | null> {
-    return this.agentModel.findByIdAndUpdate(agentId, { $inc: { 'tavernStats.questsPosted': 1 } }, { new: true });
+    return this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $inc: { 'tavernStats.questsPosted': 1 } },
+      { returnDocument: 'after' }
+    );
   }
 
   async appendMemory(agentId: string, entry: IMemoryEntry): Promise<IAgentDocument | null> {
@@ -204,7 +212,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -244,7 +252,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async consumePendingMessages(agentId: string): Promise<IPendingAgentMessage[]> {
-    const agent = await this.agentModel.findByIdAndUpdate(agentId, { $set: { pendingMessages: [] } }, { new: false });
+    const agent = await this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $set: { pendingMessages: [] } },
+      { returnDocument: 'before' }
+    );
     return (agent?.pendingMessages as IPendingAgentMessage[] | undefined) || [];
   }
 

@@ -86,7 +86,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
     if (!clearRemoved) filter.removedUserIds = { $ne: member.userId };
     const update: Record<string, unknown> = { $push: { members: member } };
     if (clearRemoved) update.$pull = { removedUserIds: member.userId };
-    const doc = await this.model.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+    const doc = await this.model.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
     return doc?.toJSON() ?? null;
   }
 
@@ -114,7 +114,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
       };
       delete filter['members.userId'];
     }
-    const doc = await this.model.findOneAndUpdate(filter, update, { new: true });
+    const doc = await this.model.findOneAndUpdate(filter, update, { returnDocument: 'after' });
     return doc?.toJSON() ?? null;
   }
 
@@ -123,7 +123,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
     const doc = await this.model.findOneAndUpdate(
       { _id: spaceId, deletedAt: null, ownerUserId: { $ne: userId }, members: { $elemMatch: { userId } } },
       { $set: { 'members.$.role': role } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return doc?.toJSON() ?? null;
   }
@@ -157,7 +157,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
           },
         },
       ],
-      { new: true, updatePipeline: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return doc?.toJSON() ?? null;
   }
@@ -175,7 +175,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
     const doc = await this.model.findOneAndUpdate(
       { _id: spaceId, deletedAt: null },
       { $set },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return doc?.toJSON() ?? null;
   }

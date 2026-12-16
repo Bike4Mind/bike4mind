@@ -232,7 +232,7 @@ class OrgGitHubLakeConnectionRepository
     const adopted = await this.model.findOneAndUpdate(
       { _id: id, status: 'syncing', activeIngestBatchId, ingestClaimToken: claimToken },
       { $set: { syncClaimedAt: new Date(), ingestClaimToken: rotatedToken } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return adopted ? { token: rotatedToken, enabled: adopted.enabled !== false } : null;
   }
@@ -276,7 +276,7 @@ class OrgGitHubLakeConnectionRepository
         $set: { status, lastError: lastError ? redactLastError(lastError) : null },
         $unset: { activeIngestBatchId: '', ingestClaimToken: '' },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -297,7 +297,7 @@ class OrgGitHubLakeConnectionRepository
         },
         $unset: { activeIngestBatchId: '', ingestClaimToken: '' },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

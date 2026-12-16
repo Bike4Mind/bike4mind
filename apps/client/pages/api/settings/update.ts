@@ -266,7 +266,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       const written = await AdminSettings.findOneAndUpdate(
         keyFilter,
         { $set: { settingValue: settingValueToStore } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       await recordAdminSettingChange(req, {
         settingName: key,

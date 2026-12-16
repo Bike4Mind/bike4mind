@@ -353,7 +353,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
           ...(escalation.trigger === 'manual' ? { escalatedBy: escalation.by } : {}),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -449,7 +449,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
     return this.model.findOneAndUpdate(
       { _id: id, reviewStatus: { $in: UNREVIEWED_REVIEW_STATUSES } },
       { $set: { reviewStatus: 'confirmed_csam' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -476,7 +476,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
     const fromUnreviewed = await this.model.findOneAndUpdate(
       { _id: id, reviewStatus: { $in: UNREVIEWED_REVIEW_STATUSES } },
       { $set: reported },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (fromUnreviewed) return fromUnreviewed;
     // Each write is atomic on its own filter; a row can only match one of them.
@@ -484,7 +484,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
       const overridden = await this.model.findOneAndUpdate(
         { _id: id, reviewStatus: previousReviewStatus },
         { $set: { ...reported, previousReviewStatus } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (overridden) return overridden;
     }
@@ -500,7 +500,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
     return this.model.findOneAndUpdate(
       { _id: id, reviewStatus: { $in: UNREVIEWED_REVIEW_STATUSES } },
       { $set: { reviewStatus: 'no_action', noActionBy: actorId, noActionAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -532,7 +532,11 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
     }
     const excluded: IncidentReviewStatus[] =
       status === 'false_positive' ? ['reported', 'confirmed_csam', 'no_action'] : ['reported', 'no_action'];
-    return this.model.findOneAndUpdate({ _id: id, reviewStatus: { $nin: excluded } }, { $set: update }, { new: true });
+    return this.model.findOneAndUpdate(
+      { _id: id, reviewStatus: { $nin: excluded } },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   /**
@@ -564,7 +568,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
       updatedAt: { $lt: new Date(Date.now() - staleAfterMs) },
     };
     if (target.status === 'pending_review') filter.ncmecReportId = null;
-    return this.model.findOneAndUpdate(filter, { $set: update }, { new: true });
+    return this.model.findOneAndUpdate(filter, { $set: update }, { returnDocument: 'after' });
   }
 
   /**

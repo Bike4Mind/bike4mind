@@ -319,7 +319,7 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
 
   private async pipelineUpdate(filter: Record<string, unknown>, stages: Record<string, unknown>[]) {
     const query = this.inviteModel.findOneAndUpdate(filter, stages as mongoose.UpdateWithAggregationPipeline, {
-      new: true,
+      returnDocument: 'after',
       updatePipeline: true,
     });
     if (this._txn) query.session(this._txn);

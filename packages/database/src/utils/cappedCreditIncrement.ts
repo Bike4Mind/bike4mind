@@ -33,7 +33,7 @@ export async function incrementCreditsCapped<T extends { currentCredits?: number
         },
       },
     ],
-    { new: false, updatePipeline: true }
+    { returnDocument: 'before', updatePipeline: true }
   );
   if (!before) return null;
 

@@ -43,7 +43,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
       body.review
         ? { $set: { stars: body.stars, review: body.review, ratedAt: new Date() } }
         : { $set: { stars: body.stars, ratedAt: new Date() }, $unset: { review: 1 } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     if (!before) throw new ForbiddenError('Import this skill before rating it');
 

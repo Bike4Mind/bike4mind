@@ -155,7 +155,7 @@ export async function setPendingListingVersion(
       ],
     },
     { $set: { pendingVersionId: versionId, pendingVersion: version } },
-    { new: false }
+    { returnDocument: 'before' }
   );
   if (!before) return false;
   // A resubmission after a rejection is under review again, not still "Not published".

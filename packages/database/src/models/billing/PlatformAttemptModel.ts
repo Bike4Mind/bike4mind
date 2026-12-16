@@ -166,7 +166,7 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
       .findOneAndUpdate(
         { providerCallId, state: { $in: ['dispatched', 'unresolved'] }, usage: { $exists: false } },
         { $set: { state: 'usage_known', usage: fact }, $unset: { unresolvedReason: '' } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<IPlatformAttempt>();
     if (changed) return fromStoredAttempt(changed);

@@ -389,7 +389,7 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
       .findOneAndUpdate(
         { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: true } },
         { $inc: { lastVersionNumber: 1 }, $set: { updatedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .select('+lastVersionNumber');
     if (this._txn) query.session(this._txn);

@@ -50,7 +50,7 @@ const handler = baseApi().patch(async (req: Request, res: Response) => {
     // Always update lastAccessedAt when modifying a memento
     updateData.lastAccessedAt = new Date();
 
-    const updatedMemento = await Memento.findByIdAndUpdate(id, { $set: updateData }, { new: true });
+    const updatedMemento = await Memento.findByIdAndUpdate(id, { $set: updateData }, { returnDocument: 'after' });
 
     // Tier change can shift memory limits, so re-check grooming
     if (updates.tier && updates.tier !== memento.tier) {

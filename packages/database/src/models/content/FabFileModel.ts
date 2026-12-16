@@ -1510,12 +1510,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     set: Record<string, unknown>,
     filter: Record<string, unknown> = {}
   ): Promise<FabFileChargeState | null> {
-    // new: false is load-bearing - the caller's storage delta is computed from the pre-image.
+    // returnDocument: 'before' is load-bearing - the caller's storage delta is computed from the pre-image.
     const pre = await this.fabFileModel
       .findOneAndUpdate(
         { ...filter, _id: id, deletedAt: null },
         { $set: { ...set, storageChargedAt: new Date() } },
-        { new: false, projection: CHARGE_STATE_PROJECTION }
+        { returnDocument: 'before', projection: CHARGE_STATE_PROJECTION }
       )
       .lean();
     return pre ? toChargeState(pre) : null;
@@ -1945,12 +1945,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       ? await this.fabFileModel.findOneAndUpdate(
           filter,
           { $set: { 'tags.$[elem].name': newTag } },
-          { new: false, projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
+          { returnDocument: 'before', projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
         )
       : await this.fabFileModel.findOneAndUpdate(
           filter,
           { $pull: { tags: { name: nameRegex } } },
-          { new: false, projection: 'userId tags' }
+          { returnDocument: 'before', projection: 'userId tags' }
         );
     return prior ? prior.toJSON() : null;
   }
@@ -2044,7 +2044,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, $or: [{ error: null }, { error: { $exists: false } }, { error: '' }] },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -2059,7 +2059,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const previous = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return previous?.error ?? null;
   }
@@ -2124,7 +2124,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           },
         },
       ],
-      { new: false, updatePipeline: true }
+      { returnDocument: 'before', updatePipeline: true }
     );
     return result !== null;
   }
@@ -2143,7 +2143,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, chunkClaimedAt },
       { $set: { chunkClaimedAt, chunkClaimConfirmedAt: new Date() } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -3899,7 +3899,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const prior = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, 'tags.name': { $ne: tagName } },
       { $push: { tags: { name: tagName, strength } } },
-      { new: false, projection: 'userId tags' }
+      { returnDocument: 'before', projection: 'userId tags' }
     );
     return prior ? prior.toJSON() : null;
   }

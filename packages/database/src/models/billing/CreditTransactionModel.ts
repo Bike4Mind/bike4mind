@@ -344,7 +344,11 @@ export class CreditTransactionRepository
   }
 
   async updateTransactionStatus(paymentIntentId: string, status: CreditPurchaseStatus) {
-    return this.model.findOneAndUpdate({ stripePaymentIntentId: paymentIntentId }, { status }, { new: true });
+    return this.model.findOneAndUpdate(
+      { stripePaymentIntentId: paymentIntentId },
+      { status },
+      { returnDocument: 'after' }
+    );
   }
 
   /**
@@ -359,7 +363,7 @@ export class CreditTransactionRepository
     const marked = await this.model.findOneAndUpdate(
       { stripePaymentIntentId: paymentIntentId, type: 'purchase', reversedAt: null },
       { $set: { reversedAt: new Date(), reversalReason: reason } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return marked ?? this.model.findOne({ stripePaymentIntentId: paymentIntentId, type: 'purchase' });
   }
@@ -368,7 +372,7 @@ export class CreditTransactionRepository
     return this.model.findOneAndUpdate(
       { transactionId: fromTransactionId },
       { $set: { transactionId: toTransactionId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

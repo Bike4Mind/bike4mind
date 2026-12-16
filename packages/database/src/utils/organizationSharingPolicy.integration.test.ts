@@ -275,7 +275,10 @@ describe('checked sharing write issued through a second copy of the module', () 
     vi.resetModules();
     const secondCopy = await import('./organizationSharingPolicy');
     const updated = await secondCopy.checkedOrganizationSharingQuery(
-      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { new: true, updatePipeline: true })
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), {
+        returnDocument: 'after',
+        updatePipeline: true,
+      })
     );
 
     expect(updated?.users?.map(row => row.userId)).toEqual([guest]);

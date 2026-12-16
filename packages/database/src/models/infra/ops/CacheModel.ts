@@ -51,7 +51,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
   }
 
   async createOrUpdate(data: Omit<ICacheDocument, 'id' | 'updatedAt' | 'createdAt'>): Promise<ICacheDocument> {
-    return this.model.findOneAndUpdate({ key: data.key }, data, { upsert: true, new: true });
+    return this.model.findOneAndUpdate({ key: data.key }, data, { upsert: true, returnDocument: 'after' });
   }
 
   /**
@@ -75,7 +75,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
       },
       {
         upsert: true,
-        new: true, // Return updated document
+        returnDocument: 'after', // Return updated document
       }
     );
 
@@ -122,7 +122,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
         $inc: { 'result.count': 1 },
         $set: { expiresAt }, // Sliding window - extend on each successful increment
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (result) {
@@ -144,7 +144,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
         $inc: { 'result.count': 1 },
         $set: { expiresAt },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (retried) {
@@ -234,7 +234,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
         'result.count': roomBound,
       },
       { $inc: { 'result.count': amount } },
-      { new: true, ...txn }
+      { returnDocument: 'after', ...txn }
     );
     if (incremented) return readSuccess(incremented);
 
@@ -248,7 +248,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
             $or: [{ expiresAt: { $lte: now } }, { 'result.count': { $exists: false } }],
           },
           { $set: { result: { count: amount }, expiresAt: freshExpiresAt } },
-          { upsert: true, new: true, ...txn }
+          { upsert: true, returnDocument: 'after', ...txn }
         );
         if (claimed) return readSuccess(claimed);
       } catch (err) {
@@ -262,7 +262,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
             'result.count': roomBound,
           },
           { $inc: { 'result.count': amount } },
-          { new: true, ...txn }
+          { returnDocument: 'after', ...txn }
         );
         if (retried) return readSuccess(retried);
       }
@@ -313,7 +313,11 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
    * @returns Current count after decrement
    */
   async decrementCounter(key: string): Promise<number> {
-    const result = await this.model.findOneAndUpdate({ key }, { $inc: { 'result.count': -1 } }, { new: true });
+    const result = await this.model.findOneAndUpdate(
+      { key },
+      { $inc: { 'result.count': -1 } },
+      { returnDocument: 'after' }
+    );
 
     if (!result?.result || typeof result.result !== 'object') {
       return 0;
@@ -347,7 +351,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
     const claimedExpired = await this.model.findOneAndUpdate(
       { key, expiresAt: { $lt: now } },
       { $set: { result: data, expiresAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (claimedExpired) {
@@ -367,7 +371,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
       },
       {
         upsert: true,
-        new: false, // Return the document BEFORE update (null if newly created)
+        returnDocument: 'before', // Return the document BEFORE update (null if newly created)
       }
     );
 
@@ -419,7 +423,7 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
     const updated = await this.model.findOneAndUpdate(
       { key, [`result.${ownerField}`]: ownerValue },
       { $set: set },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     return !!updated;

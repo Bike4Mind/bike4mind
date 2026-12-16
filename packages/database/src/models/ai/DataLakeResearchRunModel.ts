@@ -173,7 +173,7 @@ class DataLakeResearchRunRepository
     const doc = await this.runModel.findOneAndUpdate(
       { _id: id, status: 'queued' },
       { $set: { status: 'running', startedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeResearchRunDocument) ?? null;
   }

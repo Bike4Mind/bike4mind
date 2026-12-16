@@ -1244,7 +1244,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     return this.model.findOneAndUpdate(
       { sessionId, conversationItemId, 'promptMeta.session.userId': ownerUserId },
       { $set: data, $setOnInsert: { 'promptMeta.session.id': sessionId } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -1274,7 +1274,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
             },
             $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
       } catch (err) {
         if (attempt > 1 || (err as { code?: number }).code !== 11000) throw err;

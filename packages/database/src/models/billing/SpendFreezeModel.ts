@@ -124,7 +124,7 @@ export class SpendFreezeRepository extends BaseRepository<ISpendFreezeDocument> 
     const doc = await this.model.findOneAndUpdate(
       { ...ACTIVE, scopeType: scope.scopeType, scopeId: toObjectId(scope.scopeId) },
       { $set: lift, $unset: { active: 1 } },
-      { new: true, ...(opts.session ? { session: opts.session as ClientSession } : {}) }
+      { returnDocument: 'after', ...(opts.session ? { session: opts.session as ClientSession } : {}) }
     );
     return doc ? toSpendFreeze(doc) : null;
   }

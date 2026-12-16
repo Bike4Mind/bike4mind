@@ -145,7 +145,7 @@ StatusRunStateSchema.static(
     return this.findOneAndUpdate(
       { _id: STATUS_RUN_STATE_ID, [`${lease}.until`]: { $lt: now } },
       { $set: { [lease]: { owner, until: new Date(now.getTime() + ttlMs) } } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<IStatusRunStateDoc>();
   }
 );

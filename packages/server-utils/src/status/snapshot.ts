@@ -571,7 +571,7 @@ export async function publishSnapshotInLease(
   const runState = await StatusRunState.findOneAndUpdate(
     { _id: STATUS_RUN_STATE_ID },
     { $inc: { seq: 1 } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<IStatusRunStateDoc>();
   if (!runState) throw new Error('The status run state is missing');
 

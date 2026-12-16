@@ -117,7 +117,7 @@ export const claimModerationScan = (fabFileId: FabFileKey, claimedAt: Date) =>
         moderationClaimedAt: claimedAt,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
 /**

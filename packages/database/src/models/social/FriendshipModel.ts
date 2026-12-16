@@ -50,7 +50,7 @@ class FriendshipRepository extends BaseRepository<IFriendshipDocument> implement
   }
 
   async updateStatus(id: string, status: FriendshipStatus) {
-    const friendship = await this.model.findByIdAndUpdate(id, { status }, { new: true });
+    const friendship = await this.model.findByIdAndUpdate(id, { status }, { returnDocument: 'after' });
     if (!friendship) throw new Error('Friendship not found');
     return friendship;
   }

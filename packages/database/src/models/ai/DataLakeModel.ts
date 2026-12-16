@@ -284,7 +284,7 @@ async function tryAddSpendWithinLimit(
 /**
  * Metered twin of tryAddSpendWithinLimit: same atomic reserve-first contract (identical filter
  * and update - the atomicity argument is unchanged), but returns the post-increment total via
- * `findOneAndUpdate({new: true})` instead of a modified-count boolean, so a caller can compute
+ * `findOneAndUpdate({returnDocument: 'after'})` instead of a modified-count boolean, so a caller can compute
  * "what % of budget is this lake at now" without a second, racy read. `spendMicroUsd` is `null`
  * for the amount<=0 no-op-success branch (no document read happened) and for a denial - callers
  * must skip any %-of-budget check on `null` rather than treat it as zero spend.
@@ -307,7 +307,7 @@ async function tryAddSpendWithinLimitMetered(
       ],
     },
     { $inc: { embeddingSpendMicroUsd: amountMicroUsd } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!doc) return { granted: false, spendMicroUsd: null };
   return { granted: true, spendMicroUsd: doc.embeddingSpendMicroUsd ?? null };
@@ -1143,7 +1143,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const claimed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, $or: [{ filesDeletedAt: null }, { filesDeletedAt: { $exists: false } }] },
       { $set: { filesDeletedAt: at } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (claimed) return claimed.filesDeletedAt ?? null;
     const holder = await this.dataLakeModel.findById(id);
@@ -1245,7 +1245,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     //
     // findOneAndUpdate rather than updateOne so the settled document comes back for the audit diff,
     // matching what the plain `update` call this replaced returned.
-    return this.dataLakeModel.findOneAndUpdate({ _id: id, status: from }, { $set: set }, { new: true });
+    return this.dataLakeModel.findOneAndUpdate({ _id: id, status: from }, { $set: set }, { returnDocument: 'after' });
   }
 
   async releasePurgingToDeleted(id: string, claimId?: string): Promise<boolean> {
@@ -1270,7 +1270,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const claimed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, $or: [{ filesArchivedAt: null }, { filesArchivedAt: { $exists: false } }] },
       { $set: { filesArchivedAt: at } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (claimed) return claimed.filesArchivedAt ?? null;
     const holder = await this.dataLakeModel.findById(id);
@@ -1291,7 +1291,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
           lastSyncAt: new Date(),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeDocument) ?? null;
   }
@@ -1394,7 +1394,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const renamed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, name: placeholder },
       { $set: { name, ...extra }, $unset: { pendingConnector: 1 } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     if (!renamed) await this.clearPendingConnector(id);
     return renamed;
@@ -1875,7 +1875,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
         $set: { 'files.$.status': 'failed', 'files.$.failureCounted': true, 'files.$.error': error },
         $inc: { failedFiles: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -1940,7 +1940,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { ...counted, failedFiles: { $gte: 1 }, processingFailedFiles: { $gte: 1 } },
       { ...set, $inc: { failedFiles: -1, processingFailedFiles: -1, ...opts.alsoIncrement } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (doc) return doc.toJSON() as IDataLakeBatchDocument;
 
@@ -1949,7 +1949,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const repaired = await this.batchModel.findOneAndUpdate(
       { ...match, files: { $elemMatch: entry } },
       opts.alsoIncrement ? { ...set, $inc: opts.alsoIncrement } : set,
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (repaired?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2005,7 +2005,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
         },
       },
       { $set: { status: 'processing' }, $unset: { completedAt: 1, completionReason: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2052,7 +2052,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, status: { $in: BATCH_NON_TERMINAL_STATUSES } },
       { $inc: fields },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2081,7 +2081,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, status: { $in: BATCH_NON_TERMINAL_STATUSES } },
       { $set: set },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2163,7 +2163,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, taxonomyStatus: { $in: from } },
       { $set: { taxonomyStatus: to, ...extra } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2206,7 +2206,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
       // match a missing field).
       { _id: batchId, taxonomyStatus: { $in: from }, taxonomyStartedAt: { $not: { $gte: startedBefore } } },
       { $set: { taxonomyStatus: 'failed', taxonomyError } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }

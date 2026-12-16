@@ -887,7 +887,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   const saved = await PublishedArtifact.findOneAndUpdate(
     { ...scope, publicId, ...(previous ? { ...publishedContentSnapshotFilter(previous), revisingAt: null } : {}) },
     { ...update, ...(previous ? { $unset: { indexObjectPath: 1, ...v1MarkerUnset } } : {}) },
-    { upsert: !previous, new: true }
+    { upsert: !previous, returnDocument: 'after' }
   ).catch((err: unknown) => {
     if (isDuplicateKeyError(err)) return null;
     throw err;

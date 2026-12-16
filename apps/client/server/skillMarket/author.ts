@@ -390,7 +390,7 @@ export async function pullLiveIntoSource(userId: string, listingId: string, conf
       disableModelInvocation: Boolean(snap.disableModelInvocation),
       files: snap.files ?? [],
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) throw new ConflictError('The skill changed while pulling; try again.');
   await SkillListing.updateOne(

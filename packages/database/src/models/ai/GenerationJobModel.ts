@@ -160,7 +160,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
           $and: [unleased(now), { $or: [{ state: { $in: NON_TERMINAL } }, { terminalHandledAt: null }] }],
         },
         { $set: { leaseUntil } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
@@ -170,7 +170,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       await this.jobModel.findOneAndUpdate(
         { _id: id, cancelRequested: { $ne: true } },
         { $set: { submitAttemptedAt: at, ...(markRunning && { state: 'running' }) } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
@@ -181,7 +181,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       await this.jobModel.findOneAndUpdate(
         { _id: id, ...commitGuardFilter(guard) },
         { $set: { ...update, leaseUntil: null } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
@@ -194,7 +194,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       await this.jobModel.findOneAndUpdate(
         { _id: id, ...cancellable },
         { $set: { cancelRequested: true } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }

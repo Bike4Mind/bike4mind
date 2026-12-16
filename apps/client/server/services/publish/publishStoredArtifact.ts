@@ -302,7 +302,7 @@ async function writePage(
             revisingAt: null,
           },
           { $set: fields, ...versionsPushUpdate(versionsToPush) },
-          { upsert: false, new: true, runValidators: true }
+          { upsert: false, returnDocument: 'after', runValidators: true }
         )
       : await PublishedArtifact.create({
           ...fields,

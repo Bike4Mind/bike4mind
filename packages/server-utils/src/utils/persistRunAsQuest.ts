@@ -110,7 +110,7 @@ export async function persistRunAsQuest(
         // Quest from their own Lambdas via addImagesByAgentExecutionId - aren't clobbered.
         ...(images ? { $addToSet: { images: { $each: images } } } : {}),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     // Bound (not discarded) so the artifact write below can link rows to the Quest.
     let questDoc = updated;

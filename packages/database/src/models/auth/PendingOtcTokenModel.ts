@@ -203,7 +203,7 @@ export class PendingOtcTokenRepository {
     const claimed = await PendingOtcTokenModel.findOneAndUpdate(
       { email, createdAt: existing.createdAt },
       { $set: { createdAt: reservedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!claimed) {
       // A concurrent request claimed this same stale record between our read and write.
@@ -248,7 +248,7 @@ export class PendingOtcTokenRepository {
     const result = await PendingOtcTokenModel.findOneAndUpdate(
       { email, createdAt: reservedAt },
       pushLiveCodePipeline(nonce, otcHash, debugCode, new Date(), riskSignals),
-      { new: true, updatePipeline: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return result !== null;
   }
@@ -272,7 +272,7 @@ export class PendingOtcTokenRepository {
         codes: { $elemMatch: { nonce: currentNonce, expiresAt: { $gt: new Date() }, otcHash: { $type: 'string' } } },
       },
       { $set: { 'codes.$.nonce': newNonce } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('+codes.otcHash +codes.riskSignals');
     const code = rotated?.codes.find(c => c.nonce === newNonce);
     return code?.otcHash ? { otcHash: code.otcHash, riskSignals: code.riskSignals ?? [] } : null;

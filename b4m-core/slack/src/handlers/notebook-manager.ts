@@ -86,7 +86,7 @@ export async function resolveAccessibleNotebookId(
 export async function updateUserSlackSettings(userId: string, slackSettings: NonNullable<IUser['slackSettings']>) {
   // DI exposes models as unknown; the bound implementations are the database Mongoose models.
   const User = getSlackDb().User as mongoose.Model<IUserDocument>;
-  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { new: true, upsert: false });
+  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { returnDocument: 'after', upsert: false });
 }
 
 /**

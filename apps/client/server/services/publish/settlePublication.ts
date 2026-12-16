@@ -120,7 +120,7 @@ export async function settlePublication(input: SettlePublicationInput) {
     },
     // Upsert only for a first publish. If `existing` was deleted after the lookup, an upsert would
     // try to re-insert its _id over the soft-deleted row and fail with a duplicate key.
-    { upsert: !existing, new: true }
+    { upsert: !existing, returnDocument: 'after' }
   ).catch(async (err: unknown) => {
     await action.refund();
     throw err;

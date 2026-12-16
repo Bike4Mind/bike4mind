@@ -145,7 +145,7 @@ describe('moderationScan', () => {
     expect(h.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'ff1', moderationStatus: { $in: ['pending', null] } },
       { $set: { moderationStatus: 'scanning', moderationClaimedAt: claimedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 

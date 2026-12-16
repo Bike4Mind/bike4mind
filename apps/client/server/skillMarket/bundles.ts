@@ -178,7 +178,7 @@ export async function updateBundle(actor: MarketActor, id: string, body: unknown
     );
     patch.listingIds = unique;
   }
-  const updated = await SkillBundle.findByIdAndUpdate(id, { $set: patch }, { new: true });
+  const updated = await SkillBundle.findByIdAndUpdate(id, { $set: patch }, { returnDocument: 'after' });
   if (!updated) throw new NotFoundError('Bundle not found');
   return toBundle(updated);
 }

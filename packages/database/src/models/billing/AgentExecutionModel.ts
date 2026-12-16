@@ -1437,9 +1437,9 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
                   error: { message: 'Abandoned: stale active execution' },
                 },
               },
-              // new: false returns the pre-update doc, so `updatedAt` is when the run last made progress
+              // returnDocument: 'before' returns the pre-update doc, so `updatedAt` is when the run last made progress
               // rather than the sweep's own write.
-              { projection, new: false, lean: true }
+              { projection, returnDocument: 'before', lean: true }
             )
             .lean<{ _id: mongoose.Types.ObjectId; userId: string; linkedQuestId?: string; updatedAt: Date } | null>()
         )
@@ -1869,7 +1869,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
         ...(recordTelemetry ? { $min: { 'confidenceTelemetry.minConfidence': confidence } } : {}),
         $set: { lastConfidence: confidence, ...(belowThreshold ? {} : { lowConfidenceStreak: 0 }) },
       },
-      { new: true, projection: { lowConfidenceStreak: 1 } }
+      { returnDocument: 'after', projection: { lowConfidenceStreak: 1 } }
     );
     return updated?.lowConfidenceStreak ?? 0;
   }
@@ -2004,7 +2004,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     const result = await this.model.findOneAndUpdate(
       { _id: id },
       { $inc: { lambdaInvocationCount: 1 } },
-      { new: true, projection: { lambdaInvocationCount: 1 } }
+      { returnDocument: 'after', projection: { lambdaInvocationCount: 1 } }
     );
     return result?.lambdaInvocationCount ?? 0;
   }
@@ -2060,7 +2060,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     const result = await this.model.findOneAndUpdate(
       { _id: id },
       { $inc: { subagentHandoffCount: 1 } },
-      { new: true, projection: { subagentHandoffCount: 1 } }
+      { returnDocument: 'after', projection: { subagentHandoffCount: 1 } }
     );
     return result?.subagentHandoffCount ?? 0;
   }

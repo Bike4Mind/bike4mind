@@ -651,7 +651,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
               ...(hasUnset ? { $unset: unset } : {}),
               ...(touchesTools ? { $inc: { toolsRevision: 1 } } : {}),
             },
-            { new: true, runValidators: true, ...(touchesTools ? { arrayFilters } : {}) }
+            { returnDocument: 'after', runValidators: true, ...(touchesTools ? { arrayFilters } : {}) }
           );
     if (result) return result.toJSON();
     if (versionGuards.length > 0 && (await this.findByIdForOwner(id, owner))) throw new McpToolVersionConflictError();
@@ -693,7 +693,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
         $inc: { toolsRevision: 1 },
         ...(update.markConnected ? { $unset: { lastError: 1, authChallenge: 1 } } : {}),
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -714,7 +714,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
           'auth.apiKey.last4': apiKey.last4,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -734,14 +734,14 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
     const result = await this.model.findOneAndUpdate(
       { _id: id, ownerType: 'user', ownerKey: owner.ownerKey, 'auth.kind': { $in: ['none', 'oauth'] } },
       { $set, ...(Object.keys($unset).length > 0 ? { $unset } : {}) },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!result) return null;
     // A `none` connection that was `connected` must not stay offered as usable once it is an OAuth one with no token.
     const demoted = await this.model.findOneAndUpdate(
       { _id: id, status: 'connected', 'auth.oauth.hasAccessToken': { $ne: true } },
       { $set: { status: 'pending_auth' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (demoted ?? result).toJSON();
   }
@@ -781,7 +781,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
           },
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -795,7 +795,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
     const result = await this.model.findOneAndUpdate(
       { _id: id, ownerType: owner.ownerType, ownerKey: owner.ownerKey },
       { $set: set },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -844,7 +844,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
         : {}),
       ...(expectedAccessTokenEnc !== undefined ? { 'auth.oauth.accessTokenEnc': expectedAccessTokenEnc } : {}),
     };
-    const result = await this.model.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+    const result = await this.model.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
     return result?.toJSON() ?? null;
   }
 
@@ -858,7 +858,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
     const result = await this.model.findOneAndUpdate(
       { _id: id, ownerType: 'user', 'auth.kind': 'oauth', 'refreshLease.holder': holder },
       { $set, $unset: { ...$unset, refreshLease: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -875,7 +875,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
     const result = await this.model.findOneAndUpdate(
       { _id: id, ownerType: 'user', ownerKey: owner.ownerKey, 'auth.kind': 'oauth' },
       { $set, $unset: { ...$unset, refreshLease: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -897,7 +897,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
           refreshLease: 1,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -935,7 +935,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
       .findOneAndUpdate(
         { ...ownerFilter, $or: [{ refreshLease: null }, { 'refreshLease.until': { $lt: now } }] },
         { $set: { refreshLease: { holder, until: new Date(now.getTime() + ttlMs) } } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .select(WITH_CREDENTIALS);
     if (result) return { outcome: 'acquired', connection: result.toJSON() };
@@ -973,7 +973,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }

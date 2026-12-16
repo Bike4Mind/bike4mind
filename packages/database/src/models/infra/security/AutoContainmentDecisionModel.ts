@@ -230,7 +230,7 @@ export class AutoContainmentDecisionRepository {
         ],
       },
       { $set: { outcome: 'pending', mode, decidedAt: now } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanDecision>();
     return doc ? toItem(doc) : null;
   }
@@ -270,7 +270,7 @@ export class AutoContainmentDecisionRepository {
           releaseCondition: condition,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<LeanDecision>();
     return doc ? toItem(doc) : null;
   }

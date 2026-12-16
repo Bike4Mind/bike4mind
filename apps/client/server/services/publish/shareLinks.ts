@@ -422,7 +422,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
         },
       },
     ],
-    { new: true, updatePipeline: true }
+    { returnDocument: 'after', updatePipeline: true }
   )
     .lean<ShareTokenArtifactLean>()
     .catch(async (err: unknown) => {

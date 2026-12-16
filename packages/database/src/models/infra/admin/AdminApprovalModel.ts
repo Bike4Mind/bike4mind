@@ -199,7 +199,7 @@ class AdminApprovalRepository implements IAdminApprovalRepository {
       ...(cleared.length > 0 && { $unset: Object.fromEntries(cleared.map(key => [key, 1])) }),
     };
     const document = await this.approvalModel
-      .findOneAndUpdate(filter, update, { new: true })
+      .findOneAndUpdate(filter, update, { returnDocument: 'after' })
       .lean<AdminApprovalDocumentShape>();
     return document ? toAdminApproval(document) : null;
   }

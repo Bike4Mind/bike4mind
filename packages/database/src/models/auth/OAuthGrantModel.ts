@@ -135,7 +135,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
                 ...consentDetails,
               },
             },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
           )
           .exec();
         if (reactivated) return reactivated;
@@ -147,7 +147,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
               $addToSet: { scopes: { $each: params.scopes } },
               $set: { source: params.source, revokedAt: null, ...consentDetails },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
           )
           .exec();
       } catch (error: unknown) {
@@ -219,7 +219,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
       .findOneAndUpdate(
         { userId, clientId, revokedAt: null },
         { $set: { revokedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .exec();
   }

@@ -219,7 +219,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('active', { periodEndsAt: CURRENT_END }),
         { $set: { periodEndsAt: new Date(periodEndsAt) } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(insideTransactionAtAudit).toBe(true);
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
@@ -314,7 +314,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('active'),
         { $set: { status: 'canceled', canceledAt: expect.any(Date) } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
         expect.anything(),
@@ -375,7 +375,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('canceled'),
         { $set: { status: 'active', canceledAt: null } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
         expect.anything(),

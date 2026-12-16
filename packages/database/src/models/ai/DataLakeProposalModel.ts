@@ -231,7 +231,7 @@ class DataLakeProposalRepository
           ...(status === 'declined' ? { excerpt: null, rationale: null } : {}),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeProposalDocument) ?? null;
   }
@@ -253,7 +253,7 @@ class DataLakeProposalRepository
             },
           },
         ],
-        { new: true, updatePipeline: true }
+        { returnDocument: 'after', updatePipeline: true }
       );
       if (!doc) return { restored: false, reason: 'not_declined' };
       return { restored: true, proposal: doc.toJSON() as IDataLakeProposalDocument };
@@ -282,7 +282,7 @@ class DataLakeProposalRepository
           },
           { $unset: 'autoAdmission' },
         ],
-        { new: false, updatePipeline: true }
+        { returnDocument: 'before', updatePipeline: true }
       );
       if (!previous) return { unapproved: false, reason: 'not_approved' };
       const proposal = await this.proposalModel.findById(id);

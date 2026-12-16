@@ -78,7 +78,7 @@ describe('support access state and escalation endpoint', () => {
         impersonationWriteEnabled: { $ne: true },
       }),
       { $set: { impersonationWriteEnabled: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     expect(h.audit).toHaveBeenCalledWith(
       req,

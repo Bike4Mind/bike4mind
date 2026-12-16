@@ -95,7 +95,7 @@ class CallableFunctionCallRepository extends BaseRepository<ICallableFunctionCal
     const updated = await this.model.findOneAndUpdate(
       { _id: id, outcome: { $ne: 'cancelled' } },
       { $set: row },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (updated) return updated;
     const cancelled = await this.model.findOne({ _id: id, outcome: 'cancelled' });
