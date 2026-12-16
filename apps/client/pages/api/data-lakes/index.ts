@@ -44,8 +44,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .get(async (req: Request, res) => {
     const ctx = await toAccessContext(req);
     // The `users` adapter labels lakes the caller does not own with the creator's name: the
-    // manager list is "lakes I can reach", not "lakes I own" (org lakes, others' public lakes,
-    // and - for an admin - every tenant's lakes surface here), so a not-own lake is marked to
+    // manager list is "lakes I can reach", not "lakes I own" (org lakes, others' public lakes the
+    // caller follows when lake follow is on, and - for an admin - every tenant's lakes surface
+    // here), so a not-own lake is marked to
     // prevent an admin from managing someone else's by mistake.
     const db = {
       dataLakes: dataLakeRepository,
