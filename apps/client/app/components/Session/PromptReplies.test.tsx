@@ -356,7 +356,7 @@ describe('PendingActionButtons (MCP confirmation card)', () => {
   it('says when the blog preview is cut', () => {
     renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'a'.repeat(600) }, ts: Date.now() });
 
-    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('(first 500 characters shown)');
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('(only the first 500 characters are shown)');
   });
 
   it.each(['add_issue_to_project', 'update_project_item_fields'])(

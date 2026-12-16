@@ -827,10 +827,10 @@ function blogCardText({ tool, params }: PendingActionButtonsProps['pendingAction
     title: str(params.title),
     preview:
       preview.length > BLOG_PREVIEW_MAX
-        ? `${preview.slice(0, BLOG_PREVIEW_MAX)}... (first ${BLOG_PREVIEW_MAX} characters shown)`
+        ? `${preview.slice(0, BLOG_PREVIEW_MAX)}... (only the first ${BLOG_PREVIEW_MAX} characters are shown)`
         : preview,
     tags: Array.isArray(params.tags) ? params.tags.filter(tag => typeof tag === 'string').join(', ') : '',
-    // Every changed field is listed so an Update click is never blind.
+    // Every changed field is listed; long text shows only its start (see the preview cut note).
     details: [
       str(params.postId) && `Post ID: ${str(params.postId)}`,
       str(params.summary) && `Summary: ${str(params.summary)}`,

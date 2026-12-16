@@ -67,7 +67,13 @@ async function publishToBlog(context: ToolContext, params: BlogPublishParams): P
     try {
       await context.requestConfirmation!({
         tool: 'blog_publish',
-        params: { postId, title: params.title, preview: params.content.slice(0, 500), tags: requestBody.tags },
+        params: {
+          postId,
+          title: params.title,
+          // One past the card's 500-character cap, so the card can tell the text was cut.
+          preview: params.content.slice(0, 501),
+          tags: requestBody.tags,
+        },
         ts: Date.now(),
       });
       return `Blog post "${params.title}" saved as a draft (Post ID: ${postId}). A "Publish this post?" card is shown below. It goes live only if the user clicks Publish; Cancel keeps it as a draft.`;

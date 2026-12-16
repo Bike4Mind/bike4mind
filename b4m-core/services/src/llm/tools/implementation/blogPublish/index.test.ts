@@ -154,6 +154,13 @@ describe('blog_publish publish card', () => {
     expect(result).toContain('Publish this post?');
   });
 
+  it('stores one character past the card cap so a long post shows the cut note', async () => {
+    await blogPublishTool
+      .implementation(sessionCtx() as never, undefined)
+      .toolFn({ title: 'Hello', content: 'x'.repeat(2000) });
+    expect(requestConfirmation.mock.calls[0][0].params.preview).toHaveLength(501);
+  });
+
   it.each([
     ['an API key run', { authOrigin: 'apiKey' }],
     ['an internal run', { authOrigin: 'internal' }],
