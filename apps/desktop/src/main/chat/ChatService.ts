@@ -5945,7 +5945,14 @@ export class ChatService {
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
       const engine = sessionEngineOf(session.model);
-      if (session.engine !== engine) await this.deps.store.setEngine(sessionId, engine);
+      // Bookkeeping for debug info: a failed write must not fail the reply.
+      if (session.engine !== engine) {
+        await this.deps.store.setEngine(sessionId, engine).catch((error: unknown) => {
+          this.deps.logger.warn(
+            `CHAT: session engine not recorded: ${error instanceof Error ? error.message : String(error)}`
+          );
+        });
+      }
       // A local turn posts nowhere, so it needs no completions endpoint.
       const serverConfig = api && !localTurn ? await this.resolveServerConfig(api) : { endpoint: '' };
       // Once per turn: a worker's attempt cannot change mid-turn. Cleared when the server refuses it.
