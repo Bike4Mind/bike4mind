@@ -1,4 +1,41 @@
 {
   "version": 1,
-  "assets": []
+  "assets": [
+    {
+      "id": "fast-fight-loop",
+      "kind": "music",
+      "file": "fast-fight-loop.wav",
+      "url": "https://opengameart.org/sites/default/files/fight_looped.wav",
+      "sha256": "4e9614d4bc07e91e4d279199fbef4ab1b02ec190e4c47f5d1741e44b25e87ba9",
+      "license": "CC0-1.0",
+      "sourceUrl": "https://opengameart.org/content/fast-fight-battle-music-looped",
+      "author": "XCVG",
+      "durationSeconds": 24.76,
+      "moods": ["action", "fast", "battle", "energetic"]
+    },
+    {
+      "id": "air-whoosh",
+      "kind": "sfx",
+      "file": "air-whoosh.wav",
+      "url": "https://opengameart.org/sites/default/files/whoosh2_0.wav",
+      "sha256": "d3fbff5bb78b289af16b2dfa29083f07ef83b0cbaff4514c48dfda16d082b468",
+      "license": "CC0-1.0",
+      "sourceUrl": "https://opengameart.org/content/air-whoosh",
+      "author": "pyranostudios",
+      "durationSeconds": 5.25,
+      "sfxKind": "whoosh"
+    },
+    {
+      "id": "metal-clink",
+      "kind": "sfx",
+      "file": "metal-clink.wav",
+      "url": "https://opengameart.org/sites/default/files/clink1_0.wav",
+      "sha256": "0d439cd2b1f36f501b94c39661e39f91d160affe25c79f77dff7a2cd0ed7eadd",
+      "license": "CC0-1.0",
+      "sourceUrl": "https://opengameart.org/content/metal-impact-sounds",
+      "author": "BMacZero",
+      "durationSeconds": 0.31,
+      "sfxKind": "hit"
+    }
+  ]
 }

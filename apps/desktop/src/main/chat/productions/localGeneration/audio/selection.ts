@@ -39,8 +39,10 @@ function cueAlignment(asset: MusicAsset, cuts: readonly number[]): number {
 
 function scoreMusic(asset: MusicAsset, tags: PromptTags, cuts: readonly number[]): number {
   let score = tags.moods.filter(mood => asset.moods.includes(mood)).length * 4;
-  if (tags.tempoBand && bandOf(asset.tempoBpm) === tags.tempoBand) score += 2;
-  if (tags.tempoBpm !== undefined) score += Math.max(0, 2 - Math.abs(asset.tempoBpm - tags.tempoBpm) / 20);
+  const known = asset.tempoBpm;
+  if (known !== undefined && tags.tempoBand && bandOf(known) === tags.tempoBand) score += 2;
+  if (known !== undefined && tags.tempoBpm !== undefined)
+    score += Math.max(0, 2 - Math.abs(known - tags.tempoBpm) / 20);
   // Cue alignment only breaks ties between beds the tags rate equally.
   return score + Math.min(cueAlignment(asset, cuts), 3) * 0.1;
 }

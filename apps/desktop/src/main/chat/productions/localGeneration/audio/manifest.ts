@@ -20,7 +20,7 @@ const musicAsset = z.object({
   ...assetShape,
   kind: z.literal('music'),
   moods: z.array(z.string().min(1)).min(1),
-  tempoBpm: z.number().positive(),
+  tempoBpm: z.number().positive().optional(),
   cuePointsSeconds: z.array(z.number().nonnegative()).optional(),
 });
 
