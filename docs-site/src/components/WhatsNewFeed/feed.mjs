@@ -396,11 +396,14 @@ export async function fetchCli({
 /**
  * Lays a partial refresh over the snapshot. When the refresh stopped short of the window (`floorDate` set), the
  * floor day itself may be half-fetched, so that day and everything older come from the snapshot.
+ * An `authoritative` source (the web feed) never imports snapshot entries, even at its page limit: a note it no
+ * longer lists must not survive, so the result is only what was fetched.
  * @param {FeedEntry[]} snapshot
  * @param {FetchResult} fresh
+ * @param {{ authoritative?: boolean }} [options]
  */
-export function mergeRefresh(snapshot, fresh) {
-  if (!fresh.floorDate) return fresh.entries;
+export function mergeRefresh(snapshot, fresh, { authoritative = false } = {}) {
+  if (authoritative || !fresh.floorDate) return fresh.entries;
   const floor = fresh.floorDate;
   return [...fresh.entries.filter((entry) => entry.date > floor), ...snapshot.filter((entry) => entry.date <= floor)];
 }
