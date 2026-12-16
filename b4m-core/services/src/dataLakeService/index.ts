@@ -9,6 +9,8 @@ export * from './utils';
 export * from './ports';
 export * from './assertLakeAccess';
 export * from './lakeMemoryOwnerId';
+export * from './lakeMemoryFence';
+export * from './rehomeLakeMemoryToPrincipal';
 export * from './classifyLakeAccess';
 export * from './resolveLakeReadAccess';
 export * from './assembleLakeAccessView';

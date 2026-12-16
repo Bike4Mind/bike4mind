@@ -55,6 +55,7 @@ vi.mock('@bike4mind/database', () => ({
         : null;
     },
     claimLakeMemoryExtraction: (...a: unknown[]) => claimLakeMemoryExtractionMock(...a),
+    getLakeMemoryRehomeAt: async () => null,
     releaseLakeMemoryExtraction: (...a: unknown[]) => releaseLakeMemoryExtractionMock(...a),
     setLakeMemoryProgressIfOwned: async (
       id: string,
