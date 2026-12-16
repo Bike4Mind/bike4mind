@@ -9,14 +9,19 @@ import type {
 } from '@bike4mind/common';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-/** Set to 'false' to force the legacy POST /api/ai/llm path; any other value sends composer turns through POST /api/v1/turns. */
+/**
+ * Set to 'true' to send composer turns through POST /api/v1/turns; anything else keeps the legacy
+ * POST /api/ai/llm path. Opt-in because on the turns path the quest can finish before the send
+ * resolves, and the late quest read / tmp-id migration can then overwrite the finished quest
+ * with a stale running copy (no credits chip, stuck processing state).
+ */
 export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
 
 export const isComposerViaTurnsEnabled = (): boolean => {
   try {
-    return typeof window === 'undefined' || window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
+    return typeof window !== 'undefined' && window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) === 'true';
   } catch {
-    return true;
+    return false;
   }
 };
 

@@ -348,7 +348,9 @@ describe('executeCompletion - monthly per-key meter (db.keySpend)', () => {
       },
       oauthGrants: {
         findSpendState: vi.fn().mockResolvedValue(null),
+        findSpendStateById: vi.fn().mockResolvedValue(null),
         incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+        incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
       },
     };
     const legacyIncrementSpend = vi.fn().mockResolvedValue(undefined);

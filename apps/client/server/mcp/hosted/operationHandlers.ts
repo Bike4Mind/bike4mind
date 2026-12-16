@@ -30,7 +30,9 @@ export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | und
 /**
  * The route module each MCP operation dispatches to in-process. Keyed by the OPERATIONS map in
  * b4m-core/mcp-server/src/transport/operations.ts; `satisfies` fails the build when an operation is added there
- * without an entry here, and operationHandlers.test.ts pins each import to the file OPERATIONS[op].path names.
+ * without an entry here, and operationHandlers.test.ts pins each import to the file OPERATIONS[op].path names,
+ * except sendChatMessage, which loads the in-process-only ./sendChatMessageRoute (the chat turn handler without the
+ * deprecation headers).
  * `null` marks an operation whose route has not landed (PENDING_ROUTES in mcpOperationScopeGateLedger.ts).
  */
 export const OPERATION_HANDLERS = {
@@ -71,7 +73,7 @@ export const OPERATION_HANDLERS = {
   createImageJob: () => import('@pages/api/v1/image-jobs/index'),
   getImageJob: () => import('@pages/api/v1/image-jobs/[id]/index'),
   cancelImageJob: () => import('@pages/api/v1/image-jobs/[id]/cancel'),
-  sendChatMessage: () => import('@pages/api/chat'),
+  sendChatMessage: () => import('./sendChatMessageRoute'),
   getQuest: () => import('@pages/api/v1/quests/[id]/index'),
   stopQuest: () => import('@pages/api/v1/quests/[id]/stop'),
   listMySkills: () => import('@pages/api/v1/skills/mine'),

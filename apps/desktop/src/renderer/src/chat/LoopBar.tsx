@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/joy/Box';
+import Button from '@mui/joy/Button';
+import ButtonGroup from '@mui/joy/ButtonGroup';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
@@ -8,8 +10,9 @@ import { hostClient } from '../host/HostClient';
 import { hostChat } from '../host/hostChat';
 import { useSessionHost } from '../host/sessionHost';
 import { useSessionEvents } from '../host/useSessionEvents';
+import { VISUALLY_HIDDEN } from '../visuallyHidden';
 import { useSecondTick } from './backgroundTasks';
-import { ClockIcon, CloseIcon, StopIcon } from './icons';
+import { CloseIcon, LoopIcon, StopIcon } from './icons';
 import { formatElapsed } from './statusLine';
 
 /**
@@ -69,14 +72,61 @@ export function loopCadence(state: LoopState): string {
   return state.until === undefined ? cadence : `${cadence}, until ${formatLoopUntil(state.until)}`;
 }
 
-export function LoopBar({ state }: { state: LoopState }) {
-  const ended = state.phase === 'ended';
+function useLoopStatusText(state: LoopState): string {
   const now = useSecondTick(state.nextRunAt !== null);
   // The tick idles while no run is scheduled, so its first value after a run is stale.
-  const meta =
-    state.nextRunAt !== null
-      ? `Next ${formatElapsed(state.nextRunAt - Math.max(now, Date.now()))}`
-      : PHASE_LABEL[state.phase];
+  return state.nextRunAt !== null
+    ? `Next ${formatElapsed(state.nextRunAt - Math.max(now, Date.now()))}`
+    : PHASE_LABEL[state.phase];
+}
+
+export function LoopHeaderControls({ state, onOpen }: { state: LoopState; onOpen(): void }) {
+  const meta = useLoopStatusText(state);
+  const ended = state.phase === 'ended';
+  const stopLabel = ended ? 'Dismiss loop' : 'Stop loop';
+
+  return (
+    <>
+      {/* Announce phase changes without reading out each countdown tick. */}
+      <Box component="span" role="status" sx={VISUALLY_HIDDEN}>
+        Loop {state.phase}
+      </Box>
+      <ButtonGroup
+        size="sm"
+        variant="soft"
+        color={state.phase === 'paused' ? 'warning' : 'neutral'}
+        role="group"
+        aria-label="Loop controls"
+        sx={{ flexShrink: 0 }}
+        data-testid="loop-header-status"
+      >
+        <Button
+          startDecorator={<LoopIcon size={14} />}
+          aria-label={`Open loop details. ${meta}`}
+          title="Open loop details"
+          onClick={onOpen}
+          sx={{ minHeight: 28, px: 1, fontSize: 'xs', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+          data-testid="loop-header-open-btn"
+        >
+          {meta}
+        </Button>
+        <IconButton
+          aria-label={stopLabel}
+          title={stopLabel}
+          onClick={() => void hostChat.loopCommand(state.sessionId, 'stop')}
+          sx={{ '--IconButton-size': '28px' }}
+          data-testid="loop-header-stop-btn"
+        >
+          {ended ? <CloseIcon /> : <StopIcon />}
+        </IconButton>
+      </ButtonGroup>
+    </>
+  );
+}
+
+export function LoopBar({ state }: { state: LoopState }) {
+  const ended = state.phase === 'ended';
+  const meta = useLoopStatusText(state);
   const message = state.error ?? state.notice;
   const cadence = loopCadence(state);
 
@@ -91,7 +141,7 @@ export function LoopBar({ state }: { state: LoopState }) {
           }}
           title={cadence}
         >
-          <ClockIcon size={14} />
+          <LoopIcon size={14} />
         </Box>
         <Typography
           level="body-xs"

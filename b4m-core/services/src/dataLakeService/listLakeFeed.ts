@@ -241,9 +241,10 @@ export async function listLakeFeed(
     const at = s.key.createdAt.toISOString();
     if (s.kind === 'run') {
       const addedCount = s.run.totals?.autoAdmitted ?? 0;
-      return isManager
-        ? { kind: 'run_finished', id: s.key.id, at, addedCount, run: s.run }
-        : { kind: 'run_finished', id: s.key.id, at, addedCount };
+      if (!isManager) return { kind: 'run_finished', id: s.key.id, at, addedCount };
+      // The starter's key or grant id is billing attribution, not for co-managers.
+      const { apiKeyId: _apiKeyId, ...run } = s.run;
+      return { kind: 'run_finished', id: s.key.id, at, addedCount, run };
     }
     const fabFileId = String(s.file.id);
     const proposal = provenance.get(fabFileId);
