@@ -6572,7 +6572,12 @@ describe('ChatCompletionProcess', () => {
             }),
             incrementSpend: vi.fn(),
           },
-          oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+          oauthGrants: {
+            findSpendState: vi.fn(),
+            findSpendStateById: vi.fn(),
+            incrementMonthlySpend: vi.fn(),
+            incrementMonthlySpendById: vi.fn(),
+          },
         };
 
         await service.process({

@@ -2876,7 +2876,7 @@ describe('webSessionMapper', () => {
         name: 'Trip plan',
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-03T00:00:00.000Z',
-        version: expect.stringMatching(/^v2\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
+        version: expect.stringMatching(/^v3\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
       });
     });
 

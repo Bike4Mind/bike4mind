@@ -1,8 +1,15 @@
 import { BadRequestError, InternalServerError } from '@bike4mind/utils';
-import { getAvailableModels, getLlmByModel, type ApiKeyTable, type CompletionInfo } from '@bike4mind/llm-adapters';
+import {
+  getAvailableModels,
+  getLlmByModel,
+  isLlmTimeoutError,
+  SafetyRefusalError,
+  type ApiKeyTable,
+  type CompletionInfo,
+} from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
-import { ChatModels, type ModelInfo } from '@bike4mind/common';
+import { ChatModels, mergeOpenAiNativeUsageObservations, type ModelInfo } from '@bike4mind/common';
 
 const SingleMementoEvalSchema = z.object({
   importance: z.number().min(1).max(10), // 1-10 scale for personal info importance
@@ -15,6 +22,54 @@ export interface MementoEvaluationUsage {
   completionInfo?: CompletionInfo;
   /** Taken just before the provider call, for latency. */
   startTime: number;
+}
+
+export interface MementoEvaluationFailureUsage extends Omit<MementoEvaluationUsage, 'modelInfo'> {
+  modelInfo?: ModelInfo;
+  status: 'error' | 'timeout' | 'refusal';
+}
+
+const failureFields = [
+  'inputTokens',
+  'outputTokens',
+  'cacheReadInputTokens',
+  'cacheCreationInputTokens',
+  'cacheWrite1hInputTokens',
+  'turnUsage',
+] as const;
+
+function freezeFailureSnapshot<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach(freezeFailureSnapshot);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function snapshotFailureModel(model: ModelInfo): ModelInfo | undefined {
+  try {
+    return Object.freeze({
+      ...model,
+      pricing: freezeFailureSnapshot(structuredClone(model.pricing)),
+      offPeak: freezeFailureSnapshot(structuredClone(model.offPeak)),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function mergeFailureUsage(previous: CompletionInfo, incoming: CompletionInfo): CompletionInfo {
+  const next = { ...previous };
+  for (const field of failureFields) {
+    if (incoming[field] !== undefined) Object.assign(next, { [field]: structuredClone(incoming[field]) });
+  }
+  if (incoming.openAiUsageObservations !== undefined) {
+    next.openAiUsageObservations = mergeOpenAiNativeUsageObservations(
+      previous.openAiUsageObservations,
+      incoming.openAiUsageObservations
+    );
+  }
+  return next;
 }
 
 const MementoEvalResponseSchema = z.object({
@@ -152,6 +207,7 @@ export class MementoEvaluationService {
     endUserId,
     factStyle = false,
     onUsage,
+    onFailureUsage,
   }: {
     apiKeyTable: ApiKeyTable;
     model?: ChatModels;
@@ -162,6 +218,7 @@ export class MementoEvaluationService {
     factStyle?: boolean;
     /** Called once the provider call returns, whether or not its output parses. */
     onUsage?: (usage: MementoEvaluationUsage) => void | Promise<void>;
+    onFailureUsage?: (usage: MementoEvaluationFailureUsage) => void | Promise<void>;
   }): Promise<Array<z.infer<typeof SingleMementoEvalSchema>> | null> {
     let responseContent = '';
 
@@ -182,20 +239,53 @@ export class MementoEvaluationService {
       this.logger.debug('Prepared LLM prompt for evaluation', { promptLength: llmPrompt.length });
 
       let completionInfo: CompletionInfo | undefined;
+      let failureInfo: CompletionInfo = {};
+      let failureCaptureValid = true;
+      const failureModelInfo = snapshotFailureModel(modelInfo);
       const startTime = Date.now();
-      await llm.complete(
-        model,
-        [{ role: 'user', content: llmPrompt }],
-        {
-          temperature: 0.7,
-          maxTokens: 800, // Increased to accommodate multiple mementos
-        },
-        async (texts, info) => {
-          responseContent += texts.join('');
-          if (info) completionInfo = info;
-          this.logger.debug('Received streaming response chunk', { chunkLength: texts.join('').length });
+      try {
+        await llm.complete(
+          model,
+          [{ role: 'user', content: llmPrompt }],
+          {
+            temperature: 0.7,
+            maxTokens: 800, // Increased to accommodate multiple mementos
+          },
+          async (texts, info) => {
+            responseContent += texts.join('');
+            if (info) {
+              completionInfo = info;
+              try {
+                failureInfo = mergeFailureUsage(failureInfo, info);
+              } catch {
+                failureCaptureValid = false;
+              }
+            }
+            this.logger.debug('Received streaming response chunk', { chunkLength: texts.join('').length });
+          }
+        );
+      } catch (error) {
+        const timeout = isLlmTimeoutError(error);
+        const refusal = error instanceof SafetyRefusalError;
+        if ((timeout || refusal) && error.usage) {
+          try {
+            failureInfo = mergeFailureUsage(failureInfo, error.usage as CompletionInfo);
+          } catch {
+            failureCaptureValid = false;
+          }
         }
-      );
+        try {
+          await onFailureUsage?.({
+            modelInfo: failureModelInfo,
+            completionInfo: failureCaptureValid ? failureInfo : undefined,
+            startTime,
+            status: timeout ? 'timeout' : refusal ? 'refusal' : 'error',
+          });
+        } catch {
+          this.logger.warn('Failed to record memento failure usage');
+        }
+        throw error;
+      }
 
       try {
         await onUsage?.({ modelInfo, completionInfo, startTime });

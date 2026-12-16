@@ -1,5 +1,33 @@
 # @bike4mind/common
 
+## 35.9.0
+
+### Minor Changes
+
+- [#10393](https://github.com/Bike4Mind/bike4mind/pull/10393) [`ca221ff`](https://github.com/Bike4Mind/bike4mind/commit/ca221ffb5bab6c39b62588d953318c30b1604ffa) Thanks [@onoya](https://github.com/onoya)! - show account spend and key use in Detections rows and add bulk confirm-and-suspend
+
+- [#10454](https://github.com/Bike4Mind/bike4mind/pull/10454) [`4e070cc`](https://github.com/Bike4Mind/bike4mind/commit/4e070cc2e0d7b07209c50e9b3d9715e9af8d2911) Thanks [@onoya](https://github.com/onoya)! - merge Live Artifacts into Artifacts, default to Live
+
+- [#10459](https://github.com/Bike4Mind/bike4mind/pull/10459) [`a6fece0`](https://github.com/Bike4Mind/bike4mind/commit/a6fece0755399d8e146eed047c1b4e7add6804aa) Thanks [@onoya](https://github.com/onoya)! - modern visual refresh for web and Desktop
+
+- [#10478](https://github.com/Bike4Mind/bike4mind/pull/10478) [`46f05fc`](https://github.com/Bike4Mind/bike4mind/commit/46f05fcc22bbde4b809bc53698e8a6cbf4c3771d) Thanks [@ken-b4m](https://github.com/ken-b4m)! - count a granted subscriber entitlement as standing for the lake plan gate
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10481](https://github.com/Bike4Mind/bike4mind/pull/10481) [`a7642f5`](https://github.com/Bike4Mind/bike4mind/commit/a7642f55a6f442e2b58f2547037226c4a724e714) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform owner kind, system principal and erasure guards
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+- [#10488](https://github.com/Bike4Mind/bike4mind/pull/10488) [`418bbbe`](https://github.com/Bike4Mind/bike4mind/commit/418bbbe41c894d09b5220784bfdd782eea519233) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lakes stay Private until released, across every read path
+
+- [#10490](https://github.com/Bike4Mind/bike4mind/pull/10490) [`ce6ff8e`](https://github.com/Bike4Mind/bike4mind/commit/ce6ff8eb2e4d23ca7f85a8b18e235806794f3893) Thanks [@ken-b4m](https://github.com/ken-b4m)! - one-click List-Unsubscribe header
+
+- [#10491](https://github.com/Bike4Mind/bike4mind/pull/10491) [`8a9d9a7`](https://github.com/Bike4Mind/bike4mind/commit/8a9d9a7b49129dd8f134a59d7aef0ee8b916d766) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let a lake manager share a lake with a Space as reader
+
+### Patch Changes
+
+- [#10465](https://github.com/Bike4Mind/bike4mind/pull/10465) [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b) Thanks [@onoya](https://github.com/onoya)! - deprecate chat() and correct the API guides against the code
+
 ## 35.8.1
 
 ### Patch Changes

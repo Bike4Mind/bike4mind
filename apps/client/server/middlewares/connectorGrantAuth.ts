@@ -46,8 +46,8 @@ export type ConnectorGrantAuthOptions = {
  * The grant then acts as an MCP key does: `req.apiKeyInfo` is `explicitScopeOnly`, so a route admits it only by
  * naming a scope it holds; it is personal, capped at the exposure ceiling the user picked at consent (private for an
  * account without paid standing) and limited per grant at the MCP key default. `keyId` is the grant's id, which keys
- * the rate-limit and in-flight counters; it names no UserApiKey, so key-only flows (spend caps, callback signing,
- * publish confirmation) do not apply to it.
+ * the rate-limit and in-flight counters; it names no UserApiKey, so key-only flows (callback signing, publish
+ * confirmation) do not apply to it. Its monthly spend cap is metered by the same per-key seam, by grant id.
  */
 export const connectorGrantAuth =
   ({

@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
-import { API_KEY_EXPOSURE_CEILINGS, OAUTH_ROLES_SCOPE } from '@bike4mind/common';
+import { API_KEY_EXPOSURE_CEILINGS, MonthlySpendCapInputSchema, OAUTH_ROLES_SCOPE } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
 import { generateAuthCode, validateClient } from '@server/auth/oauthServer';
 import { PKCE_S256_CHALLENGE_RE } from '@server/auth/pkce';
@@ -43,6 +43,10 @@ const RequestSchema = z.object({
   resource: z.string().optional(),
   // The highest publish visibility the user allowed on the consent screen (MCP connectors only, with consent).
   exposure_ceiling: z.enum(API_KEY_EXPOSURE_CEILINGS).optional(),
+  // The credit-spending scopes the user ticked on the consent screen (MCP connectors only, with consent).
+  spending_scopes: z.array(z.string()).optional(),
+  // The monthly credit cap the user set beside them; required when spending_scopes opts into a new scope.
+  monthly_spend_cap: MonthlySpendCapInputSchema.shape.monthlySpendCap.unwrap().optional(),
 });
 
 const DEFAULT_SCOPE = 'openid email profile';
@@ -73,6 +77,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     prompt,
     resource,
     exposure_ceiling,
+    spending_scopes,
+    monthly_spend_cap,
   } = parsed.data;
   // RFC 9207: every authorization response names its issuer, so a client talking to several servers can tell them apart.
   const iss = oauthIssuer();
@@ -101,6 +107,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     codeChallenge: code_challenge,
     consent,
     exposureCeiling: exposure_ceiling,
+    spendingScopes: spending_scopes,
+    monthlySpendCap: monthly_spend_cap,
   };
 
   // An MCP connector identified by a Client ID Metadata Document: the URL is fetched (only for a signed-in user) and
@@ -137,11 +145,13 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
       .status(400)
       .json({ error: 'invalid_target', error_description: 'This client may not request a resource', iss });
   }
-  if (exposure_ceiling !== undefined) {
+  if (exposure_ceiling !== undefined || spending_scopes !== undefined || monthly_spend_cap !== undefined) {
     logError('invalid_request', 400);
-    return res
-      .status(400)
-      .json({ error: 'invalid_request', error_description: 'This client may not set an exposure ceiling', iss });
+    return res.status(400).json({
+      error: 'invalid_request',
+      error_description: 'This client may not set an exposure ceiling or a spend opt-in',
+      iss,
+    });
   }
   const scope = parsed.data.scope ?? DEFAULT_SCOPE;
 

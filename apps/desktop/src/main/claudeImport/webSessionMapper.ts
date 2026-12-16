@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
-import type { ChatMessage } from '@shared/chat';
+import type { ChatMessage, ChatToolCall, ChatWebFile, ChatWebMedia, ChatWebParts } from '@shared/chat';
 import { IMPORTED_MESSAGE_PREFIX } from '@shared/claudeImport';
 import { capOutput } from '../chat/tools/types';
 import { MAX_IMPORTED_TEXT_CHARS } from './claudeCodeMapper';
+import { presentWebReply, webFileIdsOf, webMediaOfQuest, webToolCallsOf } from './webReplyParts';
 
 /**
  * Bike4Mind web notebooks (`GET /api/sessions`) and their quests (`GET /api/sessions/{id}/chat`)
- * mapped onto the desktop's message model. Each quest becomes its prompt and its reply; agent
- * and tool steps, images and attached files are left out.
+ * mapped onto the desktop's message model. Each quest becomes its prompt, with the ids of the files
+ * attached to it, and its reply: the server's tool steps, the prose, its artifacts and the keys of
+ * the media it generated (webReplyParts.ts). Files and media are fetched only when viewed.
  */
 
 const PREFIX = IMPORTED_MESSAGE_PREFIX['b4m-web'];
@@ -89,7 +91,7 @@ export function readChangeStamp(raw: unknown): { changedAt: string; deleted: boo
 }
 
 /** Marks the current-form version; anything else is a legacy cursor (see needsWebImport). */
-export const WEB_VERSION_PREFIX = 'v2|';
+export const WEB_VERSION_PREFIX = 'v3|';
 
 /**
  * What the desktop copy mirrors: its quests, which move `lastUpdated`, and its title. The title is
@@ -111,14 +113,30 @@ function replyOf(quest: Json): string {
  * A quest's reply as a Desktop message. Shared with the live updates (WebLiveUpdates), which
  * write the reply so far from websocket frames under the same id and shape.
  */
-export function webReplyMessage(questId: string, reply: string, createdAt: string): ChatMessage {
-  const content = capOutput(reply, MAX_IMPORTED_TEXT_CHARS);
+export function webReplyMessage(
+  questId: string,
+  reply: string,
+  createdAt: string,
+  /** `streaming` defaults to true: the live-update path calls this with the reply so far. */
+  parts: { toolCalls?: ChatToolCall[]; media?: ChatWebMedia[]; streaming?: boolean } = {}
+): ChatMessage {
+  const presented = presentWebReply(questId, reply, parts.streaming ?? true);
+  const content = capOutput(presented.content, MAX_IMPORTED_TEXT_CHARS);
+  const toolCalls = parts.toolCalls ?? [];
+  const media = parts.media ?? [];
   return {
     id: `${PREFIX}${questId}-r`,
     role: 'assistant',
     content,
     createdAt,
-    rounds: [{ text: content, toolCallIds: [] }],
+    // The server ran its tools before it wrote the reply, so their rows come first.
+    rounds: [
+      ...(toolCalls.length > 0 ? [{ text: '', toolCallIds: toolCalls.map(call => call.id) }] : []),
+      { text: content, toolCallIds: [] },
+    ],
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(presented.artifacts.length > 0 ? { artifacts: presented.artifacts } : {}),
+    web: { questId, ...(media.length > 0 ? { media } : {}) },
   };
 }
 
@@ -137,16 +155,67 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
     if (quest.deletedAt || !CONVERSATION_TYPES.has(str(quest.type) ?? 'message')) continue;
     const at = iso(quest.timestamp) ?? iso(quest.createdAt) ?? fallbackAt;
     const prompt = str(quest.prompt)?.trim() ?? '';
-    if (prompt) {
+    const files = webFileIdsOf(quest).map<ChatWebFile>(fileId => ({ id: fileId }));
+    if (prompt || files.length > 0) {
       messages.push({
         id: `${PREFIX}${id}-p`,
         role: 'user',
         content: capOutput(prompt, MAX_IMPORTED_TEXT_CHARS),
         createdAt: at,
+        web: { questId: id, ...(files.length > 0 ? { files } : {}) },
       });
     }
     const reply = replyOf(quest);
-    if (reply) messages.push(webReplyMessage(id, reply, iso(quest.updatedAt) ?? at));
+    const toolCalls = webToolCallsOf(quest, `${PREFIX}${id}-t`);
+    const media = webMediaOfQuest(quest);
+    if (reply || toolCalls.length > 0 || media.length > 0) {
+      messages.push(
+        webReplyMessage(id, reply, iso(quest.updatedAt) ?? at, {
+          toolCalls,
+          media,
+          streaming: quest.status === 'running',
+        })
+      );
+    }
   }
   return { messages, settled };
+}
+
+/**
+ * Keeps what viewing a message already resolved (file names, local copies of images) across a
+ * re-read, which replaces every message: without this a re-sync would make every image download
+ * again. Matched by message id, then by file id or media key.
+ */
+export function carryWebParts(messages: ChatMessage[], previous: readonly ChatMessage[] | undefined): ChatMessage[] {
+  if (!previous?.length) return messages;
+  const before = new Map(previous.filter(message => message.web).map(message => [message.id, message.web!]));
+  return messages.map(message => {
+    const old = before.get(message.id);
+    if (!message.web || !old) return message;
+    return { ...message, web: mergeWebParts(message.web, old) };
+  });
+}
+
+function mergeWebParts(next: ChatWebParts, old: ChatWebParts): ChatWebParts {
+  const oldFiles = new Map((old.files ?? []).map(file => [file.id, file]));
+  const oldMedia = new Map((old.media ?? []).map(entry => [entry.key, entry]));
+  return {
+    ...next,
+    // `missing` is not carried: a re-read checks a vanished file once more.
+    ...(next.files
+      ? { files: next.files.map(file => ({ ...withoutMissing(oldFiles.get(file.id)), ...file, id: file.id })) }
+      : {}),
+    ...(next.media ? { media: next.media.map(entry => ({ ...entry, ...pickMediaUrl(oldMedia.get(entry.key)) })) } : {}),
+  };
+}
+
+function withoutMissing(file: ChatWebFile | undefined): Partial<ChatWebFile> {
+  if (!file) return {};
+  const { missing: _missing, ...rest } = file;
+  return rest;
+}
+
+function pickMediaUrl(entry: ChatWebMedia | undefined): Partial<ChatWebMedia> {
+  if (!entry?.mediaUrl) return {};
+  return { mediaUrl: entry.mediaUrl, ...(entry.byteLength !== undefined ? { byteLength: entry.byteLength } : {}) };
 }

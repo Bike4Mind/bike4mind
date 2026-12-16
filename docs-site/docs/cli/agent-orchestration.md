@@ -80,7 +80,7 @@ The tools below come from the built-in agent definitions. You can override any o
 |------|-------|-------|---------|
 | `explore` | `claude-haiku-4-5-20251001` | `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime`, `math_evaluate`; file-writing tools denied | Finding files and patterns |
 | `plan` | `claude-opus-4-6` | Same as `explore`; file-writing tools denied | Designing a solution |
-| `general-purpose` | None set, so `claude-haiku-4-5-20251001` (see [Agents](./subagents.md#frontmatter-reference)) | Every tool except the ones always denied to agents | Writing code, editing files, running commands |
+| `general-purpose` | None set, so it inherits your session's model (see [Agents](./subagents.md#frontmatter-reference)) | Every tool except the ones always denied to agents | Writing code, editing files, running commands |
 | `review` | `claude-sonnet-5-5` | `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime`; file-writing tools denied | Reviewing code for bugs and quality |
 | `test` | `claude-sonnet-5-5` | `bash_execute`, `file_read`, `grep_search`, `glob_files`, `current_datetime`; file-writing tools denied | Running tests |
 

@@ -29,7 +29,9 @@ vi.mock('../billing/keySpendMeter', () => ({
     userApiKeys: { findSpendState, incrementSpend },
     oauthGrants: {
       findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
       incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
     },
   },
 }));
