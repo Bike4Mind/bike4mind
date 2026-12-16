@@ -37,11 +37,15 @@ def sentence(text):
 
 
 def user_entry(subject, labels=()):
-    """Return {category, text} for a user-visible desktop change, else None."""
+    """Return {category, text} for a user-visible change, else None.
+
+    Any scope counts: callers pass only commits that touch what Desktop ships (visible_commits in
+    desktop_release_version.py), and a cross-cutting change such as feat(artifacts) is one of them.
+    """
     if SKIP_LABEL in labels:
         return None
     parsed = parse_subject(subject)
-    if not parsed or parsed['scope'] != 'desktop' or parsed['type'] not in TYPE_CATEGORY:
+    if not parsed or parsed['type'] not in TYPE_CATEGORY:
         return None
     if SECURITY_WORDS.search(parsed['text']):
         return {'category': 'improved', 'text': SECURITY_TEXT}

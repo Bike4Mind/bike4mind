@@ -427,6 +427,13 @@ import { client } from '@bike4mind/mcp';""",
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
         self.assertIn('fix(utils): update scanner', notes)
 
+    def test_cross_cutting_feature_touching_desktop_is_whats_new(self):
+        self.commit('feat(artifacts): visual refresh for web and Desktop', 'apps/desktop/src/artifacts.tsx')
+        notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
+        whats_new = notes.split('<details>')[0]
+        self.assertIn('- Visual refresh for web and Desktop.', whats_new)
+        self.assertNotIn('No user-facing changes in this version.', notes)
+
     def test_notes_without_previous_release_scan_head_once(self):
         self.shared_baseline()
         with patch('desktop_release_version.shared_note_inputs', wraps=shared_note_inputs) as scan:
