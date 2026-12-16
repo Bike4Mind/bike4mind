@@ -11,6 +11,11 @@ export const fetchSpaceDomainClaims = async (spaceId: string): Promise<IOrgDomai
   return response.data.claims;
 };
 
+export const fetchSpaceDomainInheritedFrom = async (spaceId: string): Promise<{ organizationName: string } | null> => {
+  const response = await api.get<{ inheritedFrom?: { organizationName: string } | null }>(base(spaceId));
+  return response.data.inheritedFrom ?? null;
+};
+
 export const addSpaceDomainClaim = async (spaceId: string, domain: string): Promise<IOrgDomainClaimView> => {
   const response = await api.post<{ claim: IOrgDomainClaimView }>(base(spaceId), { domain });
   return response.data.claim;

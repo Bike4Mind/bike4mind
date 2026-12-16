@@ -11,6 +11,8 @@ import {
   IFabFileDocument,
   isSupportedEmbeddingModel,
   SupportedEmbeddingModel,
+  DEFAULT_KB_MAX_SEARCHES,
+  resolveKbToolLimit,
 } from '@bike4mind/common';
 import { createTokenizer, getSettingsByNames, type ITokenizer } from '@bike4mind/utils';
 import { filterRetrievalExcluded } from '@bike4mind/utils/retrievalExclusion';
@@ -1267,7 +1269,7 @@ export const knowledgeBaseSearchTool: ToolDefinition = {
     // Sonnet) re-search the same topic many times; once a few good searches have returned
     // the relevant passages, we hard-stop the loop and tell the model to compose its answer.
     let searchCallCount = 0;
-    const MAX_SEARCHES = 3;
+    const MAX_SEARCHES = resolveKbToolLimit(context.sessionKbMaxSearches, DEFAULT_KB_MAX_SEARCHES);
     // Per-completion set of `datalake:` tags whose lake prompt has already been injected this turn,
     // so multiple search_knowledge_base calls never restate the same lake's instructions (#1108).
     const injectedLakeTags = new Set<string>();
@@ -1294,7 +1296,7 @@ export const knowledgeBaseSearchTool: ToolDefinition = {
           // have found hits, so a hardcoded empty-results notice would wrongly claim attachments
           // "are not indexed for search yet" and cast doubt on passages already surfaced above.
           return (
-            `You have already run ${searchCallCount - 1} knowledge-base searches; the relevant passages are in the conversation above. ` +
+            `You have already run ${MAX_SEARCHES} knowledge-base searches; the relevant passages are in the conversation above. ` +
             `STOP searching and compose your complete answer NOW from those results. Do NOT call search_knowledge_base ` +
             `or retrieve_knowledge_content again unless a specific named fact is genuinely missing.` +
             formatSkipNotice(lastSkipNotice)

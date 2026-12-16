@@ -176,6 +176,8 @@ export interface ToolBuilderConfig {
   sessionLakeScopeExplicit?: ToolContext['sessionLakeScopeExplicit'];
   /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
+  sessionKbMaxSearches?: ToolContext['sessionKbMaxSearches'];
+  sessionKbMaxRetrieves?: ToolContext['sessionKbMaxRetrieves'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
   /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
@@ -1049,6 +1051,8 @@ export class ToolBuilder {
         sessionReaderConsentDatalakeTags: this.deps.sessionReaderConsentDatalakeTags,
         sessionLakeScopeExplicit: this.deps.sessionLakeScopeExplicit,
         sessionIncludeLibraryFiles: this.deps.sessionIncludeLibraryFiles,
+        sessionKbMaxSearches: this.deps.sessionKbMaxSearches,
+        sessionKbMaxRetrieves: this.deps.sessionKbMaxRetrieves,
         sessionPreauthorizedLakeIds: this.deps.sessionPreauthorizedLakeIds,
         followedLakeIds: this.deps.followedLakeIds,
         organizationId: organization?.id,
