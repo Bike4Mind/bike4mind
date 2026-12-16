@@ -43,7 +43,7 @@ Edit `.env.selfhost`:
 2. Set `B4M_BOOTSTRAP_ADMIN_EMAIL` to the email you use to sign in. For local testing, `admin@example.com` works with Mailpit.
 3. Set one model provider key, such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. For keyless local chat, follow [Local models with Ollama](./configuration.md#local-models-with-ollama-no-api-keys) before starting.
 
-The stack refuses to start until `SECRET_ENCRYPTION_KEY` is a valid 64-character hex key. If you use durable user memory, set a separate `MEMORY_KEY_SECRET` with the same generator. Keep a protected copy of your environment and keys for restores. The [environment template](https://github.com/bike4mind/bike4mind/blob/main/.env.selfhost.example) lists additional providers and integration settings, and the [configuration reference](./configuration.md) explains the main ones.
+The stack refuses to start until `SECRET_ENCRYPTION_KEY` is a valid 64-character hex key, unless you use the evaluation-only plaintext opt-out described in [Operations](./operations.md#rotating-the-encryption-key). If you use durable user memory, set a separate `MEMORY_KEY_SECRET` with the same generator. Keep a protected copy of your environment and keys for restores. The [environment template](https://github.com/bike4mind/bike4mind/blob/main/.env.selfhost.example) lists additional providers and integration settings, and the [configuration reference](./configuration.md) explains the main ones.
 
 ## 3. Bring up the stack
 
@@ -62,7 +62,7 @@ For bundled Ollama, use the `--profile ollama` command from [Local models with O
 2. Read the email at [localhost:8025](http://localhost:8025), enter the code, and complete the registration form.
 3. In a new chat, select a model from the provider you configured and send a test message.
 
-Bootstrap applies to email-code sign-in, not OAuth. If you leave the bootstrap email unset, the first account to register by email code becomes admin. After the first account exists, registration is invite-only until an admin enables open registration.
+Bootstrap applies to email-code sign-in, not OAuth. If you leave the bootstrap email unset, the first account to register by email code becomes admin. After the first account exists, a new account needs an invite unless an admin enables open registration or an enabled partner signup rule matches the email's domain.
 
 ## 5. Make your first API call
 

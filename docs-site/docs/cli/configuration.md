@@ -1,29 +1,29 @@
 ---
 title: Configuration
-description: Configure and customize the B4M CLI
+description: Where the B4M CLI keeps its configuration, how it signs in and picks a server, and how tool trust, context files, history and debug logs work.
 sidebar_position: 4
 ---
 
 # Configuration
 
-Learn how to configure and customize B4M CLI to fit your workflow.
+This page explains where B4M CLI keeps its settings and how to change them.
 
 ## Configuration File
 
-All configuration is stored in `~/.bike4mind/config.json`.
+Your global configuration is stored in `~/.bike4mind/config.json`. A project can add its own layer; see [Configuration Precedence](#configuration-precedence).
 
 **Location:**
 - macOS/Linux: `~/.bike4mind/config.json`
 - Windows: `%USERPROFILE%\.bike4mind\config.json`
 
 **Permissions:**
-- File mode: `0600` (readable/writable by owner only)
-- Contains sensitive data (API keys, tokens)
+- The CLI writes the file with mode `0600`. When it loads a file with any other mode, it prints `Config file has insecure permissions` and sets it back to `0600`. On Windows, Node.js can only change the write permission, so the mode does not limit who can read the file.
+- The file holds your sign-in tokens and any secrets you put in it, such as MCP server `env` values.
 
 ### View Current Configuration
 
 ```bash
-# In CLI
+# In CLI: open the interactive configuration editor
 /config
 
 # Or inspect file directly
@@ -32,11 +32,11 @@ cat ~/.bike4mind/config.json
 
 ### Example Configuration
 
-A trimmed example. The CLI writes and validates this file; prefer `/config` and the slash commands over editing it by hand.
+A trimmed example: the real file also has required `preferences` and `tools` objects, so do not use this as a complete file. The CLI writes and validates the file; prefer `/config` and the slash commands over editing it by hand.
 
 ```json
 {
-  "version": "<cli-version>",
+  "version": "<config-version>",
   "userId": "<user-id>",
   "defaultModel": "<model-id>",
   "auth": {
@@ -49,13 +49,15 @@ A trimmed example. The CLI writes and validates this file; prefer `/config` and 
     "customUrl": "https://app.example.com",
     "endpointChosen": true
   },
-  "trustedTools": ["bash_execute"],
+  "trustedTools": ["file_read"],
   "mcpServers": [
     {
-      "name": "github",
+      "name": "example",
+      "command": "<server-command>",
+      "args": [],
       "enabled": true,
       "env": {
-        "GITHUB_ACCESS_TOKEN": "<your-token>"
+        "EXAMPLE_TOKEN": "<your-token>"
       }
     }
   ]
@@ -70,12 +72,12 @@ A trimmed example. The CLI writes and validates this file; prefer `/config` and 
 
 You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
-If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` On a fresh install, or when no server is configured, it first asks you to pick a server (see [How the CLI picks a server](#how-the-cli-picks-a-server)). If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
 
 Sign-in uses the OAuth device flow:
 
-1. The CLI shows a `Device Authorization` box with a sign-in link and a code. When the link is on the server you configured (https, or http on localhost), the CLI opens your browser and shows `Opening browser automatically... If it doesn't open, visit this link:`.
-2. Press `c` to copy the link, or open the address shown after `Or open` and type the code.
+1. The CLI shows a `Device Authorization` box with a sign-in link and a code. When the link is on the server you configured and uses https (or http on `localhost` or `127.0.0.1`), the CLI opens your browser and shows `Opening browser automatically... If it doesn't open, visit this link:`. Otherwise it does not open the browser and shows a message that starts with `Not opening browser`.
+2. Press `c` to copy the link (or the code, when there is no link the CLI trusts), or open the address shown after `Or open` and type the code. When the verification address itself is not on the configured server, or is plain http away from `localhost`, there is no copy key: open the address only if you trust it.
 3. In the browser, check that the page shows the same code and click **Approve Device**.
 4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
@@ -83,11 +85,11 @@ While it waits, the box shows `Waiting for user authorization...` and how many m
 
 ### Tokens
 
-The CLI saves the tokens under `auth` in `~/.bike4mind/config.json` (`accessToken`, `refreshToken`, `expiresAt`, `userId`) and keeps the file at mode `0600`.
+The CLI saves the tokens under `auth` in `~/.bike4mind/config.json` (`accessToken`, `refreshToken`, `expiresAt`, `userId`).
 
-- `/whoami` shows the signed-in user.
+- `/whoami` shows the signed-in user ID, whether the token is still valid, and when it expires.
 - `/logout` clears the sign-in and prints `Successfully logged out`.
-- At startup, an expired access token is refreshed. If the server rejects the refresh, run `/login` again. If the refresh cannot finish (for example, no network), the CLI keeps the tokens and tries again next run.
+- At startup, an expired access token is refreshed, waiting up to 10 seconds. If the server rejects the refresh, you are signed out: run `/login` again. If the refresh cannot finish (for example, no network), the CLI keeps the tokens and tries again next run.
 
 ---
 
@@ -104,15 +106,15 @@ The CLI resolves the server in this order:
 3. When you run the CLI from source (no built `dist/`), the local dev server `http://localhost:3000`.
 4. Otherwise, no server. The CLI asks you to pick one before you sign in.
 
-On a fresh install of a package that has a built-in default, the CLI also asks once, with the question `Where should b4m connect?` and three choices: `Hosted (<host>)`, `Local dev server (http://localhost:3000)` and `Custom / self-hosted URL...`. Any choice you make, with the picker or a flag or command below, is remembered in `~/.bike4mind/config.json`.
+On a fresh install of a package that has a built-in default, when you are not signed in and have not picked a server yet, the CLI also asks with the question `Where should b4m connect?` and three choices: `Hosted (<host>)`, `Local dev server (http://localhost:3000)` and `Custom / self-hosted URL`. Any choice you make, with the picker or a flag or command below, is remembered in `~/.bike4mind/config.json`.
 
-The startup banner shows the server as `API Environment: <name> (<url>)`. The name is `Production` for the built-in default, `Local Dev` for a localhost URL, `Self-Hosted` for any other custom URL, and `Unconfigured` when there is none. Run `/api-info` inside a session to see it again.
+When you are signed in, the startup banner shows the server as `API Environment: <name> (<url>)`. The name is `Production` for the built-in default, `Local Dev` for a `localhost` or `127.0.0.1` URL (and for the from-source default), and `Self-Hosted` for any other custom URL. Run `/api-info` inside a session to see the type and URL; it shows `Unconfigured` when no server is set.
 
 ### Switch servers
 
 | Action | Command |
 |--------|---------|
-| Built-in default service | `b4m --prod` |
+| Built-in default service | `b4m --prod` (also `--production`) |
 | Local dev server (`http://localhost:3000`) | `b4m --dev` (also `--local`) |
 | Any other server | `b4m --api-url <url>`, or `/set-api <url>` in a session |
 | Back to the default | `b4m --reset-api`, or `/reset-api` in a session |
@@ -128,14 +130,14 @@ The URL must start with `http://` or `https://`; the CLI trims spaces and traili
 
 ### Use your self-hosted instance
 
-The open core serves sign-in and chat itself, so `b4m` works against a self-hosted instance. With the default self-host stack, the app listens on port 3000:
+A self-hosted instance serves the device sign-in routes, and its app tells the CLI where its chat completion service listens (`CHAT_COMPLETION_PUBLIC_URL` in `.env.selfhost.example`). With the default self-host stack, the app listens on port 3000:
 
 ```bash
 b4m --api-url http://localhost:3000
 b4m
 ```
 
-Then run `/login`. The default stack catches outgoing mail, including sign-in codes, in Mailpit at `http://localhost:8025`. If you changed the app's host port, use that port in the URL. See [Self-hosting](../self-host/index.md) to set up the stack.
+Then run `/login`. The default stack catches outgoing mail, including sign-in codes, in Mailpit at `http://localhost:8025`. If you changed the app's host port (`APP_HOST_PORT`), use that port in the URL. See [Self-hosting](../self-host/index.md) to set up the stack.
 
 ### Use any other deployment
 
@@ -148,7 +150,7 @@ b4m --reset-api      # back to the built-in default
 
 ## Tool API Keys
 
-You do not configure API keys for the built-in tools. `weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server, and the CLI offers them only while you are signed in.
+You do not configure API keys for most built-in tools. `weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server with its keys, and the CLI offers them only while you are signed in. The server-side `decide` tool also needs a decision model key available to your account; see [decide](./tools.md#decide).
 
 ### Server-Side Tools (No Keys Required)
 
@@ -160,7 +162,7 @@ You do not configure API keys for the built-in tools. `weather_info`, `web_searc
 
 ### Local Tools (No Keys Required)
 
-All local tools execute without external API keys:
+These local tools run on your machine without external API keys:
 
 | Tool | Description |
 |------|-------------|
@@ -175,22 +177,30 @@ All local tools execute without external API keys:
 | `current_datetime` | Get current date/time |
 | `bash_execute` | Execute shell commands |
 
-**None of these require API keys or configuration.**
-
 ---
 
 ## Tool Permissions
 
-Control which tools can execute automatically vs. requiring permission.
+Each tool has an approval level that decides when the CLI asks before running it.
+
+| Approval | Tools (examples) | Behavior |
+|----------|------------------|----------|
+| Never asks | `dice_roll`, `math_evaluate`, `current_datetime` | Runs without a prompt. |
+| Asks until trusted | `file_read`, `glob_files`, `grep_search`, `weather_info`, `web_search`, `web_fetch` | Asks unless the tool is in `trustedTools`. |
+| Always asks | `bash_execute`, `create_file`, `edit_local_file`, `delete_file`, and every MCP tool | Asks every time. You can allow it for the current session, but you cannot trust it permanently. |
+
+A tool listed in `tools.disabled` in your global configuration, or in `tools.denied` in a trusted project's `.bike4mind/config.json`, always asks and cannot be trusted, even for the session. Auto-accept mode and a host's `--allowedTools` pattern still run it without asking.
+
+When the sandbox runs in `auto-allow` mode and is active, a `bash_execute` command that runs inside the sandbox does not ask, unless the tool is denied. In auto-accept mode (Shift+Tab), or for a tool matching a host's `--allowedTools` pattern, no tool asks, except a command the CLI rates high-risk and an edit placed by fuzzy matching. In plan mode, tools that are not read-only are refused.
 
 ### Trusted Tools
 
-Tools in the `trustedTools` array execute without asking permission:
+Tools in the `trustedTools` array run without asking, unless they are in the "Always asks" group or denied:
 
 ```json
 {
   "trustedTools": [
-    "bash_execute",
+    "file_read",
     "web_search",
     "weather_info"
   ]
@@ -200,100 +210,61 @@ Tools in the `trustedTools` array execute without asking permission:
 ### Manage Trusted Tools
 
 ```bash
-# View trusted tools
+# Show folder trust and the trusted tools
 /trusted
 
 # Trust a tool (add to list)
-/trust bash_execute
+/trust file_read
 
 # Untrust a tool (remove from list)
-/untrust bash_execute
+/untrust file_read
 ```
+
+`/trust <tool>` asks `Where should this rule be saved?`: project settings (local) in `.bike4mind/local.json`, project settings (team-wide) in `.bike4mind/config.json`, or user settings in `~/.bike4mind/config.json`. The two project choices work only in a trusted folder. The team-wide choice trusts the tool for the current session and adds it to `tools.enabled`, which the CLI does not read as trust at the next start; use the local or user choice to keep the trust. For a tool in the "Always asks" group, or a denied tool, it prints that the tool cannot be trusted. `/untrust <tool>` removes the tool from the session and from the list in `~/.bike4mind/config.json`; a trust saved in `.bike4mind/local.json` stays in that file.
 
 ### Permission Prompt
 
-When a non-trusted tool tries to execute:
+When a tool needs permission, the CLI shows a `Permission Required` box with the tool name and its arguments, and these options:
 
-```
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ ⚠️ Permission Required                      ┃
-┃                                            ┃
-┃ Tool: bash_execute                         ┃
-┃                                            ┃
-┃ Arguments:                                 ┃
-┃   { "command": "ls -la /home" }            ┃
-┃                                            ┃
-┃ ❯ ✓ Allow once                             ┃
-┃   ✓ Always allow (trust this tool)         ┃
-┃   ✗ Deny                                   ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-**Options:**
 - **Allow once** - Permit this execution only
-- **Always allow** - Trust this tool (won't ask again)
+- **Allow for this session** - Stop asking for the rest of this session. For `bash_execute`, the label names the commands it covers.
+- **Always allow (trust this tool)** - Add the tool to your trusted tools. Not offered for tools in the "Always asks" group.
 - **Deny** - Block this execution
 
-### Safety Recommendations
-
-✅ **Safe to trust:**
-- `dice_roll` - Random number generation
-- `math_evaluate` - Safe mathematical calculations
-- `current_datetime` - Read-only date/time info
-- `file_read` - Read-only file access
-- `glob_files` - Read-only file searching
-- `grep_search` - Read-only content searching
-
-⚠️ **Use caution:**
-- `bash_execute` - Can run any shell command
-- `web_search` - Makes external HTTP requests
-- `weather_info` - Makes external API calls
-- `create_file` - Creates new files
-- `edit_local_file` - Modifies existing files
-
-🛑 **Rarely trust (review each time):**
-- `delete_file` - Permanently deletes files
-- MCP tools with file write access
-- Tools that modify system state
-- Tools from unknown sources
+Press the option's number, `y` for the first option, `n` for **Deny**, or use the arrow keys and Enter.
 
 ---
 
 ## Context Files
 
-B4M CLI automatically loads project-specific instructions from context files.
+B4M CLI loads instructions from context files and adds them to the agent's instructions.
 
 ### Supported Files
 
-The CLI looks for these files in your current directory (priority order):
+The CLI looks for these files in the project root (priority order). The project root is the nearest folder above your current directory that contains `.git`, or your current directory when there is none.
 
-1. `CLAUDE.local.md` - Personal instructions (gitignored)
-2. `CLAUDE.md` - Project instructions (committed)
-3. `AGENTS.md` - Cross-tool standard
-4. `AI.local.md` - Personal instructions
-5. `AI.md` - Project instructions
-6. `INSTRUCTIONS.md` - Project instructions (lowest priority)
+1. `CLAUDE.local.md`
+2. `CLAUDE.md`
+3. `AGENTS.md`
+4. `AI.local.md`
+5. `AI.md`
+6. `INSTRUCTIONS.md` (lowest priority)
 
 **Global context files** (in `~/.bike4mind/`):
-1. `AI.local.md` - Personal global instructions
-2. `AI.md` - Global instructions
+1. `AI.local.md`
+2. `AI.md`
 
 ### How It Works
 
-- CLI loads the **first matching file** from each layer (global and project)
-- Project files take precedence over global files
-- Only one file from each layer is loaded
-- `.local.md` files are for personal preferences (add to `.gitignore`)
+- The CLI loads the **first matching file** from each layer (global and project). Only one file from each layer is loaded.
+- When both layers have a file, the CLI uses both: the global file first, then the project file.
+- A project context file loads only when you trust the folder. In an interactive terminal, a folder that has one of these files, or other Bike4Mind config, shows the prompt `This project ships Bike4Mind config that can run code.` at startup. The default choice, `Not now`, keeps it unloaded for the session. Without an interactive terminal, or when a host application launches the CLI, there is no prompt and the project layer stays unloaded. Run `/trust folder` to trust it later and `/untrust folder` to revoke it. `--no-project-config` skips the project layer.
 
-**Example startup:**
+The startup log names the files it loaded, in lines like these (after an icon):
 
-```bash
-$ b4m
-
-📄 Global context: ~/.bike4mind/AI.md
-📄 Project context: CLAUDE.md
-
->
+```text
+Global context: AI.md
+Project context: CLAUDE.md
 ```
 
 ### Create a Context File
@@ -312,10 +283,6 @@ cat > CLAUDE.md << 'EOF'
 ## Testing
 - Write tests for new features
 - Run `pnpm test` before committing
-
-## Documentation
-- Update README for user-facing changes
-- Add JSDoc comments to exported functions
 EOF
 ```
 
@@ -327,86 +294,40 @@ cat > ~/.bike4mind/AI.md << 'EOF'
 
 - Always explain your reasoning
 - Provide code examples when relevant
-- Use clear, concise language
-- Ask clarifying questions when uncertain
 EOF
 ```
 
 ### Context File Limits
 
-- Maximum size: 100 KB per file
-- Symlinks are rejected for security
-- Must be valid UTF-8 text
-- Markdown formatting recommended (but not required)
-
-### Best Practices
-
-✅ **Do:**
-- Use descriptive, actionable instructions
-- Keep it concise and focused
-- Use `.local.md` for personal preferences
-- Commit project-level instructions (e.g., `CLAUDE.md`)
-- Update as project standards evolve
-
-❌ **Don't:**
-- Include sensitive information (API keys, credentials)
-- Make files too large (keep under 10KB when possible)
-- Use as a dump for everything (be selective)
-- Duplicate instructions between global and project files
-
-### Example Use Cases
-
-**Project-specific coding standards:**
-```markdown
-# API Development Guidelines
-
-- Use REST conventions
-- Validate all inputs with Zod
-- Return errors as `{ error: string }`
-- Include request ID in logs
-```
-
-**Team workflow:**
-```markdown
-# PR Review Checklist
-
-Before requesting review:
-- [ ] Tests pass locally
-- [ ] No TypeScript errors
-- [ ] Updated CHANGELOG.md
-- [ ] Added documentation
-```
-
-**Personal preferences:**
-```markdown
-# My Preferences
-
-- I prefer async/await over promises
-- Explain complex algorithms step-by-step
-- Suggest improvements even when not asked
-```
+- Maximum size: 100 KB per file. A larger file is not loaded, and the CLI shows a `Context file error` at startup.
+- A context file that is a symbolic link is not loaded, and the CLI shows a `Context file error`.
+- When the first file found in a layer cannot be loaded, the CLI does not try the next name in that layer.
 
 ---
 
 ## MCP Servers
 
-See [MCP Integration →](/cli/mcp-integration) for complete documentation.
+See [MCP Integration](./mcp-integration.md) for complete documentation.
 
-**Quick reference:**
+**Quick reference:** each server sets either `command` (a local process) or `url` (an HTTP server), not both.
 
 ```json
 {
   "mcpServers": [
     {
-      "name": "github",
+      "name": "example",
+      "command": "<server-command>",
+      "args": [],
       "enabled": true,
       "env": {
-        "GITHUB_ACCESS_TOKEN": "ghp_..."
+        "EXAMPLE_TOKEN": "<your-token>"
       }
     }
   ]
 }
 ```
+
+`mcpServers` also accepts an object keyed by server name. MCP servers from a project's `.mcp.json` or `.bike4mind/` files load only in a trusted folder, and only after you approve each server's definition.
 
 ---
 
@@ -414,11 +335,11 @@ See [MCP Integration →](/cli/mcp-integration) for complete documentation.
 
 Everything you submit at the prompt (messages, slash commands, `!` shell commands) is saved to `~/.bike4mind/history.jsonl`, so `Up` and `Down` recall it in later sessions too. History is per user and shared by every project and every open CLI session.
 
-- The file holds one JSON object per line and is readable only by you (mode `0600`).
+- The file holds one JSON object per line and is set to mode `0600`.
 - `Up` recalls the newest 500 distinct entries. Re-running an older command moves it to the top instead of listing it twice.
 - Sessions only append to the file. Once it passes 600 lines, the CLI rewrites it on startup with the newest 500 entries.
 - Empty input is not saved, and neither is an entry larger than 16 KiB.
-- Input that looks like it carries a credential is not written to the file: a key, token, secret or password name followed by `=` or `:` (including quoted JSON and YAML keys), a flag such as `--api-key`, `--token` or `--db-password` with a value, a URL with a password in it, an `Authorization:`, `x-api-key:` or `Bearer` header, a private key block, a JWT, a value with a well-known key prefix, a secret name set with `config set` (as in `aws configure set` or `npm config set`), `mysql -p<password>`, `curl -u user:password`, `docker login -p`, `sshpass -p` and `gh secret set --body`. You can still recall such input with `Up` in the session where you typed it.
+- Input that looks like it carries a credential is not written to the file: an API key, token, secret or password name followed by `=` or `:` (including quoted JSON and YAML keys), a flag such as `--api-key`, `--token` or `--db-password` with a value, a URL with a password in it, an `Authorization:`, `x-api-key:` or `Bearer` header, a private key block, a JWT, a value with a well-known key prefix, a secret name after `set` (as in `aws configure set` or `npm config set`), `mysql -p<password>`, `curl -u user:password`, `docker login -p`, `sshpass -p` and `gh secret set --body`. You can still recall such input with `Up` in the session where you typed it.
 - If the file holds lines the CLI would not save now (for example from an older version), they are removed the next time it starts.
 - Delete the file to clear your history.
 
@@ -430,27 +351,18 @@ To stop saving history, set `B4M_NO_HISTORY=1`. `Up` then recalls only the curre
 
 ### Automatic Debug Logs
 
-Debug logs are **always** written to `~/.bike4mind/debug/[session-id].txt`.
-
-**What's logged:**
-- Session configuration
-- HTTP requests/responses
-- SSE streaming events
-- Tool execution details
-- Error diagnostics
-- Authentication flow
+Each interactive session and each headless (`-p`) run writes a debug log to `~/.bike4mind/debug/<session-id>.txt`; an ACP session does not. The CLI sets the folder to mode `0700` and each log to `0600`.
 
 **Location:**
-```bash
+```text
 ~/.bike4mind/debug/
-├── abc123-session-id.txt
-├── def456-session-id.txt
-└── ...
+  <session-id>.txt
+  ...
 ```
 
 **Retention:**
-- Logs older than 30 days are auto-deleted on CLI startup
-- You can manually delete logs anytime
+- When an interactive session starts, the CLI deletes files in this folder last modified more than 30 days ago.
+- You can manually delete logs anytime.
 
 ### Verbose Console Output
 
@@ -460,13 +372,7 @@ Enable verbose output with `--verbose` or `-v`:
 b4m --verbose
 ```
 
-This shows debug logs in the console in addition to writing to file.
-
-**Use verbose when:**
-- Debugging issues in real-time
-- Developing integrations
-- Troubleshooting tool execution
-- Investigating API errors
+This shows debug logs in the console in addition to writing them to the file.
 
 ### View Debug Logs
 
@@ -474,11 +380,8 @@ This shows debug logs in the console in addition to writing to file.
 # List all debug logs
 ls -lh ~/.bike4mind/debug/
 
-# View latest log
-cat ~/.bike4mind/debug/*.txt | tail -n 100
-
-# Follow logs in real-time (during session)
-tail -f ~/.bike4mind/debug/[session-id].txt
+# Follow a log in real time (during a session)
+tail -f ~/.bike4mind/debug/<session-id>.txt
 ```
 
 ---
@@ -487,24 +390,20 @@ tail -f ~/.bike4mind/debug/[session-id].txt
 
 ### Directory Structure
 
-```
+```text
 ~/.bike4mind/
-├── config.json              # Main configuration (0600 permissions)
-├── sessions/                # Saved conversations
-│   ├── my-work.json
-│   ├── debugging.json
-│   └── research.json
-├── debug/                   # Debug logs (auto-cleanup after 30 days)
-│   ├── abc123.txt
-│   └── def456.txt
-└── images/                  # Cached images (if image rendering enabled)
-    ├── img-001.png
-    └── img-002.jpg
+  config.json              # Global configuration (0600 permissions)
+  history.jsonl            # Input history
+  sessions/                # Saved conversations
+    <session-id>.json
+  debug/                   # Debug logs (deleted after 30 days)
+    <session-id>.txt
+  cli/images/              # Images you paste or drop, before upload
 ```
 
 ### Backup Configuration
 
-To backup your configuration:
+To back up your configuration:
 
 ```bash
 # Backup
@@ -513,6 +412,8 @@ cp ~/.bike4mind/config.json ~/.bike4mind/config.backup.json
 # Restore
 cp ~/.bike4mind/config.backup.json ~/.bike4mind/config.json
 ```
+
+The backup holds your sign-in tokens too.
 
 ### Reset to Defaults
 
@@ -526,7 +427,7 @@ rm -rf ~/.bike4mind/
 rm ~/.bike4mind/config.json
 ```
 
-**Note:** You'll need to re-authenticate after removing config.
+`rm -rf ~/.bike4mind/` also removes your global context files (`AI.md`, `AI.local.md`), custom commands, agents, plugins, sessions and history. Removing `config.json` removes your sign-in, server choice, trusted tools, trusted folders and MCP servers, so you sign in and trust folders again. Both remove local files only and do not contact the server.
 
 ---
 
@@ -535,7 +436,8 @@ rm ~/.bike4mind/config.json
 | Variable | Purpose |
 |----------|---------|
 | `B4M_VERBOSE` | Set to `1` to show debug logs in the console, like `--verbose`. |
-| `B4M_OLLAMA_HOST` | An Ollama server for `b4m models` and the MCP model tools. `--ollama-host` sets it for one run. |
+| `B4M_OLLAMA_HOST` | An Ollama server whose models the session adds to the model picker, and that `b4m models` and the MCP model tools use. `--ollama-host` sets it for one run; `b4m models --ollama-host` also saves it. |
+| `B4M_NO_HISTORY` | Set to `1` to stop saving input history. |
 | `B4M_API_URL`, `B4M_API_KEY` | Server URL and API key for `b4m mcp serve`. See [Serve Bike4Mind as an MCP server](./mcp-server.md#authentication-and-endpoint). |
 
 The interactive session reads its server from the config file, not from `B4M_API_URL`.
@@ -546,26 +448,30 @@ The interactive session reads its server from the config file, not from `B4M_API
 
 Settings come from these layers, highest first:
 
-1. Command-line flags for this run (for example `--verbose` or `--add-dir`).
-2. Project configuration in `.bike4mind/config.json`, then `.bike4mind/local.json` (skip both with `--no-project-config`). Project files can set the default model and preferences, but they can only tighten security settings such as the sandbox and disabled tools.
+1. Command-line flags for this run (for example `--no-remote-skills`, which overrides `preferences.enableRemoteSkills`).
+2. Project configuration: `.bike4mind/local.json`, then `.bike4mind/config.json`, in the project root. These load only when you trust the folder; `--no-project-config` skips both.
 3. Your global configuration in `~/.bike4mind/config.json`.
 4. Built-in defaults.
+
+Project files can set the default model and some preferences (not `autoUpdate`, for example) and add denied tools, but they can only tighten the sandbox, and they cannot re-enable a tool your global configuration disables. `.bike4mind/local.json` can also add trusted tools, except tools in the "Always asks" group.
 
 ---
 
 ## Troubleshooting Configuration
 
-### Config File Corruption
+### Config File Is Not Valid JSON
 
-If your config is corrupted:
+If the file is not valid JSON, the session stops at an `Initialization Error` that reads `Could not load <path>: it is not valid JSON.` Move the file aside:
 
 ```bash
 # Backup corrupt file
 mv ~/.bike4mind/config.json ~/.bike4mind/config.broken.json
 
-# Let CLI recreate defaults
+# Start with built-in defaults, then sign in again
 b4m
 ```
+
+If the file is valid JSON but does not match the expected shape, the CLI prints `Global config validation error:` and `Using default configuration`, and runs with the built-in defaults.
 
 ### Permission Errors
 
@@ -574,9 +480,6 @@ Fix file permissions:
 ```bash
 # Correct permissions for config
 chmod 600 ~/.bike4mind/config.json
-
-# Correct permissions for directory
-chmod 700 ~/.bike4mind/
 ```
 
 ### Invalid JSON
@@ -585,7 +488,7 @@ Validate your config file:
 
 ```bash
 # Check if JSON is valid
-cat ~/.bike4mind/config.json | jq .
+jq . ~/.bike4mind/config.json
 
 # If jq not installed
 python3 -m json.tool ~/.bike4mind/config.json
@@ -595,7 +498,7 @@ python3 -m json.tool ~/.bike4mind/config.json
 
 ## See Also
 
-- [Commands Reference →](/cli/commands) - All available commands
-- [MCP Integration →](/cli/mcp-integration) - Setting up MCP servers
-- [Troubleshooting →](/cli/troubleshooting) - Common issues and solutions
-- [Advanced Usage →](/cli/advanced-usage) - Best practices and tips
+- [Commands Reference](./commands.md) - All available commands
+- [MCP Integration](./mcp-integration.md) - Setting up MCP servers
+- [Troubleshooting](./troubleshooting.md) - Common issues and solutions
+- [Advanced Usage](./advanced-usage.md) - Best practices and tips

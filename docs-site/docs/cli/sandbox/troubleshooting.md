@@ -1,266 +1,148 @@
 ---
 title: Sandbox Troubleshooting
-description: Common sandbox issues and solutions
+description: Symptoms, causes and fixes for common CLI sandbox problems on macOS and Linux.
 sidebar_position: 4
+last_reviewed: 2026-12-16
 tags: [troubleshooting, sandbox]
 ---
 
 # Sandbox Troubleshooting
 
-Common issues you may encounter when using the CLI sandbox, with symptoms, causes, and solutions.
+Common problems with the [CLI sandbox](./index.md), with their causes and fixes.
 
 ## "Sandbox runtime not available"
 
-**Symptoms:** Warning message when enabling sandbox. Commands run unsandboxed despite sandbox being enabled.
+**Symptoms:** `/sandbox:enable` or `/sandbox:mode` prints "Sandbox runtime not available on this platform". Or, when your config already enables the sandbox, startup prints "Sandbox: enabled but runtime not available on this platform" and commands run unsandboxed with the normal permission prompts. This is always the case on Windows.
 
-**Cause:** The sandbox runtime binary is not installed or not found in PATH.
+**Cause:** The platform is not macOS or Linux, or the runtime binary is not on your `PATH`. The CLI looks for `sandbox-exec` on macOS and `bwrap` on Linux.
 
 **Solution:**
 
-- **macOS:** `sandbox-exec` is built into macOS. If missing, verify your macOS version supports it (macOS 10.5+). Check with:
+- **macOS:** check that `sandbox-exec` is on your `PATH`:
   ```bash
   which sandbox-exec
   ```
-
-- **Linux:** Install Bubblewrap via your package manager:
-  ```bash
-  # Debian/Ubuntu
-  sudo apt install bubblewrap
-
-  # Fedora/RHEL
-  sudo dnf install bubblewrap
-
-  # Arch Linux
-  sudo pacman -S bubblewrap
-  ```
-  Verify with:
+- **Linux:** install Bubblewrap, which provides `bwrap`, with your distribution's package manager, then check:
   ```bash
   which bwrap
   ```
+- **Windows:** the sandbox is not available.
 
-## Command fails with permission denied
+## A command fails with a permission error
 
-**Symptoms:** A bash command fails or produces empty output. Error messages mention "deny" or "Permission denied".
+**Symptoms:** A command fails with "Operation not permitted" or a read-only error, or a file looks missing or empty.
 
-**Cause:** The sandbox is blocking filesystem access that the command needs.
+**Cause:** The sandbox blocked a read of a denied path or a write outside the allowed locations. See [What the sandbox restricts](./index.md#what-the-sandbox-restricts).
 
 **Solution:**
 
-1. Check what was blocked:
-   ```bash
-   /sandbox:violations
-   ```
-
-2. For a non-sensitive read path, add it to `allowedReadPaths` in your config. A matching `deniedPaths` entry takes precedence, so an allow entry cannot expose a denied file or directory:
-   ```json
-   {
-     "sandbox": {
-       "filesystem": {
-         "allowedReadPaths": [
-           "$HOME/.gitconfig",
-           "$HOME/.your-needed-path"
-         ]
-       }
-     }
-   }
-   ```
-
-3. If a write path was blocked, remember that writes are restricted to your CWD. Either:
-   - Change your working directory to where the file needs to be written
-   - Temporarily disable the sandbox for that operation: `/sandbox:disable`
+1. When the command exits with an error and its output contains "Operation not permitted" or a line starting with `sandbox-exec:` or `bwrap:`, the CLI asks whether to run it again outside the sandbox. Approve only if you have reviewed the command: it then runs with full system access. The question is not asked for commands started in the background, when `allowUnsandboxedCommands` is `false`, or in headless mode unless you pass `--dangerously-skip-permissions`; in those cases the agent receives the sandbox error.
+2. For a write, run the command from the directory it needs to write in, or add that directory with `/add-dir` and run the command there.
+3. On Linux, a read outside your home directory, the working directory and the system directories needs an `allowedReadPaths` entry. On macOS, reads are blocked only for denied paths, and an `allowedReadPaths` entry cannot override a denied path on either platform.
 
 ## Private registry authentication fails
 
 **Symptoms:** A package command cannot find registry credentials, returns an authentication error, or reads an empty configuration file.
 
-**Cause:** Credential stores such as `~/.npmrc` and `~/.netrc` are denied by default. On Linux, a denied file appears empty; adding it to `allowedReadPaths` does not override the deny rule.
+**Cause:** Credential stores such as `~/.npmrc` and `~/.netrc` are denied by default and cannot be removed from the denied list. On Linux, a denied file appears empty.
 
-**Solution:** Run the required authenticated command as a trusted operation outside the sandbox after reviewing it. Avoid copying credentials into the project or removing the default denied paths from shared configuration. Re-enable the sandbox before continuing agent commands.
+**Solution:** Review the command and run it outside the sandbox, through the retry prompt when it is offered or by disabling the sandbox for that step. Re-enable the sandbox before you continue. Do not copy credentials into the project.
 
 ## Git staging or commits fail
 
-**Symptoms:** Git cannot create a lock file, stage files, or write a commit while the sandbox is enabled.
+**Symptoms:** Git cannot create a lock file, stage files or write a commit while the sandbox is enabled.
 
-**Cause:** Your working directory's `.git` metadata is read-only inside the sandbox. Project `.bike4mind` configuration is also read-only, even when general write restrictions are disabled.
+**Cause:** `.git` and `.bike4mind` are read-only inside the sandbox on both platforms, whatever `writeOnlyToWorkingDir` is set to.
 
-**Solution:** Review and run the required Git write as a trusted operation outside the sandbox, then re-enable the sandbox. Read-only Git commands and host-managed checkpoints remain available.
+**Solution:** Review the Git command and run it outside the sandbox, through the retry prompt when it is offered or by disabling the sandbox for that step, then re-enable it. Read-only Git commands such as `git status` and `git diff` work inside the sandbox.
 
 ## Network request blocked
 
-**Symptoms:** Commands that need network access fail. `curl`, `wget`, `npm install`, or API calls time out or return connection errors.
+**Symptoms:** `curl`, `npm install` or another network command fails. The terminal shows "BLOCKED Network proxy denied connection to `<domain>`" with a `/sandbox:trust-domain` tip.
 
-**Cause:** The domain is not in the network proxy allowlist.
+**Cause:** The domain is not on the network allowlist.
 
 **Solution:**
 
-1. Check violations to see which domain was blocked:
-   ```bash
+1. Check which domains were blocked:
+   ```text
    /sandbox:violations
    ```
-
-2. Add the domain to the allowlist:
-   ```bash
+2. Add the domain:
+   ```text
    /sandbox:trust-domain api.example.com
    ```
-
-3. For services with many subdomains, use a wildcard:
-   ```bash
+3. For many subdomains, use a wildcard:
+   ```text
    /sandbox:trust-domain *.example.com
    ```
 
-4. Or add permanently to your config file under `sandbox.network.allowedDomains`.
+Each network violation shows the method, such as `CONNECT` for HTTPS or `GET` for plain HTTP.
 
-:::tip
-The violation log shows the exact domain that was blocked, including the method (`CONNECT` for HTTPS, `GET`/`POST` for HTTP). Use this to determine the correct domain to trust.
-:::
+If network commands fail and nothing is reported as blocked, run `/sandbox`. When **Network Filtering** shows `Enabled:  No`, sandboxed commands have no network access; turn filtering on with `/sandbox:network on`.
 
 ## Linux: "Sandbox network on Linux requires socat"
 
-**Symptoms:** With network filtering enabled on Linux, every sandboxed command fails with this error.
+**Symptoms:** With network filtering on, every sandboxed command fails with "Sandbox network on Linux requires socat; install it or turn sandbox network off".
 
-**Cause:** Sandboxed commands on Linux have no direct network access and reach the proxy through `socat`, which is not installed.
+**Cause:** On Linux, sandboxed commands reach the proxy only through `socat`, which is not on your `PATH`.
 
-**Solution:** Install `socat` with your package manager (`sudo apt install socat`, `sudo dnf install socat` or `sudo pacman -S socat`), or turn sandbox network filtering off.
+**Solution:** Install `socat` with your package manager, or run `/sandbox:network off`.
 
-If commands instead fail with `sandbox: network relay failed to start`, `socat` was found on your `PATH` but could not run inside the sandbox, usually because it is installed outside the system directories the sandbox mounts (`/usr`, `/bin`, `/lib`, `/sbin`, `/etc`). Install it through your system package manager.
+If commands instead fail with `sandbox: network relay failed to start`, `socat` did not start accepting connections inside the sandbox within about 5 seconds (100 checks, 50 ms apart). The sandbox mounts only `/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`, your home directory and the working directory, so a `socat` installed anywhere else is not visible inside it.
 
 ## macOS: a local test server is unreachable inside the sandbox
 
-**Symptoms:** With network filtering enabled on macOS, a sandboxed command that starts a server on a loopback port and then connects to it (for example, tests using `supertest` or `listen(0)`, or a dev server checked with `curl`) fails with `ECONNREFUSED`, `EPERM` or `curl: (7)`. The same command works on Linux.
+**Symptoms:** On macOS, a sandboxed command that starts a server on a loopback port and connects to it, such as a test suite or a dev server checked with `curl`, fails to connect. The same command works on Linux.
 
-**Cause:** On macOS the sandbox allows outbound loopback connections only to the network proxy port. Seatbelt cannot distinguish a server the command started itself from other services on your machine, so it blocks both.
+**Cause:** The macOS profile allows outbound loopback connections only to the network proxy port when network filtering is on, and denies all IP traffic when it is off.
 
-**Solution:** Run the command outside the sandbox (`/sandbox:disable`, then `/sandbox:enable` afterwards). Turning network filtering off does not help on macOS, because with the network off the sandbox blocks all IP traffic, loopback included.
+**Solution:** Run the command outside the sandbox. If you use `/sandbox:disable` for this, note that it also turns network filtering off: after `/sandbox:enable`, run `/sandbox:network on` to restore it.
 
 ## Proxy won't start
 
-**Symptoms:** `/sandbox:enable` succeeds but reports no proxy. Network filtering not active.
+**Symptoms:** The CLI prints that network filtering was requested but the proxy failed to start, or `/sandbox:network on` prints "Failed to start the network proxy; network stays disabled (fail-closed)."
 
-**Cause:** Either `network.enabled` is `false` or a port conflict prevented the proxy from binding. On Linux the proxy also needs a unix socket in your temp directory; if it cannot be created there (for example, `$TMPDIR` is not writable or its path is too long for a socket), the proxy does not start.
-
-**Solution:**
-
-1. Verify network filtering is enabled in your config:
-   ```json
-   {
-     "sandbox": {
-       "network": {
-         "enabled": true
-       }
-     }
-   }
-   ```
-
-2. The proxy binds to `127.0.0.1` on an automatically assigned port (port 0). Port conflicts are rare, but if another process is interfering, check with:
-   ```bash
-   lsof -i -P | grep LISTEN
-   ```
-
-3. Re-enable the sandbox:
-   ```bash
-   /sandbox:disable
-   /sandbox:enable
-   ```
-
-## Docker/Podman commands fail
-
-**Symptoms:** `docker`, `podman`, or `watchman` commands fail when sandbox is enabled with `allowUnsandboxedCommands: false`.
-
-**Cause:** These commands are in the `excludedCommands` list. When `allowUnsandboxedCommands` is `false`, excluded commands are blocked entirely.
+**Cause:** The proxy could not listen on `127.0.0.1`. On Linux the CLI also has to create a unix socket in a new directory under your temp directory; if that fails, the proxy does not start.
 
 **Solution:**
 
-- Set `allowUnsandboxedCommands: true` in your config to let excluded commands run without sandbox wrapping:
-  ```json
-  {
-    "sandbox": {
-      "allowUnsandboxedCommands": true
-    }
-  }
-  ```
+1. Check that your temp directory is writable.
+2. Retry with `/sandbox:network on`.
 
-- Or add the specific command to `excludedCommands` if it's not already there:
-  ```json
-  {
-    "sandbox": {
-      "excludedCommands": ["docker", "watchman", "podman", "your-command"]
-    }
-  }
-  ```
+Network access stays off until the proxy is running.
+
+## Docker, Podman or watchman commands fail
+
+**Symptoms:** `docker`, `podman` or `watchman` fails while the sandbox is enabled.
+
+**Cause and solution:**
+
+- With `allowUnsandboxedCommands: false`, excluded commands are blocked with "Command '`<name>`' is excluded from sandboxing and unsandboxed commands are not allowed". Set `allowUnsandboxedCommands` to `true` in your global config to run them unsandboxed with the normal permission prompt. A project or local config cannot set it to `true`.
+- The command is matched on its first word only, so `cd app && docker compose up` runs inside the sandbox, where container engine sockets are blocked. Run `docker` as the first word, or, on macOS, set `allowContainerSockets: true` in your global config. On Linux the sandbox does not mount `/run` or `/var/run`, so the system Docker socket is not reachable from inside it either way.
 
 ## Violations not showing
 
-**Symptoms:** `/sandbox:violations` shows no results even though commands seem to be restricted.
+**Symptoms:** `/sandbox:violations` prints "No sandbox violations recorded." although a command was restricted.
 
-**Cause:** Several possibilities:
-- Sandbox is not actually enabled (mode is `disabled`)
-- The command succeeded — no violation was generated
-- Violations are stored in a different location
+**Cause:** The CLI records a violation only when:
 
-**Solution:**
+- the network proxy blocks a domain;
+- the CLI blocks a command before it runs; or
+- the command's output contains a `sandbox-exec: deny(...)` line or a line starting with `bwrap:`.
 
-1. Verify sandbox is enabled:
-   ```bash
-   /sandbox
-   ```
+A file access that fails with an ordinary error message, such as "Operation not permitted" or "No such file or directory", is not recorded.
 
-2. Run a command that should trigger a violation to test:
-   ```bash
-   cat ~/.ssh/id_rsa
-   ```
+**Solution:** Check the status with `/sandbox`, then look at the command's own error output. Violations are stored in `~/.bike4mind/violations.jsonl`.
 
-3. Check violations again:
-   ```bash
-   /sandbox:violations
-   ```
+## Commands feel slower
 
-4. Violations are stored in `~/.bike4mind/violations.jsonl`. Verify the file exists and has content.
+**Cause:** On macOS, the CLI writes a temporary Seatbelt profile for each sandboxed command and deletes it afterwards. On Linux, each command starts in a new Bubblewrap sandbox, plus the `socat` relay when network filtering is on.
 
-## Performance concerns
+**Solution:** For a run of commands where the sandbox is not needed, use `/sandbox:disable` and turn it back on with `/sandbox:enable` afterwards.
 
-**Symptoms:** Commands feel slower with sandbox enabled. Noticeable delay before command output appears.
+## Next steps
 
-**Cause:** Sandbox wrapping adds a small overhead per command — the runtime needs to create a profile, launch the sandboxed process, and parse results.
-
-**Solution:**
-
-- Use **`auto-allow`** mode (the default when you `/sandbox:enable`). This avoids the additional delay of permission prompts.
-- For performance-critical workflows, temporarily disable the sandbox:
-  ```bash
-  /sandbox:disable
-  # ... run performance-sensitive commands ...
-  /sandbox:enable
-  ```
-- The overhead is typically negligible for individual commands but can add up in tight loops.
-
-## macOS SIP or Linux AppArmor conflicts
-
-**Symptoms:** Sandbox fails to apply restrictions. Commands run but without expected isolation. Error messages about security policies.
-
-**Cause:** System-level security policies (macOS System Integrity Protection, Linux AppArmor/SELinux) may interfere with sandbox-exec or bwrap.
-
-**Solution:**
-
-- **macOS:** SIP generally does not conflict with Seatbelt profiles. If you see unexpected behavior, check Console.app for sandbox-related system logs.
-
-- **Linux AppArmor:** Bubblewrap needs permission to create user namespaces. Check:
-  ```bash
-  # Verify user namespaces are enabled
-  cat /proc/sys/kernel/unprivileged_userns_clone
-  # Should output: 1
-  ```
-  If disabled, enable with:
-  ```bash
-  sudo sysctl kernel.unprivileged_userns_clone=1
-  ```
-
-- **Linux SELinux:** You may need to adjust SELinux policies to allow bwrap operations. Check audit logs:
-  ```bash
-  sudo ausearch -m AVC -ts recent
-  ```
-
-## See Also
-
-- [Sandbox Overview](./index.md) — How the sandbox works
-- [Commands Reference](./commands.md) — All sandbox commands
-- [Configuration](./configuration.md) — Full config schema and adjustment options
+- [Sandbox overview](./index.md) - what the sandbox restricts on each platform
+- [Commands](./commands.md) - the sandbox slash commands
+- [Configuration](./configuration.md) - config schema and options

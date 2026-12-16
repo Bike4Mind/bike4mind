@@ -1,12 +1,12 @@
 ---
 title: Getting Started with B4M CLI
-description: Quick start guide to install and use the B4M CLI
+description: Install the B4M CLI, sign in with the device flow, and learn the first commands and files it uses
 sidebar_position: 2
 ---
 
 # Getting Started with B4M CLI
 
-Get up and running with B4M CLI in under 2 minutes.
+Install the B4M CLI, sign in, and run your first session.
 
 ## Installation
 
@@ -16,6 +16,8 @@ Install B4M CLI globally to use the `b4m` command anywhere:
 npm install -g @bike4mind/cli
 ```
 
+The package installs the same program under a second name, `bike4mind`.
+
 Or run it without installing:
 
 ```bash
@@ -23,18 +25,18 @@ npx @bike4mind/cli
 ```
 
 **Verify installation:**
+
 ```bash
 b4m --version
 ```
 
 ## System Requirements
 
-- **Node.js**: Version 24 or higher ([Download](https://nodejs.org/))
-- **Terminal**: Any modern terminal (iTerm2, Windows Terminal, GNOME Terminal, etc.)
-- **Colors**: 256-color support recommended for best experience
-- **Internet**: Required for cloud features and authentication
+- **Node.js**: version 24 or higher ([Download](https://nodejs.org/)).
+- **Network**: signing in and Bike4Mind cloud models need a connection to your Bike4Mind server.
 
 **Check your Node.js version:**
+
 ```bash
 node --version
 # Should show v24.0.0 or higher
@@ -50,18 +52,17 @@ b4m
 
 What happens next depends on whether you are signed in:
 
+- **Signed in.** The startup banner shows which server the CLI uses, as `API Environment: <name> (<url>)`.
 - **Signed out, local model available.** The CLI starts a local session on a model from Ollama or a model server saved in Desktop, and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.` See [Self-hosted Ollama](./local-models.md).
-- **Signed out, no local model.** The CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.`
-- **First run of a package with a built-in default server.** Before sign-in, the CLI asks `Where should b4m connect?`. See [Choose a backend](./configuration.md#choose-a-backend).
-
-The startup banner shows which server the CLI uses, as `API Environment: <name> (<url>)`.
+- **Signed out, no local model.** The CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If your saved sign-in has expired, it prints `Your session has expired. Let's re-authenticate.` instead.
+- **No server chosen yet.** On the first run of a package with a built-in default server, or when no server is configured, the CLI asks `Where should b4m connect?` before sign-in. See [Choose a backend](./configuration.md#choose-a-backend).
 
 ### 2. Authenticate
 
 You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
-```bash
-> /login
+```text
+/login
 ```
 
 Sign-in uses the OAuth device flow. The CLI shows a `Device Authorization` box like this:
@@ -71,11 +72,11 @@ Device Authorization
 
 Opening browser automatically... If it doesn't open, visit this link:
 
-  https://app.example.com/activate?code=L2JQ-CRZ9
+  https://app.example.com/activate?code=K2JQ-CRZ9
 
 Or open https://app.example.com/activate and enter this code:
 
-  L2JQ-CRZ9
+  K2JQ-CRZ9
 
 Press c to copy the link
 
@@ -86,150 +87,80 @@ Expires in 10 minutes
 Press Esc to cancel.
 ```
 
-1. When the link is on the server you configured (https, or http on localhost), the CLI opens your browser on it.
-2. If the browser does not open, press `c` to copy the link and paste it into a browser on any device, or open the address after `Or open` and type the code.
+1. When the link is on the server you configured (https, or http on `localhost` or `127.0.0.1`), the CLI opens your browser on it. Otherwise it shows a warning and does not open the browser.
+2. If the browser does not open, press `c` to copy the link and paste it into a browser on any device, or open the address after `Or open` and type the code. When the server sends no full sign-in link, or the link fails the check in step 1, `c` copies the code instead. The `c` key is not offered when the verification address itself fails that check, or when the terminal does not support raw keyboard input.
 3. In the browser, check that the page shows the same code and click **Approve Device**. Opening the link never approves on its own.
 4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
-The copy uses your terminal's clipboard support (OSC 52, which also works over SSH) and the system clipboard tool when one is available (`pbcopy`, `clip`, `wl-copy`, `xclip` or `xsel`). If the CLI reports `Copy failed`, select the link with your mouse instead.
+The copy uses the system clipboard tool when one is available (`pbcopy` on macOS, `clip` on Windows, and `wl-copy`, `xclip`, `xsel` or, under WSL, `clip.exe` on Linux) and your terminal's clipboard support (OSC 52). Over SSH it sends OSC 52 first. If the CLI reports `Copy failed`, select the link with your mouse instead.
 
-Press Esc to cancel. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.` The CLI saves your tokens in `~/.bike4mind/config.json` with mode `0600`. See [Authentication](./configuration.md#authentication).
+Press Esc to cancel. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.` The CLI saves your tokens in `~/.bike4mind/config.json` and writes that file with mode `0600`. See [Authentication](./configuration.md#authentication).
 
 ### 3. Start Chatting
 
-Once authenticated, you're ready to use all AI features!
-
-```bash
-> Hello! What can you help me with?
-
-I can help you with many tasks like:
-- Answering questions and providing information
-- Running shell commands
-- Searching the web
-- Getting weather information
-- Performing calculations
-- And much more!
-
-What would you like to do today?
-```
-
-## Your First Tasks
-
-### Ask a Question
-
-```bash
-> What's the capital of France?
-
-The capital of France is Paris. It's the largest city in France and has been
-the country's capital since the 12th century.
-```
-
-### Run a Shell Command
-
-```bash
-> List all JavaScript files in the current directory
-
-Let me run that command for you.
-[tool: bash_execute]
-
-Found 24 JavaScript files:
-- src/index.js
-- src/app.js
-- src/utils.js
-...
-```
-
-### Get Weather Information
-
-```bash
-> What's the weather in New York?
-
-[tool: weather_info]
-
-Current weather in New York:
-- Temperature: 72°F (22°C)
-- Conditions: Partly cloudy
-- Humidity: 65%
-- Wind: 8 mph NW
-```
-
-### Search the Web
-
-```bash
-> Search for recent TypeScript features
-
-[tool: web_search]
-
-Here are the latest TypeScript features:
-
-1. **TypeScript 5.5 (Released 2024)**
-   - Inferred type predicates
-   - Control flow narrowing improvements
-   ...
-```
+Type a message at the prompt to send it to the model.
 
 ## Essential Commands
 
-While chatting, you can use special commands that start with `/`:
+While chatting, you can use commands that start with `/`. [Commands Reference](./commands.md) lists them all.
 
 ### Authentication Commands
 
-```bash
-/whoami          # Show current user
-/logout          # Sign out and clear tokens
-/login           # Re-authenticate
+```text
+/whoami          # Show the current authenticated user
+/logout          # Clear authentication and sign out
+/login           # Authenticate with your B4M account
 ```
 
 ### Session Management
 
-```bash
-/sessions        # List all saved sessions
-/save my-work    # Save current conversation
+```text
+/sessions        # List and resume saved sessions (same as /resume)
+/save my-work    # Save the current session as "my-work"
 ```
+
+`/save` refuses a session with no messages.
 
 ### Configuration
 
-```bash
-/config          # Show current configuration
-/api-info        # Show API endpoint info
-/set-api <url>   # Connect to self-hosted instance
-/reset-api       # Reset to default endpoint
+```text
+/config          # Open the interactive configuration editor
+/api-info        # Show the current API configuration
+/set-api <url>   # Connect to a self-hosted Bike4Mind instance
+/reset-api       # Clear the custom API URL
 ```
+
+`/set-api` and `/reset-api` also clear your sign-in. Restart the CLI and run `/login` afterwards.
 
 ### Tool Permissions
 
-```bash
-/trusted         # List trusted tools
-/trust bash      # Trust the bash_execute tool
-/untrust bash    # Require permission for bash_execute
+```text
+/trusted         # Show folder-trust status and list trusted tools
+/trust file_read # Trust the file_read tool
+/untrust file_read # Remove file_read from the trusted list
+/trust folder    # Trust this project's repo config, agents, skills and MCP servers
 ```
 
-### Help & Exit
+`/trust <tool>` asks where to save the trust. Some tools, such as `bash_execute`, cannot be trusted permanently; the CLI prints that the tool is in the `prompt_always` category.
 
-```bash
-/help            # Show help
-/exit            # Quit (or press Ctrl+C)
+### Help and Exit
+
+```text
+/help            # Show the help message
+/exit            # Exit the CLI (same as /quit)
 ```
-
-**See all commands:** [Commands Reference →](/cli/commands)
 
 ## CLI Flags
 
 ### Show Debug Logs
 
-Run with `--verbose` or `-v` to see detailed debug information:
+Run with `--verbose` or `-v` to print debug log lines in the console:
 
 ```bash
 b4m --verbose
 ```
 
-This shows:
-- HTTP requests and responses
-- Tool execution details
-- SSE streaming events
-- Error diagnostics
-
-**Note:** Debug logs are always saved to `~/.bike4mind/debug/[session-id].txt`, regardless of the verbose flag.
+The CLI writes debug logs to `~/.bike4mind/debug/<session-id>.txt` whether or not you pass `--verbose`.
 
 ### Check Version
 
@@ -249,18 +180,22 @@ b4m -h
 
 ## Project Context Files
 
-B4M CLI automatically loads project-specific instructions from context files in your current directory.
+B4M CLI loads project instructions from a context file at the project root: the nearest folder above your current directory that contains `.git`, or the current directory when there is none. It loads the project file only after you trust the folder with `/trust folder`.
 
 ### Supported Files (Priority Order)
 
-1. `CLAUDE.local.md` - Personal instructions (gitignored)
-2. `CLAUDE.md` - Project instructions (checked in)
-3. `AGENTS.md` - Cross-tool standard
-4. `AI.local.md` - Personal instructions
-5. `AI.md` - Project instructions
-6. `INSTRUCTIONS.md` - Project instructions
+The CLI uses the first of these files it finds:
 
-**Example: Create a `CLAUDE.md`**
+1. `CLAUDE.local.md`
+2. `CLAUDE.md`
+3. `AGENTS.md`
+4. `AI.local.md`
+5. `AI.md`
+6. `INSTRUCTIONS.md`
+
+A context file must be 100KB or smaller, and the CLI reports a symlinked context file as an error instead of reading it. When the first file it finds is too large, a symlink or unreadable, the CLI reports the error and loads no project context file at all: it does not fall back to the next file in the list. The same applies to the global files. It also loads `AI.local.md` or `AI.md` from `~/.bike4mind/` as global context.
+
+**Example: create a `CLAUDE.md`**
 
 ```bash
 cat > CLAUDE.md << 'EOF'
@@ -268,132 +203,84 @@ cat > CLAUDE.md << 'EOF'
 
 - Always use TypeScript strict mode
 - Run tests before committing
-- Follow the existing code style
-- Update documentation with code changes
 EOF
 ```
 
-**On startup, you'll see:**
+On startup, the CLI lists `Project context: CLAUDE.md` among its startup messages.
 
-```bash
-📄 Project context: CLAUDE.md
-```
-
-The agent will follow these instructions for all interactions in that project.
-
-**Learn more:** [Configuration → Context Files](/cli/configuration#context-files)
+**Learn more:** [Configuration - Context Files](./configuration.md#context-files)
 
 ## File Locations
 
 B4M CLI stores data in `~/.bike4mind/`:
 
-```
+```text
 ~/.bike4mind/
-├── config.json           # User configuration & tokens
-├── sessions/             # Saved conversations
-│   ├── session-1.json
-│   └── session-2.json
-└── debug/                # Debug logs (auto-cleanup after 30 days)
-    ├── abc123.txt
-    └── def456.txt
+  config.json            # User configuration and tokens
+  history.jsonl          # Input history
+  sessions/              # Saved sessions
+    <session-id>.json
+  debug/                 # Debug logs (deleted after 30 days)
+    <session-id>.txt
 ```
 
 **Permissions:**
-- `config.json`: 0600 (readable/writable by you only)
-- Other files: 0644 (readable by all, writable by you)
 
-## Next Steps
+- `config.json`: mode `0600`.
+- `debug/`: mode `0700`; each debug log: mode `0600`.
 
-Now that you're set up, explore what B4M CLI can do:
-
-<div class="button-group">
-
-[Commands Reference →](/cli/commands)
-*Learn all available commands*
-
-[Configuration →](/cli/configuration)
-*Customize your setup*
-
-[Features Guide →](/cli/features)
-*Deep dive into capabilities*
-
-[Examples →](/cli/examples)
-*Real-world use cases*
-
-</div>
+At startup the CLI deletes debug logs last modified more than 30 days ago.
 
 ## Quick Tips
 
 ### Keyboard Shortcuts
 
-- `Ctrl+C` - Cancel current operation or exit CLI
-- `Up` / `Down` - Navigate input history, including earlier sessions
-- `Tab` - Autocomplete (in future versions)
+- `Esc` - stop the current reply.
+- `Ctrl+C` - clear the input; press it again within 2 seconds to exit.
+- `Up` / `Down` - navigate input history, including earlier sessions.
 
 ### Tool Permissions
 
-First time a tool runs, you'll be asked:
+When a tool needs permission, the CLI shows a `Permission Required` prompt with the tool name and these options:
 
-```bash
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ ⚠️ Permission Required                      ┃
-┃                                            ┃
-┃ Tool: bash_execute                         ┃
-┃                                            ┃
-┃ Arguments:                                 ┃
-┃   { "command": "ls -la" }                  ┃
-┃                                            ┃
-┃ ❯ ✓ Allow once                             ┃
-┃   ✓ Always allow (trust this tool)         ┃
-┃   ✗ Deny                                   ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
+- **Allow once** - permit this call only.
+- **Allow for this session** - permit the tool for the rest of the session. For a shell command, this option names the commands it allows, or is left out when there is nothing to remember.
+- **Always allow (trust this tool)** - trust the tool from now on. Shown only for tools that can be trusted.
+- **Deny** - block this call.
 
-**Options:**
-- **Allow once** - Permit this execution only
-- **Always allow** - Trust this tool (won't ask again)
-- **Deny** - Block this execution
+When the sandbox blocks a command, the prompt is titled `Sandbox Blocked` instead and offers **Retry once without sandbox**, **Allow this command unsandboxed for the session** and **Deny**.
 
 ### Saving Sessions
 
-Always save important conversations:
-
-```bash
+```text
 /save my-project-work
 ```
 
-Sessions are saved to `~/.bike4mind/sessions/` and can be resumed later.
+Sessions are saved to `~/.bike4mind/sessions/`. Resume one with `/resume`.
 
 ### Debug Issues
 
 If something isn't working:
 
 1. **Check logs:**
+
    ```bash
    ls ~/.bike4mind/debug/
-   tail -f ~/.bike4mind/debug/[latest-file].txt
+   tail -f ~/.bike4mind/debug/<session-id>.txt
    ```
 
 2. **Run with verbose:**
+
    ```bash
    b4m --verbose
    ```
 
-3. **Check authentication:**
-   ```bash
-   b4m
-   /whoami
-   ```
+3. **Check authentication:** start `b4m` and run `/whoami`.
 
-**More help:** [Troubleshooting →](/cli/troubleshooting)
+## Next Steps
 
-## Getting Help
-
-- **Command help**: Type `/help` in the CLI
-- **Documentation**: [B4M CLI Docs](https://docs.bike4mind.com/cli)
-- **Issues**: [GitHub Issues](https://github.com/bike4mind/bike4mind/issues)
-- **Web App**: [app.bike4mind.com](https://app.bike4mind.com)
-
----
-
-**Ready to dive deeper?** Check out the [Features Guide →](/cli/features) or explore [Configuration Options →](/cli/configuration)
+- [Commands Reference](./commands.md) - every slash command.
+- [Configuration](./configuration.md) - settings, backends and context files.
+- [Features Guide](./features.md) - what the CLI can do.
+- [Examples](./examples.md) - worked use cases.
+- [Troubleshooting](./troubleshooting.md) - fixes for common problems.

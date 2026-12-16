@@ -1,293 +1,50 @@
 ---
 title: Features Guide
-description: Deep dive into B4M CLI capabilities
+description: How the B4M CLI agent uses tools, asks for permission, saves sessions, loads context files, writes debug logs and handles input while it works.
 sidebar_position: 6
+last_reviewed: 2026-12-16
 ---
 
 # Features Guide
 
-Comprehensive guide to all B4M CLI features and capabilities.
+This page explains how the B4M CLI agent works with tools, permissions, sessions, context files and debug logs.
 
-## ReAct Agent System
+## The agent
 
-B4M CLI uses a **Reasoning and Acting (ReAct)** agent that thinks through problems step-by-step before executing actions.
-
-### How It Works
-
-```
-User: "Find all TODO comments in TypeScript files"
-  ↓
-Agent Reasoning:
-  1. Need to search for "TODO" in files
-  2. Should filter for .ts and .tsx files
-  3. Use bash command with grep
-  ↓
-Agent Action:
-  [tool: bash_execute]
-  grep -r "TODO" --include="*.ts" --include="*.tsx" .
-  ↓
-Agent Response:
-  Found 12 TODO comments:
-  - src/app.ts:42 - TODO: Add error handling
-  - src/utils.ts:15 - TODO: Optimize performance
-  ... (more results)
-```
-
-### Thought Stream
-
-See the agent's reasoning in real-time:
-
-```
-> What's the capital of France and what's the weather there?
-
-💭 Thinking...
-Step 1: First, I'll answer the capital question
-Step 2: Then I'll fetch weather for Paris
-Step 3: Combine both pieces of information
-
-[executing...]
-
-The capital of France is Paris.
-
-[tool: weather_info location="Paris"]
-
-Current weather in Paris:
-- Temperature: 18°C (64°F)
-- Conditions: Partly cloudy
-```
-
-### Multi-Step Planning
-
-The agent can break down complex tasks:
-
-```
-> Create a new React component for a user profile card
-
-💭 Planning task breakdown:
-1. Create component file
-2. Add TypeScript interface for props
-3. Implement component JSX
-4. Add basic styling
-5. Export from index
-
-[Executes each step sequentially...]
-```
+The CLI runs a ReAct (reasoning and acting) agent. In each iteration the model can call tools, read their results and call more tools, until it gives a final answer or reaches the iteration limit.
 
 ---
 
-## Built-in Tools
-
-B4M CLI includes two types of tools: **server-side tools** (executed via B4M API with company keys) and **local tools** (executed in your CLI).
-
-### Server-Side Tools
-
-These tools run on B4M servers using company API keys. No local configuration required.
-
-#### `web_search`
-
-Search the web for information.
-
-```bash
-> Search for latest React 19 features
-[tool: web_search query="React 19 new features 2025"]
-
-Top results:
-1. **React 19 Release Notes**
-   - New: Actions API
-   - New: useOptimistic hook
-   - Improved: Server Components
-   ...
-```
-
-**Note:** Uses B4M's company API keys (no configuration needed)
-
----
-
-#### `weather_info`
-
-Get current weather for any location.
-
-```bash
-> Weather in Tokyo
-[tool: weather_info location="Tokyo"]
-
-Tokyo, Japan:
-- Temperature: 12°C (54°F)
-- Conditions: Clear
-- Humidity: 45%
-- Wind: 5 mph NE
-- Pressure: 1013 hPa
-
-> Will it rain in London today?
-[tool: weather_info location="London"]
-[Analyzes weather data]
-
-No significant rain expected in London today. Partly cloudy with temps around 15°C.
-```
-
-**Note:** Uses B4M's company API keys (no configuration needed)
-
----
-
-### Local Tools
-
-These tools execute locally in your CLI process.
-
-#### File Operation Tools
-
-##### `file_read`
-
-Read contents of a file.
-
-```bash
-> Read the package.json file
-[tool: file_read path="package.json"]
-
-{
-  "name": "my-project",
-  "version": "1.0.0",
-  ...
-}
-```
-
-##### `create_file`
-
-Create a new file with content.
-
-```bash
-> Create a new README.md file
-[tool: create_file path="README.md" content="# My Project\n\nDescription here"]
-
-✓ Created: README.md
-```
-
-##### `edit_local_file`
-
-Edit an existing file.
-
-```bash
-> Update the version in package.json to 2.0.0
-[tool: edit_local_file path="package.json" ...]
-
-✓ Updated: package.json
-```
-
-##### `glob_files`
-
-Find files matching a pattern.
-
-```bash
-> Find all TypeScript files
-[tool: glob_files pattern="**/*.ts"]
-
-Found 42 files:
-- src/index.ts
-- src/app.ts
-- src/utils.ts
-...
-```
-
-##### `grep_search`
-
-Search file contents for text.
-
-```bash
-> Search for TODO comments in TypeScript files
-[tool: grep_search pattern="TODO" files="**/*.ts"]
-
-Found 12 matches:
-- src/app.ts:42 - TODO: Add error handling
-- src/utils.ts:15 - TODO: Optimize performance
-...
-```
-
-##### `delete_file`
-
-Delete a file.
-
-```bash
-> Delete the old config file
-[tool: delete_file path="old-config.json"]
-
-✓ Deleted: old-config.json
-```
-
----
-
-#### Math & Logic Tools
-
-##### `dice_roll`
-
-Roll dice with standard notation.
-
-```bash
-> Roll 2d6
-[tool: dice_roll sides=6 count=2]
-Rolled: 4, 5 (total: 9)
-
-> Roll 3d20
-[tool: dice_roll sides=20 count=3]
-Rolled: 12, 19, 7 (total: 38)
-```
-
-##### `math_evaluate`
-
-Evaluate mathematical expressions.
-
-```bash
-> Calculate (42 * 8) + sqrt(144)
-[tool: math_evaluate expression="(42 * 8) + sqrt(144)"]
-Result: 348
-
-> What's 2^10?
-[tool: math_evaluate expression="2^10"]
-Result: 1024
-```
-
----
-
-#### Date & Time Tools
-
-##### `current_datetime`
-
-Get current date and time.
-
-```bash
-> What time is it?
-[tool: current_datetime]
-Current: 2025-01-14 15:30:45 UTC
-(Your timezone: 2025-01-14 10:30:45 EST)
-
-> What day of the week is it?
-[tool: current_datetime]
-Today is Tuesday, January 14, 2025
-```
-
----
-
-#### Shell Tools
-
-##### `bash_execute`
-
-Execute shell commands.
-
-```bash
-> List all Python files in this directory
-[tool: bash_execute command="find . -name '*.py'"]
-
-./src/main.py
-./tests/test_utils.py
-./scripts/deploy.py
-
-> What's my current git branch?
-[tool: bash_execute command="git branch --show-current"]
-feature/user-auth
-```
-
-**Safety:**
-- Requires permission on first use
-- Shows full command before execution
-- Can be trusted for automatic execution
+## Built-in tools
+
+Some tools run on Bike4Mind's servers and the rest run locally in your CLI process. The tables below list some of the built-in tools.
+
+### Server-side tools
+
+These tools are sent to the Bike4Mind API and run there. They are available only when you are signed in.
+
+| Tool | What it does |
+|------|--------------|
+| `web_search` | Searches the web to find pages about a topic. |
+| `web_fetch` | Reads the content of a specific URL. |
+| `weather_info` | Gets current weather from the OpenWeather API for a latitude and longitude. |
+
+`web_search` and `web_fetch` can be billed in credits: a search answered by SerpAPI and a fetch through hosted Firecrawl are charged, while SearXNG searches, cached results and other fetches are free. When your account cannot cover a charge, the call does not run and the agent is told to ask you to add credits. See [Server-side tools](./tools.md#server-side-tools).
+
+### Local tools
+
+| Tool | What it does |
+|------|--------------|
+| `file_read` | Reads a file from the local filesystem. |
+| `create_file` | Creates a new file or overwrites an existing one, creating parent directories if needed. |
+| `edit_local_file` | Replaces one string in a file with new content. The string must match exactly one location in the file. |
+| `glob_files` | Finds files that match a glob pattern, such as `src/**/*.ts`, newest first. |
+| `grep_search` | Searches file contents for a regular expression and returns the matching lines with file paths and line numbers. |
+| `delete_file` | Deletes a file, or a directory when the recursive option is set. |
+| `bash_execute` | Runs a shell command. A long-running command can run in the background. |
+| `dice_roll` | Returns the sum of rolling a die with a given number of sides a given number of times. |
+| `math_evaluate` | Evaluates a math.js expression. |
+| `current_datetime` | Gets the current date and time, with timezone support and date calculations. |
 
 ---
 
@@ -295,13 +52,13 @@ feature/user-auth
 
 ### Saving sessions
 
-`/save [name]` saves the current conversation. Without a name it keeps the session's current name. A session with no messages is not saved (`Cannot save session with no messages`). On success the CLI prints `Session saved as "<name>"`; for longer sessions it also writes a handoff for the next session and prints its file path.
+`/save [name]` saves the current conversation. Without a name it keeps the session's current name. A session with no messages is not saved (`Cannot save session with no messages`). On success the CLI prints `Session saved as "<name>"`. For longer sessions it can also generate a handoff for the next session and print where it was written.
 
 `/resume` (alias `/sessions`) opens a selector of your 20 most recent saved sessions. `/clear` (alias `/new`) starts a new session. See [Commands](./commands.md#session-management-commands).
 
 ### Session storage
 
-Sessions are saved to `~/.bike4mind/sessions/` as one JSON file per session, named by session id (`<id>.json`). Saved sessions with no messages are deleted when the list is read. Each file holds the full conversation history, token usage, agent reasoning steps and session metadata.
+Sessions are saved to `~/.bike4mind/sessions/` as one JSON file per session, named by session id (`<id>.json`). Saved sessions with no messages are deleted when the list is read. Each file holds the conversation messages, token usage, the agent's steps for each reply and session metadata.
 
 ---
 
@@ -311,7 +68,7 @@ The CLI loads project-specific instructions from context files and includes them
 
 ### Supported files
 
-Project files, in your project directory, checked in this order (the first one found is used):
+Project files are read from your project root: the nearest folder at or above the working directory that contains `.git`, or the working directory when there is none. They are checked in this order, and the first one found is used:
 
 1. `CLAUDE.local.md` - personal instructions, intended to be gitignored (highest priority)
 2. `CLAUDE.md` - project instructions
@@ -350,54 +107,48 @@ On startup the CLI prints the file it loaded:
 Project context: CLAUDE.md
 ```
 
-For a global file it prints `Global context: AI.md` (or `AI.local.md`). The agent follows these instructions for the whole session.
+For a global file it prints `Global context: AI.md` (or `AI.local.md`).
 
 ---
 
 ## Tool Permissions
 
-### Permission System
+### Permission prompt
 
-Before a tool that needs permission runs, the CLI shows a `Permission Required` prompt with the tool name, its arguments and these choices:
+Before a tool that needs permission runs, the CLI shows a `Permission Required` prompt with the tool name and its arguments, cut to 500 characters. For `edit_local_file` and `bash_execute` the arguments are hidden and a preview is shown instead. The choices are:
 
 - **Allow once** - permit this execution only
-- **Allow for this session** - stop asking for the rest of the session
-- **Always allow (trust this tool)** - trust the tool; some prompts do not offer this choice
+- **Allow for this session** - stop asking for the rest of the session. For a shell command the label names the commands it remembers.
+- **Always allow (trust this tool)** - trust the tool; not offered for a tool that cannot be trusted
 - **Deny** - block this execution
 
-Press `y` to allow once or `n` to deny. When a command is blocked by the [sandbox](./sandbox/index.md), the prompt is titled `Sandbox Blocked` and offers a retry without the sandbox.
+Press a number to pick a choice, `y` for the first choice or `n` to deny, or use the arrow keys and Enter.
+
+When the OS [sandbox](./sandbox/index.md) denies a command, the CLI asks whether to retry it without the sandbox. In the default screen mode this prompt is titled `Sandbox Blocked`, and it offers **Retry once without sandbox**, **Allow this command unsandboxed for the session** and **Deny**. Auto-accept mode, trusted tools and `--allowedTools` never answer it. It is not shown:
+
+- when [`allowUnsandboxedCommands`](./sandbox/configuration.md#allowunsandboxedcommands) is `false`: the agent gets the sandbox error back
+- for a command started in the background (`run_in_background` or `yield_time_ms`)
+- for the same command in the same directory after you allowed it for the session, unless the CLI rates it high-risk
+- when nobody can answer, as in a headless run: the agent gets the sandbox error back
+
+### Which tools ask
+
+- `dice_roll`, `math_evaluate` and `current_datetime` run without asking, unless your configuration denies them.
+- `file_read`, `glob_files`, `grep_search`, `web_search`, `web_fetch` and `weather_info` ask until you trust them.
+- `create_file`, `edit_local_file`, `delete_file` and `bash_execute` cannot be trusted. Their prompt still offers **Allow for this session**, except for a shell command whose scope the CLI cannot determine.
+- MCP tools cannot be trusted either.
+
+A tool can also run without a prompt in auto-accept mode (Shift+Tab cycles the mode) or when it matches a pattern passed with `--allowedTools`. When the sandbox is active in `auto-allow` mode, a `bash_execute` command that runs inside it does not ask either. A high-risk shell command always asks, even then. In plan mode, tools that are not read-only are refused instead of prompting.
 
 ### Trusted tools
 
 Manage automatic execution with slash commands:
 
 - `/trusted` shows the folder-trust status for the project and lists every trusted tool.
-- `/trust <tool-name>` trusts a tool and asks where to save that choice: this project only, the whole team, or globally. A tool that always prompts, or that your project config denies, cannot be trusted.
-- `/untrust <tool-name>` removes a tool from the trusted list and prints `Tool '<tool-name>' removed from trusted list`.
+- `/trust <tool-name>` trusts a tool and asks where to save that choice: this project only, the whole team, or globally. The two project choices need a trusted folder. A tool that cannot be trusted, or that your configuration denies, is refused. See [Trusting tools](./tools.md#trusting-tools) for how each choice is saved.
+- `/untrust <tool-name>` removes a tool from the trusted list for this session and from `~/.bike4mind/config.json`, and prints `Tool '<tool-name>' removed from trusted list`. A trust saved in the project's `.bike4mind/local.json` or `.bike4mind/config.json` stays in that file.
 
 See [Commands](./commands.md#tool-permission-commands) for the full behavior.
-
-### Security Considerations
-
-**Low risk (safe to trust):**
-- `dice_roll` - Random numbers only
-- `math_evaluate` - Sandboxed calculations
-- `current_datetime` - Read-only time info
-- `file_read` - Read-only file access
-- `glob_files` - Read-only file searching
-- `grep_search` - Read-only content searching
-
-**Medium risk (review first):**
-- `web_search` - Makes external HTTP requests
-- `weather_info` - Calls external API
-- `create_file` - Creates new files
-- `edit_local_file` - Modifies existing files
-
-**High risk (review each time):**
-- `bash_execute` - Can run any shell command
-- `delete_file` - Permanently deletes files
-- MCP tools with write access
-- Tools from unknown sources
 
 ---
 
@@ -405,7 +156,7 @@ See [Commands](./commands.md#tool-permission-commands) for the full behavior.
 
 ### Automatic logs
 
-Every session writes a log to `~/.bike4mind/debug/<session-id>.txt`, whether or not you pass `--verbose`. The directory is created with mode 0700 and each file with mode 0600. Each line is `[timestamp] [LEVEL] message`, with the levels DEBUG, INFO, WARN and ERROR, and an error entry also records the error's details.
+Every interactive session and every headless (`-p`) run writes a log to `~/.bike4mind/debug/<session-id>.txt`, whether or not you pass `--verbose`. An ACP session does not write one. The directory is created with mode 0700 and each file with mode 0600. Each line is `[timestamp] [LEVEL] message`, with the levels DEBUG, INFO, WARN and ERROR. An error entry can also record the error's details.
 
 ```bash
 # List all debug logs
@@ -417,11 +168,11 @@ tail -f ~/.bike4mind/debug/<session-id>.txt
 
 ### Verbose mode
 
-Without `--verbose`, DEBUG messages go only to the log file and the console stays clean. With `--verbose` (alias `-v`), they are also shown in the console. `--debug-stream` adds every streaming event and implies `--verbose`.
+Without `--verbose`, DEBUG messages go only to the log file. With `--verbose` (alias `-v`), they are also shown in the console. `--debug-stream` adds every streaming event and implies `--verbose`.
 
 ### Log retention
 
-On startup the CLI deletes files in `~/.bike4mind/debug/` that were last modified more than 30 days ago.
+When an interactive session starts, the CLI deletes files in `~/.bike4mind/debug/` that were last modified more than 30 days ago.
 
 ---
 

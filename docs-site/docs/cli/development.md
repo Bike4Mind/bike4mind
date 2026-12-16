@@ -2,6 +2,7 @@
 title: Develop the CLI from Source
 description: Build, link, edit and test the B4M CLI from a checkout of the monorepo.
 sidebar_position: 18
+last_reviewed: 2026-12-16
 ---
 
 # Develop the CLI from Source
@@ -11,7 +12,7 @@ This page covers the contributor workflow for running and changing the B4M CLI f
 ## Prerequisites
 
 - **Node.js 24 or higher** and **pnpm 10 or higher**. The root `package.json` `engines` field requires both, and the CLI package requires Node.js 24 or higher.
-- If you use corepack, run `corepack enable` from the repo root. The root `package.json` pins the exact pnpm version in its `packageManager` field.
+- If you use corepack, run `corepack enable` from the repo root. The root `package.json` pins the exact pnpm version in its `packageManager` field. Node.js ships corepack up to, but not including, version 25; on Node.js 25 or later you install corepack separately.
 
 ## Native dependencies
 
@@ -21,7 +22,7 @@ The CLI depends on two native modules, `better-sqlite3` and `sharp`. Install the
 pnpm install
 ```
 
-The CLI package has a `postinstall` script. If `better-sqlite3` fails to load with a bindings error, the script runs `pnpm rebuild better-sqlite3` for you. If the CLI still reports a native-bindings error, rebuild manually:
+The CLI package has a `postinstall` script. If `better-sqlite3` fails to load with an error that mentions bindings, the script runs `pnpm rebuild better-sqlite3` for you. If the CLI still reports a native-bindings error, rebuild manually:
 
 ```bash
 # Rebuild one module
@@ -54,26 +55,32 @@ pnpm turbo:core:build
 
 # 3. Point the b4m and bike4mind commands at this checkout
 cd packages/cli
-pnpm link --global
+pnpm link
 
 # 4. Verify
 which b4m
 b4m --version
 ```
 
-After step 3, running `b4m` anywhere on your machine runs this working tree. Run `pnpm link --global` again if you move or rename the repo.
+Run without arguments, `pnpm link` links the package in the current folder into the global `node_modules`, and makes the binaries in its `bin` field (`b4m` and `bike4mind`) available system-wide.
 
-You can also run the source directly from `packages/cli` with `pnpm dev`, which runs `tsx src/index.tsx` with `B4M_SOURCE_MODE=1`.
+You can also run the source directly from `packages/cli` with `pnpm dev`, which runs `tsx src/index.tsx` with `B4M_SOURCE_MODE=1`. It skips the bin, so the launch flags in [Flags and Subcommands](./flags.md) do not apply to it.
 
 ### Which backend a source run uses
 
-A source run has no build-time default API URL, so `b4m` falls back to the local dev server at `http://localhost:3000`. A custom URL set with `--api-url`, or a build-time default, takes precedence over that fallback. To use a different backend, pass `--dev` (local dev server) or `--prod` (Bike4Mind production), or set your own URL with `--api-url <url>`. See [Commands](./commands.md).
+The CLI picks its backend in this order: a custom URL you saved, then the build-time default `B4M_DEFAULT_API_URL`, then, in a source run only, the local dev server at `http://localhost:3000`. A source run reads `B4M_DEFAULT_API_URL` from your shell, so unless you set it, a source run with no custom URL uses `http://localhost:3000`.
+
+- `--api-url <url>` saves `<url>` as your custom URL, clears your sign-in, and exits.
+- `--dev` saves `http://localhost:3000` as your custom URL. `--dev` and `--prod` keep a separate sign-in for each backend.
+- `--prod` removes the custom URL so the build-time default applies. In a source run without `B4M_DEFAULT_API_URL`, that is the local dev server again.
+
+See [Commands](./commands.md).
 
 ## Edit CLI source
 
 Edit files under `packages/cli/src/` and run `b4m`. Source mode picks up your edits on the next start, with no build step.
 
-To run the bundled build instead, which is what an installed CLI runs, build it and start `b4m`:
+To run the bundled build instead, which is what an installed CLI runs, build it and start `b4m`. A local build gets a build-time default backend only if `B4M_DEFAULT_API_URL` is set when you build, and it does not fall back to the local dev server, so without one `b4m` asks you to pick a backend:
 
 ```bash
 pnpm --filter @bike4mind/cli build
@@ -102,7 +109,7 @@ Or rebuild the whole core graph:
 pnpm turbo:core:build
 ```
 
-The next `b4m` start picks up the change. The CLI itself does not need a rebuild.
+In source mode, the next `b4m` start picks up the change and the CLI itself does not need a rebuild. The built `dist/` bundles the `@bike4mind/*` packages into itself, so if you run the built CLI, rebuild it too.
 
 ### Watch mode
 
@@ -142,7 +149,7 @@ For the full pre-push check across the repo, see the contributor guide in the re
 ## Common pitfalls
 
 - **Do not rebuild the CLI after every source edit.** Source mode already runs your changes live.
-- **Use pnpm, not npm, for linking.** The repo declares pnpm as its package manager. Use `pnpm link --global`.
+- **Use pnpm, not npm, for linking.** The repo declares pnpm as its package manager. Use `pnpm link`.
 - **A stale `packages/cli/dist/` hides your source changes.** The bin prefers `dist/index.mjs` when it exists, unless `NODE_ENV` is `development`. If `b4m` shows old behavior, delete `dist/`.
 - **Native module errors on first run** (`better-sqlite3`, `sharp`): see [Native dependencies](#native-dependencies).
 

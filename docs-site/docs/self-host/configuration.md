@@ -17,18 +17,18 @@ Start with [`.env.selfhost.example`](https://github.com/bike4mind/bike4mind/blob
 | `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. It also defaults the **Enforce Credits** admin setting to off, so usage is not metered and you need no credits. |
 | `MONGODB_URI` | MongoDB connection string. The app requires a replica set for transactions. |
 | `JWT_SECRET`, `SESSION_SECRET` | Signing keys. Generate each separately with `openssl rand -hex 32`. |
-| `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start. Keep a protected copy with your backups. |
+| `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start (the evaluation-only `B4M_ALLOW_PLAINTEXT_SECRETS=true` opt-out is the exception; see [Operations](./operations.md#rotating-the-encryption-key)). Keep a protected copy with your backups. |
 | `CHAT_COMPLETION_INTERNAL_SECRET`, `INTERNAL_WS_SECRET`, `INTERNAL_S3_WEBHOOK_SECRET` | Shared secrets for internal service calls. Generate each separately. |
 | `APP_URL` | Exact browser origin: scheme, host, and optional port. Leave out the path and trailing slash. |
 | `APP_HOST_PORT` | Optional. Serves the app on a different host port (default `3000`). Services still reach each other on their internal ports. If you change it, update `APP_URL` to match. |
 | `B4M_BOOTSTRAP_ADMIN_EMAIL` | Email for the first admin. Use the email-code sign-in flow. An unset value lets the first email-code registration become admin. |
-| `MEMORY_KEY_SECRET` | Optional persistent key for durable user memory. Generate a separate key and back it up. |
+| `MEMORY_KEY_SECRET` | Optional persistent key for durable user memory. Generate a separate key and back it up. The production preflight in [Security](./security.md#security-notes) fails while it is empty. |
 
 ## Local infra backends (bundled services)
 
 | Service | Settings |
 | --- | --- |
-| MinIO | Keep `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` equal to `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: the app's S3 client authenticates with the `AWS_*` values. Keep `AWS_ENDPOINT_URL_S3` on the internal origin. Set `S3_PRESIGN_ENDPOINT` if browsers need a reachable S3 API origin for signed downloads. |
+| MinIO | Keep `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` equal to `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: the app's S3 client authenticates with the `AWS_*` values. Keep `AWS_ENDPOINT_URL_S3` on the internal origin. Set `S3_PRESIGN_ENDPOINT` if browsers need a reachable S3 API origin for browser-facing signed URLs. |
 | ElasticMQ | The SQS endpoint and queue URLs in the template match `elasticmq.conf`. |
 | Mailpit | Read sign-in emails on port `8025` by default. For outbound delivery, set `MAIL_*` to a real SMTP provider. |
 | WebSocket | Update the browser-facing `WEBSOCKET_URL` when remapping `WS_HOST_PORT` or adding a proxy. |
@@ -38,7 +38,7 @@ To move a published port that is already taken on your host, set the matching `*
 
 ## LLM providers
 
-Set keys for the providers you use. A blank key disables that provider. Users can also add their own provider keys under **More > API Keys** in the profile menu, which override the instance keys. For local inference, follow the Ollama setup below.
+Set keys for the providers you use. For each provider, the app uses the user's own key first, then a key stored in the admin settings, then the key in `.env.selfhost`. Users add their own provider keys under **More > API Keys** in the profile menu. For local inference, follow the Ollama setup below.
 
 ## Local models with Ollama (no API keys)
 
@@ -60,7 +60,7 @@ Keep any Compose override files in these commands. Wait for the model to appear 
 
 <!-- docs-guard-ignore-next-line -->
 - **Use an existing Ollama server.** Set `OLLAMA_BASE_URL` to its URL as seen by Docker. For Ollama on the Docker host, use `http://host.docker.internal:11434` and make sure Ollama listens on an address the containers can reach. Start without the `ollama` profile.
-- **Use an NVIDIA GPU.** With the NVIDIA Container Toolkit configured, add `-f compose.ollama-gpu.yaml` after the base file. The [MoE override](https://github.com/bike4mind/bike4mind/blob/main/compose.ollama-moe.yaml) is a separate file, added after the GPU override. Use `ollama ps` inside the container during inference to check CPU and GPU placement. Model weights and context both consume memory.
+- **Use an NVIDIA GPU.** With the NVIDIA Container Toolkit configured, add `-f compose.ollama-gpu.yaml` after the base file. The [MoE override](https://github.com/bike4mind/bike4mind/blob/main/compose.ollama-moe.yaml) is a separate file, added after the GPU override, or on its own without a GPU. Use `ollama ps` inside the container during inference to check CPU and GPU placement. Model weights and context both consume memory.
 
 ## Optional services
 
@@ -68,7 +68,7 @@ Add `--profile NAME` to the Compose start command for each bundled service you e
 
 | Profile | What to configure |
 | --- | --- |
-| `search` | Set `SEARXNG_BASE_URL=http://searxng:8080` for SearXNG. If you also configured SerpAPI, set the `WebSearchProvider` admin setting to choose SearXNG, because `auto` prefers SerpAPI. |
+| `search` | Set `SEARXNG_BASE_URL=http://searxng:8080` for SearXNG. If you also configured SerpAPI, set the **Web Search Provider** admin setting to `searxng` to lead with SearXNG, because `auto` leads with SerpAPI. With both configured, the other provider is the backup. |
 | `imagegen` | Set `IMAGE_GEN_BASE_URL=http://imagegen:7860` and choose a checkpoint in `IMAGE_GEN_PULL_MODELS`. SD.Next supports local text-to-image. The local image service has no edit path, so image edits use a cloud provider. For NVIDIA, add [the image GPU override](https://github.com/bike4mind/bike4mind/blob/main/compose.imagegen-gpu.yaml). |
 | `opensearch` | Set `OPENSEARCH_ENDPOINT` and `B4M_SELF_HOST_OPENSEARCH=true` for kNN Data Lake retrieval. Only chunks vectorized after both are set get indexed. Without OpenSearch, or if it is unreachable, retrieval uses the bounded brute-force scan. |
 | `agent-executor` | Set `AGENT_EXECUTOR_SERVICE=http://agentexecutor:8080` and a generated `AGENT_EXECUTOR_INTERNAL_SECRET`. Without `AGENT_EXECUTOR_SERVICE`, agent execution is unavailable and the rest of the app is unaffected. |
@@ -76,7 +76,7 @@ Add `--profile NAME` to the Compose start command for each bundled service you e
 
 ### Offline RAG
 
-Pull `qwen3-embedding:0.6b` and turn on **Enable Auto Chunk and Vector** and **Enable Data Lakes** in the admin settings. In the **AI** settings category, confirm that **Default Embedding Model** points at the local embedder. Upload a file to a data lake, wait for it to be chunked and embedded, then test retrieval from chat. OpenAI and Voyage embedding models are also available. Changing the default affects new vectors: existing files keep their old vectors until you reprocess them.
+Pull `qwen3-embedding:0.6b` and turn on **Enable Auto Chunk and Vector** and **Enable Data Lakes** in the admin settings. In the **AI** settings category, confirm that **Default Embedding Model** points at the local embedder. Upload a file to a data lake, wait for it to be chunked and embedded, then test retrieval from chat. OpenAI, Voyage AI, and Amazon Bedrock embedding models are also options. Changing the default affects new vectors: existing files keep their old vectors until you reprocess them.
 
 ### GitHub repository data lakes
 
@@ -84,7 +84,7 @@ Create a separate GitHub App with read-only Contents and Metadata access that su
 
 ### Status page
 
-A public `/status` page, served by the app itself and readable without signing in (also in maintenance mode), is off by default. See [Status page](https://github.com/bike4mind/bike4mind/blob/main/docs/self-host/status-page.md) for the two admin settings, the `/api/status/*` files, and what to monitor externally.
+A public `/status` page, served by the app itself and readable without signing in, is off by default. See [Status page](https://github.com/bike4mind/bike4mind/blob/main/docs/self-host/status-page.md) for the two admin settings, the `/api/status/*` files, and what to monitor externally.
 
 ### Python artifacts offline
 

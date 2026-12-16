@@ -2,13 +2,14 @@
 title: Commands Reference
 description: Every slash command in an interactive b4m session, plus how to push a local skill with b4m skills push.
 sidebar_position: 3
+last_reviewed: 2026-12-16
 ---
 
 # Commands Reference
 
 Slash commands start with `/`, are typed at the prompt of an interactive `b4m` session, and control the CLI instead of sending a message to the agent.
 
-This page mirrors the CLI's command registry. Run `/help` in a session for the live list, which also includes your custom commands.
+This page mirrors the CLI's built-in command registry. `/help` in a session prints a shorter summary of the main commands, plus your custom commands.
 
 ## How commands are parsed
 
@@ -126,12 +127,12 @@ This page mirrors the CLI's command registry. Run `/help` in a session for the l
 
 Starts sign-in. Run it inside a `b4m` session; there is no `b4m login` subcommand.
 
-If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If a local model is available, it starts a local session and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you (first asking you to choose a backend if you have not chosen one) and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If a local model is available, it starts a local session and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
 
 Sign-in uses the OAuth device flow:
 
 1. The CLI shows a `Device Authorization` box with a sign-in link and a code. When the link is on the server you configured (https, or http on localhost), it opens your browser for you and says `Opening browser automatically... If it doesn't open, visit this link:`.
-2. Press `c` to copy the link (`Press c to copy the link`), or open the address shown after `Or open ... and enter this code:` and type the code.
+2. Press `c` to copy the link (`Press c to copy the link`), or open the address shown after `Or open ... and enter this code:` and type the code. When an address the server sent is not one the CLI trusts, it does not open the browser and shows a message starting `Not opening browser`; when the verification address itself is untrusted, there is no copy key.
 3. In the browser, check that the page shows the same code and click **Approve Device**.
 4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
@@ -141,11 +142,11 @@ Tokens are saved in `~/.bike4mind/config.json`, which the CLI keeps at mode 0600
 
 ### /logout
 
-Clears your sign-in and prints `Successfully logged out`.
+Clears the sign-in tokens saved in `~/.bike4mind/config.json` and prints `Successfully logged out`. It does not contact the server. In a signed-in session it adds `Restart b4m to chat with local models while signed out.`
 
 ### /whoami
 
-Shows the signed-in user. It prints your user ID, a status of `Authenticated` or `Token expired`, and the token expiry time. When you are not signed in it prints `Not authenticated. Run /login to authenticate.`
+Shows the signed-in user. It prints your user ID, a status of `Authenticated` or `Token expired`, and the token expiry time. When you are not signed in it prints `Not authenticated. Run /login to authenticate.` In a local, signed-out session it prints `This session is local and signed out. Run /login to sign in and use Bike4Mind cloud models.`
 
 ## Session management commands
 
@@ -175,7 +176,7 @@ Opens a selector of your earlier messages. Choosing one rewinds the conversation
 /compact [instructions]
 ```
 
-Compacts the conversation into a new session. Optional instructions guide what the summary keeps.
+Compacts the conversation into a new session. Optional instructions guide what the summary keeps. It needs at least 6 messages (`Not enough messages to compact (need at least 6)`). The previous session is kept, and the CLI prints both session names.
 
 ### /context
 
@@ -235,7 +236,7 @@ The CLI creates checkpoints automatically before file changes.
 /trust folder
 ```
 
-`/trust <tool-name>` adds a tool to the trusted list so it stops asking permission. It then opens a selector for where to save the trust: this project only (`.bike4mind/local.json`), the whole team (`.bike4mind/config.json`, which you commit), or globally (`~/.bike4mind/config.json`). The project and team options require a trusted folder. A tool in the `prompt_always` category, or one your project config denies, cannot be trusted.
+`/trust <tool-name>` adds a tool to the trusted list so it stops asking permission. It then opens a selector for where to save the trust: this project only (`.bike4mind/local.json`), the whole team (`.bike4mind/config.json`, which you commit), or globally (`~/.bike4mind/config.json`). The project and team options require a trusted folder; in an untrusted folder they print `This folder is not trusted` and save nothing. The team option trusts the tool for the current session and adds it to `tools.enabled`, which the CLI does not read as trust at the next start; to keep a trust across sessions, save it to this project only or globally. A tool in the `prompt_always` category, or one your configuration denies, cannot be trusted.
 
 `/trust folder` trusts the current project root so the CLI loads its repo config, agents, skills and MCP servers. Project skills load immediately; restart `b4m` to load repo agents and MCP servers.
 
@@ -246,7 +247,7 @@ The CLI creates checkpoints automatically before file changes.
 /untrust folder
 ```
 
-Removes a tool from the trusted list, or with `folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
+`/untrust <tool-name>` removes a tool from the session's trusted list and from `~/.bike4mind/config.json`. It does not edit `.bike4mind/local.json` or `.bike4mind/config.json`: remove a trust saved there from that file. `/untrust folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
 
 ### /trusted
 
@@ -292,7 +293,7 @@ You can use:
 - @filename for file references
 ```
 
-The CLI also loads commands from `.claude/commands/` and `.claude/skills/` in a project. A custom command cannot reuse the name of a built-in command.
+The CLI also loads commands from `~/.claude/commands/` and `~/.claude/skills/`, and in a project from `.claude/commands/` and `.claude/skills/`. Project folders load only after `/trust folder`. A custom command cannot reuse the name of a built-in command.
 
 ### /commands:reload
 
@@ -314,7 +315,7 @@ Configures Shift+Enter for multi-line input.
 
 ### /help
 
-Prints the commands, keyboard shortcuts and multi-line input options, and lists your custom commands.
+Prints a summary of the main commands (not every command on this page), the keyboard shortcuts and multi-line input options, and lists your custom commands.
 
 ### /exit
 
@@ -346,8 +347,9 @@ Sign in first with `/login` in a `b4m` session, or set `B4M_API_KEY`. The key ne
 
 What gets pushed:
 
-- Only the Markdown instructions are uploaded. Supporting files next to `SKILL.md` are listed as `Not uploaded` and skipped. Frontmatter the skill format does not support, including `allowed-tools`, is reported as `Ignored (not supported in Bike4Mind skills)`.
-- If the file has no description, the first non-empty body line (up to 500 characters) is used.
+- Only the Markdown instructions are uploaded. Supporting files next to `SKILL.md` are listed as `Not uploaded` and skipped.
+- The frontmatter keys `name`, `description`, `argument-hint`, `allowed-tools`, `model`, `disable-model-invocation` and `autoinvoke` are read. `allowed-tools` is stored apart from the skill's Bike4Mind tools and does not limit them. Any other key, or an `allowed-tools` or `model` value the CLI cannot read, is reported as `Ignored (not supported in Bike4Mind skills)`.
+- If the file has no description, the first non-empty body line (without leading `#` marks, up to 500 characters) is used.
 - The skill name comes from the frontmatter `name`, else the folder or file name, lowercased.
 - Removing `argument-hint` from the file clears the stored hint when you update.
 

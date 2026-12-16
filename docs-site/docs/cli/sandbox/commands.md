@@ -1,351 +1,167 @@
 ---
 title: Sandbox Commands
-description: Complete reference for all /sandbox slash commands
+description: Reference for the /sandbox slash commands that control the CLI's OS-level sandbox.
 sidebar_position: 2
+last_reviewed: 2026-12-16
 tags: [reference, commands, sandbox]
 ---
 
 # Sandbox Commands
 
-Complete reference for all sandbox slash commands. These commands control the OS-level sandbox for bash command isolation.
+These slash commands control the [CLI sandbox](./index.md). Commands that change settings save the sandbox config to your global config, `~/.bike4mind/config.json`. The saved block is the settings in effect for the session, so it includes any values a trusted project's config applied.
 
-## Quick Reference
+## Quick reference
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/sandbox` | — | Show sandbox status |
-| `/sandbox:enable` | — | Enable sandbox (auto-allow mode) |
-| `/sandbox:disable` | — | Disable sandbox |
-| `/sandbox:mode` | `<auto-allow\|permissions>` | Set sandbox mode |
-| `/sandbox:trust-domain` | `<domain> [...]` | Trust network domain(s) |
-| `/sandbox:domains` | — | Show allowed domains |
-| `/sandbox:violations` | `[count]` | Show recent violations |
-| `/sandbox:violations:clear` | — | Clear violation log |
-
----
+| `/sandbox` | - | Show sandbox status and configuration |
+| `/sandbox:enable` | - | Enable the sandbox in `auto-allow` mode |
+| `/sandbox:disable` | - | Disable the sandbox and network filtering |
+| `/sandbox:mode` | `<auto-allow\|permissions>` | Set the sandbox mode |
+| `/sandbox:network` | `<on\|off>` | Turn filtered network egress on or off |
+| `/sandbox:trust-domain` | `<domain> [...]` | Add domains to the network allowlist |
+| `/sandbox:domains` | - | Show the network allowlist |
+| `/sandbox:violations` | `[count]` | Show recent sandbox violations |
+| `/sandbox:violations:clear` | - | Clear the violation log |
 
 ## `/sandbox`
 
-Show current sandbox status, configuration, and session statistics.
+Shows the sandbox status, configuration and counters for the current CLI session.
 
-**Usage:**
-```bash
-/sandbox
-```
-
-**Example output:**
-```
+```text
 Sandbox Status:
-  Mode: auto-allow
-  Platform: darwin (macOS)
-  Runtime: seatbelt (sandbox-exec)
-  Network Proxy: running (port 54321)
+  Enabled:   Yes
+  Mode:      auto-allow
+  Platform:  darwin
+  Runtime:   seatbelt
+  Available: Yes
 
-Configuration:
-  Filesystem: writes restricted to CWD
-  Denied paths: 6 configured
-  Allowed read paths: 3 configured
-  Excluded commands: docker, watchman, podman
+Filesystem Config:
+  Write only to CWD: true
+  Allowed reads: $HOME/.gitconfig, $HOME/.node_modules
+  Denied paths:  $HOME/.ssh, $HOME/.aws, ...
+  Excluded cmds: docker, watchman, podman
+
+Network Filtering:
+  Enabled:  Yes
+  Proxy:    running on port 54321
+  Domains:  16 allowed
 
 Session Stats:
-  Sandboxed: 42
-  Unsandboxed: 3
-  Blocked: 0
-  Violations: 1
+  Total commands: 45
+  Sandboxed:     42
+  Unsandboxed:   3
+  Blocked:       0
+  Violations:    1
 ```
 
-**What it shows:**
-- Current mode (`disabled`, `auto-allow`, or `permissions`)
-- Platform and runtime details
-- Network proxy status and port
-- Configuration summary
-- Session statistics since sandbox was enabled
-
-**When to use:**
-- After enabling the sandbox to verify it's active
-- To check how many commands have been sandboxed
-- To review configuration at a glance
-
----
+The session counters start at zero when the CLI starts and reset when you run `/sandbox:violations:clear`.
 
 ## `/sandbox:enable`
 
-Enable the sandbox in auto-allow mode. Starts the network proxy if `network.enabled` is `true` in your config.
+Enables the sandbox in `auto-allow` mode, including when it was in `permissions` mode.
 
-**Usage:**
-```bash
+```text
 /sandbox:enable
 ```
 
-**Example output:**
-```
-Sandbox enabled (auto-allow mode)
-Runtime: seatbelt (macOS)
-Network proxy: started on port 54321
-
-All bash commands will now be sandboxed.
-Tip: /sandbox to check status, /sandbox:disable to turn off
-```
-
-**What happens:**
-1. Sets sandbox mode to `auto-allow`
-2. Detects platform runtime (Seatbelt on macOS, Bubblewrap on Linux)
-3. Starts network proxy if network filtering is configured
-4. Persists the setting to your config file
-5. All subsequent bash commands are wrapped in the OS-level sandbox
-
-**When to use:**
-- Starting a development session where you want isolation
-- Before running untrusted commands or scripts
-- When working in a shared environment
-
----
+1. If no sandbox runtime is available, prints "Sandbox runtime not available on this platform" and stops.
+2. Sets the mode to `auto-allow`.
+3. If `network.enabled` is `true` in your config, starts the network proxy and prints its port. If the proxy fails to start, it prints a warning and network access stays off.
+4. Saves the sandbox config and prints "Sandbox enabled (auto-allow mode)".
 
 ## `/sandbox:disable`
 
-Disable the sandbox and stop the network proxy.
-
-**Usage:**
-```bash
+```text
 /sandbox:disable
 ```
 
-**Example output:**
-```
-Sandbox disabled
-Network proxy: stopped
-
-Bash commands will now execute without sandboxing.
-```
-
-**What happens:**
-1. Sets sandbox mode to `disabled`
-2. Stops the network proxy if running
-3. Persists the setting to your config file
-4. Subsequent bash commands run without sandbox wrapping
-
-**When to use:**
-- When sandbox restrictions interfere with your workflow
-- After finishing a security-sensitive task
-- When you need full filesystem or network access
-
----
+Turns network filtering off and stops the proxy, sets the mode to `disabled`, saves the config and prints "Sandbox disabled". Because it also saves `network.enabled: false`, run `/sandbox:network on` after re-enabling if you want network access again.
 
 ## `/sandbox:mode`
 
-Switch between sandbox modes without disabling/re-enabling.
-
-**Usage:**
-```bash
+```text
 /sandbox:mode <auto-allow|permissions>
 ```
 
-**Arguments:**
-- `auto-allow` — Sandboxed commands run without permission prompts
-- `permissions` — Prompt before each sandboxed command
+- `auto-allow` - sandboxed commands run without a permission prompt, except high-risk commands.
+- `permissions` - sandboxed commands go through the normal permission prompt.
 
-**Example:**
-```bash
-/sandbox:mode permissions
+Any other argument prints the usage line. The command needs an available runtime, enables the sandbox if it was disabled, saves the config and prints "Sandbox mode set to: `<mode>`". It does not start or stop the network proxy.
+
+## `/sandbox:network`
+
+```text
+/sandbox:network <on|off>
 ```
 
-**Example output:**
-```
-Sandbox mode set to: permissions
-Sandboxed commands will now require approval before execution.
-```
+- `on` - needs an available runtime. Starts the filtering proxy and allows egress through it. Prints "Sandbox network egress enabled (proxy-aware clients filtered on port `<port>`)". If the proxy does not start, prints "Failed to start the network proxy; network stays disabled (fail-closed)."
+- `off` - stops the proxy and prints "Sandbox network disabled (fail-closed)". This works on any platform.
 
-**What happens:**
-- Changes the sandbox mode without restarting the proxy
-- Persists the setting to your config file
-- Takes effect immediately for the next command
-
-**When to use:**
-- Switching from auto-allow to permissions for a sensitive operation
-- Switching back to auto-allow for faster iteration
-
----
+Either way, the setting is saved to your config.
 
 ## `/sandbox:trust-domain`
 
-Add one or more domains to the network proxy allowlist. Supports wildcards.
-
-**Usage:**
-```bash
-/sandbox:trust-domain <domain> [domain2] [domain3] ...
+```text
+/sandbox:trust-domain <domain> [domain2] ...
 ```
 
-**Arguments:**
-- `domain` — Domain name to allow. Supports wildcard prefix: `*.example.com`
+Adds each domain to `network.allowedDomains`, updates the running proxy at once, and saves the config. A domain already on the list is not added twice. The output lists each `Added: <domain>`, then "Trusted N domain(s)". If saving fails, the domains apply for the current session only and the command prints a warning.
 
-**Examples:**
-```bash
-# Trust a single domain
-/sandbox:trust-domain api.openai.com
-
-# Trust multiple domains
-/sandbox:trust-domain api.openai.com cdn.openai.com
-
-# Trust all subdomains with wildcard
-/sandbox:trust-domain *.openai.com
+```text
+/sandbox:trust-domain api.example.com
+/sandbox:trust-domain *.example.com
 ```
 
-**Example output:**
-```
-Added to allowed domains:
-  + api.openai.com
-  + cdn.openai.com
+Matching rules:
 
-Total allowed domains: 20
-```
-
-**What happens:**
-- Adds domain(s) to the `network.allowedDomains` list
-- Updates the running proxy immediately
-- Persists to your config file
-
-**Wildcard behavior:**
-- `*.github.com` matches `api.github.com`, `raw.github.com`, etc.
-- `*.github.com` does **not** match `github.com` (bare domain)
-- Domain matching is case-insensitive and port-stripped
-
-**When to use:**
-- After a network violation blocks a domain you need
-- Setting up allowlist for a new project's dependencies
-- Temporarily allowing a domain for a specific task
-
----
+- `*.example.com` matches `api.example.com` but not `example.com` itself.
+- Matching ignores case, a port and a trailing dot.
 
 ## `/sandbox:domains`
 
-List all domains in the network proxy allowlist.
-
-**Usage:**
-```bash
+```text
 /sandbox:domains
 ```
 
-**Example output:**
-```
-Allowed Domains (18):
-  registry.npmjs.org
-  *.npmjs.org
-  pypi.org
-  *.pypi.org
-  files.pythonhosted.org
-  crates.io
-  *.crates.io
-  rubygems.org
-  github.com
-  *.github.com
-  gitlab.com
-  *.gitlab.com
-  bitbucket.org
-  *.bitbucket.org
-  *.githubusercontent.com
-  *.cloudflare.com
-  api.openai.com
-  cdn.openai.com
-```
-
-**When to use:**
-- Reviewing which domains are allowed before enabling network filtering
-- Verifying a domain was added after `/sandbox:trust-domain`
-- Auditing network access for security review
-
----
+Prints "Allowed domains (N):" followed by the allowlist in sorted order. It prints "Network proxy not initialized" when there is no proxy.
 
 ## `/sandbox:violations`
 
-Show recent sandbox violations (filesystem and network).
-
-**Usage:**
-```bash
+```text
 /sandbox:violations [count]
 ```
 
-**Arguments:**
-- `count` — Number of violations to show (default: 20)
+Shows the most recent violations, newest first. `count` defaults to 20. With none recorded, it prints "No sandbox violations recorded."
 
-**Example:**
-```bash
-/sandbox:violations 5
-```
+Each entry shows:
 
-**Example output:**
-```
-Recent Violations (5):
+- `FS` (yellow) for a filesystem violation or `NET` (cyan) for a network violation
+- the local time
+- what blocked it: `sandbox`, `proxy` or `config`
+- the path or domain, when known
+- a detail line of up to 120 characters
 
-  [filesystem] deny file-write-data /Users/me/.ssh/config
-    Command: echo "test" >> ~/.ssh/config
-    Blocked by: sandbox
-    Time: 2 minutes ago
+Where violations come from:
 
-  [network] Blocked CONNECT to api.stripe.com:443
-    Command: [network] CONNECT api.stripe.com
-    Blocked by: proxy
-    Time: 5 minutes ago
+| Blocked by | Recorded when |
+|------------|---------------|
+| `proxy` | The network proxy refuses a domain that is not on the allowlist |
+| `config` | The CLI blocks a command before it runs: an excluded command while `allowUnsandboxedCommands` is `false`, or a working directory outside your workspace |
+| `sandbox` | A sandboxed command's output contains a `sandbox-exec: deny(...)` line or a line starting with `bwrap:` |
 
-  [filesystem] deny file-read-data /Users/me/.aws/credentials
-    Command: cat ~/.aws/credentials
-    Blocked by: sandbox
-    Time: 8 minutes ago
-```
-
-**Color coding:**
-- **Yellow** — filesystem violations
-- **Cyan** — network violations
-
-**Violation fields:**
-- **Type**: `filesystem` or `network`
-- **Detail**: What was blocked (file path or domain)
-- **Command**: The command that triggered the violation
-- **Blocked by**: `sandbox` (OS runtime), `proxy` (network proxy), or `config` (excluded command)
-- **Time**: When the violation occurred
-
-**When to use:**
-- After a command fails unexpectedly — check if the sandbox blocked it
-- Reviewing what access was attempted during a session
-- Deciding which paths or domains to add to your allowlist
-
----
+Violations are kept in `~/.bike4mind/violations.jsonl` across sessions. The log keeps the newest 5,000 entries.
 
 ## `/sandbox:violations:clear`
 
-Clear the violation log and reset session statistics.
-
-**Usage:**
-```bash
+```text
 /sandbox:violations:clear
 ```
 
-**Example output:**
-```
-Violation log cleared.
-Session stats reset.
-```
+Deletes `~/.bike4mind/violations.jsonl`, which holds the violations from all your sessions, resets the session counters shown by `/sandbox`, and prints "Violation log cleared."
 
-**What happens:**
-- Clears all recorded violations from `~/.bike4mind/violations.jsonl`
-- Resets session counters (sandboxed, unsandboxed, blocked, violations)
+## Next steps
 
-**When to use:**
-- Starting a fresh monitoring session
-- After resolving all violations by updating config
-- Cleaning up a large violation log
-
----
-
-## Tips
-
-- Run `/sandbox` after enabling to verify everything is active
-- Use `/sandbox:violations` after a command fails to understand what was blocked
-- Use `/sandbox:trust-domain` when the network proxy blocks a needed domain — it takes effect immediately
-- Wildcard domains (`*.example.com`) are useful for services with many subdomains
-- Session stats in `/sandbox` give you a quick overview of sandbox activity
-
-## See Also
-
-- [Sandbox Overview](./index.md) — What the sandbox does and how it works
-- [Configuration](./configuration.md) — Full config schema and examples
-- [Troubleshooting](./troubleshooting.md) — Common issues and solutions
+- [Sandbox overview](./index.md) - what the sandbox restricts on each platform
+- [Configuration](./configuration.md) - config schema and examples
+- [Troubleshooting](./troubleshooting.md) - common issues and solutions
