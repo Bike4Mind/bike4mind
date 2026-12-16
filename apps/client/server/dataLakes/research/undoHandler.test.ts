@@ -184,7 +184,68 @@ describe('undoLakeConfigChangeHandler', () => {
       );
 
       await undoLakeConfigChangeHandler(mcpReq, 'lake-1', 'evt-1', ctx);
-      expect(research.updateResearchConfig).toHaveBeenCalledTimes(1);
+      expect(findConfig).toHaveBeenCalledWith('c1', 'lake-1');
+      expect(research.updateResearchConfig).toHaveBeenCalledWith(
+        'c1',
+        { id: 'lake-1' },
+        {},
+        [],
+        { blockedDomains: [] },
+        expect.anything()
+      );
+    });
+
+    it.each([
+      ['a resume (pause)', (deps: ConfigActions) => deps.actions.setSchedulePaused('c1', true, {})],
+      [
+        'a turn-on (turn-off)',
+        (deps: ConfigActions) => deps.actions.updateResearchConfig('c1', { autoAdmitTrusted: false }, {}),
+      ],
+      ['a rename', (deps: ConfigActions) => deps.actions.updateResearchConfig('c1', { name: 'old' }, {})],
+    ])('lets an MCP key undo %s on an auto-admitting config', async (_label, perform) => {
+      findConfig.mockResolvedValue({ autoAdmitTrusted: true });
+      undoLakeConfigChange.mockImplementation(async (_e: string, _l: unknown, deps: ConfigActions) => perform(deps));
+
+      await undoLakeConfigChangeHandler(mcpReq, 'lake-1', 'evt-1', ctx);
+      expect(findConfig).toHaveBeenCalledWith('c1', 'lake-1');
+      expect(touchIfStable).toHaveBeenCalledWith('lake-1');
+    });
+
+    it('forwards the exact undo to the service on an auto-admitting config', async () => {
+      findConfig.mockResolvedValue({ autoAdmitTrusted: true });
+      undoLakeConfigChange.mockImplementation(async (_e: string, _l: unknown, deps: ConfigActions) => {
+        await deps.actions.setSchedulePaused('c1', true, {});
+        await deps.actions.updateResearchConfig('c1', { autoAdmitTrusted: false }, {});
+        return deps.actions.updateResearchConfig('c1', { name: 'old' }, {});
+      });
+
+      await undoLakeConfigChangeHandler(mcpReq, 'lake-1', 'evt-1', ctx);
+      expect(research.setResearchSchedulePaused).toHaveBeenCalledWith(
+        'c1',
+        { id: 'lake-1' },
+        true,
+        {},
+        [],
+        expect.anything()
+      );
+      expect(research.updateResearchConfig).toHaveBeenNthCalledWith(
+        1,
+        'c1',
+        { id: 'lake-1' },
+        {},
+        [],
+        { autoAdmitTrusted: false },
+        expect.anything()
+      );
+      expect(research.updateResearchConfig).toHaveBeenNthCalledWith(
+        2,
+        'c1',
+        { id: 'lake-1' },
+        {},
+        [],
+        { name: 'old' },
+        expect.anything()
+      );
     });
   });
 });

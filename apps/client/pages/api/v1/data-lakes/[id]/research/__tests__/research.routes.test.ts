@@ -686,11 +686,31 @@ describe('an MCP key and auto-admit', () => {
   it('lets it narrow or stop an auto-admitting config', async () => {
     h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
     h.setPaused.mockResolvedValue(configDoc(CFG));
+    const any = expect.anything();
     expect((await move('blocked')).status).toBe(200);
+    expect(h.moveSite).toHaveBeenCalledWith(CFG, any, { domain: 'example.com', list: 'blocked' }, any, any, any);
     expect((await patch({ schedule_paused: true })).status).toBe(200);
+    expect(h.setPaused).toHaveBeenCalledWith(CFG, any, true, any, any, any);
     expect((await patch({ auto_admit_trusted: true, name: 'renamed' })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(
+      CFG,
+      any,
+      any,
+      any,
+      { autoAdmitTrusted: true, name: 'renamed' },
+      any
+    );
     expect((await patch({ auto_admit_trusted: false })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(CFG, any, any, any, { autoAdmitTrusted: false }, any);
     expect((await patch({ auto_admit_trusted: false, trusted_domains: ['example.com'] })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(
+      CFG,
+      any,
+      any,
+      any,
+      { autoAdmitTrusted: false, trustedDomains: ['example.com'] },
+      any
+    );
   });
 
   it('still lets it edit a config that does not auto-admit, and a plain key turn auto-admit on', async () => {
