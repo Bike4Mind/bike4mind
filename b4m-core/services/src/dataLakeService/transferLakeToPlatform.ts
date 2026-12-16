@@ -23,6 +23,8 @@ import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLa
 import { demotePriorOwnersToCurator } from './transferLakeOwnership';
 
 const MAX_LISTED_FILES = 20;
+const SOLE_OWNER_MESSAGE =
+  'Only the sole owner of a lake can transfer it to the platform. Ask the current owner to transfer ownership to you first.';
 
 export interface TransferLakeToPlatformAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
@@ -89,9 +91,7 @@ export async function transferLakeToPlatform(
 
     const owners = resolveEffectiveOwnerIds(lake, grants);
     if (owners.length !== 1 || owners[0] !== actor.userId) {
-      throw new BadRequestError(
-        'Only the sole owner of a lake can transfer it to the platform. Ask the current owner to transfer ownership to you first.'
-      );
+      throw new BadRequestError(SOLE_OWNER_MESSAGE);
     }
     const foreign = await db.fabFiles.findLiveDataLakeMembersNotOwnedBy(
       lakeMembershipScope(lake),
@@ -114,13 +114,20 @@ export async function transferLakeToPlatform(
     async () => {
       const grantsChanged = await atomically(async () => {
         // Read inside the unit: an ownership offer accepted since the eligibility check above has
-        // already changed the owners, and demoting a stale list would leave the new owner in place.
+        // changed the owners, so that transfer is now refused instead of demoting the new owner.
+        const livePlatform = ((await db.dataLakes.findById(lake.id)) ?? lake).ownerKind === 'platform';
         const liveGrants = await loadActiveLakeGrants(lake, { db });
         const priorOwners = liveGrants
           .filter(
             g => g.principalType === 'user' && g.role === 'owner' && g.principalId !== PLATFORM_LAKES_SYSTEM_USER_ID
           )
           .map(g => g.principalId);
+        if (!livePlatform) {
+          const liveOwners = resolveEffectiveOwnerIds(lake, liveGrants);
+          if (liveOwners.length !== 1 || liveOwners[0] !== actor.userId) {
+            throw new BadRequestError(SOLE_OWNER_MESSAGE);
+          }
+        }
         const hadPrincipalGrant = liveGrants.some(
           g => g.principalType === 'user' && g.role === 'owner' && g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID
         );
@@ -143,14 +150,14 @@ export async function transferLakeToPlatform(
           db
         );
         const budgetMoves = input.budgetUsd !== undefined && input.budgetUsd !== lake.researchBudgetMonthlyUsd;
-        if (!alreadyPlatform || budgetMoves) {
+        if (!livePlatform || budgetMoves) {
           await db.dataLakes.update({
             id: lake.id,
             ownerKind: 'platform',
             ...(input.budgetUsd !== undefined ? { researchBudgetMonthlyUsd: input.budgetUsd } : {}),
           });
         }
-        const changed = !hadPrincipalGrant || demoted.length > 0 || !alreadyPlatform || budgetMoves || offerCancelled;
+        const changed = !hadPrincipalGrant || demoted.length > 0 || !livePlatform || budgetMoves || offerCancelled;
         if (changed) {
           const changes: ILakeConfigFieldChange[] = [
             ...diffLakeConfig(lake, {

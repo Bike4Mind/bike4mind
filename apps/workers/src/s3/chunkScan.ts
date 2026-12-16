@@ -248,7 +248,7 @@ export const buildFabFileChunkScanFilter = (
         $or: [
           { mimeType: { $not: /^(audio|image|video)\// } },
           { chunkRebuildRequestedAt: { $ne: null } },
-          { chunkStallReason: 'rechunkPaused' },
+          { chunkStallReason: 'rechunkPaused' as const },
         ],
       },
       // Normally exclude in-flight files (isChunking:true). When a stale-claim cutoff is supplied, ALSO
@@ -312,7 +312,7 @@ export const buildStrandedVectorizeScanFilter = (cutoff: Date, staleClaimBefore?
   // matches the partial index's own predicate (FabFileModel.ts) and is therefore what lets the
   // planner use that index - drop it and this sweep becomes a full scan of the largest collection in
   // the system. The IXSCAN assertion in fabFileVectorizeStranded.test.ts is what holds that.
-  vectorizeEnqueueFailedAt: { $type: 'date', $lt: cutoff },
+  vectorizeEnqueueFailedAt: { $type: 'date' as const, $lt: cutoff },
   // Redundant against the marker in practice, but it makes this sweep's domain disjoint from
   // buildFabFileChunkScanFilter's (which requires chunkCount: 0) by construction rather than by
   // whichever writer happens to have cleared the marker: an un-chunked file is the other sweep's

@@ -42,6 +42,12 @@ export interface IPendingAction {
   customConnector?: CustomConnectorPendingRef;
 }
 
+/**
+ * Built-in blog tools whose pending action the confirm route runs (runBlogPendingAction in
+ * @bike4mind/services/llm). Shared by the route and the chat card.
+ */
+export const BLOG_CONFIRMABLE_TOOLS: ReadonlySet<string> = new Set(['blog_publish', 'blog_edit']);
+
 export interface CustomConnectorPendingRef {
   connectionId: string;
   slug: string;

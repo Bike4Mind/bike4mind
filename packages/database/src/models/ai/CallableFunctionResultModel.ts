@@ -66,7 +66,7 @@ class CallableFunctionResultRepository extends BaseRepository<ICallableFunctionR
     return this.model.findOneAndUpdate(
       { callId, state: 'queued' },
       { $set: { state: 'running' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -140,7 +140,7 @@ class CallableFunctionResultRepository extends BaseRepository<ICallableFunctionR
     return this.model.findOneAndUpdate(
       { callId, callerUserId, state: { $in: ['queued', 'running'] }, createdAt: { $gt: keptSince } },
       { $set: { state: 'finished', outcome: 'cancelled' }, $unset: { input: 1 } },
-      { new: true, runValidators: true, projection: { input: 0 } }
+      { returnDocument: 'after', runValidators: true, projection: { input: 0 } }
     );
   }
 

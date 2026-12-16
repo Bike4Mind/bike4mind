@@ -18,16 +18,15 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
-import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import type { ArtifactAccessLevel, ArtifactListFacets } from '@bike4mind/common';
 import { useArtifactLibrary } from '@client/app/hooks/data/artifacts';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useArtifactLibraryView, type ArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
-import { FacetChip, FacetGroup } from '@client/app/components/common/FacetGroup';
 import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
 import { ArtifactLibraryTable, ArtifactLibraryTableSkeleton } from './ArtifactLibraryTable';
 import { ArtifactLibraryGrid, ArtifactLibraryGridSkeleton } from './ArtifactLibraryGrid';
+import { ArtifactFilterPopover, type FilterGroup } from './ArtifactFilterPopover';
+import { StatusSegments } from './StatusSegments';
 import { useArtifactActions } from './useArtifactActions';
 import {
   ARTIFACT_LIBRARY_SORTS,
@@ -40,39 +39,39 @@ import {
   type ArtifactTypeChipValue,
 } from './artifactLibrarySearch';
 
-const STATUS_CHIPS: Array<{
-  value: ArtifactLibraryStatus;
-  label: string;
-  count: (facets: ArtifactListFacets) => number;
-}> = [
-  { value: 'all', label: 'All', count: facets => facets.all },
-  { value: 'live', label: 'Live', count: facets => facets.live },
-  { value: 'notPublished', label: 'Not published', count: facets => facets.notPublished },
-];
+/** The access options the spec names. Domain- and project-gated pages still count toward Live. */
+const ACCESS_OPTIONS: ArtifactAccessLevel[] = ['public', 'passphrase', 'organization', 'private'];
 
-/** The access chips the spec names. Domain- and project-gated pages still count toward Live. */
-const ACCESS_CHIPS: Array<{ value: ArtifactAccessLevel; label: string }> = [
-  { value: 'passphrase', label: PUBLISH_ACCESS_META.passphrase.label },
-  { value: 'public', label: PUBLISH_ACCESS_META.public.label },
-  { value: 'organization', label: PUBLISH_ACCESS_META.organization.label },
-  { value: 'private', label: PUBLISH_ACCESS_META.private.label },
-];
-
-/** Replies and files are live pages only, so their chips show only where they could match. */
-const PAGE_TYPE_ICONS: Partial<Record<ArtifactTypeChipValue, React.ReactNode>> = {
-  reply: <ChatBubbleOutlineIcon sx={{ fontSize: 13 }} />,
-  file: <InsertDriveFileOutlinedIcon sx={{ fontSize: 13 }} />,
-};
+/** Replies and files are live pages only, so their options show only where they could match. */
+const PAGE_TYPE_CHIPS: ReadonlySet<ArtifactTypeChipValue> = new Set(['reply', 'file']);
 
 const toggle = <T,>(values: readonly T[] | undefined, value: T): T[] =>
   values?.includes(value) ? values.filter(existing => existing !== value) : [...(values ?? []), value];
 
-const withCount = (label: string, count: number | undefined) => (count === undefined ? label : `${label} ${count}`);
+const typeCount = (facets: ArtifactListFacets | undefined, types: readonly string[]) =>
+  facets ? types.reduce((sum, type) => sum + (facets.byType[type] ?? 0), 0) : undefined;
+
+/** `/` focuses the search from anywhere on the page that is not already taking text. */
+function useSlashToFocus(input: React.RefObject<HTMLInputElement | null>) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [input]);
+}
 
 export type ArtifactLibraryProps = {
   /** The filters, held in the `/artifacts` URL. */
   search: ArtifactLibrarySearch;
   onSearchChange: (next: ArtifactLibrarySearch) => void;
+  /** The page title, set on the search's line of the toolbar. */
+  heading?: React.ReactNode;
 };
 
 /**
@@ -96,7 +95,7 @@ export function useDefaultStatus(explicit: ArtifactLibraryStatus | undefined, li
 }
 
 /** The signed-in user's artifacts and live pages: search, filter, sort, list or grid, and every action on each one. */
-export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filters, onSearchChange }) => {
+export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filters, onSearchChange, heading }) => {
   const {
     value: search,
     debouncedValue: debouncedSearch,
@@ -109,6 +108,8 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
   const view = useArtifactLibraryView(state => state.view);
   const setView = useArtifactLibraryView(state => state.setView);
   const actions = useArtifactActions();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useSlashToFocus(searchInputRef);
 
   const update = (patch: Partial<ArtifactLibrarySearch>) => onSearchChange({ ...filters, ...patch });
 
@@ -188,10 +189,41 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
 
   const visibleTypeChips = ARTIFACT_TYPE_CHIPS.filter(
     chip =>
-      !(chip.value in PAGE_TYPE_ICONS) ||
+      !PAGE_TYPE_CHIPS.has(chip.value) ||
       typeChips.includes(chip.value) ||
       (status !== 'notPublished' && (facets?.byType[chip.types[0]] ?? 0) > 0)
   );
+
+  const filterGroups: FilterGroup[] = [
+    // Access narrows live pages only, so it is offered on Live once something is live. A level the URL
+    // carries is always listed, so an active filter can be seen and removed.
+    ...(status === 'live' && ((facets?.live ?? 0) > 0 || access.length > 0)
+      ? [
+          {
+            id: 'access',
+            label: 'Access',
+            options: [...new Set([...ACCESS_OPTIONS, ...access])].map(value => ({
+              value,
+              label: PUBLISH_ACCESS_META[value].label,
+              count: facets?.byAccess[value],
+            })),
+            selected: access,
+            onToggle: (value: string) => update({ access: toggle(filters.access, value as ArtifactAccessLevel) }),
+          },
+        ]
+      : []),
+    {
+      id: 'type',
+      label: 'Type',
+      options: visibleTypeChips.map(chip => ({
+        value: chip.value,
+        label: chip.label,
+        count: typeCount(facets, chip.types),
+      })),
+      selected: typeChips,
+      onToggle: (value: string) => update({ type: toggle(filters.type, value as ArtifactTypeChipValue) }),
+    },
+  ];
 
   const renderBody = () => {
     const awaitingDefault = (resolving && !(facets && facets.live > 0)) || (fellBackToAll && isPlaceholderData);
@@ -237,37 +269,61 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
 
   return (
     <Stack spacing={2} data-testid="artifact-library" sx={{ minWidth: 0 }}>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 1,
-        }}
-      >
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5 }}>
+        {heading && <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>{heading}</Box>}
         <Input
-          placeholder="Search titles and descriptions"
+          placeholder="Search artifacts"
           startDecorator={<SearchIcon />}
+          endDecorator={
+            <Box
+              component="kbd"
+              aria-hidden
+              sx={{
+                fontFamily: 'body',
+                fontSize: 'xs',
+                color: 'text.tertiary',
+                px: 0.75,
+                borderRadius: 'xs',
+                border: '1px solid',
+                borderColor: 'divider',
+              }}
+            >
+              /
+            </Box>
+          }
           value={search}
           onChange={event => setSearch(event.target.value)}
-          sx={{ flex: '1 1 260px', maxWidth: { sm: 420 }, minWidth: 0 }}
-          slotProps={{ input: { 'data-testid': 'artifact-library-search-input', 'aria-label': 'Search artifacts' } }}
-        />
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1,
-            ml: { sm: 'auto' },
-            flex: { xs: '1 1 100%', sm: 'none' },
+          sx={{ flex: '1 1 260px', maxWidth: { sm: 360 }, minWidth: 0, ml: heading ? { sm: 'auto' } : undefined }}
+          slotProps={{
+            input: {
+              ref: searchInputRef,
+              'data-testid': 'artifact-library-search-input',
+              'aria-label': 'Search artifacts',
+              'aria-keyshortcuts': '/',
+            },
           }}
-        >
+        />
+      </Box>
+
+      <Box
+        sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 1, minWidth: 0 }}
+        data-testid="artifact-library-filters"
+      >
+        <Box sx={{ maxWidth: '100%', overflowX: 'auto' }}>
+          <StatusSegments value={status} onChange={selectStatus} facets={facets} />
+        </Box>
+        <ArtifactFilterPopover
+          groups={filterGroups}
+          onClearAll={() => update({ access: undefined, type: undefined })}
+        />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
           <Select
-            size="md"
+            size="sm"
+            variant="plain"
             value={sortKey}
             onChange={(_event, value) => value && update({ sortKey: value })}
             aria-label="Sort"
-            sx={{ minWidth: 150, flex: { xs: 1, sm: 'none' } }}
+            sx={{ minWidth: 140 }}
             slotProps={{ button: { 'data-testid': 'artifact-library-sort-select' } as Record<string, unknown> }}
           >
             {(Object.keys(ARTIFACT_LIBRARY_SORTS) as ArtifactLibrarySortKey[]).map(key => (
@@ -277,81 +333,24 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
             ))}
           </Select>
           <ToggleButtonGroup
+            size="sm"
             value={view}
             onChange={(_event, value: ArtifactLibraryView | null) => value && setView(value)}
             aria-label="View"
             data-testid="artifact-library-view-toggle"
           >
+            <Tooltip title="Gallery" size="sm">
+              <IconButton value="grid" aria-label="Grid">
+                <GridViewIcon />
+              </IconButton>
+            </Tooltip>
             <Tooltip title="List" size="sm">
               <IconButton value="list" aria-label="List">
                 <ViewListIcon />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Grid" size="sm">
-              <IconButton value="grid" aria-label="Grid">
-                <GridViewIcon />
-              </IconButton>
-            </Tooltip>
           </ToggleButtonGroup>
         </Box>
-      </Box>
-
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          columnGap: 2,
-          rowGap: 0.75,
-          flexWrap: { xs: 'nowrap', sm: 'wrap' },
-          overflowX: { xs: 'auto', sm: 'visible' },
-          pb: { xs: 0.5, sm: 0 },
-          minWidth: 0,
-        }}
-        data-testid="artifact-library-filters"
-      >
-        <FacetGroup label="Status" wrap={false} data-testid="artifact-library-facet-group-status">
-          {STATUS_CHIPS.map(chip => (
-            <FacetChip
-              key={chip.value}
-              selected={status === chip.value}
-              onToggle={() => selectStatus(chip.value)}
-              data-testid={`artifact-filter-status-${chip.value}`}
-            >
-              {withCount(chip.label, facets ? chip.count(facets) : undefined)}
-            </FacetChip>
-          ))}
-        </FacetGroup>
-        {status === 'live' && facets && facets.live > 0 && (
-          <FacetGroup label="Access" wrap={false} data-testid="artifact-library-facet-group-access">
-            {ACCESS_CHIPS.map(chip => {
-              const { Icon } = PUBLISH_ACCESS_META[chip.value];
-              return (
-                <FacetChip
-                  key={chip.value}
-                  selected={access.includes(chip.value)}
-                  onToggle={() => update({ access: toggle(filters.access, chip.value) })}
-                  startDecorator={<Icon sx={{ fontSize: 13 }} />}
-                  data-testid={`artifact-filter-access-${chip.value}`}
-                >
-                  {withCount(chip.label, facets.byAccess[chip.value])}
-                </FacetChip>
-              );
-            })}
-          </FacetGroup>
-        )}
-        <FacetGroup label="Type" wrap={false} data-testid="artifact-library-facet-group-type">
-          {visibleTypeChips.map(chip => (
-            <FacetChip
-              key={chip.value}
-              selected={typeChips.includes(chip.value)}
-              onToggle={() => update({ type: toggle(filters.type, chip.value) })}
-              startDecorator={PAGE_TYPE_ICONS[chip.value]}
-              data-testid={`artifact-filter-type-${chip.value}`}
-            >
-              {chip.label}
-            </FacetChip>
-          ))}
-        </FacetGroup>
       </Box>
 
       {/* Stale rows stay on screen, dimmed and inert, while a filter or sort change loads. */}

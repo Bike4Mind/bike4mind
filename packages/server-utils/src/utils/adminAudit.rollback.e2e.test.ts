@@ -168,7 +168,7 @@ describe('strict admin audit writes roll back the action on a real replica set',
   });
 
   it('a failed audit write leaves an admin settings edit uncommitted', async () => {
-    await AdminSettings.create({ settingName: 'EnableUserDeletionSlackNotification', settingValue: false });
+    await AdminSettings.insertMany({ settingName: 'EnableUserDeletionSlackNotification', settingValue: false });
 
     await expect(
       withTransaction(async () => {

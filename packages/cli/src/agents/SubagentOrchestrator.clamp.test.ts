@@ -59,11 +59,11 @@ const agentDef = {
 function createOrchestrator(): SubagentOrchestrator {
   const deps = {
     userId: 'u1',
-    llm: {},
+    llm: { currentModel: 'session-model' },
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     permissionManager: {},
     showPermissionPrompt: async () => ({ action: 'allow' }),
-    configStore: { get: async () => ({ defaultModel: 'session-model' }) },
+    configStore: { get: async () => ({ defaultModel: 'config-default' }) },
     apiClient: {},
     agentStore: { getAgent: () => agentDef, getAgentNames: () => [] },
   } as unknown as OrchestratorDependencies;
@@ -130,6 +130,12 @@ describe('SubagentOrchestrator model resolution (integration)', () => {
     const orchestrator = createOrchestrator();
     await spawn(orchestrator, { parentModel: 'parent-model' });
     expect(lastCall()[MODEL_ARG]).toBe('parent-model');
+  });
+
+  it('inherits the live session model, not the configured default, when there is no parent', async () => {
+    const orchestrator = createOrchestrator();
+    await spawn(orchestrator, {});
+    expect(lastCall()[MODEL_ARG]).toBe('session-model');
   });
 
   it('lets an explicit model request win over the inherited model', async () => {

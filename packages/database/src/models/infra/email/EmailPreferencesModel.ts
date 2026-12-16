@@ -71,7 +71,7 @@ export class EmailPreferencesRepository
       const updates: Record<string, string> = {};
       if (userId && !prefs.userId) updates.userId = userId;
       if (subscriberId && !prefs.subscriberId) updates.subscriberId = subscriberId;
-      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { new: true });
+      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { returnDocument: 'after' });
     }
 
     return prefs!.toJSON();

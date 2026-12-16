@@ -1,4 +1,5 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { recordPublishedArtifactView } from '@bike4mind/database/models/content/recordPublishedArtifactView';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
@@ -1787,17 +1788,19 @@ function bumpViewCount(
       signedInOther &&
       (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));
     if (countsAsExternal) void recordVerifiedView(artifact, String(viewer!.id), true).catch(() => undefined);
-    const inc = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
-    await (countsAsShareView
-      ? PublishedArtifact.updateOne(
-          { publicId: artifact.publicId },
-          {
-            $inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
-            $set: { 'shareTokens.$[entry].lastViewedAt': new Date() },
-          },
-          { arrayFilters: [{ 'entry._id': shareTokenEntryId }] }
-        )
-      : PublishedArtifact.updateOne({ publicId: artifact.publicId }, { $inc: inc }));
+    const inc: Record<string, number> = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
+    const now = new Date();
+    await recordPublishedArtifactView(
+      { publicId: artifact.publicId },
+      countsAsShareView
+        ? {
+            inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
+            set: { 'shareTokens.$[entry].lastViewedAt': now },
+            arrayFilters: [{ 'entry._id': shareTokenEntryId }],
+          }
+        : { inc },
+      now
+    );
   })().catch(() => undefined);
   // Audit non-owner authenticated gate views only: the point is who OTHER than the
   // owner reached a gated artifact, and the owner bypasses their own gate anyway.

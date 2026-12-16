@@ -116,7 +116,7 @@ const handler = baseApi()
                 $push: { releasedPlatformEmailAddresses: { address: releasedAddress, releasedAt: new Date() } },
               }
             : { $set: updateFields },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         ).select('platformEmailAddress authorizedEmailAddresses');
 
         if (!updatedUser) {

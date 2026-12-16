@@ -234,6 +234,7 @@ describe('MCP key scopes', () => {
       ApiKeyScope.READ_PROJECTS,
       ApiKeyScope.WRITE_PROJECTS,
       ApiKeyScope.DATALAKE_WRITE,
+      ApiKeyScope.READ_AGENTS,
     ]);
     expect(MCP_OPT_IN_API_KEY_SCOPES.every(scope => MCP_API_KEY_SCOPES.includes(scope))).toBe(true);
   });

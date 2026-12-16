@@ -107,7 +107,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.READ_AGENTS,
     label: 'Read Agents',
     description: 'View agents',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_AGENTS,

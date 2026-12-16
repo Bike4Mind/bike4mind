@@ -97,9 +97,7 @@ async function getPreviousConsentLevel(
   prefs: { contextTelemetryConsentedAt?: Date } | null | undefined
 ): Promise<string | undefined> {
   const currentUserDoc = await User.findById(userId).select('preferences.contextTelemetryLevel').lean();
-  const previousLevel =
-    (currentUserDoc as Record<string, unknown> & { preferences?: { contextTelemetryLevel?: string } })?.preferences
-      ?.contextTelemetryLevel ?? 'basic';
+  const previousLevel = currentUserDoc?.preferences?.contextTelemetryLevel ?? 'basic';
   if (previousLevel !== incomingLevel && prefs) {
     prefs.contextTelemetryConsentedAt = new Date();
   }

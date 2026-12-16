@@ -81,7 +81,7 @@ export class PackageInviterAssignmentRepository {
     const revived = await PackageInviterAssignment.findOneAndUpdate(
       { userId, grantPackageId, revokedAt: { $ne: null } },
       { $set: { ...rest, ...(addressBudget ? { addressBudget } : {}), revokedAt: null } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     if (revived) return toDocument(revived);
     try {
@@ -98,7 +98,7 @@ export class PackageInviterAssignmentRepository {
     const doc = await PackageInviterAssignment.findOneAndUpdate(
       { _id: id, revokedAt: null },
       { $set: patch },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     return doc ? toDocument(doc) : null;
   }
@@ -108,7 +108,7 @@ export class PackageInviterAssignmentRepository {
     const doc = await PackageInviterAssignment.findOneAndUpdate(
       { _id: id, revokedAt: null },
       { $set: { revokedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     return doc ? toDocument(doc) : null;
   }

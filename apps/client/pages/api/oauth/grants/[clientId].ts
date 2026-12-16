@@ -33,7 +33,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .patch(
     /**
      * Set or clear (`null`) the monthly spend cap on the caller's grant to this client: what the client may
-     * spend through the exchange keys it mints (billing/keyMonthlySpendCap.ts). Session-only, so the client
+     * spend, through its exchange keys and its own connector requests (billing/keyMonthlySpendCap.ts). Session-only, so the client
      * cannot lift its own cap.
      */
     asyncHandler<{}, unknown, unknown, { clientId?: string }>(async (req, res) => {

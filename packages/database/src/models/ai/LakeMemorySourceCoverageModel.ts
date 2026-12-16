@@ -51,7 +51,7 @@ export const lakeMemorySourceCoverageRepository = {
       return LakeMemorySourceCoverage.findOneAndUpdate(
         { dataLakeId: input.dataLakeId, fabFileId: input.fabFileId, token: previousToken, status: { $ne: 'pending' } },
         { $set: { ...input, token, status: 'pending' }, $unset: { coveredAt: '' } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       ).lean();
     }
     try {

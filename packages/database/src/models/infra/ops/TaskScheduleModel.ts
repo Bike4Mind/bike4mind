@@ -52,7 +52,7 @@ class TaskScheduleRepository extends BaseRepository<ITaskSchedule> implements IT
         ],
       },
       { $set: { status: TaskScheduleStatus.PROCESSING, claimedAt, updatedAt: claimedAt } },
-      { new: true, sort: { processDate: 1 } }
+      { returnDocument: 'after', sort: { processDate: 1 } }
     );
     return claimed ? claimed.toJSON() : null;
   }

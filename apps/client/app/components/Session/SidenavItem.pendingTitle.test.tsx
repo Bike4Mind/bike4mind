@@ -15,7 +15,9 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: null }),
 }));
 const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+const hasOnlyLowSignalPrompts = vi.fn();
 vi.mock('@client/app/hooks/data/sessions', () => ({
+  useSessionHasOnlyLowSignalPrompts: (...args: unknown[]) => hasOnlyLowSignalPrompts(...args),
   useAutoRenameSession: () => mutation(),
   useCloneSession: () => mutation(),
   useCopySessionAsMarkdown: () => mutation(),
@@ -76,6 +78,7 @@ describe('SidenavItem - pending auto-title label', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     isFeatureEnabled.mockReturnValue(true);
+    hasOnlyLowSignalPrompts.mockReturnValue(false);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -121,6 +124,15 @@ describe('SidenavItem - pending auto-title label', () => {
   it('shows the placeholder for a notebook that already has a message', () => {
     renderItem(freshSession({ messageCount: 1 }));
     expect(screen.getByText('Naming chat...')).toBeInTheDocument();
+  });
+
+  it('keeps the default name when every prompt is a greeting, which the server does not name from', () => {
+    hasOnlyLowSignalPrompts.mockReturnValue(true);
+    renderItem(freshSession({ messageCount: 1 }));
+
+    expect(screen.queryByText('Naming chat...')).not.toBeInTheDocument();
+    expect(screen.getByText('New Notebook')).toBeInTheDocument();
+    expect(hasOnlyLowSignalPrompts).toHaveBeenCalledWith('session-1', true);
   });
 
   it('drops the placeholder when the window closes even if the title never lands', () => {

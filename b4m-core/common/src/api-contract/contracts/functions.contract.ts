@@ -16,6 +16,7 @@ import {
   InvokeFunctionResponseSchema,
   InvokeFunctionTimeoutErrorSchema,
   ListFunctionsResponseSchema,
+  PollFunctionCallResponseSchema,
   ReviewFunctionRequestSchema,
 } from '../../schemas/functionsPublic';
 import { PaginationQuerySchema } from '../../schemas/pagination';
@@ -231,7 +232,7 @@ export const getFunctionCallContract = defineEndpoint({
   pathParams: FunctionCallIdParamSchema,
   emitsRateLimitHeaders: true,
   responses: {
-    200: { description: 'The call as it stands.', schema: GetFunctionCallResponseSchema },
+    200: { description: 'The call as it stands.', schema: PollFunctionCallResponseSchema },
     403: { description: FORBIDDEN, schema: ScopeForbiddenErrorSchema },
     404: { description: CALL_NOT_FOUND, schema: ApiErrorSchema },
     429: { description: RATE_LIMITED, schema: ApiErrorSchema },

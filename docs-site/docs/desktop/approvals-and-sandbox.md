@@ -33,13 +33,13 @@ Things to know about the modes:
 
 When a call needs your approval, a card shows what the agent wants to do.
 
-- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Keep them** for several) for a delete that cannot be undone.
+- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Delete them** and **Keep them** for several) for a delete that cannot be undone.
 - The menu beside **Allow once** has more choices:
   - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
-- An action that cannot be undone has no menu: it can only be allowed once.
+- An action that cannot be undone has no menu: it can only be allowed once. The menu is also missing on a call that Desktop asks about every time, such as a shell command that runs outside the sandbox.
 
 To keep a record, choose **Help > Export approval log...**.
 
@@ -61,7 +61,7 @@ mcp__server__tool
 
 Desktop also reads your Claude Code permission settings and shows them under **Settings > Permissions > Claude Code**, read-only. Turn off **Use them here** to stop using them. A project you have not trusted can add ask and deny rules, but not allow rules.
 
-While **Use them here** is on, Desktop refuses to run tools if it cannot read one of those files, rather than ignore that file's restrictions. The error names the file: fix it, then retry.
+While **Use them here** is on, Desktop refuses to run tools if it cannot read one of those files, rather than ignore that file's restrictions. The error names the file: fix it, then retry. The exception is a worktree session's read of the main checkout's file: if that cannot be read, it is skipped.
 
 ### Capability ledger
 

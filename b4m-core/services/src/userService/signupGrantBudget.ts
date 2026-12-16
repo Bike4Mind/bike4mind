@@ -26,22 +26,23 @@ export type SignupGrantBudgetReservation = {
 
 const noop = async () => {};
 
+// The driver starts a new Transaction object on the session per attempt but keeps it out of its typings.
+type DriverTransaction = { state?: string };
 // `txn` is the Mongo transaction attempt whose payout the draw funds, when it ran inside one.
-type ScopeDraw = { release: () => Promise<void>; txn?: mongoose.mongo.Transaction };
+type ScopeDraw = { release: () => Promise<void>; txn?: DriverTransaction };
 const refundScope = new AsyncLocalStorage<ScopeDraw[]>();
 // Fresh draws made inside a refundBudgetOnFailure scope, by counter key and transaction id, so a
 // transaction retry inside that scope still recognises its own earlier draw as fresh.
 const scopeDraws = new WeakMap<ScopeDraw[], Map<string, ScopeDraw>>();
 
-const ambientTransaction = () => callerTransactionSession()?.transaction;
+type SessionWithTransaction = mongoose.mongo.ClientSession & { transaction?: DriverTransaction };
+const ambientTransaction = () => (callerTransactionSession() as SessionWithTransaction | undefined)?.transaction;
 // The driver's TxnState enum is internal (absent from its typings and package index), so its aborted
 // value is mirrored here; apps/client/server/credits/signupGrantBudget.e2e.test.ts pins it to the driver.
 const DRIVER_TXN_STATE_ABORTED = 'TRANSACTION_ABORTED' as const;
-type DriverTransactionState = { state?: string };
 // The driver's public isCommitted is also true for an aborted transaction, so read its internal state.
 // A transaction still open when the scope returns is the caller's to settle.
-const attemptAborted = (txn?: mongoose.mongo.Transaction) =>
-  (txn as DriverTransactionState | undefined)?.state === DRIVER_TXN_STATE_ABORTED;
+const attemptAborted = (txn?: DriverTransaction) => txn?.state === DRIVER_TXN_STATE_ABORTED;
 
 /**
  * Hands back every budget draw made inside `fn` if it throws, and on success every draw whose own

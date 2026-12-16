@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApiKeyScope, type PublishedPageDetail } from '@bike4mind/common';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { liveArtifactRefSchema, parseLiveArtifactRef } from '../../ids';
@@ -182,7 +182,8 @@ export const withNote = (error: unknown, note: string): unknown =>
   error instanceof StepError ? new StepError(addNote(error.result, note)) : error;
 
 export const isConfirmation = (error: unknown): boolean =>
-  error instanceof StepError && error.result.structuredContent?.status === 'needs_confirmation';
+  error instanceof StepError &&
+  (error.result.structuredContent as { status?: unknown } | undefined)?.status === 'needs_confirmation';
 
 export async function getDetail(ctx: ToolContext, publicId: string): Promise<PublishedPageDetail> {
   const res = expectOk(

@@ -119,7 +119,7 @@ class DataLakeFindingRepository extends BaseRepository<IDataLakeFindingDocument>
           $max: { lastSeenAt: seenAt },
           $setOnInsert: { firstSeenAt: seenAt, status: 'open' },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
 
     const doc = await upsert().catch(error => {
@@ -131,7 +131,7 @@ class DataLakeFindingRepository extends BaseRepository<IDataLakeFindingDocument>
       return upsert();
     });
 
-    // `new: true` with `upsert: true` always returns a document; this narrows the type rather than
+    // `returnDocument: 'after'` with `upsert: true` always returns a document; this narrows the type rather than
     // hiding a case.
     if (!doc) throw new Error(`Failed to record finding for lake ${lakeId}`);
     return doc.toJSON() as IDataLakeFindingDocument;
@@ -184,7 +184,7 @@ class DataLakeFindingRepository extends BaseRepository<IDataLakeFindingDocument>
     const doc = await this.findingModel.findOneAndUpdate(
       { _id: id, lakeId, status: 'open' },
       { $set: { status, resolvedByUserId, resolvedAt, resolution: resolution ?? null } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeFindingDocument) ?? null;
   }
@@ -197,7 +197,7 @@ class DataLakeFindingRepository extends BaseRepository<IDataLakeFindingDocument>
     const doc = await this.findingModel.findOneAndUpdate(
       { _id: id, lakeId },
       { $set: { assigneeUserId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeFindingDocument) ?? null;
   }

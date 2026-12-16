@@ -246,7 +246,7 @@ describe('transferLakeToPlatform', () => {
     expect((await dataLakeGrantOfferRepository.findById(reader.id))?.status).toBe('pending');
   });
 
-  it('demotes an owner added after the eligibility check', async () => {
+  it('refuses the transfer when an owner is added after the eligibility check', async () => {
     const racing = adapters();
     const original = racing.db.fabFiles.findLiveDataLakeMembersNotOwnedBy.bind(racing.db.fabFiles);
     racing.db.fabFiles = Object.assign(Object.create(fabFileRepository), {
@@ -263,9 +263,12 @@ describe('transferLakeToPlatform', () => {
         return result;
       },
     });
-    await dataLakeService.transferLakeToPlatform(actor, lakeId, {}, racing as never);
-    expect(await roleOf(OTHER)).toBe('curator');
-    expect(await roleOf(PLATFORM_LAKES_SYSTEM_USER_ID)).toBe('owner');
+    await expect(dataLakeService.transferLakeToPlatform(actor, lakeId, {}, racing as never)).rejects.toThrow(
+      /sole owner/i
+    );
+    expect((await lakeRow())?.ownerKind).not.toBe('platform');
+    expect(await roleOf(OTHER)).toBe('owner');
+    expect(await roleOf(PLATFORM_LAKES_SYSTEM_USER_ID)).toBeUndefined();
   });
 
   it('finishes a partial transfer on retry', async () => {

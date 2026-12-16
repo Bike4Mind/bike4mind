@@ -4,7 +4,12 @@ import { prepareSandbox, cleanupSandboxFiles } from './stages/sandbox.js';
 import { resolveInteractionMode, planModeRefusal } from './stages/planMode.js';
 import { assessCommandRisk } from './stages/commandRisk.js';
 import { bindEditPlan, isFuzzyEditPlan, resolveFuzzyEditGate } from './stages/fuzzyEdit.js';
-import { applyPromptResponse, canRunWithoutPrompt, promptSessionScope } from './stages/permissionDecision.js';
+import {
+  applyPromptResponse,
+  canRunWithoutPrompt,
+  disabledToolRefusal,
+  promptSessionScope,
+} from './stages/permissionDecision.js';
 import { commandTextOf } from './toolPolicy.js';
 import { buildPromptPreview } from './stages/preview.js';
 import { executeAndRecord } from './stages/execution.js';
@@ -32,8 +37,8 @@ export function stripGateFields(args: ToolArgs | undefined): ToolArgs {
 }
 
 /**
- * Wrap a tool with the gateway. Stages, in order: the shell sandbox; the plan-mode, command-risk,
- * fuzzy-edit and permission gates; a checkpoint before an approved file write (stages/checkpoint);
+ * Wrap a tool with the gateway. Stages, in order: the disabled/denied-tool refusal; the shell
+ * sandbox; the plan-mode, command-risk, fuzzy-edit and permission gates; a checkpoint before an approved file write (stages/checkpoint);
  * execution with server routing, where every run's output is redacted and then capped
  * (stages/output) before the sandbox-escalation and path-grant retries look at it. Every policy
  * question about the tool is answered from its descriptor in the permission manager's catalog,
@@ -51,6 +56,8 @@ export function wrapToolWithPermission(tool: ICompletionOptionTools, deps: WrapT
     toolFn: async (input?: unknown) => {
       // The model's tool-call arguments: a JSON object, or absent.
       const args = input as ToolArgs | undefined;
+      const disabledRefusal = disabledToolRefusal(toolName, permissionManager);
+      if (disabledRefusal) return disabledRefusal;
       const descriptor = permissionManager.catalog.resolve(toolName);
 
       const sandbox = prepareSandbox(descriptor, args, deps.sandboxOrchestrator, allowedDirectories);

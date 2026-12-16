@@ -294,7 +294,9 @@ describe('rollupDay', () => {
     await seedEvent(users.a, `${DAY}T10:00:00Z`);
     await seedEvent(users.b, `${DAY}T11:00:00Z`);
     await rollupDay(DAY, { now: NOW });
-    const strip = (rows: Record<string, unknown>[]) =>
+    const strip = (
+      rows: { _id: unknown; createdAt?: unknown; updatedAt?: unknown; __v?: unknown; userId?: unknown }[]
+    ) =>
       rows
         .map(({ _id, createdAt, updatedAt, __v, ...rest }) => rest)
         .sort((x, y) => String(x.userId).localeCompare(String(y.userId)));

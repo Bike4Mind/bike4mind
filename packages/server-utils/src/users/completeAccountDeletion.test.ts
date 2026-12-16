@@ -202,7 +202,7 @@ describe('completeAccountDeletion', () => {
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         projection: {
           email: 1,
           previousEmails: 1,

@@ -32,7 +32,12 @@ const {
   mockFindActiveFreeze: vi.fn(),
   mockKeySpend: {
     userApiKeys: { findSpendState: vi.fn(), incrementSpend: vi.fn() },
-    oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+    oauthGrants: {
+      findSpendState: vi.fn(),
+      findSpendStateById: vi.fn(),
+      incrementMonthlySpend: vi.fn(),
+      incrementMonthlySpendById: vi.fn(),
+    },
   },
 }));
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: mockKeySpend }));

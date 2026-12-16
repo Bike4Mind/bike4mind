@@ -1,5 +1,10 @@
 import type { IpcMain } from 'electron';
-import { normalizeDirectorSteps, sameDirectorSteps, type StudioCompositionResponse } from '@bike4mind/common';
+import {
+  normalizeDirectorSteps,
+  sameDirectorSteps,
+  withDirectorProduct,
+  type StudioCompositionResponse,
+} from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
 import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
 import type { DirectPricing } from '@shared/directSteps';
@@ -23,6 +28,8 @@ export interface DirectDeps {
   createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary>;
   /** Saves the step choices; the production tools read them from the production on every call. */
   saveSteps(id: string, steps: Required<NonNullable<StudioCompositionResponse['directorSteps']>>): Promise<unknown>;
+  /** Saves the brand kit, so picked product images reach every shot. */
+  saveBrandKit?(id: string, brandKit: StudioCompositionResponse['brandKit']): Promise<unknown>;
   pricing(): Promise<DirectPricing>;
 }
 
@@ -69,10 +76,29 @@ export function createDirect(deps: DirectDeps) {
         if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
           await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
         }
+        const images = request.productFileIds ?? [];
+        let kit = composition.brandKit;
+        if (composition.template !== 'short_film' && images.length > 0 && deps.saveBrandKit) {
+          const productFileIds = images.reduce(
+            (ids, id) => withDirectorProduct(ids, id),
+            composition.brandKit.productFileIds
+          );
+          if (productFileIds.join() !== composition.brandKit.productFileIds.join()) {
+            kit = { ...composition.brandKit, productFileIds };
+            await deps.saveBrandKit(composition.id, kit);
+          }
+        }
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
+        const context = request.contextFileIds ?? [];
+        const contextLine =
+          context.length > 0
+            ? `\nProduct context files (Files ids): ${context.join(', ')}. Use them for ideas for the shots.`
+            : '';
         return {
           sessionId: session.id,
-          prompt: buildDirectPrompt(composition, request.brief, request.productFileId),
+          prompt:
+            buildDirectPrompt({ ...composition, brandKit: kit }, request.brief, request.productFileId ?? images[0]) +
+            contextLine,
         };
       }),
   };

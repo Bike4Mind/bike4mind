@@ -1,7 +1,7 @@
 import { FeedbackAiModel, FeedbackTextModel } from '@bike4mind/database';
 import { FeedbackStatus, FeedbackType } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import type { FeedbackListFilterParams } from '@client/app/components/admin/Feedback/types';
 import { feedbackReceivedSince } from '@client/app/components/admin/Feedback/feedbackTrends';
 import { feedbackAiVisible } from '@server/admin/ai/feedbackVisibility';
@@ -12,12 +12,12 @@ export async function buildFeedbackListFilter(
     type?: FeedbackType | FeedbackType[];
     organization?: string | string[];
   },
-  readable: FilterQuery<unknown>,
+  readable: QueryFilter<unknown>,
   isAdmin: boolean,
   /** Whose reports `mine` means. Under impersonation this is the impersonated user, matching the rest of the view. */
   viewerId?: string
-): Promise<FilterQuery<unknown>> {
-  const clauses: FilterQuery<unknown>[] = [readable];
+): Promise<QueryFilter<unknown>> {
+  const clauses: QueryFilter<unknown>[] = [readable];
   for (const key of ['userId', 'sessionId', 'questId', 'organizationId', 'subject'] as const) {
     if (query[key]) clauses.push({ [key]: query[key] });
   }
@@ -69,7 +69,7 @@ export async function buildFeedbackListFilter(
   if (query.search) {
     const pattern = new RegExp(escapeRegex(query.search), 'i');
     const matchingText = await FeedbackTextModel.find({ content: pattern }).select('_id').lean();
-    const searchClauses: FilterQuery<unknown>[] = [{ username: pattern }, { userEmail: pattern }];
+    const searchClauses: QueryFilter<unknown>[] = [{ username: pattern }, { userEmail: pattern }];
     if (matchingText.length > 0) searchClauses.push({ _id: { $in: matchingText.map(text => text._id) } });
     clauses.push({ $or: searchClauses });
   }

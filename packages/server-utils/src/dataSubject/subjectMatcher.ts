@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DATA_LAKE_PRINCIPAL_TYPES } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
 import { FabFile, mongoose, withTransaction } from '@bike4mind/database';
 import { findPersonalOrganizationIds, personalFilter, isSubjectOwnedPersonalLake } from '../users/purgeAccountContent';
@@ -114,7 +115,7 @@ export class SubjectMatcher {
         : [];
       const grantSchema = z.object({
         dataLakeId: z.string(),
-        principalType: z.enum(['user', 'organization']),
+        principalType: z.enum(DATA_LAKE_PRINCIPAL_TYPES),
         principalId: z.string(),
         role: z.enum(['owner', 'curator', 'reader']),
       });

@@ -8,7 +8,7 @@ import {
   type MonthlySpendMeter,
   type OAuthGrantSpendState,
 } from '@bike4mind/common';
-import mongoose, { Schema, model, Model } from 'mongoose';
+import mongoose, { Schema, model, Model, type QueryFilter } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -31,7 +31,7 @@ export interface IOAuthGrantDocument extends IMongoDocument {
   revokedAt?: Date | null;
   /** Owner-set monthly ceiling, in credits, on what the client may spend through this grant. Absent = uncapped. */
   monthlySpendCap?: number;
-  /** This UTC month's credits settled through the client's exchange keys. */
+  /** This UTC month's credits settled through the grant: an MCP connector's own calls, or the client's exchange keys. */
   monthSpend?: MonthlySpendMeter;
   /** Highest publish visibility the user allowed at consent (MCP connectors). Absent = private. */
   exposureCeiling?: ApiKeyExposureCeiling;
@@ -50,7 +50,7 @@ export interface IOAuthGrantRepository extends IBaseRepository<IOAuthGrantDocume
   listActiveByUser(userId: string): Promise<IOAuthGrantDocument[]>;
   /**
    * Create or widen an active grant; replace revoked scopes with the newly approved scopes. A given
-   * exposureCeiling or clientName replaces the stored one: a re-consent can narrow the ceiling.
+   * exposureCeiling, clientName or monthlySpendCap replaces the stored one: a re-consent can narrow the ceiling.
    */
   upsertGrant(params: UpsertGrantParams): Promise<IOAuthGrantDocument | null>;
   /** Record a request through the grant; a no-op when it was already recorded within LAST_USED_RESOLUTION_MS. */
@@ -66,6 +66,8 @@ type UpsertGrantParams = {
   source: string;
   exposureCeiling?: ApiKeyExposureCeiling;
   clientName?: string;
+  /** A cap the user set at consent; replaces the stored one. Absent leaves the stored cap as it is. */
+  monthlySpendCap?: number;
 };
 
 type IOAuthGrantModel = Model<IOAuthGrantDocument>;
@@ -116,6 +118,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     const consentDetails = {
       ...(params.exposureCeiling ? { exposureCeiling: params.exposureCeiling } : {}),
       ...(params.clientName ? { clientName: params.clientName } : {}),
+      ...(params.monthlySpendCap !== undefined ? { monthlySpendCap: params.monthlySpendCap } : {}),
     };
     let attempt = 0;
     while (true) {
@@ -135,7 +138,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
                 ...consentDetails,
               },
             },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
           )
           .exec();
         if (reactivated) return reactivated;
@@ -147,7 +150,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
               $addToSet: { scopes: { $each: params.scopes } },
               $set: { source: params.source, revokedAt: null, ...consentDetails },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
           )
           .exec();
       } catch (error: unknown) {
@@ -159,9 +162,27 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     }
   }
 
-  async findSpendState(userId: string, clientId: string): Promise<OAuthGrantSpendState | null> {
+  findSpendState(userId: string, clientId: string): Promise<OAuthGrantSpendState | null> {
+    return this.findSpendStateWhere({ userId, clientId, revokedAt: null });
+  }
+
+  async findSpendStateById(grantId: string): Promise<OAuthGrantSpendState | null> {
+    if (!mongoose.isValidObjectId(grantId)) return null;
+    return this.findSpendStateWhere({ _id: grantId, revokedAt: null });
+  }
+
+  incrementMonthlySpend(userId: string, clientId: string, credits: number, period: string) {
+    return this.incrementMonthlySpendWhere({ userId, clientId, revokedAt: null }, credits, period);
+  }
+
+  async incrementMonthlySpendById(grantId: string, credits: number, period: string) {
+    if (!mongoose.isValidObjectId(grantId)) return;
+    await this.incrementMonthlySpendWhere({ _id: grantId, revokedAt: null }, credits, period);
+  }
+
+  private async findSpendStateWhere(filter: QueryFilter<IOAuthGrantDocument>) {
     const grant = await this.model
-      .findOne({ userId, clientId, revokedAt: null })
+      .findOne(filter)
       .select('monthlySpendCap monthSpend')
       .lean<Pick<IOAuthGrantDocument, 'monthlySpendCap' | 'monthSpend'>>()
       .exec();
@@ -174,9 +195,8 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     };
   }
 
-  async incrementMonthlySpend(userId: string, clientId: string, credits: number, period: string) {
+  private async incrementMonthlySpendWhere(active: QueryFilter<IOAuthGrantDocument>, credits: number, period: string) {
     if (!Number.isFinite(credits) || credits <= 0) return;
-    const active = { userId, clientId, revokedAt: null };
     // Same two guarded writes as UserApiKeyRepository.incrementSpend. timestamps: false because
     // updatedAt is the grant's approval time (listActiveByUser, the approvedAt field), not a write clock.
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -219,7 +239,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
       .findOneAndUpdate(
         { userId, clientId, revokedAt: null },
         { $set: { revokedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .exec();
   }

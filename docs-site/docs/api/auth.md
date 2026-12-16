@@ -1,119 +1,79 @@
 ---
-description: "How the Bike4Mind API authenticates requests with JWTs and authorizes them with CASL permissions."
+title: Authentication & Authorization
+description: Choose between an API key and a JWT, send your credential, give a key the right scopes, and replace or revoke a key.
+sidebar_position: 13
+last_reviewed: 2026-12-16
 ---
 
 # Authentication & Authorization
 
-The Bike4Mind API uses JWT (JSON Web Tokens) for authentication and CASL (Condition Accessible Subject List) for fine-grained authorization.
+Use an API key to call the API from your own code. This page covers how to send it, what scopes do, and when a JWT is needed instead.
 
-## Authentication
+## API key or JWT
 
-### JWT Token Authentication
+| Credential | Use it for | What limits it |
+| --- | --- | --- |
+| API key (`b4m_live_...`) | Scripts, servers and integrations | The scopes and rate limits set on the key |
+| JWT access token | Requests from a signed-in Bike4Mind app session | The signed-in user's own access. Scopes do not apply |
 
-All API requests require a valid JWT token in the Authorization header:
+Both act as a user: a request sees what that user can see. Most endpoints accept either. Some accept only a JWT, such as briefs, assistant instructions and approving a held publish action. In the [OpenAPI document](https://app.bike4mind.com/api/v1/openapi.json), those list only `jwtAuth` under `security`. The few endpoints with an empty `security` list, such as `GET /api/v1/whats-new`, need no credential.
 
-```http
-Authorization: Bearer <your-jwt-token>
+A session's JWT expires after 30 minutes, so it is a poor fit for a script.
+
+To build an app where other people sign in with their Bike4Mind account, follow [Building on B4M](../developers/building-on-b4m.md). The OAuth access token your app gets there is not an API credential; that guide shows how to exchange the ID token for an API key.
+
+## Send the credential
+
+Create a key as described in [Call the API from a script](../tutorials/call-the-api-from-a-script.md#1-create-an-api-key), then send it as a bearer token:
+
+```bash
+curl https://app.bike4mind.com/api/v1/me \
+  -H "Authorization: Bearer $B4M_API_KEY"
 ```
 
-### Getting a Token
+A JWT goes in the same header. A token that starts with `b4m_` is read as an API key, and anything else as a JWT. The older forms `x-api-key: <key>` and `Authorization: ApiKey <key>` also work for API keys.
 
-Tokens are obtained through the authentication flow in the main application. The token contains:
+Call the API from a server, not from a browser: the key is a secret.
 
-- User identity and permissions
-- Organization membership
-- Subscription tier information
-- Expiration timestamp
+## Scopes
 
-### Token Validation
+A scope has the form `resource:action`, such as `agents:read`. When an endpoint lists several in `x-required-scopes`, the key needs any one of them. [API reference](./reference.md#what-to-look-up-there) shows where to find that list.
 
-The API middleware automatically:
-1. Validates the JWT signature
-2. Checks token expiration
-3. Extracts user context (`req.user`)
-4. Builds permission context (`req.ability`)
-
-## Authorization
-
-### Permission System
-
-Bike4Mind uses CASL for authorization, providing granular control over what users can access:
-
-```typescript
-// Example permission check in API handler
-if (!req.ability.can('create', 'Notebook')) {
-  throw new ForbiddenError('Insufficient permissions');
-}
-```
-
-### Permission Levels
-
-- **Admin**: Full system access
-- **Organization Owner**: Full access within organization
-- **Member**: Standard user permissions
-- **Viewer**: Read-only access
-
-### Resource-Based Permissions
-
-Permissions are evaluated against specific resources:
-
-- **Users**: Profile management, organization membership
-- **Organizations**: CRUD operations, member management
-- **Content**: Notebooks, files, sessions
-- **API Keys**: Service integrations
-- **Subscriptions**: Billing and plan management
-
-## Optional Authentication
-
-Some endpoints support optional authentication for public content:
-
-```typescript
-// Disable authentication for public endpoints
-const handler = baseApi({ auth: false }).get(async (req, res) => {
-  // Public endpoint logic
-});
-```
-
-## Error Responses
-
-### Authentication Errors (401)
+A key without a required scope gets `403`, and the body names what the endpoint accepts:
 
 ```json
 {
-  "error": {
-    "code": "UNAUTHORIZED",
-    "message": "Invalid or expired token"
-  }
+  "error": "Insufficient API key permissions",
+  "required_scopes": ["agents:write"],
+  "request_id": "..."
 }
 ```
 
-### Authorization Errors (403)
+If the body also has `also_required_scopes`, the key needs every scope in that list too.
 
-```json
-{
-  "error": {
-    "code": "FORBIDDEN", 
-    "message": "Insufficient permissions"
-  }
-}
-```
+On most endpoints, responses to a valid key, including this `403`, carry an `X-Api-Key-Scopes` header with the scopes the key holds. `GET /api/v1/me` is an easy place to read it.
 
-## Best Practices
+When you create a key, the **Read-only** preset selects read scopes and **Read & write** adds write scopes. Neither includes `ai:chat` or `ai:generate`, so select those yourself, or use **Full access**, for a key that runs models.
 
-### Token Management
-- Store tokens securely (httpOnly cookies recommended)
-- Implement automatic token refresh
-- Handle token expiration gracefully
-- Never log or expose tokens in client-side code
+## Replace or revoke a key
 
-### Permission Handling
-- Always check permissions before operations
-- Use specific permission checks (avoid broad access)
-- Provide meaningful error messages
-- Implement role-based fallbacks
+You manage keys on the **API Keys** tab where you created them:
 
-### Security Considerations
-- Use HTTPS for all API requests
-- Implement rate limiting
-- Monitor for suspicious activity
-- Rotate tokens regularly
+- **Rotate key** issues a new secret and the old one stops working. The key keeps its scopes.
+- **Revoke key** turns the key off.
+- To use other scopes, create a new key and revoke the old one.
+
+A key lasts until you revoke it unless you pick an **Expiration** under **Advanced settings** when you create it. An **MCP** key always expires.
+
+## When a credential is refused
+
+- `401`: the credential is missing, invalid, expired or revoked. Get a new token, or check the key.
+- `403`: the credential is valid, but not for this request. The body says why: see [When access is refused](./errors.md#when-access-is-refused).
+
+An administrator can limit API keys to accounts with a paid subscription or purchased credits. That is the default, except on a self-hosted instance. See [Completions authentication](./completions/authentication.md).
+
+## Next steps
+
+- [Error handling](./errors.md) - what to do with each kind of failure.
+- [SDKs & Examples](./examples.md) - a small client you can copy.
+- [Bike4Mind MCP Server](./mcp-server.md) - create an **MCP** key for an MCP client.

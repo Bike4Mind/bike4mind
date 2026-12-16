@@ -127,7 +127,7 @@ async function bumpVersion(
       retiredAt: { $exists: false },
     },
     { ...update, $set: { ...(update.$set as object | undefined), version: current + 1 } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<StatusProductDoc>();
   if (after) return after;
   throw staleProduct(req, await loadByKey(product.key).catch(() => product));

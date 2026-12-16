@@ -5,7 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LoopState } from '@shared/loop';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
-import { LoopBar, useLoop } from './LoopBar';
+import { LoopBar, LoopHeaderControls, useLoop } from './LoopBar';
 
 function LoopHarness() {
   const state = useLoop('s');
@@ -140,6 +140,68 @@ describe('LoopBar', () => {
         vi.advanceTimersByTime(1000);
       });
       expect(meta()?.textContent).toBe('Next 4m 59s');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('updates the header countdown without announcing ticks and announces phase changes', () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      window.matchMedia = vi
+        .fn()
+        .mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }));
+      const loopCommand = vi.fn();
+      vi.stubGlobal('b4m', { host: chatBackedHostBridge(), chat: { loopCommand } });
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+
+      const state: LoopState = {
+        sessionId: 's',
+        prompt: '/review',
+        intervalMs: 300_000,
+        phase: 'scheduled',
+        nextRunAt: Date.now() + 300_000,
+      };
+      const onOpen = vi.fn();
+      const renderHeader = (state: LoopState) =>
+        act(() =>
+          root.render(
+            <CssVarsProvider>
+              <LoopHeaderControls state={state} onOpen={onOpen} />
+            </CssVarsProvider>
+          )
+        );
+      renderHeader(state);
+
+      const openButton = host.querySelector<HTMLButtonElement>('button[data-testid="loop-header-open-btn"]');
+      const stopButton = host.querySelector<HTMLButtonElement>('button[data-testid="loop-header-stop-btn"]');
+      const status = host.querySelector('[role="status"]');
+      expect(openButton?.textContent).toBe('Next 5m 0s');
+      expect(stopButton?.getAttribute('aria-label')).toBe('Stop loop');
+      expect(status?.textContent).toBe('Loop scheduled');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(openButton?.textContent).toBe('Next 4m 59s');
+      expect(status?.textContent).toBe('Loop scheduled');
+
+      act(() => openButton?.click());
+      expect(onOpen).toHaveBeenCalledOnce();
+      renderHeader({ ...state, phase: 'running', nextRunAt: null });
+      expect(status?.textContent).toBe('Loop running');
+      act(() => stopButton?.click());
+      expect(loopCommand).toHaveBeenCalledWith('s', 'stop');
+
+      renderHeader({ ...state, phase: 'ended', nextRunAt: null });
+      expect(status?.textContent).toBe('Loop ended');
+      expect(stopButton?.getAttribute('aria-label')).toBe('Dismiss loop');
+      act(() => stopButton?.click());
+      expect(loopCommand).toHaveBeenCalledTimes(2);
+      expect(loopCommand).toHaveBeenLastCalledWith('s', 'stop');
     } finally {
       vi.useRealTimers();
     }

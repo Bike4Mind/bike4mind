@@ -40,7 +40,7 @@ Bike4Mind creates the Slack app from a manifest, so you do not configure it by h
 3. Fill in the form:
    - **App Name**: the bot name (defaults to your branding tag line, if one is set)
    - **Description**: a short description of the bot
-   - **Background Color**: the color of the app icon
+   - **Background Color**: the app's background color (defaults to `#2c2d30`)
    - **Base URL**: your Bike4Mind URL (filled in from the page you are on)
    - **Slack Config Token**: the token from Step 1
    - **Workflow Steps**: a switch that enables custom Slack Workflow functions (requires a paid Slack plan)
@@ -55,7 +55,7 @@ You need the `settings:manage` admin permission to create an app.
   - Event subscriptions at `<base URL>/api/slack/events`
   - Slash commands `/notebook`, `/b4m`, `/channel` and `/paint`
   - Interactivity at `<base URL>/api/slack/interactive`
-  - The Home tab and Messages tab of the app, and four global shortcuts (Create Notebook, View My Notebooks, Quick Ask followed by the app name, Help)
+  - The Home tab and Messages tab of the app, and four global shortcuts (Create Notebook, View My Notebooks, Quick Ask followed by the app name, cut to 24 characters, Help)
   - With **Workflow Steps** on, three workflow functions: create a notebook, send a message and query
 - The app ID, client ID, client secret, signing secret and verification token are saved, along with your config token for later manifest updates.
 
@@ -135,10 +135,10 @@ To disconnect a workspace:
 
 1. Open the admin console and go to **Platform > Slack workspaces**.
 2. Open the workspace's **More actions** (...) menu and choose **Deactivate workspace**.
-3. Pick or write a reason (it is not stored yet) and confirm.
+3. Pick or write a reason (it is not sent to the server) and confirm.
 
 :::warning Deactivating a Workspace
-The bot stops replying in a deactivated workspace. You can reconnect it later by reinstalling it through OAuth. The same menu has **Reinstall in Slack** and **Export channel history** for an installed workspace.
+The bot stops replying in a deactivated workspace. The same menu has **Reinstall in Slack** and **Export channel history** for an installed workspace.
 :::
 
 ### Updating the App
@@ -179,8 +179,8 @@ Creating a Slack app, updating or reconnecting a manifest, checking manifest sta
 | "Configuration token expired or invalid. Generate a fresh app configuration token in Slack and try again." | Slack rejected the token you submitted | Generate a new token in Step 1 |
 | "Configuration token expired or invalid. Reconnect with a fresh app configuration token." | Slack rejected the stored token | Use **Reconnect configuration token** |
 | "Unable to reach the Slack API. Please try again." | Network error calling Slack | Retry |
-| Installation Cancelled | You cancelled on Slack's consent screen | Click **Add to Slack** again |
-| Invalid Authorization Code | The code from Slack was invalid or expired | Try the install again |
+| Installation Cancelled | You cancelled on Slack's consent screen | Start again from **Install** (or **Reinstall in Slack**) in **Platform > Slack workspaces** |
+| Invalid Authorization Code | The code from Slack was invalid or expired | Start again from **Install** (or **Reinstall in Slack**) in **Platform > Slack workspaces** |
 
 ## Troubleshooting
 

@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type { ToolContext } from './context';
 import { PUBLISH_RULES } from './docs/publishRules';
 import { registerDeclaredResources, selectTools } from './register';

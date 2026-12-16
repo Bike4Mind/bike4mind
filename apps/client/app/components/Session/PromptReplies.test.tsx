@@ -308,6 +308,57 @@ describe('PendingActionButtons (MCP confirmation card)', () => {
     expect(screen.queryByTestId('mcp-confirm-btn')).not.toBeInTheDocument();
   });
 
+  it('renders a Publish card with the title, preview and tags for blog_publish', () => {
+    renderCard({
+      tool: 'blog_publish',
+      params: { postId: 'p1', title: 'My Post', preview: 'Hello world', tags: ['ai', 'news'] },
+      ts: Date.now(),
+    });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByText('My Post')).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('Hello world');
+    expect(screen.getByText('Tags: ai, news')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+    expect(screen.getByTestId('mcp-cancel-btn')).toBeInTheDocument();
+    expect(screen.queryByText(/Ready to execute/)).not.toBeInTheDocument();
+  });
+
+  it('renders an Update card for a blog_edit change', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'New text' }, ts: Date.now() });
+
+    expect(screen.getByText('Update this blog post?')).toBeInTheDocument();
+    expect(screen.getByText(/the change shows right away/)).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('New text');
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Update');
+  });
+
+  it('renders a Publish card for a blog_edit that publishes', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', status: 'published' }, ts: Date.now() });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+  });
+
+  it('lists the post id, summary, date and draft status on a blog_edit card', () => {
+    renderCard({
+      tool: 'blog_edit',
+      params: { postId: 'p1', summary: 'Short', publishedAt: Date.UTC(2025, 0, 15), status: 'draft' },
+      ts: Date.now(),
+    });
+
+    expect(screen.getByText('Post ID: p1')).toBeInTheDocument();
+    expect(screen.getByText('Summary: Short')).toBeInTheDocument();
+    expect(screen.getByText('Publish date: 2025-01-15')).toBeInTheDocument();
+    expect(screen.getByText(/Status: draft/)).toBeInTheDocument();
+  });
+
+  it('says when the blog preview is cut', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'a'.repeat(600) }, ts: Date.now() });
+
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('(only the first 500 characters are shown)');
+  });
+
   it.each(['add_issue_to_project', 'update_project_item_fields'])(
     'shows the resolved project and issue target before confirming %s',
     async tool => {

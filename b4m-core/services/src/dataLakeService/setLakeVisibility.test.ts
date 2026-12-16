@@ -69,3 +69,40 @@ describe('setLakeVisibility - platform lakes carry no organization', () => {
     expect(db.dataLakes.update).not.toHaveBeenCalled();
   });
 });
+
+describe('setLakeVisibility - Space shares keep an org lake in its org', () => {
+  const spaceGrant = {
+    dataLakeId: 'lake1',
+    principalType: 'space',
+    principalId: 's1',
+    role: 'reader',
+    grantedByUserId: 'owner',
+  };
+  const withSpaceShare = (existing: IDataLakeDocument) => {
+    const db = makeDb(existing);
+    db.dataLakeAccessGrants.listByLake.mockResolvedValue([spaceGrant]);
+    return db;
+  };
+
+  it('refuses making an org lake with a Space share private', async () => {
+    const db = withSpaceShare(lake());
+    await expect(setLakeVisibility(owner, 'lake1', 'private', { db } as never)).rejects.toThrow(
+      /Remove the Space shares/
+    );
+    expect(db.dataLakes.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses moving an org lake with a Space share into another org', async () => {
+    const db = withSpaceShare(lake());
+    await expect(
+      setLakeVisibility({ ...owner, organizationId: 'orgB' }, 'lake1', 'organization', { db } as never)
+    ).rejects.toThrow(/Remove the Space shares/);
+    expect(db.dataLakes.update).not.toHaveBeenCalled();
+  });
+
+  it('still lets a personal lake with a Space share move into an org', async () => {
+    const db = withSpaceShare(lake({ organizationId: undefined, datalakeTag: 'datalake:lake' }));
+    await setLakeVisibility(owner, 'lake1', 'organization', { db } as never);
+    expect(db.dataLakes.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake1', organizationId: 'orgA' }));
+  });
+});

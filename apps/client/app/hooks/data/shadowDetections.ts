@@ -10,6 +10,7 @@ import {
   type DetectionCaseAccount,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   type ShadowDetectionBulkVerdictRequest,
+  type ShadowDetectionAccountActivity,
   type ShadowDetectionList,
   type ShadowDetectionListQuery,
   type ShadowDetectionVerdictRequest,
@@ -51,9 +52,15 @@ export type ShadowDetectionRow = z.infer<typeof shadowDetectionRowSchema>;
 /** A case brief account as it arrives over JSON. */
 export type DetectionCaseAccountRow = Omit<DetectionCaseAccount, 'signedUpAt'> & { signedUpAt: string | null };
 
-export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts'> & {
+/** An account's API key use and signup grant as they arrive over JSON. */
+export type DetectionAccountActivityRow = Omit<ShadowDetectionAccountActivity, 'lastApiKeyUseAt'> & {
+  lastApiKeyUseAt: string | null;
+};
+
+export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts' | 'accountActivity'> & {
   data: ShadowDetectionRow[];
   caseAccounts: DetectionCaseAccountRow[];
+  accountActivity: DetectionAccountActivityRow[];
 };
 
 export function useShadowDetections(query: ShadowDetectionListQuery) {

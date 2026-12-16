@@ -258,9 +258,10 @@ export function ArtifactCard({
   artifact,
   fill = false,
   showPublish = true,
+  showFooter = true,
 }: {
   /** A reply's artifact carries the model's identifier; a library row does not. */
-  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier'>;
+  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier' | 'writing'>;
   /**
    * Fill the box it is placed in, with the drawing taking every spare pixel: the library's opened
    * view, whose own header already names the artifact. A type drawn only as source shows it open.
@@ -268,6 +269,8 @@ export function ArtifactCard({
   fill?: boolean;
   /** False where the caller offers publishing itself, as the Artifacts place's actions row does. */
   showPublish?: boolean;
+  /** False where the caller has its own Source control; a type with no drawing still shows its source. */
+  showFooter?: boolean;
 }) {
   const [showSource, setShowSource] = useState(() => fill && !RENDERED_TYPES.has(artifact.type));
   // Passed straight to MermaidArtifact as its failure callback: a useState setter is stable,
@@ -306,7 +309,7 @@ export function ArtifactCard({
           <Chip size="sm" variant="soft" color="neutral" data-testid="chat-artifact-type">
             {TYPE_LABEL[artifact.type] ?? artifact.type}
           </Chip>
-          {openInBrowser && artifact.type === 'html' && (
+          {openInBrowser && artifact.type === 'html' && !artifact.writing && (
             <Tooltip title="Open in browser" size="sm">
               <IconButton
                 size="sm"
@@ -326,6 +329,57 @@ export function ArtifactCard({
         </Stack>
       )}
 
+      {/* A synced web reply still streaming this artifact: the header from its open tag, and no
+          body until the tag closes, so the partial markup never shows. */}
+      {artifact.writing ? (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          sx={{ px: 1.5, py: 1.25 }}
+          data-testid="chat-artifact-writing"
+        >
+          Writing...
+        </Typography>
+      ) : (
+        <ArtifactBody
+          artifact={artifact}
+          fill={fill}
+          rendered={rendered}
+          note={note}
+          showFooter={showFooter}
+          showPublish={showPublish}
+          showSource={showSource}
+          setShowSource={setShowSource}
+          setDiagramFailure={setDiagramFailure}
+        />
+      )}
+    </Sheet>
+  );
+}
+
+function ArtifactBody({
+  artifact,
+  fill,
+  rendered,
+  note,
+  showFooter,
+  showPublish,
+  showSource,
+  setShowSource,
+  setDiagramFailure,
+}: {
+  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier'>;
+  fill: boolean;
+  rendered: boolean;
+  note: string | undefined;
+  showFooter: boolean;
+  showPublish: boolean;
+  showSource: boolean;
+  setShowSource: (open: boolean) => void;
+  setDiagramFailure: (failure: MermaidFailure | undefined) => void;
+}) {
+  return (
+    <>
       {/* Mermaid stays mounted through a failure, unlike the other two: its verdict comes from
           compiling the source, and a streaming artifact's source is malformed until the last
           line lands. Unmounting on the first bad parse would leave the finished diagram
@@ -355,93 +409,100 @@ export function ArtifactCard({
         )
       )}
 
-      <Box
-        sx={{
-          px: 1.5,
-          py: 1,
-          ...(fill ? { minHeight: 0, overflowY: 'auto', ...thinScrollbarSx } : {}),
-          ...(fill && !rendered ? fillSx : {}),
-          ...(fill && rendered ? { borderTop: '1px solid', borderColor: 'divider' } : {}),
-        }}
-      >
-        {note && (
-          <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 0.5 }} data-testid="chat-artifact-note">
-            {note}
-          </Typography>
-        )}
-
+      {(showFooter || !rendered) && (
         <Box
-          component="details"
-          open={showSource}
-          onToggle={event => setShowSource(event.currentTarget.open)}
-          data-testid="chat-artifact-source"
+          sx={{
+            px: 1.5,
+            py: 1,
+            ...(fill ? { minHeight: 0, overflowY: 'auto', ...thinScrollbarSx } : {}),
+            ...(fill && !rendered ? fillSx : {}),
+            ...(fill && rendered ? { borderTop: '1px solid', borderColor: 'divider' } : {}),
+          }}
         >
-          <Stack
-            component="summary"
-            direction="row"
-            spacing={0.75}
-            alignItems="center"
-            sx={{
-              cursor: 'pointer',
-              listStyle: 'none',
-              color: 'text.tertiary',
-              '&::-webkit-details-marker': { display: 'none' },
-              '&:hover': { color: 'text.secondary' },
-            }}
-            data-testid="chat-artifact-source-summary"
-          >
-            <Typography level="body-xs" textColor="inherit">
-              {rendered ? 'Source' : `${artifact.content.split('\n').length} lines`}
+          {note && (
+            <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 0.5 }} data-testid="chat-artifact-note">
+              {note}
             </Typography>
-            <Box sx={{ display: 'flex', opacity: 0.6 }}>
-              <ChevronIcon open={showSource} />
-            </Box>
-          </Stack>
+          )}
 
-          {/* Plain text in a Typography, so React escapes it. The one place an artifact body is
-              allowed into this document is as characters nobody parses as markup. */}
-          <Typography
-            level="body-xs"
-            fontFamily="monospace"
-            sx={{
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              maxHeight: fill && !rendered ? 'none' : 360,
-              overflowY: 'auto',
-              mt: 0.5,
-              ...thinScrollbarSx,
-            }}
-            textColor="text.secondary"
-            data-testid="chat-artifact-source-text"
+          <Box
+            component="details"
+            open={showSource}
+            onToggle={event => setShowSource(event.currentTarget.open)}
+            data-testid="chat-artifact-source"
           >
-            {artifact.content}
-          </Typography>
-        </Box>
+            <Stack
+              component="summary"
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{
+                cursor: 'pointer',
+                listStyle: 'none',
+                color: 'text.tertiary',
+                '&::-webkit-details-marker': { display: 'none' },
+                '&:hover': { color: 'text.secondary' },
+              }}
+              data-testid="chat-artifact-source-summary"
+            >
+              <Typography level="body-xs" textColor="inherit">
+                {rendered ? 'Source' : `${artifact.content.split('\n').length} lines`}
+              </Typography>
+              <Box sx={{ display: 'flex', opacity: 0.6 }}>
+                <ChevronIcon open={showSource} />
+              </Box>
+            </Stack>
 
-        <Box sx={{ mt: 0.5 }}>
-          <SaveStatus artifact={artifact} />
-        </Box>
+            {/* Plain text in a Typography, so React escapes it. The one place an artifact body is
+              allowed into this document is as characters nobody parses as markup. */}
+            <Typography
+              level="body-xs"
+              fontFamily="monospace"
+              sx={{
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxHeight: fill && !rendered ? 'none' : 360,
+                overflowY: 'auto',
+                mt: 0.5,
+                ...thinScrollbarSx,
+              }}
+              textColor="text.secondary"
+              data-testid="chat-artifact-source-text"
+            >
+              {artifact.content}
+            </Typography>
+          </Box>
 
-        {/* Sharing sits below saving and reads as a separate act, because it is one: the row
+          <Box sx={{ mt: 0.5 }}>
+            <SaveStatus artifact={artifact} />
+          </Box>
+
+          {/* Sharing sits below saving and reads as a separate act, because it is one: the row
             above happened on its own as the turn finished, and nothing below here happens
             until the user asks for it. */}
-        {showPublish && (
-          <Box sx={{ mt: 0.5 }}>
-            <ArtifactPublishControl artifact={artifact} />
-          </Box>
-        )}
-      </Box>
-    </Sheet>
+          {showPublish && (
+            <Box sx={{ mt: 0.5 }}>
+              <ArtifactPublishControl artifact={artifact} />
+            </Box>
+          )}
+        </Box>
+      )}
+    </>
   );
 }
 
-export function ArtifactList({ artifacts }: { artifacts: ChatArtifact[] }) {
+/**
+ * A reply's artifacts. `showPublish` is false on a reply mirrored from a web chat: the artifact
+ * already belongs to the web notebook, and publishing it from here would file a second, desktop
+ * copy of it.
+ */
+export function ArtifactList({ artifacts, showPublish = true }: { artifacts: ChatArtifact[]; showPublish?: boolean }) {
   if (artifacts.length === 0) return null;
 
   return (
     <Box data-testid="chat-artifact-list">
       {artifacts.map(artifact => (
-        <ArtifactCard key={artifact.id} artifact={artifact} />
+        <ArtifactCard key={artifact.id} artifact={artifact} showPublish={showPublish} />
       ))}
     </Box>
   );

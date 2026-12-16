@@ -272,7 +272,7 @@ export async function updateModal(modalId: string | undefined, params: any, acto
       updates.title = params.title;
     }
 
-    const updatedModal = await ModalModel.findByIdAndUpdate(modal._id, updates, { new: true });
+    const updatedModal = await ModalModel.findByIdAndUpdate(modal._id, updates, { returnDocument: 'after' });
 
     if (!updatedModal) {
       return { success: false, error: 'Failed to update modal' };

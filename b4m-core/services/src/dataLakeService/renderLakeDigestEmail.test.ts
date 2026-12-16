@@ -59,4 +59,16 @@ describe('renderLakeDigestEmail', () => {
     expect(html).toContain('https://app.example.test/email/lake-digest/unsubscribe#token=tok-lake1');
     expect(html).toContain('https://app.example.test/email/lake-digest/unsubscribe#token=tok-all');
   });
+
+  it('sets one-click List-Unsubscribe headers that stop every digest, with the token in the query', () => {
+    const { headers } = renderLakeDigestEmail({
+      appUrl: 'https://app.example.test/',
+      sections: [section()],
+      unsubscribeAllToken: 'tok all/+',
+    });
+    expect(headers).toEqual({
+      'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=tok%20all%2F%2B>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    });
+  });
 });

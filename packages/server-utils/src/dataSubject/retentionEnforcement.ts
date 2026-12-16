@@ -241,7 +241,7 @@ function anonymizeUpdate(
   document: StoredDocument,
   value: unknown
 ): mongoose.mongo.UpdateFilter<StoredDocument> {
-  const schema = mongoose.model(target.model).schema;
+  const schema = mongoose.model<unknown>(target.model).schema;
   const { reference } = target;
   const unique = uniqueIndexPaths(schema);
   const $set: Record<string, unknown> = {

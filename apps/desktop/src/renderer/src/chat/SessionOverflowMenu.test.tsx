@@ -41,24 +41,24 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let writeText: ReturnType<typeof vi.fn>;
 
-function Harness() {
+function Harness({ target = session }: { target?: CopyableSession }) {
   const { copy, toast } = useSessionCopy(models);
   return (
     <>
-      <SessionOverflowMenu onCopy={kind => void copy(session, kind)} />
+      <SessionOverflowMenu onCopy={kind => void copy(target, kind)} />
       {toast}
     </>
   );
 }
 
-async function mount() {
+async function mount(target?: CopyableSession) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <Harness />
+        <Harness target={target} />
       </CssVarsProvider>
     );
   });
@@ -106,6 +106,26 @@ describe('SessionOverflowMenu with useSessionCopy', () => {
     expect(copied).toContain('OS: macOS 26.6 (arm64)');
     expect(copied).not.toContain('/Users/someone');
     expect(get('session-copy-toast').textContent).toBe('Debug info copied');
+  });
+
+  it('copies the session engine and the model that ran when the session names them', async () => {
+    await mount({ ...session, engine: 'codex', lastModel: 'gpt-5.5' });
+    await click('chat-header-menu-btn');
+    await click('chat-header-copy-session-debug-btn');
+
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(copied).toContain('Engine: codex');
+    expect(copied).toContain('Model: gpt-5.5 (selected: claude-opus-5-5)');
+  });
+
+  it('takes the engine from the provider of the model that ran, not the selected one', async () => {
+    await mount({ id: '6751c0ffee1234567890abcd', model: 'gpt-4o', lastModel: 'claude-opus-5-5' });
+    await click('chat-header-menu-btn');
+    await click('chat-header-copy-session-debug-btn');
+
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(copied).toContain('Engine: anthropic');
+    expect(copied).toContain('Model: claude-opus-5-5 (selected: gpt-4o)');
   });
 
   it('still copies the debug block when main cannot be asked', async () => {

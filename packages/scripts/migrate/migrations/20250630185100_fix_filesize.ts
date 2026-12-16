@@ -11,7 +11,7 @@ export async function fixUserStorageSize(userId: string | mongoose.Types.ObjectI
   const userObjectId = convertId(userId);
 
   // Only sum fileSize for non-deleted FabFiles
-  const files = await FabFile.find({ userId: userObjectId, deletedAt: null }, 'fileSize');
+  const files = await FabFile.find({ userId: userObjectId.toString(), deletedAt: null }, 'fileSize');
   const totalSize = files.reduce((sum, file) => sum + (file.fileSize || 0), 0);
 
   // Update only if different
