@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from desktop_release_version import (bump_level, current_history, note_relevant, release_notes,
-                                     select_version, shared_note_inputs, with_reservations)
+from desktop_release_version import (bump_level, current_history, desktop_change, note_relevant,
+                                     release_notes, select_version, shared_note_inputs, with_reservations)
 
 
 class DesktopVersionTest(unittest.TestCase):
@@ -391,6 +391,53 @@ import { client } from '@bike4mind/mcp';""",
         self.commit('chore: shared baseline')
         self.git('tag', 'desktop-v0.1.1')
 
+    def shared_release(self):
+        self.shared_baseline()
+        self.releases.append({'tag_name': 'desktop-v0.1.1', 'prerelease': False})
+
+    def test_shared_only_change_waits_for_a_desktop_release(self):
+        self.shared_release()
+        self.commit('feat(utils): server-side option', 'b4m-core/utils/src/value.ts')
+        self.assertEqual(select_version(self.releases, '0.1.0', require_desktop_change=True),
+                         ('0.1.1', False, 'desktop-v0.1.1', ''))
+
+    def test_manual_run_publishes_shared_only_change_as_patch(self):
+        self.shared_release()
+        self.commit('feat(utils): server-side option', 'b4m-core/utils/src/value.ts')
+        self.assertEqual(select_version(self.releases, '0.1.0')[:2], ('0.1.2', True))
+
+    def test_desktop_change_ships_waiting_shared_change_without_minor_bump(self):
+        self.shared_release()
+        self.commit('feat(utils): server-side option', 'b4m-core/utils/src/value.ts')
+        self.commit('fix(desktop): repair window')
+        self.assertEqual(select_version(self.releases, '0.1.0', require_desktop_change=True)[:2], ('0.1.2', True))
+
+    def test_other_scope_touching_the_app_releases_as_minor(self):
+        self.shared_release()
+        self.commit('feat(artifacts): visual refresh', 'apps/desktop/src/artifacts.tsx')
+        self.assertEqual(select_version(self.releases, '0.1.0', require_desktop_change=True)[:2], ('0.2.0', True))
+
+    def test_preview_builds_are_not_held_back(self):
+        self.shared_release()
+        self.commit('feat(utils): server-side option', 'b4m-core/utils/src/value.ts')
+        version, publish, _, _ = select_version(self.releases, '0.1.0', '12', 'feat(utils): server-side option',
+                                                '42', require_desktop_change=True)
+        self.assertEqual((version, publish), ('0.1.2-pr.12.42', True))
+
+    def test_desktop_change_covers_scope_app_files_and_client_packages(self):
+        cases = [('fix(desktop): docs only', 'README.md', True),
+                 ('feat(artifacts): refresh', 'apps/desktop/src/view.tsx', True),
+                 ('feat(tokens): new palette', 'packages/design-tokens/src/colors.ts', True),
+                 ('fix(auth): refresh token', 'b4m-core/client-auth/src/session.ts', True),
+                 ('feat(utils): server option', 'b4m-core/utils/src/value.ts', False),
+                 ('test(artifacts): cover view', 'apps/desktop/src/view.test.tsx', False),
+                 ('docs: reword comments', 'apps/desktop/src/host.ts', False),
+                 ('chore(release): version packages', 'apps/desktop/package.json', False)]
+        for subject, path, expected in cases:
+            with self.subTest(subject=subject):
+                self.commit(subject, path)
+                self.assertEqual(desktop_change(self.git('rev-parse', 'HEAD'), subject), expected)
+
     def test_notes_scan_only_release_endpoints_for_long_backlog(self):
         self.shared_baseline()
         for number in range(40):
@@ -432,14 +479,14 @@ import { client } from '@bike4mind/mcp';""",
         notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
         whats_new = notes.split('<details>')[0]
         self.assertIn('- Visual refresh for web and Desktop.', whats_new)
-        self.assertNotIn('No user-facing changes in this version.', notes)
+        self.assertNotIn('Behind-the-scenes updates; nothing new to try in this version.', notes)
 
     def test_shared_only_feature_is_listed_but_not_announced(self):
         self.shared_baseline()
         self.commit('feat(utils): shared scanner option', 'b4m-core/utils/src/value.ts')
         notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
         self.assertIn('feat(utils): shared scanner option', notes.split('<details>')[1])
-        self.assertIn('No user-facing changes in this version.', notes.split('<details>')[0])
+        self.assertIn('Behind-the-scenes updates; nothing new to try in this version.', notes.split('<details>')[0])
 
     def test_in_app_history_announces_only_changes_to_the_app(self):
         self.shared_baseline()
@@ -463,20 +510,20 @@ import { client } from '@bike4mind/mcp';""",
         self.assertEqual([call.args for call in scan.call_args_list], [('HEAD',)])
         self.assertIn('initial package baseline', notes)
 
-    def test_build_only_minor_bump_has_accurate_placeholder(self):
+    def test_build_only_shared_feature_is_patch_with_accurate_placeholder(self):
         self.shared_baseline()
         self.commit('feat(utils): server-only feature', 'b4m-core/utils/src/server.ts')
-        self.assertEqual(select_version(self.releases, '0.1.0')[0], '0.2.0')
-        notes = release_notes('0.2.0', 'desktop-v0.1.1', 'example/repo', 'example/dist')
-        self.assertIn('Version selection: minor.', notes)
-        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertEqual(select_version(self.releases, '0.1.0')[0], '0.1.1')
+        notes = release_notes('0.1.2', 'desktop-v0.1.1', 'example/repo', 'example/dist')
+        self.assertIn('Version selection: patch.', notes)
+        self.assertIn('Behind-the-scenes updates; nothing new to try in this version.', notes)
         self.assertNotIn('<details>', notes)
         self.assertNotIn('server-only feature', notes)
 
     def test_notes_explain_empty_build_only_release(self):
         self.commit('test(desktop): expand coverage', 'apps/desktop/src/app.test.ts')
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
-        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertIn('Behind-the-scenes updates; nothing new to try in this version.', notes)
         self.assertNotIn('<details>', notes)
         self.assertNotIn('test(desktop): expand coverage', notes)
 
