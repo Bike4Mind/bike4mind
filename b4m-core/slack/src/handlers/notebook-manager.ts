@@ -145,7 +145,7 @@ export async function getOrCreateNotebookForSlackUser(
   // PRIORITY 2 & 3: find-or-create with retry. If a concurrent request creates the
   // notebook between our find and create, retry the find.
   if (channelId && slackSettings.autoCreateNotebook !== false) {
-    const threadQuery: mongoose.FilterQuery<ISessionDocument> = {
+    const threadQuery: mongoose.QueryFilter<ISessionDocument> = {
       userId,
       'slackMetadata.channelId': channelId,
     };
@@ -276,7 +276,7 @@ export async function getOrCreateNotebookForSlackUser(
   } else if (channelId) {
     // Auto-create is disabled, just try to find existing notebook
     try {
-      const threadQuery: mongoose.FilterQuery<ISessionDocument> = {
+      const threadQuery: mongoose.QueryFilter<ISessionDocument> = {
         userId,
         'slackMetadata.channelId': channelId,
       };
