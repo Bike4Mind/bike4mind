@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { BadRequestError } from '@bike4mind/utils';
-import type { IFabFileRepository } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type IFabFileRepository } from '@bike4mind/common';
 import { cleanupDeletedDataLake } from './cleanupDeletedDataLake';
 import { withStorageOwnerFakes } from '../__tests__/utils/storageOwnerTransferFakes';
 
@@ -89,6 +89,28 @@ const traceDeletes = (db: ReturnType<typeof makeDb>) => {
 };
 
 describe('cleanupDeletedDataLake', () => {
+  it("shreds a platform lake's memory under the platform principal, not its creator", async () => {
+    const db = makeDb([]);
+    db.dataLakes.findById = vi.fn(async () => ({ ...LAKE, ownerKind: 'platform' })) as never;
+    const shredMemory = vi.fn(async () => {});
+
+    await cleanupDeletedDataLake(ADMIN, 'lake-1', { db, shredMemory });
+
+    expect(shredMemory).toHaveBeenCalledWith({
+      datalakeTag: LAKE.datalakeTag,
+      ownerUserId: PLATFORM_LAKES_SYSTEM_USER_ID,
+    });
+  });
+
+  it("shreds a person-owned lake's memory under its creator", async () => {
+    const db = makeDb([]);
+    const shredMemory = vi.fn(async () => {});
+
+    await cleanupDeletedDataLake(ADMIN, 'lake-1', { db, shredMemory });
+
+    expect(shredMemory).toHaveBeenCalledWith({ datalakeTag: LAKE.datalakeTag, ownerUserId: 'owner-1' });
+  });
+
   it("hard-deletes each file's row immediately before its own chunks, so an interruption orphans chunks rather than stranding a row (#2583)", async () => {
     const db = makeDb();
     const order = traceDeletes(db);

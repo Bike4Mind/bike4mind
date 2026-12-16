@@ -15,6 +15,7 @@ import {
 } from '@bike4mind/common';
 import { BadRequestError, checkStorageLimitForOwner, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from '../dataLakeService/assertLakeAccess';
+import { lakeMemoryOwnerId } from '../dataLakeService/lakeMemoryOwnerId';
 import { assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
 import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
@@ -424,7 +425,7 @@ export const toggleTags = async (
         // A concurrent removal landing between the read above and this write leaves nothing to
         // remove, which is the state the caller asked for anyway.
         if (!(error instanceof NotFoundError)) throw error;
-        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
       }
     }
     // Touched only once the write actually lands (or hits the benign race above): both
@@ -474,7 +475,7 @@ export const toggleTags = async (
         // outcome here, not a race - this still runs to sweep a signal a concurrent writer
         // re-added between the loop and here.
         if (!(error instanceof NotFoundError)) throw error;
-        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
       }
     }
     // Every prefix-arm join already passed its gate in the pre-write pass; it just needs its stats corrected.

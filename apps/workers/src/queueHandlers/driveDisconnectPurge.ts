@@ -130,7 +130,12 @@ async function purgeSlice(
   });
   if (found.length === 0) return false;
   const files = found.slice(0, sliceSize);
-  const purgingLake = { id: lake.id, datalakeTag: lake.datalakeTag, createdByUserId: lake.createdByUserId };
+  const purgingLake = {
+    id: lake.id,
+    datalakeTag: lake.datalakeTag,
+    createdByUserId: lake.createdByUserId,
+    ownerKind: lake.ownerKind,
+  };
   await dataLakeService.purgeDataLakeConnectionFiles(dataLakeService.lakeMembershipScope(lake), files, {
     db: {
       fabFiles: fabFileRepository,

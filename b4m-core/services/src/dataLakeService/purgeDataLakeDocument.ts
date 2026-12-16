@@ -97,7 +97,7 @@ interface PurgeDataLakeDocumentAdapters {
      * carries no `datalake:*` tag for this lake at all, and resolving one back through a
      * meta-tag lookup risks a case-sensitivity mismatch a direct handoff cannot have.
      */
-    purgingLake: { id: string; datalakeTag: string; createdByUserId: string };
+    purgingLake: { id: string; datalakeTag: string; createdByUserId: string; ownerKind: 'platform' | undefined };
   }) => Promise<void>;
   /**
    * Called with the finished receipt BEFORE `onPurged`, so the durable record is filed while the
@@ -445,7 +445,12 @@ export const purgeDataLakeDocument = async (
       tagNames,
       fabFileId: file.id,
       ownerUserId: file.userId,
-      purgingLake: { id: lake.id, datalakeTag: lake.datalakeTag, createdByUserId: lake.createdByUserId },
+      purgingLake: {
+        id: lake.id,
+        datalakeTag: lake.datalakeTag,
+        createdByUserId: lake.createdByUserId,
+        ownerKind: lake.ownerKind,
+      },
     });
   }
 

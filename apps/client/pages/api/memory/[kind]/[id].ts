@@ -61,6 +61,7 @@ async function resolveLakeMemoryTarget(
 ): Promise<{
   principal: Principal;
   ownerUserId: string;
+  createdByUserId: string;
   ownerKind: 'platform' | undefined;
   dataLakeId: string;
   grants: dataLakeService.LakeGrant[];
@@ -81,7 +82,8 @@ async function resolveLakeMemoryTarget(
   if (!lake.createdByUserId || !lake.datalakeTag) return null;
   return {
     principal: { kind: 'lake', id: lake.datalakeTag },
-    ownerUserId: lake.createdByUserId,
+    ownerUserId: dataLakeService.lakeMemoryOwnerId(lake),
+    createdByUserId: lake.createdByUserId,
     ownerKind: lake.ownerKind,
     dataLakeId: lake.id,
     grants,
@@ -202,7 +204,7 @@ handler.delete(async (req, res) => {
     // grant-aware owner rule.
     if (
       !dataLakeService.canShredLakeMemory(
-        { createdByUserId: target.ownerUserId, ownerKind: target.ownerKind },
+        { createdByUserId: target.createdByUserId, ownerKind: target.ownerKind },
         { userId: ownerUserId, isAdmin: !!req.user?.isAdmin },
         target.grants
       )
