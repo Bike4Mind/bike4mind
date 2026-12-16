@@ -60,7 +60,7 @@ vi.mock('@server/services/publish/publishedPageUrl', () => ({
 import '../index';
 import { MEDIA_GENERATION_TOOL_NAMES } from '@bike4mind/common';
 import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
-import { MCP_APPROVABLE_AGENT_TOOLS } from '@server/services/publish/agentRunConfirmation';
+import { CONNECTOR_AGENT_RUN_REFUSED, MCP_APPROVABLE_AGENT_TOOLS } from '@server/services/publish/agentRunConfirmation';
 
 const KEY = '64b7f0c2a1b2c3d4e5f60718';
 const SESSION = '74b7f0c2a1b2c3d4e5f60719';
@@ -126,6 +126,7 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
     it('refuses a run naming an outbound tool, parking no confirmation', async () => {
       await expect(captured.handler!(inProcess(['web_fetch']), response())).rejects.toMatchObject({
         statusCode: 403,
+        message: CONNECTOR_AGENT_RUN_REFUSED,
       });
       expect(db.create).not.toHaveBeenCalled();
       expect(mockStartAgentExecution).not.toHaveBeenCalled();
