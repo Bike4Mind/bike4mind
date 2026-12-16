@@ -79,7 +79,7 @@ export function refuseGrantWrite(
  * The Space half of the write rule, which needs the Space itself. The Space must be live and the
  * granter must belong to it. An org-owned lake goes only to a Space whose parent is that org, the
  * write-time counterpart of the org containment above; a personal lake may go to any of the
- * granter's Spaces. Read reach does not re-check containment (see `grantedLakeReachFor`).
+ * granter's Spaces. Read reach re-checks it against the caller's orgs (see `containedGrants`).
  */
 export function refuseSpaceGrant(
   lake: Pick<IDataLakeDocument, 'organizationId'>,
