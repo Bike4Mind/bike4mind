@@ -194,9 +194,11 @@ describe('LakeMembershipDecisionRepository', () => {
       const created = await repo.upsertDecision(decision({ decision: 'keep-newest', keptFabFileId: null }));
 
       await expect(
-        LakeMembershipDecisionModel.updateOne({ _id: created.id }, [
-          { $set: { decision: 'keep-newest', keptFabFileId: 'f1' } },
-        ]).exec()
+        LakeMembershipDecisionModel.updateOne(
+          { _id: created.id },
+          [{ $set: { decision: 'keep-newest', keptFabFileId: 'f1' } }],
+          { updatePipeline: true }
+        ).exec()
       ).rejects.toThrow(/pipeline updates are not supported/);
     });
 

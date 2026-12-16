@@ -59,7 +59,7 @@ const ORGANIZATION_GRANT_ACTIONS: readonly AdminAuditAction[] = [
  * subscription grant funds the organization, so it counts there (sumCreditsGrantedToOrganization), not here.
  */
 const creditGrantsToUser = (targetUserId: string, since: Date) => ({
-  'target.kind': 'user',
+  'target.kind': 'user' as const,
   'target.id': targetUserId,
   occurredAt: { $gte: since },
   action: { $in: [...RECIPIENT_GRANT_ACTIONS] },

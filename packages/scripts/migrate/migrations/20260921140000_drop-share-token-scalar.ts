@@ -100,33 +100,37 @@ const migration: MigrationFile = {
    * Rows with no live link get no scalar at all.
    */
   down: async () => {
-    const result = await PublishedArtifact.updateMany({}, [
-      {
-        $set: {
-          __live: {
-            $filter: {
-              input: { $ifNull: ['$shareTokens', []] },
-              as: 'entry',
-              cond: {
-                $and: [
-                  { $eq: [{ $ifNull: ['$$entry.revokedAt', null] }, null] },
-                  { $eq: [{ $type: '$$entry.token' }, 'string'] },
-                ],
+    const result = await PublishedArtifact.updateMany(
+      {},
+      [
+        {
+          $set: {
+            __live: {
+              $filter: {
+                input: { $ifNull: ['$shareTokens', []] },
+                as: 'entry',
+                cond: {
+                  $and: [
+                    { $eq: [{ $ifNull: ['$$entry.revokedAt', null] }, null] },
+                    { $eq: [{ $type: '$$entry.token' }, 'string'] },
+                  ],
+                },
               },
             },
           },
         },
-      },
-      {
-        // Its own stage because it reads the $filter's output: a single $set sees the pre-update
-        // document for every path it references.
-        $set: {
-          shareToken: { $ifNull: [{ $last: '$__live.token' }, '$$REMOVE'] },
-          shareTokenUpdatedAt: { $ifNull: [{ $last: '$__live.createdAt' }, null] },
+        {
+          // Its own stage because it reads the $filter's output: a single $set sees the pre-update
+          // document for every path it references.
+          $set: {
+            shareToken: { $ifNull: [{ $last: '$__live.token' }, '$$REMOVE'] },
+            shareTokenUpdatedAt: { $ifNull: [{ $last: '$__live.createdAt' }, null] },
+          },
         },
-      },
-      { $unset: '__live' },
-    ]);
+        { $unset: '__live' },
+      ],
+      { updatePipeline: true }
+    );
 
     // Recreated so a rolled-back build finds the index its `/a/<token>` lookups expect.
     await PublishedArtifact.collection.createIndex(

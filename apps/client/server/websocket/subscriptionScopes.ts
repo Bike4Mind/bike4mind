@@ -17,7 +17,7 @@ import type { mongoose } from '@bike4mind/database';
 export function inviteSubscriptionScope(
   pendingEmail: string | null | undefined,
   shareableProjectIds: string[]
-): mongoose.FilterQuery<unknown> {
+): mongoose.QueryFilter<unknown> {
   const normalizedEmail = typeof pendingEmail === 'string' ? pendingEmail.trim() : '';
   return {
     $or: [
@@ -34,7 +34,7 @@ export function inviteSubscriptionScope(
  * through the redacting REST reads; the admin settings mutation invalidates that cache on save.
  */
 export function adminSettingsSubscriptionScope(
-  abilityScope: mongoose.FilterQuery<unknown>
-): mongoose.FilterQuery<unknown> {
+  abilityScope: mongoose.QueryFilter<unknown>
+): mongoose.QueryFilter<unknown> {
   return { $and: [abilityScope, { settingName: { $in: broadcastSafeSettingKeys() } }] };
 }

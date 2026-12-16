@@ -315,6 +315,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | PlatformAttempt | `state` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.stageUsage` | schema | `runValidators` | writes "usage_known" |
 | PlatformAttempt | `unresolvedReason` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.markUnresolved` | schema | `runValidators` | validates the runtime unresolved reason |
 | Project | `groups.permissions` | enum | `content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | repository-check | `packages/database/src/models/content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | Snapshot-checked ordinary updates preserve or remove stored grants; new grants contain only the literal permission 'read' |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#bumpToday` | schema | `runValidators` | increments today's count by 1 |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#recordPublishedArtifactView` | schema | `runValidators` | appends today's bucket with count 1 |
 | PublishedArtifactReport | `status` | enum | `content/purgeOwnerPublishedArtifacts.ts#purgeMatchingPublishedArtifacts` | repository-check | `literal` | writes "actioned" |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.armCallback` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.armCallback` | Writer hardcodes state 'pending' |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.claimCallbackDispatch` | repository-check | `literal` | writes "dispatched" |

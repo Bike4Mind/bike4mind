@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 /**
  * `EnableDataLakesDefault` was removed from `SettingKeySchema`: it was an admin-visible toggle
@@ -33,7 +34,7 @@ const migration: MigrationFile = {
     // row here: `settingName` is a plain unique index with no partialFilterExpression, and the
     // admin upsert does not clear `deletedAt`, so the key would become permanently unsettable.
     // The option is absent from mongoose's DeleteOptions, hence the cast.
-    const removed = await AdminSettings.deleteMany({ settingName: { $in: DEAD_SETTING_NAMES } }, {
+    const removed = await AdminSettings.deleteMany(settingNameFilter({ $in: DEAD_SETTING_NAMES }), {
       hardDelete: true,
     } as Record<string, unknown>);
     console.log(

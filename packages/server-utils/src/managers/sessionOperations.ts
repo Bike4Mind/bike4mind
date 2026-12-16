@@ -43,8 +43,8 @@ export const getMessagesFromSession = async (
   if (!session) throw new NotFoundError('Session not found');
 
   const { pagination = { page: 1, limit: 10 }, all = false, sort } = options || {};
-  const q: mongoose.FilterQuery<IChatHistoryItem> = {
-    sessionId,
+  const q: mongoose.QueryFilter<IChatHistoryItem> = {
+    sessionId: sessionId.toString(),
   };
   if (search) {
     const escapedSearch = escapeRegex(search);
@@ -97,7 +97,7 @@ export const addMessageToSession = async (
   });
   if (!session) throw new NotFoundError('Session not found');
 
-  const createdQuest = await Quest.create({ ...message, sessionId });
+  const createdQuest = await Quest.create({ ...message, sessionId: sessionId.toString() });
 
   const messageTimestamp = message.timestamp ?? new Date();
   const latestKnownTimestamp =
@@ -167,7 +167,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
         status: 'stopped',
         statusMessage: 'Generation cancelled by user',
       },
-      { new: true } // Return the updated document
+      { returnDocument: 'after' } // Return the updated document
     );
     return stopped ?? quest;
   }

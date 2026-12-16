@@ -1,6 +1,7 @@
 import { Logger } from '@bike4mind/observability';
 import { EmailEvents, type EmailDeliveryRef, type EmailSendDetail } from '../eventBus';
 import { putMailBody } from './mailBodyStore';
+import { MailHeadersSchema, type MailHeaders } from './mailHeaders';
 import type { MailSendResult } from './transport';
 import type { SendEmailOptions } from './index';
 
@@ -14,6 +15,7 @@ export interface QueuedMail {
   subject: string;
   html: string;
   text?: string;
+  headers?: MailHeaders;
 }
 
 export type QueuedMailOptions = SendEmailOptions & {
@@ -52,18 +54,23 @@ async function withinEventLimit(properties: EmailSendDetail, mail: QueuedMail): 
 export const queuedMailer = {
   async sendEmail(to: string | string[], mail: QueuedMail, options: QueuedMailOptions = {}): Promise<QueuedMailResult> {
     const { ref, ...mailOptions } = options;
+    const recipient = Array.isArray(to) ? to.join(', ') : to;
+    if (mail.headers !== undefined && !MailHeadersSchema.safeParse(mail.headers).success) {
+      Logger.error(`Email not queued (subject: ${mail.subject}): it carries headers outside the allowed set`);
+      return false;
+    }
     if (process.env.B4M_SELF_HOST === 'true') {
       const { default: mailer } = await import('./index');
       return mailer.sendEmail(to, mail, mailOptions);
     }
 
-    const recipient = Array.isArray(to) ? to.join(', ') : to;
     const { mirror, logRecipient, category } = mailOptions;
     const properties = {
       to: recipient,
       subject: mail.subject,
       body: mail.html,
       ...(mail.text !== undefined && { text: mail.text }),
+      ...(mail.headers && { headers: mail.headers }),
       ...(category && { category }),
       ...(mirror !== undefined && { mirror }),
       ...(logRecipient !== undefined && { logRecipient }),

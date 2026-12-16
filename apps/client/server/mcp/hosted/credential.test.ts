@@ -83,6 +83,19 @@ describe('refusesKeylessInitialize', () => {
     ).toBe(false);
   });
 
+  it('matches the 2026-07-28 server/discover client name in _meta', () => {
+    refused.add('legacy-client');
+    const discover = (name: string) =>
+      rpc('server/discover', {
+        id: 1,
+        params: { _meta: { 'io.modelcontextprotocol/clientInfo': { name, version: '0' } } },
+      });
+    expect(refusesKeylessInitialize(discover('Legacy-Client'))).toBe(true);
+    expect(refusesKeylessInitialize(discover('other'))).toBe(false);
+    expect(isKeylessRequest({ headers: {}, body: discover('legacy-client') })).toBe(false);
+    expect(isKeylessRequest({ headers: {}, body: discover('claude-code') })).toBe(true);
+  });
+
   it('refuses no client by default', () => {
     expect(refusesKeylessInitialize(initialize('claude-code'))).toBe(false);
   });

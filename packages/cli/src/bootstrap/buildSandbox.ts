@@ -109,6 +109,9 @@ export async function buildSandbox(input: BuildSandboxInput): Promise<BuildSandb
       log.info(`🔒 Sandbox: ${sandboxConfig.mode} (${sandboxRuntime.name})`);
     } else {
       log.warn('⚠️  Sandbox: enabled but runtime not available on this platform');
+      if (!sandboxConfig.allowUnsandboxedCommands) {
+        log.warn('   Commands will be refused: allowUnsandboxedCommands is false');
+      }
     }
     // Start the network proxy through the orchestrator's single lifecycle owner so
     // it fails closed: if the proxy can't start, network is forced back off rather

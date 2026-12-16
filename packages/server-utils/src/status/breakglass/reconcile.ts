@@ -223,7 +223,7 @@ async function applyEntry(
       $push: { updates: { $each: newUpdates } },
       $inc: { version: 1 },
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<StatusIncidentDoc>();
   // A concurrent admin write: throw so the applied seq stays put and the next tick retries.
   if (!after) throw new Error('Break-glass incident changed during reconcile');

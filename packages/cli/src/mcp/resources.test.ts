@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import type { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ListResourcesResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
+import type {
+  ListResourcesResult,
+  McpServer,
+  ReadResourceResult,
+  ResourceTemplate,
+} from '@modelcontextprotocol/server';
 import { AGENT_QUEST_MANIFEST } from '@bike4mind/common';
 import type { B4mApiClient } from './b4mApiClient';
 import { NotAuthenticatedError } from '../auth/ApiClient';

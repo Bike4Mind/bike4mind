@@ -65,6 +65,7 @@ describe('wrapToolWithPermission sandbox cwd confinement', () => {
     const permissionManager = {
       catalog: new ToolCatalog(),
       needsPermission: vi.fn(() => false),
+      isDenied: vi.fn(() => false),
       trustToolForSession: vi.fn(),
       trustCommandForSession: vi.fn(),
       isCommandScoped: vi.fn(() => true),
@@ -187,6 +188,7 @@ describe('wrapToolWithPermission sandbox cwd confinement', () => {
     const permissionManager = {
       catalog: new ToolCatalog(),
       needsPermission: vi.fn(() => needsPermission),
+      isDenied: vi.fn(() => false),
       trustToolForSession: vi.fn(),
       trustCommandForSession: vi.fn(),
       isCommandScoped: vi.fn(() => true),
@@ -221,7 +223,7 @@ describe('wrapToolWithPermission sandbox cwd confinement', () => {
     await assertProfileSurvivesRun(wrapToolWithPermission, true);
   });
 
-  it('profile survives the run: auto-accept branch', async () => {
+  it('profile survives the run: auto-accept mode (a shell command still prompts)', async () => {
     useCliStore.setState({ interactionMode: 'auto-accept' });
     await assertProfileSurvivesRun(wrapToolWithPermission, true);
   });
@@ -364,7 +366,8 @@ describe('wrapToolWithPermission sandbox escalation', () => {
 
     await wrapped.toolFn({ command: 'touch notes.txt' });
 
-    expect(showPermissionPrompt.mock.calls.map(call => call[3])).toEqual(['sandbox-escalation']);
+    // Auto-accept does not cover a shell command, so the ordinary prompt comes first.
+    expect(showPermissionPrompt.mock.calls.map(call => call[3])).toEqual([undefined, 'sandbox-escalation']);
   });
 
   it('still asks when the tool is trusted for the session', async () => {
@@ -441,6 +444,7 @@ describe('wrapToolWithPermission file-change notification', () => {
     const permissionManager = {
       catalog: new ToolCatalog(),
       needsPermission: vi.fn(() => false),
+      isDenied: vi.fn(() => false),
       trustToolForSession: vi.fn(),
       trustCommandForSession: vi.fn(),
       isCommandScoped: vi.fn(() => true),

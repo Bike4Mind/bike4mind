@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
+import { configureLinkedFolderStore } from './productions/linkedFolder';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
@@ -28,6 +29,7 @@ import {
   type WebContents,
 } from 'electron';
 import type { AuthState } from '@shared/auth';
+import { isExternallyOpenable } from '@shared/externalLinks';
 import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
@@ -66,7 +68,7 @@ import {
 } from '@shared/ipc';
 import type { McpMutationResult, McpServerInput, McpServersState } from '@shared/mcp';
 import { NO_SKILLS } from '@shared/skills';
-import type { AuthService } from '../auth';
+import { onAuthStateChanged, type AuthService } from '../auth';
 import { createMainLogger } from '../logger';
 import { LocalContextPreference } from './LocalContextPreference';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
@@ -95,6 +97,8 @@ import { ArtifactLibrary } from './artifacts/ArtifactLibrary';
 import { SkillMarket } from './skills/SkillMarket';
 import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import { SharePublisher } from './artifacts/SharePublisher';
+import { ArtifactCompiler } from './artifacts/ArtifactCompiler';
+import createCompileWorker from './artifacts/compileWorker?nodeWorker';
 import { registerArtifactProtocol } from './artifacts/sandboxProtocol';
 import { registerModelProtocol } from './model3d/engineProtocol';
 import { ModelLiveViews } from './model3d/ModelLiveViews';
@@ -144,7 +148,8 @@ import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
-import { registerClaudeImport } from '../claudeImport';
+import { registerClaudeImport, registerWebParts } from '../claudeImport';
+import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
 import type { HostEnvironment, HostEventSink } from '../../host';
 import { composeHost } from '../../host/composeHost';
@@ -381,13 +386,19 @@ export function registerChat(
   const composerDrafts = new ComposerDraftStore(join(userData, 'composer-drafts.json'));
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
+  configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
-  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), logger, {
+  const accountScopeKey = () => {
+    const scope = sessionScopeFor(auth.getState());
+    return scope ? sessionScopeKey(scope) : null;
+  };
+  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
     writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
+  onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
   const localSizing = localContextSizing({
@@ -724,6 +735,8 @@ export function registerChat(
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
+    saveBrandKit: async (id, brandKit) =>
+      directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {
@@ -1142,6 +1155,8 @@ export function registerChat(
     pickFolder: sender => pickDirectory(sender),
   });
 
+  const artifactCompiler = new ArtifactCompiler(() => createCompileWorker({}));
+  ipcMain.handle(IPC_CHANNELS.artifactsCompile, (_event, request: unknown) => artifactCompiler.compile(request));
   ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
   ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, (_event, query: unknown) => artifactLibrary.counts(query));
   ipcMain.handle(IPC_CHANNELS.chatRenameArtifact, (_event, artifactId: unknown, title: unknown) =>
@@ -1168,6 +1183,9 @@ export function registerChat(
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
     artifactLibrary.readVersion(artifactId, version)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactThumbnail, (_event, artifactId: string) =>
+    artifactLibrary.readThumbnail(artifactId)
   );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
@@ -1413,10 +1431,7 @@ export function registerChat(
     userData,
     store,
     attachments,
-    scopeKey: () => {
-      const scope = sessionScopeFor(auth.getState());
-      return scope ? sessionScopeKey(scope) : null;
-    },
+    scopeKey: accountScopeKey,
     pickModel: () => service.modelForNewSession().catch(() => undefined),
     webChatModels: async () => {
       const catalog = await service.listWebChatModels().catch(() => null);
@@ -1438,6 +1453,16 @@ export function registerChat(
       api: () => auth.getApiClient(),
       createSocket: openRuntimeSocket,
       authExpiresAt: () => auth.accessTokenExpiresAt(),
+    },
+  });
+
+  registerWebParts(ipcMain, {
+    api: () => auth.getApiClient(),
+    fetchBytes: fetchSignedBytes,
+    media,
+    store,
+    openExternal: url => {
+      if (isExternallyOpenable(url)) void shell.openExternal(url);
     },
   });
 

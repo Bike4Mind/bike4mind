@@ -85,7 +85,7 @@ async function bumpVersion(
       ...(component.retiredAt ? {} : { retiredAt: { $exists: false } }),
     },
     { ...update, $set: { ...(update.$set as object | undefined), version: current + 1 } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<StatusComponentDoc>();
   if (after) return after;
   throw staleComponent(await loadBySlug(component.publicSlug).catch(() => component));

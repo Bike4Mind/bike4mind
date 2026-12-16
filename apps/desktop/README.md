@@ -903,10 +903,10 @@ changes and attempt history. A denied or repeated decision starts no new attempt
 normal model picker also supports an explicit user choice while it is idle. A skill or model
 message cannot authorize a permission, model, or spending increase.
 
-Automatic upgrades are unavailable until shared root-budget admission is connected. This
-release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart, and
-Orchestrate stays on until the user turns it off.
+Automatic upgrades are unavailable until shared root-budget admission is connected. An
+approved upgrade counts against the run budget when the run has one; a run started without a
+budget has no run-level limit. Contract, selection, pending decision, evidence and attempt
+lineage survive restart, and Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.

@@ -60,7 +60,7 @@ class CallableFunctionReviewRepository extends BaseRepository<ICallableFunctionR
       this.model.findOneAndUpdate(
         { functionId, userId },
         { $set: { reviewHash, approval, enabled: true, reviewedAt: new Date(), ...(reviewed ? { reviewed } : {}) } },
-        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+        { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
       );
     // Two upserts racing on the unique key: the loser updates the row the winner just inserted.
     const doc = await save().catch(error => {
@@ -79,7 +79,7 @@ class CallableFunctionReviewRepository extends BaseRepository<ICallableFunctionR
     const doc = await this.model.findOneAndUpdate(
       { functionId, userId },
       { $set: settings },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return doc?.toJSON() ?? null;
   }

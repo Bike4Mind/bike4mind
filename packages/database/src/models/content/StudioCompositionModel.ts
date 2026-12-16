@@ -58,7 +58,7 @@ class StudioCompositionRepository implements IStudioCompositionRepository {
       ...(unset.length > 0 && { $unset: Object.fromEntries(unset.map(field => [field, 1])) }),
     };
     const updated = await this.model
-      .findOneAndUpdate({ _id: id, userId }, update, { new: true, runValidators: true })
+      .findOneAndUpdate({ _id: id, userId }, update, { returnDocument: 'after', runValidators: true })
       .lean<LeanDoc>();
     return updated ? withId(updated) : null;
   }

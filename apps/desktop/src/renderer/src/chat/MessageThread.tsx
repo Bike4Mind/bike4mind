@@ -29,6 +29,7 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
+  type ChatToolCall,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
 import { openingDelegatedTask, splitTaskPreamble } from '@shared/taskPreamble';
@@ -74,6 +75,9 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import { WebFileRow, WebMediaList } from './WebParts';
+import { isWebMirroredId } from '@shared/claudeImport';
+import { stripCitationMarkers } from '@shared/webCitations';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -372,6 +376,11 @@ const UserTurn = memo(function UserTurn({
             <AttachmentRow sessionId={sessionId} attachments={attachments} />
           </Box>
         )}
+        {(message.web?.files?.length ?? 0) > 0 && (
+          <Box sx={{ mb: message.content ? 1 : 0 }}>
+            <WebFileRow sessionId={sessionId} message={message} />
+          </Box>
+        )}
         {modelEdit && modelEdit.parts.length > 0 && (
           <Chip
             size="sm"
@@ -538,6 +547,12 @@ function ReplyCost({ message }: { message: ChatMessage }) {
  * Memoized, as every turn is: a streaming reply re-renders the thread once a frame, and only the
  * last turn's props change on those frames.
  */
+/** What a web reply's image was asked for, from its image-generation step; its caption. */
+function imagePromptOf(calls: readonly ChatToolCall[]): string {
+  const prompt = calls.find(call => call.name === 'image_generation')?.input.prompt;
+  return typeof prompt === 'string' && prompt.trim() ? prompt.trim() : 'Generated image';
+}
+
 const AssistantTurn = memo(function AssistantTurn({
   message,
   onRespond,
@@ -573,6 +588,7 @@ const AssistantTurn = memo(function AssistantTurn({
   rail?: boolean;
 }) {
   const railDrawn = useRailDrawn(message.id) && rail;
+  const webMirrored = !!message.web || isWebMirroredId(message.id);
   const toolCalls = message.toolCalls ?? [];
   const rounds = roundsOf(message);
   // Hidden from the front of the WHOLE list rather than drawn from a slice of it, so a round
@@ -610,7 +626,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        const presented = presentReply(round.text, streaming);
+        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
+        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -647,7 +664,11 @@ const AssistantTurn = memo(function AssistantTurn({
 
       {/* After both, because an artifact is what the turn produced rather than part of how it
           got there. `content` has already had the markup removed, so nothing is shown twice. */}
-      <ArtifactList artifacts={message.artifacts ?? []} />
+      <ArtifactList artifacts={message.artifacts ?? []} showPublish={!webMirrored} />
+
+      {(message.web?.media?.length ?? 0) > 0 && (
+        <WebMediaList sessionId={sessionId ?? null} message={message} caption={imagePromptOf(toolCalls)} />
+      )}
 
       {/* A paused turn says so in its stop row; the window's re-auth notice carries the why. */}
       {message.error && message.stopReason !== SESSION_EXPIRED_STOP && (

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatSessionTitle, getPendingTitleLabel } from './sessionTitle';
+import { formatSessionTitle, getPendingTitleLabel, hasOnlyLowSignalPrompts } from './sessionTitle';
 
 describe('formatSessionTitle', () => {
   it('passes through a normal plain-text title', () => {
@@ -79,5 +79,23 @@ describe('getPendingTitleLabel', () => {
 
   it('gives up on old default-named sessions', () => {
     expect(getPendingTitleLabel('New Notebook', new Date(now - 10 * 60 * 1000), now)).toBeNull();
+  });
+});
+
+describe('hasOnlyLowSignalPrompts', () => {
+  it('is false with no prompts, since nothing is known yet', () => {
+    expect(hasOnlyLowSignalPrompts([])).toBe(false);
+  });
+
+  it('is true when every prompt is a greeting or filler', () => {
+    expect(hasOnlyLowSignalPrompts([{ prompt: 'Hello' }, { prompt: 'thanks!' }])).toBe(true);
+  });
+
+  it('is false once any prompt has substance', () => {
+    expect(hasOnlyLowSignalPrompts([{ prompt: 'Hello' }, { prompt: 'Plan a trip to Lisbon' }])).toBe(false);
+  });
+
+  it('counts an attachment as signal', () => {
+    expect(hasOnlyLowSignalPrompts([{ prompt: 'Hello', fabFileIds: ['file-1'] }])).toBe(false);
   });
 });

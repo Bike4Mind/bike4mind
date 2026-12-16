@@ -102,7 +102,7 @@ describe('PUT /api/mcp-servers/[id]', () => {
     expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: SERVER_ID, userId: 'u1' },
       expect.objectContaining({ $unset: expect.objectContaining({ toolSchemasFetchedAt: '' }) }),
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   });
 

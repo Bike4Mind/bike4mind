@@ -69,7 +69,7 @@ const migration: MigrationFile = {
       await adminSettingsRepository.updateMany(
         { settingName: 'RapidReplySettings' },
         { settingValue: JSON.stringify(defaultSettings) },
-        { upsert: true, new: true }
+        { upsert: true }
       );
       console.log('✅ Default RapidReply settings created/updated in admin settings');
 
@@ -105,7 +105,7 @@ const migration: MigrationFile = {
         await RapidReplyMappingModel.findOneAndUpdate(
           { mainModelId: mapping.mainModelId, rapidModelId: mapping.rapidModelId },
           mapping,
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
       }
       console.log(`✅ Inserted/updated ${defaultMappings.length} default model mappings`);

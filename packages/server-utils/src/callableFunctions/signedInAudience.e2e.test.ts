@@ -109,7 +109,8 @@ async function seedVerifiedFunction(slug: string, grants?: ICallableFunctionGran
   const contentHash = calculateContentHash(SOURCE);
   const contentSize = Buffer.byteLength(SOURCE, 'utf8');
   const row = await ArtifactContent.create({ artifactId, version: 1, content: SOURCE, contentHash, contentSize });
-  await Artifact.create({
+  // The constructor, not create(): IArtifactDocument does not declare the stored contentId.
+  await new Artifact({
     id: artifactId,
     type: 'python',
     title: 'Beam deflection',
@@ -119,7 +120,7 @@ async function seedVerifiedFunction(slug: string, grants?: ICallableFunctionGran
     contentId: row._id,
     contentHash,
     contentSize,
-  });
+  }).save();
   const pin = { artifactId, version: 1, contentHash, source: SOURCE, pinnedAt: new Date() };
   const fn = await callableFunctionRepository.create({
     ownerType: 'user',

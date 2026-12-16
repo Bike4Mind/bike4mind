@@ -15,6 +15,7 @@
 #     prints an INFO line for entries that no longer need exemption.
 
 apps/client/pages/api/referrals/visit/[code].ts # Deliberately public auth:false share-link redirect; stores a referral cookie and returns no account data
+apps/client/pages/api/turns-proxy.ts # Passthrough to the turns service for local and self-host: it forwards the caller's credentials unchanged and the service enforces which kinds it accepts, so there is no app-side auth to declare
 apps/client/pages/api/[...unmatchedApiPath].ts
 apps/client/pages/api/[type]/[id]/index.ts
 apps/client/pages/api/[type]/[id]/invites/index.ts
@@ -379,6 +380,7 @@ apps/client/pages/api/elabs/voice/[id]/index.ts
 apps/client/pages/api/elabs/voice/[id]/set-active.ts
 apps/client/pages/api/elabs/voice/index.ts
 apps/client/pages/api/email/cancel-change.ts
+apps/client/pages/api/email/lake-digest/one-click.ts # unauthenticated RFC 8058 one-click route, HMAC token in the query
 apps/client/pages/api/email/lake-digest/preferences.ts # unauthenticated email-link route, HMAC token in the body
 apps/client/pages/api/email/lake-digest/unsubscribe.ts # unauthenticated email-link route, HMAC token in the body
 apps/client/pages/api/email/resend-verification.ts

@@ -63,7 +63,11 @@ class FallbackLakeSettingsRepository
     // `undefined` (rather than an omitted key) must also mean "leave unchanged", not "write
     // undefined" - Mongoose would otherwise coerce that into an unset on some drivers.
     const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
-    const result = await this.model.findOneAndUpdate({ lakeId }, { $set: set }, { new: true, upsert: true });
+    const result = await this.model.findOneAndUpdate(
+      { lakeId },
+      { $set: set },
+      { returnDocument: 'after', upsert: true }
+    );
     return result.toJSON();
   }
 }

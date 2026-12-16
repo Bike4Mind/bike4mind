@@ -44,7 +44,7 @@ export const PERSONAL_KEY_FILTER = {
   agentId: null,
   productId: null,
   'metadata.createdFrom': { $ne: 'oauth-exchange' },
-};
+} as const;
 
 export interface UsagePatternSignalsRunOptions {
   logger?: Logger;

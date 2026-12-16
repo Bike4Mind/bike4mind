@@ -26,8 +26,12 @@ const NEW_IN_TOP = 10;
  * few, so the lists stay small enough to inline into the aggregation's $in.
  */
 export async function loadSegmentIds(): Promise<SpendSegmentIds> {
+  // Also matches a stored user segment of 'internal', which IUser's partner-only accountSegment cannot type.
+  const segmentedUsers: Record<string, unknown> = {
+    $or: [{ isInternal: true }, { accountSegment: { $in: ['internal', 'partner'] } }],
+  };
   const [users, orgs] = await Promise.all([
-    User.find({ $or: [{ isInternal: true }, { accountSegment: { $in: ['internal', 'partner'] } }] })
+    User.find(segmentedUsers)
       .select('_id isInternal accountSegment')
       .maxTimeMS(MAX_TIME_MS)
       .lean<Array<{ _id: unknown; isInternal?: boolean; accountSegment?: AccountSegment }>>(),

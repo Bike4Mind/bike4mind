@@ -60,6 +60,7 @@ import {
   containsUnreadWrites,
   gitUnread,
   githubLoginAllowed,
+  githubReadGrant,
   githubLoginUse,
   installCallFacts,
   namesGhAuth,
@@ -96,6 +97,7 @@ import { wasDeniedRecently } from './sandboxDenialRecord';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
+  githubRunReport,
   proxiedRunFallback,
   redactLaunchSecrets,
   type ProxyFallbackReason,
@@ -852,8 +854,21 @@ export async function shellApproval(
         installCallFacts(scan, startDirectory, context.roots)
       )
     : null;
+  // The read grant first (design 4.11): a call whose gh parts only read project repositories runs inside with the
+  // login kept in the app. `unsandboxed: true` asks for today's route instead, which a call the grant failed needs.
+  const githubRead =
+    routable &&
+    context.sessionId !== undefined &&
+    !requestsUnsandboxed(input) &&
+    // As for the login route: no grant for a call that runs code or hooks this session set up, or could not be checked.
+    !sessionHooks &&
+    !sessionCode &&
+    githubReadGrant(scan, command, (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set()) &&
+    proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
+    (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const githubLogin =
     routable &&
+    !githubRead &&
     githubLoginUse(scan, remoteConfig) !== 'none' &&
     githubLoginAllowed(scan, command) &&
     // No login for a call that runs code this session set up, nor for one that could not be checked.
@@ -862,12 +877,21 @@ export async function shellApproval(
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate
-    ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }, undefined, undefined, remoteConfig)
+    ? proxyDeferral(
+        scan,
+        context.roots,
+        { github: githubLogin || githubRead, installs },
+        undefined,
+        undefined,
+        remoteConfig
+      )
     : null;
   const proxied = routable && proxyDeferred === null;
   if (proxied) {
     rememberProxyRoute(planKey, {
       github: githubLogin,
+      // The grant requires a read-only script, so a failed call runs again on the planned route (design 4.11).
+      ...(githubRead ? { read: true as const } : {}),
       ...(installs?.kind === 'inside'
         ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
         : {}),
@@ -1210,6 +1234,7 @@ export async function shellApproval(
     ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(proxyDeferred ? { proxyDeferred } : {}),
+    ...(proxied && githubRead ? { githubGrant: 'read' as const } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
@@ -1670,10 +1695,19 @@ async function runProxied(
   route: ProxyRoute
 ): Promise<string | (SandboxNetworkReport & { fallback: ProxyFallbackReason })> {
   const identity = { sessionId: context.sessionId, callId: context.callId, project: context.projectDirectory };
-  const call = await network.open(identity, route.github ? { github: true, writable: context.roots } : {});
+  const call = await network.open(
+    identity,
+    route.github
+      ? { github: true, writable: context.roots }
+      : route.read
+        ? { grant: 'read', writable: context.roots }
+        : {}
+  );
   if (!call) {
     // The login approval saw may have expired since; the call then runs as planned rather than inside without it.
-    const login = route.github && (await network.githubCredentials?.(context.roots).catch(() => false)) !== true;
+    const login =
+      (route.github || route.read !== undefined) &&
+      (await network.githubCredentials?.(context.roots).catch(() => false)) !== true;
     return { networkHosts: [], fallback: login ? 'credentials-unavailable' : 'proxy-unavailable' };
   }
   const installContext = { roots: context.roots, protectedPaths: context.protectedPaths ?? [] };
@@ -1727,14 +1761,20 @@ async function runProxied(
         ? null
         : await denialWatch.finish(denialWait(outcome)).catch(() => null);
     const connections = call.finish();
+    const requests = call.githubRequests();
     const hosts = networkHostsOf(connections);
+    const githubReport: Pick<SandboxNetworkReport, 'github'> = route.read
+      ? { github: githubRunReport('read', requests) }
+      : {};
     // A stopped call is not run a second time.
     const fallback = context.signal.aborted
       ? null
-      : proxiedRunFallback({ outcome, connections, denials, install: install !== null });
-    if (fallback) return { networkHosts: hosts, fallback, ...installReport };
-    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport });
-    return capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
+      : proxiedRunFallback({ outcome, connections, denials, install: install !== null, github: requests });
+    const output = () =>
+      capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
+    if (fallback) return { networkHosts: hosts, fallback, ...installReport, ...githubReport };
+    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport, ...githubReport });
+    return output();
   } finally {
     denialWatch?.release();
     await launch.cleanup();

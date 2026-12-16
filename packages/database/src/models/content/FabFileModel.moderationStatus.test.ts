@@ -16,7 +16,14 @@ afterAll(async () => {
 });
 
 const makeFabFile = (overrides: Record<string, unknown> = {}) =>
-  FabFile.create({ userId: 'u1', fileName: 'x.png', mimeType: 'image/png', type: KnowledgeType.FILE, filePath: 'x.png', ...overrides });
+  FabFile.create({
+    userId: 'u1',
+    fileName: 'x.png',
+    mimeType: 'image/png',
+    type: KnowledgeType.FILE,
+    filePath: 'x.png',
+    ...overrides,
+  });
 
 describe('FabFile moderationStatus', () => {
   it('defaults to pending and round-trips clean/blocked', async () => {
@@ -50,7 +57,7 @@ describe('FabFile moderationStatus', () => {
     const claimed = await FabFile.findOneAndUpdate(
       { _id: f._id, moderationStatus: { $in: ['pending', null] } },
       { $set: { moderationStatus: 'scanning' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     expect(claimed?.moderationStatus).toBe('scanning');
 
@@ -59,7 +66,7 @@ describe('FabFile moderationStatus', () => {
     const secondClaim = await FabFile.findOneAndUpdate(
       { _id: f._id, moderationStatus: { $in: ['pending', null] } },
       { $set: { moderationStatus: 'scanning' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     expect(secondClaim).toBeNull();
   });

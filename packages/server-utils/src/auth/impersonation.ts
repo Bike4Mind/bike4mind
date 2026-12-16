@@ -32,7 +32,7 @@ export async function endImpersonation(req: Request, sid: string, actor: AuditAc
     const claimed = await SupportAccess.findOneAndUpdate(
       { sid, adminId: actor.userId, endedAt: null },
       { $set: { endedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!claimed) return;
     await authSessionRepository.revokeBySid(sid);

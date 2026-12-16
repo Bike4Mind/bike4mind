@@ -43,7 +43,10 @@ describe('FabFile status enum gate on update', () => {
       ['updateMany', (id, value) => FabFile.updateMany({ _id: id }, { $set: { [path]: value } })],
       ['findOneAndUpdate', (id, value) => FabFile.findOneAndUpdate({ _id: id }, { $set: { [path]: value } })],
       ['findByIdAndUpdate', (id, value) => FabFile.findByIdAndUpdate(id, { $set: { [path]: value } })],
-      ['pipeline literal', (id, value) => FabFile.updateOne({ _id: id }, [{ $set: { [path]: value } }])],
+      [
+        'pipeline literal',
+        (id, value) => FabFile.updateOne({ _id: id }, [{ $set: { [path]: value } }], { updatePipeline: true }),
+      ],
       ['repository update', (id, value) => fabFileRepository.update({ id: String(id), [path]: value })],
     ];
 
@@ -62,9 +65,11 @@ describe('FabFile status enum gate on update', () => {
 
   it('lets a pipeline expression through, since its value is only known server-side', async () => {
     const file = await makeFabFile();
-    await FabFile.updateOne({ _id: file._id }, [
-      { $set: { moderationStatus: { $cond: [true, 'pending', '$moderationStatus'] } } },
-    ]);
+    await FabFile.updateOne(
+      { _id: file._id },
+      [{ $set: { moderationStatus: { $cond: [true, 'pending', '$moderationStatus'] } } }],
+      { updatePipeline: true }
+    );
     expect((await readGated(file._id))?.moderationStatus).toBe('pending');
   });
 

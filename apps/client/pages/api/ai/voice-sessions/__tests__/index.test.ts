@@ -38,7 +38,12 @@ vi.mock('axios', () => ({
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
   keySpendMeterDb: {
     userApiKeys: { findSpendState: (...a: unknown[]) => mockFindKeySpendState(...a), incrementSpend: vi.fn() },
-    oauthGrants: { findSpendState: vi.fn().mockResolvedValue(null), incrementMonthlySpend: vi.fn() },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn(),
+      incrementMonthlySpendById: vi.fn(),
+    },
   },
 }));
 

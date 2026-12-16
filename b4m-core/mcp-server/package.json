@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/mcp-server",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Transport-agnostic Bike4Mind MCP tool framework shared by the stdio and hosted servers",
   "publishConfig": {
     "access": "restricted"
@@ -34,6 +34,8 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
     "tsdown": "^0.22.3",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
@@ -41,7 +43,7 @@
   "dependencies": {
     "@bike4mind/common": "workspace:*",
     "@bike4mind/sdk": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/server": "2.5.0",
     "zod": "^4.6.6"
   }
 }

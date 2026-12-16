@@ -48,6 +48,9 @@ const ALLOWED_CONTRACTS = new Set([
   'getCompletionRunUsage',
   // Declares ai:generate, but its handler refuses an exchange key (REFUSING_ROUTES).
   'getCompletionRunEvaluation',
+  // Both declare AI scopes for MCP keys. Their handlers refuse exchange keys (REFUSING_ROUTES).
+  'getMcpConfirmation',
+  'withdrawMcpConfirmation',
   'raiseCompletionRunBudget',
   'synthesizeSpeech',
   'generateMusic',
@@ -154,6 +157,7 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/v1/image-jobs/:id',
   'GET /api/v1/image-models',
   'GET /api/v1/me',
+  'GET|DELETE /api/v1/mcp-confirmations/:id',
   'GET /api/v1/models',
   'GET|PATCH /api/v1/obligations/:id',
   'GET|POST /api/v1/obligations',
@@ -277,6 +281,7 @@ const REFUSING_ROUTES = [
   'v1/completion-runs/[runId]/evaluation.ts',
   'v1/delegations/[id].ts',
   'v1/delegations/index.ts',
+  'v1/mcp-confirmations/[id]/index.ts',
   'v1/obligations/[id].ts',
   'v1/obligations/index.ts',
 ];

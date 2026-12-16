@@ -1,4 +1,4 @@
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { AGENT_QUEST_ID, AGENT_QUEST_MANIFEST, AGENT_QUEST_MCP_URI } from '@bike4mind/common';
 import type { B4mApiClient, RawArtifact, RawFile, RawProject } from './b4mApiClient.js';
 import { mapApiError } from './b4mApiClient.js';

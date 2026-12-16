@@ -75,7 +75,8 @@ async function seedArtifact(
   const contentHash = calculateContentHash(content);
   const contentSize = Buffer.byteLength(content, 'utf8');
   const row = await ArtifactContent.create({ artifactId: id, version: 1, content, contentHash, contentSize });
-  await Artifact.create({
+  // The constructor, not create(): IArtifactDocument does not declare the stored contentId.
+  await new Artifact({
     id,
     type,
     title: 'Beam deflection',
@@ -85,7 +86,7 @@ async function seedArtifact(
     contentId: row._id,
     contentHash,
     contentSize,
-  });
+  }).save();
 }
 
 // Typed as artifactService.update receives it.

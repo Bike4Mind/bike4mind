@@ -170,7 +170,7 @@ export const tavernWorldRepository = {
           undoPointer: 0,
         },
       },
-      { upsert: true, new: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', runValidators: true }
     ).lean()) as unknown as ITavernWorldDoc;
     return doc;
   },
@@ -254,7 +254,7 @@ export const tavernWorldRepository = {
           version: doc.version,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean()) as unknown as ITavernWorldDoc | null;
 
     return result;
@@ -297,7 +297,7 @@ export const tavernWorldRepository = {
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean()) as unknown as ITavernWorldDoc | null;
 
     if (!result) return null;
@@ -339,7 +339,7 @@ export const tavernWorldRepository = {
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean()) as unknown as ITavernWorldDoc | null;
 
     if (!result) return null;
@@ -364,7 +364,7 @@ export const tavernWorldRepository = {
     return TavernWorld.findOneAndUpdate(
       { worldId, floorId },
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean() as unknown as ITavernWorldDoc | null;
   },
 

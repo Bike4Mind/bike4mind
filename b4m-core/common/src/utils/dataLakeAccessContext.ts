@@ -19,6 +19,8 @@ export type AccessContextResolvers = {
   entitlementKeys: () => Promise<string[]>;
   /** Orgs the principal holds admin RIGHTS in - the org rungs of `canManageLake`. */
   administeredOrgIds: () => Promise<string[]>;
+  /** Live Space membership, already gated on `EnableSpaces`. Absent -> no Space grants reach. */
+  spaceIds?: () => Promise<string[]>;
 };
 
 export type AccessContextOptions = {
@@ -53,10 +55,11 @@ export async function buildDataLakeAccessContext(
   const isAdmin = !!principal.isAdmin && !options.asMember;
   const skipEntitlementKeys = isAdmin && !options.resolveEntitlementsForAdmin;
 
-  const [organizationIds, entitlementKeys, administeredOrgIds] = await Promise.all([
+  const [organizationIds, entitlementKeys, administeredOrgIds, spaceIds] = await Promise.all([
     resolvers.membershipOrgIds(),
     skipEntitlementKeys ? [] : resolvers.entitlementKeys(),
     isAdmin ? [] : resolvers.administeredOrgIds(),
+    resolvers.spaceIds ? resolvers.spaceIds() : [],
   ]);
 
   return {
@@ -67,5 +70,6 @@ export async function buildDataLakeAccessContext(
     organizationIds,
     entitlementKeys,
     administeredOrgIds,
+    spaceIds,
   };
 }
