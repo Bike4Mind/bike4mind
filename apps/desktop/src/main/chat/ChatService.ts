@@ -10078,7 +10078,6 @@ export class ChatService {
         networkHosts: report.networkHosts,
         ...(report.fallback ? { proxyFallback: report.fallback } : {}),
         ...(report.install ? { proxyWrites: report.install.proxyWrites, sessionCode: report.install.sessionCode } : {}),
-        ...(report.fallbackHeld ? { proxyFallbackHeld: true as const } : {}),
         ...(report.github ? { github: report.github } : {}),
       })
       .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));

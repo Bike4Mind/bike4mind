@@ -541,9 +541,8 @@ without the login in its environment. The app attaches the login to each request
   no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
 - **Fallback:** a request that went out without the login and failed (any status outside 2xx but
   304) makes the run fall back
-  (`login-withheld`). The call runs again outside, as 4.9, only when it writes nothing here, which
-  every eligible call meets; otherwise the failure would be the result and the model is told to retry with `unsandboxed: true`,
-  which keeps the call off the read grant. Running again outside is sound only while the scan reads
+  (`login-withheld`). The call runs again outside, as 4.9; a granted call never writes here, since the
+  grant requires a read-only script. Running again outside is sound only while the scan reads
   every part of a read-grant call; a change that lets unread code take this route must stop the
   automatic re-run.
 - **What gh sends:** recorded with gh 2.103.3 for the fitted reads above: REST `GET` under

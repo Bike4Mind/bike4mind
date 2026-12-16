@@ -267,7 +267,6 @@ describe('ChatService approval record', () => {
         context.reportSandboxNetwork?.({
           networkHosts: [{ host: 'api.github.com', allowed: true }],
           fallback: 'login-withheld',
-          fallbackHeld: true,
           github,
         });
         return 'failed';
@@ -277,7 +276,7 @@ describe('ChatService approval record', () => {
 
       await vi.waitUntil(() => logged.length === 1 && proxyRuns.length === 1, { timeout: 5000, interval: 5 });
       expect(logged[0]).toMatchObject({ githubGrant: 'read' });
-      expect(proxyRuns[0]).toMatchObject({ proxyFallback: 'login-withheld', proxyFallbackHeld: true, github });
+      expect(proxyRuns[0]).toMatchObject({ proxyFallback: 'login-withheld', github });
     });
 
     it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {

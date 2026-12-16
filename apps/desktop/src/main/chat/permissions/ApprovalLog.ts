@@ -73,8 +73,6 @@ export type ProxyRunLogEntry = {
   networkHosts: NetworkHost[];
   /** Why the call ran outside after all, as it would have without the proxy. */
   proxyFallback?: ProxyFallbackReason;
-  /** A read-grant call that failed with `proxyFallback` and was not run again, since it writes locally. */
-  proxyFallbackHeld?: true;
   /** A read-grant call: each gh request's method, path shape, whether the login went with it, and why. */
   github?: GitHubRunReport;
   /** An npm-family install (sandbox-network-design.md 4.10): the folders it could write besides the roots, `~/` form. */

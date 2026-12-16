@@ -218,7 +218,14 @@ describe('pathShape', () => {
     ['api.github.com', '/repos/o/r/contents/src/secret-plan.md', '/repos/{owner}/{repo}/contents/{x}/{x}'],
     ['api.github.com', '/repos/o/r/actions/runs/1/jobs', '/repos/{owner}/{repo}/actions/runs/{n}/jobs'],
     ['api.github.com', '/graphql', '/graphql'],
-    ['api.github.com', '/a/b/c/d/e/f/g/h/i/j', '/a/b/c/d/e/f/g/h/...'],
+    [
+      'api.github.com',
+      '/repos/o/r/pulls/1/comments/2/reviews/3/files',
+      '/repos/{owner}/{repo}/pulls/{n}/comments/{n}/reviews/...',
+    ],
+    ['api.github.com', '/repos/o/r/branches/feature-x', '/repos/{owner}/{repo}/branches/{x}'],
+    ['api.github.com', '/orgs/acme/repos', '/orgs/{x}/repos'],
+    ['api.github.com', '/users/someone', '/users/{x}'],
     ['api.github.com', '/repos/o/%2e%2e', '{unread}'],
     ['Objects.GitHubUserContent.com', '/private/path', 'objects.githubusercontent.com {path}'],
   ])('%s %s -> %s', (host, target, shape) => {

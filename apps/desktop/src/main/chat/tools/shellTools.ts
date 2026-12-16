@@ -877,14 +877,21 @@ export async function shellApproval(
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate
-    ? proxyDeferral(scan, context.roots, { github: githubLogin || githubRead, installs }, undefined, undefined, remoteConfig)
+    ? proxyDeferral(
+        scan,
+        context.roots,
+        { github: githubLogin || githubRead, installs },
+        undefined,
+        undefined,
+        remoteConfig
+      )
     : null;
   const proxied = routable && proxyDeferred === null;
   if (proxied) {
     rememberProxyRoute(planKey, {
       github: githubLogin,
-      // Run again on the planned route after a failure only when the call writes nothing here (design 4.11).
-      ...(githubRead ? { read: { rerun: scan.readOnly && scan.writes.length === 0 } } : {}),
+      // The grant requires a read-only script, so a failed call runs again on the planned route (design 4.11).
+      ...(githubRead ? { read: true as const } : {}),
       ...(installs?.kind === 'inside'
         ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
         : {}),
@@ -1607,15 +1614,6 @@ const RAN_BEFORE_FALLBACK: ReadonlySet<ProxyFallbackReason> = new Set([
   'network-error',
 ]);
 
-/**
- * Told to the model when a read-grant call failed inside and was not run again outside (design 4.11), because it
- * also writes here. `unsandboxed: true` takes it off the read grant, onto the route it had before.
- */
-export const READ_GRANT_NOT_RUN_AGAIN_NOTE =
-  "Note: this ran inside the sandbox, where gh could only read this project's own GitHub repositories, and it " +
-  'failed. It was not run again outside the sandbox because it also writes files here. If it needs other GitHub ' +
-  'access, run it again with `unsandboxed: true`.';
-
 /** Told to the model after an install ran inside and then again outside (design 4.10), so it knows scripts ran twice. */
 export const INSTALL_RAN_TWICE_NOTE =
   'Note: this install ran first inside the sandbox and then again outside it, so its install scripts ran twice.';
@@ -1774,11 +1772,6 @@ async function runProxied(
       : proxiedRunFallback({ outcome, connections, denials, install: install !== null, github: requests });
     const output = () =>
       capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
-    // A read-grant call that writes here is not run again on its own (design 4.11): its failure is the result.
-    if (fallback && route.read && !route.read.rerun) {
-      context.reportSandboxNetwork?.({ networkHosts: hosts, fallback, fallbackHeld: true, ...githubReport });
-      return `${output()}\n\n${READ_GRANT_NOT_RUN_AGAIN_NOTE}`;
-    }
     if (fallback) return { networkHosts: hosts, fallback, ...installReport, ...githubReport };
     context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport, ...githubReport });
     return output();

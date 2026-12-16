@@ -20,7 +20,7 @@ import type { GitHubRequestRecord } from './githubSocket';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
 import * as sessionScripts from './sessionScripts';
 import { forgetSessionWrites, recordSessionWrite, type SessionScriptRun } from './sessionScripts';
-import { bashExecute, INSTALL_RAN_TWICE_NOTE, READ_GRANT_NOT_RUN_AGAIN_NOTE, shellApproval } from './shellTools';
+import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
@@ -988,9 +988,8 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
     host.proxied = 'exit 1';
     network.setRequests([read({ status: 404 })]);
 
-    const result = await approveAndRun('gh pr view 12');
+    await approveAndRun('gh pr view 12');
 
     expect(launches()).toHaveLength(1);
-    expect(result).not.toContain(READ_GRANT_NOT_RUN_AGAIN_NOTE);
   });
 });

@@ -1450,8 +1450,8 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
  */
 export type ProxyRoute = {
   github: boolean;
-  /** The GitHub read grant (design 4.11); `rerun` when a failed run may run again on the planned route. */
-  read?: { rerun: boolean };
+  /** The GitHub read grant (design 4.11). */
+  read?: true;
   install?: { stores: string[]; pnpm: boolean; sessionCode: boolean };
 };
 

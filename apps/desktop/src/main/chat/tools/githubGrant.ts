@@ -248,8 +248,69 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Resource names in a REST path, which the log keeps; any other segment is left out. */
-const RESOURCE_SEGMENT = /^[a-z][a-z_-]*$/;
+/** GitHub REST resource names, which the log keeps; any other segment (a branch, user or tag name) is masked. */
+const RESOURCE_NAMES: ReadonlySet<string> = new Set([
+  'repos',
+  'orgs',
+  'users',
+  'user',
+  'pulls',
+  'issues',
+  'comments',
+  'reviews',
+  'files',
+  'commits',
+  'check-runs',
+  'check-suites',
+  'annotations',
+  'actions',
+  'runs',
+  'jobs',
+  'artifacts',
+  'workflows',
+  'logs',
+  'attempts',
+  'releases',
+  'latest',
+  'tags',
+  'branches',
+  'labels',
+  'milestones',
+  'contents',
+  'readme',
+  'statuses',
+  'status',
+  'compare',
+  'git',
+  'refs',
+  'trees',
+  'blobs',
+  'events',
+  'timeline',
+  'assignees',
+  'collaborators',
+  'deployments',
+  'environments',
+  'hooks',
+  'keys',
+  'variables',
+  'secrets',
+  'rate_limit',
+  'graphql',
+  'search',
+  'zip',
+  'timing',
+  'requested_reviewers',
+  'merge',
+  'languages',
+  'topics',
+  'forks',
+  'stargazers',
+  'subscribers',
+  'contributors',
+  'teams',
+  'members',
+]);
 const MAX_SHAPE_SEGMENTS = 8;
 
 /**
@@ -267,7 +328,7 @@ export function pathShape(host: string, target: string): string {
     if (canonical.segments[0] === 'repos' && index === 1) return '{owner}';
     if (canonical.segments[0] === 'repos' && index === 2) return '{repo}';
     if (/^\d+$/.test(segment)) return '{n}';
-    return RESOURCE_SEGMENT.test(segment) ? segment : '{x}';
+    return RESOURCE_NAMES.has(segment) ? segment : '{x}';
   });
   const shown = segments.slice(0, MAX_SHAPE_SEGMENTS);
   return `/${shown.join('/')}${segments.length > shown.length ? '/...' : ''}`;

@@ -178,8 +178,6 @@ export type ProxyFallbackReason =
 export type SandboxNetworkReport = {
   networkHosts: NetworkHost[];
   fallback?: ProxyFallbackReason;
-  /** A read-grant call that failed with `fallback` and was not run again, since it writes locally (design 4.11). */
-  fallbackHeld?: true;
   install?: InstallRunReport;
   github?: GitHubRunReport;
 };
