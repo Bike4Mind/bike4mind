@@ -82,17 +82,21 @@ const tryRecordLandedObject = async (fabFileId: FabFileKey, objectKey: string): 
     moderationRevision: observed.moderationRevision ?? null,
   };
   const judged = { $in: ['$moderationStatus', ['clean', 'blocked', 'scanning']] };
-  const result = await FabFile.updateOne(snapshot, [
-    {
-      $set: {
-        moderationETag: eTag,
-        moderationRevision: { $add: [{ $ifNull: ['$moderationRevision', 0] }, 1] },
-        moderationStatus: { $cond: [judged, 'pending', '$moderationStatus'] },
-        blockReason: { $cond: [judged, '$$REMOVE', '$blockReason'] },
-        moderationClaimedAt: { $cond: [judged, '$$REMOVE', '$moderationClaimedAt'] },
+  const result = await FabFile.updateOne(
+    snapshot,
+    [
+      {
+        $set: {
+          moderationETag: eTag,
+          moderationRevision: { $add: [{ $ifNull: ['$moderationRevision', 0] }, 1] },
+          moderationStatus: { $cond: [judged, 'pending', '$moderationStatus'] },
+          blockReason: { $cond: [judged, '$$REMOVE', '$blockReason'] },
+          moderationClaimedAt: { $cond: [judged, '$$REMOVE', '$moderationClaimedAt'] },
+        },
       },
-    },
-  ]);
+    ],
+    { updatePipeline: true }
+  );
   if (result.matchedCount) return true;
   const current = await FabFile.findById(fabFileId).select('moderationETag').lean();
   return current?.moderationETag === eTag;

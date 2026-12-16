@@ -150,7 +150,7 @@ export const stockPortfolioRepository = {
     const existingResult = await StockPortfolio.findOneAndUpdate(
       { agentId, cashBalance: { $gte: totalCost }, 'holdings.symbol': upperSymbol },
       updateExistingPipeline,
-      { new: true }
+      { new: true, updatePipeline: true }
     ).lean();
     if (existingResult) return existingResult;
 
@@ -170,7 +170,7 @@ export const stockPortfolioRepository = {
     return StockPortfolio.findOneAndUpdate(
       { agentId, cashBalance: { $gte: totalCost }, 'holdings.symbol': upperSymbol },
       updateExistingPipeline,
-      { new: true }
+      { new: true, updatePipeline: true }
     ).lean();
   },
 

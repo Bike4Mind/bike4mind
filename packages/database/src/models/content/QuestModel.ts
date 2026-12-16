@@ -1376,14 +1376,18 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     const filter = { _id: id, status: { $nin: TERMINAL_QUEST_STATUSES } };
     const { finishReason, ...fields } = patch;
     const result = finishReason
-      ? await this.model.updateOne(filter, [
-          {
-            $set: {
-              ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
-              promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+      ? await this.model.updateOne(
+          filter,
+          [
+            {
+              $set: {
+                ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
+                promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+              },
             },
-          },
-        ])
+          ],
+          { updatePipeline: true }
+        )
       : await this.model.updateOne(filter, { $set: fields });
     return result.matchedCount > 0;
   }

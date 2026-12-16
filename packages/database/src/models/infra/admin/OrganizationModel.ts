@@ -398,7 +398,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      session ? { session } : {}
+      { ...(session ? { session } : {}), updatePipeline: true }
     );
   }
 
@@ -465,7 +465,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false, projection: { currentCredits: 1 } }
+      { new: false, projection: { currentCredits: 1 }, updatePipeline: true }
     );
     if (!before) return 0;
     return Math.min(credits, Math.max(before.currentCredits ?? 0, 0));
@@ -528,7 +528,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false }
+      { new: false, updatePipeline: true }
     );
   }
 
@@ -567,7 +567,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false }
+      { new: false, updatePipeline: true }
     );
   }
 
@@ -755,19 +755,23 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
         cond: { $ne: [{ $toString: idPath }, userId] },
       },
     });
-    await this.organizationModel.updateOne({ _id: organizationId }, [
-      {
-        $set: {
-          users: without('users', '$$this.userId'),
-          userDetails: without('userDetails', '$$this.id'),
-          adminUserIds: without('adminUserIds', '$$this'),
-          billingManagerUserIds: without('billingManagerUserIds', '$$this'),
-          ...(options.block && {
-            removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
-          }),
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      [
+        {
+          $set: {
+            users: without('users', '$$this.userId'),
+            userDetails: without('userDetails', '$$this.id'),
+            adminUserIds: without('adminUserIds', '$$this'),
+            billingManagerUserIds: without('billingManagerUserIds', '$$this'),
+            ...(options.block && {
+              removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
+            }),
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async clearRemovedMember(organizationId: string, userId: string): Promise<void> {
@@ -798,14 +802,18 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
       role === 'member'
         ? { _id: organizationId }
         : { _id: organizationId, users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } };
-    const result = await this.organizationModel.updateOne(filter, [
-      {
-        $set: {
-          adminUserIds: listWithRole('adminUserIds', role === 'manager'),
-          billingManagerUserIds: listWithRole('billingManagerUserIds', role === 'billingManager'),
+    const result = await this.organizationModel.updateOne(
+      filter,
+      [
+        {
+          $set: {
+            adminUserIds: listWithRole('adminUserIds', role === 'manager'),
+            billingManagerUserIds: listWithRole('billingManagerUserIds', role === 'billingManager'),
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
     return result.matchedCount > 0;
   }
 
@@ -918,24 +926,28 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     }
 
     // Pipelines skip Mongoose casting, so ids compare via `$toString` (as in `removeMember`).
-    const result = await this.organizationModel.updateOne({ _id: organizationId, 'userDetails.id': userId }, [
-      {
-        $set: {
-          userDetails: {
-            $map: {
-              input: '$userDetails',
-              in: {
-                $cond: [
-                  { $eq: [{ $toString: '$$this.id' }, userId] },
-                  { $mergeObjects: ['$$this', changes] },
-                  '$$this',
-                ],
+    const result = await this.organizationModel.updateOne(
+      { _id: organizationId, 'userDetails.id': userId },
+      [
+        {
+          $set: {
+            userDetails: {
+              $map: {
+                input: '$userDetails',
+                in: {
+                  $cond: [
+                    { $eq: [{ $toString: '$$this.id' }, userId] },
+                    { $mergeObjects: ['$$this', changes] },
+                    '$$this',
+                  ],
+                },
               },
             },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
 
     if (result.matchedCount === 0) {
       Logger.warn(

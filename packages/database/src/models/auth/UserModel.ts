@@ -730,7 +730,10 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
    */
   async atomicRecordMfaFailedAttempt(userId: string): Promise<IUserDocument | null> {
     const now = new Date();
-    const result = await this.model.findOneAndUpdate({ _id: userId }, mfaAttemptPipeline(now), { new: true });
+    const result = await this.model.findOneAndUpdate({ _id: userId }, mfaAttemptPipeline(now), {
+      new: true,
+      updatePipeline: true,
+    });
     return result ? result.toJSON() : null;
   }
 
@@ -745,7 +748,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const result = await this.model.findOneAndUpdate(
       { _id: userId, $or: [{ 'mfa.lockedUntil': null }, { 'mfa.lockedUntil': { $lte: now } }] },
       mfaAttemptPipeline(now),
-      { new: true }
+      { new: true, updatePipeline: true }
     );
     if (result) return { reserved: true, user: result.toJSON() };
     // Locked (or gone): report the current lockout state without counting another attempt.
@@ -905,7 +908,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         },
         { $unset: ['mfa.totpSecret', 'mfa.pendingBackupCodes', 'mfa.lastFailedAttempt', 'mfa.lockedUntil'] },
       ],
-      { new: true }
+      { new: true, updatePipeline: true }
     );
     return result ? result.toJSON() : null;
   }
@@ -1360,7 +1363,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: false, projection: { currentCredits: 1 } }
+      { new: false, projection: { currentCredits: 1 }, updatePipeline: true }
     );
     if (!before) return 0;
     return Math.min(credits, Math.max(before.currentCredits ?? 0, 0));
@@ -1385,7 +1388,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: true }
+      { new: true, updatePipeline: true }
     );
   }
 
@@ -1497,13 +1500,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     if (newInviteIds.length > 0) {
       await this.model.updateOne({ _id: userId }, { $addToSet: { regInvites: { $each: newInviteIds } } });
     }
-    await this.model.updateOne({ _id: userId }, [
-      {
-        $set: {
-          numReferralsAvailable: { $max: [0, { $subtract: [{ $ifNull: ['$numReferralsAvailable', 0] }, count] }] },
+    await this.model.updateOne(
+      { _id: userId },
+      [
+        {
+          $set: {
+            numReferralsAvailable: { $max: [0, { $subtract: [{ $ifNull: ['$numReferralsAvailable', 0] }, count] }] },
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async reserveReferrals(userId: string, count: number): Promise<boolean> {
@@ -1729,25 +1736,29 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
 
   async setRiskScore(userId: string, riskScore: ISignupRiskScore): Promise<void> {
     const preservedStates = ['pending', 'approved', 'banned'];
-    await this.model.updateOne({ _id: userId }, [
-      {
-        $set: {
-          riskScore: {
-            score: riskScore.score,
-            // $literal: a reason that happened to start with '$' would otherwise read as a field path.
-            signals: { $literal: riskScore.signals },
-            computedAt: riskScore.computedAt,
-            reviewState: {
-              $cond: [
-                { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
-                '$riskScore.reviewState',
-                riskScore.reviewState,
-              ],
+    await this.model.updateOne(
+      { _id: userId },
+      [
+        {
+          $set: {
+            riskScore: {
+              score: riskScore.score,
+              // $literal: a reason that happened to start with '$' would otherwise read as a field path.
+              signals: { $literal: riskScore.signals },
+              computedAt: riskScore.computedAt,
+              reviewState: {
+                $cond: [
+                  { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
+                  '$riskScore.reviewState',
+                  riskScore.reviewState,
+                ],
+              },
             },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   // The createdAt range rides the createdAt index, so the unindexed email regex only scans that window.

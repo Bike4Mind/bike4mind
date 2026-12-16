@@ -208,7 +208,7 @@ export class CompletionRunRepository {
       },
       [{ $set: { committedCredits: { $add: ['$committedCredits', { $min: [wantedCredits, remaining, shareCap] }] } } }],
       // update-validators-off: an aggregation pipeline update, which Mongoose cannot validate
-      { new: false }
+      { new: false, updatePipeline: true }
     ).lean<CompletionRunRecord>();
     if (before?.budgetCredits !== undefined) {
       const remainingCredits = before.budgetCredits - (before.committedCredits ?? 0);

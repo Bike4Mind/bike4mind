@@ -159,7 +159,7 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
       },
       // The first claimant's choice sticks, so a retry cannot diverge from what the ledger paid for.
       choice ? [{ $set: { claimedAt, choice: { $ifNull: ['$choice', choice] } } }] : { $set: { claimedAt } },
-      { new: true }
+      { new: true, updatePipeline: true }
     );
     return claimed?.toObject() ?? null;
   }

@@ -321,7 +321,7 @@ class OrgGoogleDriveConnectionRepository
           },
         },
       ],
-      { new: true }
+      { new: true, updatePipeline: true }
     );
   }
 

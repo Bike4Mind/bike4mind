@@ -130,7 +130,7 @@ export class PendingOtcTokenRepository {
     await PendingOtcTokenModel.updateOne(
       { email },
       [...pushLiveCodePipeline(nonce, otcHash, debugCode, now), { $set: { createdAt: now } }],
-      { upsert: true }
+      { upsert: true, updatePipeline: true }
     );
   }
 
@@ -248,7 +248,7 @@ export class PendingOtcTokenRepository {
     const result = await PendingOtcTokenModel.findOneAndUpdate(
       { email, createdAt: reservedAt },
       pushLiveCodePipeline(nonce, otcHash, debugCode, new Date(), riskSignals),
-      { new: true }
+      { new: true, updatePipeline: true }
     );
     return result !== null;
   }

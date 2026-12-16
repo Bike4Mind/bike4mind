@@ -701,9 +701,11 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
    */
   async backfillCharLengthByIds(chunkIds: string[]): Promise<number> {
     if (chunkIds.length === 0) return 0;
-    const result = await this.fabFileChunkModel.updateMany({ _id: { $in: chunkIds } }, [
-      { $set: { charLength: { $strLenCP: '$text' } } },
-    ]);
+    const result = await this.fabFileChunkModel.updateMany(
+      { _id: { $in: chunkIds } },
+      [{ $set: { charLength: { $strLenCP: '$text' } } }],
+      { updatePipeline: true }
+    );
     return result.modifiedCount;
   }
 
@@ -2122,7 +2124,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           },
         },
       ],
-      { new: false }
+      { new: false, updatePipeline: true }
     );
     return result !== null;
   }
@@ -3148,20 +3150,24 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // nulled and would otherwise downgrade the accurate "passages removed" reason to the
     // never-chunked one. fabFileChunkQueue's visibility timeout is 60 minutes with `dlq: {retry: 3}`,
     // so a second delivery is an ordinary occurrence. An existing chunk-arm reason is kept as-is.
-    await this.fabFileModel.updateOne({ _id: id }, [
-      {
-        $set: {
-          chunkStallReason: {
-            $cond: [
-              { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
-              '$chunkStallReason',
-              { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
-            ],
+    await this.fabFileModel.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            chunkStallReason: {
+              $cond: [
+                { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
+                '$chunkStallReason',
+                { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
+              ],
+            },
+            chunkRebuildRequestedAt: null,
           },
-          chunkRebuildRequestedAt: null,
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async resetChunkStateByIds(ids: string[], options: { concurrency?: number } = {}): Promise<string[]> {
@@ -3546,16 +3552,20 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       // lake's own archive gets both cleared, any other value (a different lake's stamp, or none)
       // only un-deletes and keeps its archive marker - the equality bound that stops this freeing
       // a prefix-sharing sibling's independently-archived files.
-      const result = await this.fabFileModel.updateOne({ ...base, _id: candidate._id }, [
-        {
-          $set: {
-            deletedAt: null,
-            ...(archiveStampToClear
-              ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
-              : {}),
+      const result = await this.fabFileModel.updateOne(
+        { ...base, _id: candidate._id },
+        [
+          {
+            $set: {
+              deletedAt: null,
+              ...(archiveStampToClear
+                ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
+                : {}),
+            },
           },
-        },
-      ]);
+        ],
+        { updatePipeline: true }
+      );
       if (result.modifiedCount === 1) {
         restored.push(toSweptFile(candidate));
       }
@@ -3839,7 +3849,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
               },
             },
           },
-        ]
+        ],
+        { updatePipeline: true }
       )
       // Must reach the same tombstones updateTagsByUserId renamed, or they keep both copies.
       .setOptions({ includeDeleted: true });

@@ -157,7 +157,7 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
           },
         },
       ],
-      { new: true }
+      { new: true, updatePipeline: true }
     );
     return doc?.toJSON() ?? null;
   }

@@ -179,9 +179,13 @@ describe('persisted organization sharing boundary', () => {
     const org = await seed();
     const project = await Project.create({ name: 'bound', userId: 'owner', organizationId: org.id });
     await expect(
-      Project.updateOne({ _id: project.id }, [{ $set: { users: [{ userId: 'outsider', permissions: ['read'] }] } }])
+      Project.updateOne({ _id: project.id }, [{ $set: { users: [{ userId: 'outsider', permissions: ['read'] }] } }], {
+        updatePipeline: true,
+      })
     ).rejects.toThrow('checked update');
-    await expect(Project.updateOne({ _id: project.id }, [{ $unset: 'organizationId' }])).rejects.toThrow('immutable');
+    await expect(
+      Project.updateOne({ _id: project.id }, [{ $unset: 'organizationId' }], { updatePipeline: true })
+    ).rejects.toThrow('immutable');
     await projectRepository.shareable.updateUserShares(project.id, {
       add: [{ userId: 'member', permissions: ['read'] }],
     });
@@ -264,14 +268,14 @@ describe('checked sharing write issued through a second copy of the module', () 
     });
     const guest = new mongoose.Types.ObjectId().toString();
 
-    await expect(Session.findOneAndUpdate({ _id: session.id }, grantStage(guest))).rejects.toThrow(
-      'Sharing fields require a checked update'
-    );
+    await expect(
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { updatePipeline: true })
+    ).rejects.toThrow('Sharing fields require a checked update');
 
     vi.resetModules();
     const secondCopy = await import('./organizationSharingPolicy');
     const updated = await secondCopy.checkedOrganizationSharingQuery(
-      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { new: true })
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { new: true, updatePipeline: true })
     );
 
     expect(updated?.users?.map(row => row.userId)).toEqual([guest]);

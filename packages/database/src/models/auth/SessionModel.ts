@@ -911,7 +911,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
             voiceLastActivityAt: { $max: ['$voiceLastActivityAt', at] },
           },
         },
-      ]
+      ],
+      { updatePipeline: true }
     );
     return matchedCount === 1;
   }
