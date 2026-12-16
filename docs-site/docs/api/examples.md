@@ -4,7 +4,7 @@ description: "Code examples for calling the Bike4Mind API over plain HTTPS and J
 
 # SDKs & Examples
 
-Code examples for integrating with the Bike4Mind API across different programming languages and frameworks. The API is plain HTTPS + JSON - no SDK required.
+Code examples for integrating with the Bike4Mind API across different programming languages and frameworks. The API is plain HTTPS + JSON - no SDK required. For a typed TypeScript client, see [TypeScript SDK](./sdk.md).
 
 ## Basic API Client
 
