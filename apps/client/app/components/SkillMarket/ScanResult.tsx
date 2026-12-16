@@ -39,7 +39,12 @@ function heldBody(tier: string | undefined, findings: { severity: string; messag
  * (the submitter of versions that predate `submittedByUserId`) so a self-approval is not described
  * as a second person's review.
  */
-export function versionOutcome(v: ISkillListingVersion, visibility: SkillListingVisibility, authorUserId?: string) {
+export function versionOutcome(
+  v: ISkillListingVersion,
+  visibility: SkillListingVisibility,
+  authorUserId?: string,
+  listingOpen = true
+) {
   if (v.scanStatus === 'scanning')
     return { color: 'neutral' as const, title: 'Scanning...', body: 'The safety scan is running.' };
   if (v.scanStatus === 'error') {
@@ -58,6 +63,9 @@ export function versionOutcome(v: ISkillListingVersion, visibility: SkillListing
   }
   const submitterId = v.submittedByUserId ?? authorUserId;
   const isSelfApproved = Boolean(submitterId && v.reviewerUserId === submitterId);
+  if (!listingOpen && (v.reviewStatus === 'auto_approved' || v.reviewStatus === 'approved')) {
+    return { color: 'neutral' as const, title: 'Was live', body: 'This version is no longer on the market.' };
+  }
   switch (v.reviewStatus) {
     case 'auto_approved':
       return {
@@ -105,10 +113,11 @@ const ScanResult: FC<{
   version: ISkillListingVersion;
   visibility: SkillListingVisibility;
   authorUserId?: string;
+  listingOpen?: boolean;
   onRescan?: () => void;
   rescanning?: boolean;
-}> = ({ version, visibility, authorUserId, onRescan, rescanning }) => {
-  const outcome = versionOutcome(version, visibility, authorUserId);
+}> = ({ version, visibility, authorUserId, listingOpen, onRescan, rescanning }) => {
+  const outcome = versionOutcome(version, visibility, authorUserId, listingOpen);
   return (
     <Stack spacing={1.5} data-testid="market-scan-result">
       <Alert
