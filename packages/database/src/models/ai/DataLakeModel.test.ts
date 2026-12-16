@@ -3384,6 +3384,46 @@ describe('DataLakeRepository.settleLifecycleStatus', () => {
   });
 });
 
+describe('DataLakeRepository platform release and budget', () => {
+  setupMongoTest();
+
+  it('releases an active platform lake once and pulls it back once', async () => {
+    const created = await dataLakeRepository.create(
+      baseLake({ slug: 'plat', status: 'active', ownerKind: 'platform' })
+    );
+    const at = new Date('2026-01-01T00:00:00Z');
+
+    expect(await dataLakeRepository.setPlatformRelease(created.id, true, at)).toBe(true);
+    expect(await dataLakeRepository.setPlatformRelease(created.id, true, new Date())).toBe(false);
+    expect((await dataLakeRepository.findById(created.id))?.releasedAt).toEqual(at);
+
+    expect(await dataLakeRepository.setPlatformRelease(created.id, false, new Date())).toBe(true);
+    expect(await dataLakeRepository.setPlatformRelease(created.id, false, new Date())).toBe(false);
+    expect((await dataLakeRepository.findById(created.id))?.releasedAt).toBeUndefined();
+  });
+
+  it('refuses to release a non-active or non-platform lake', async () => {
+    const draft = await dataLakeRepository.create(
+      baseLake({ slug: 'p-draft', status: 'draft', ownerKind: 'platform' })
+    );
+    const plain = await dataLakeRepository.create(baseLake({ slug: 'p-plain', status: 'active' }));
+    expect(await dataLakeRepository.setPlatformRelease(draft.id, true, new Date())).toBe(false);
+    expect(await dataLakeRepository.setPlatformRelease(plain.id, true, new Date())).toBe(false);
+  });
+
+  it('sets and unsets the research budget on a platform lake only', async () => {
+    const created = await dataLakeRepository.create(baseLake({ slug: 'p-budget', ownerKind: 'platform' }));
+    const plain = await dataLakeRepository.create(baseLake({ slug: 'p-budget-plain' }));
+
+    expect(await dataLakeRepository.setPlatformResearchBudget(created.id, 12)).toBe(true);
+    expect((await dataLakeRepository.findById(created.id))?.researchBudgetMonthlyUsd).toBe(12);
+    expect(await dataLakeRepository.setPlatformResearchBudget(created.id, null)).toBe(true);
+    expect((await dataLakeRepository.findById(created.id))?.researchBudgetMonthlyUsd).toBeUndefined();
+    expect(await dataLakeRepository.setPlatformResearchBudget(plain.id, 5)).toBe(false);
+    await expect(dataLakeRepository.setPlatformResearchBudget(created.id, -1)).rejects.toThrow();
+  });
+});
+
 describe('DataLakeRepository.activateIfDraft', () => {
   setupMongoTest();
 

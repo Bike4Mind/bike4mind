@@ -1411,6 +1411,41 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     return res.modifiedCount === 1;
   }
 
+  async setPlatformRelease(
+    id: string,
+    released: boolean,
+    at: Date,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = released
+      ? await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', status: 'active', releasedAt: null },
+          { $set: { releasedAt: at, ...extra } },
+          { runValidators: true }
+        )
+      : await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', releasedAt: { $ne: null } },
+          { $set: { ...extra }, $unset: { releasedAt: 1 } },
+          { runValidators: true }
+        );
+    return res.modifiedCount === 1;
+  }
+
+  async setPlatformResearchBudget(
+    id: string,
+    usd: number | null,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = await this.dataLakeModel.updateOne(
+      { _id: id, ownerKind: 'platform' },
+      usd === null
+        ? { $set: { ...extra }, $unset: { researchBudgetMonthlyUsd: 1 } }
+        : { $set: { researchBudgetMonthlyUsd: usd, ...extra } },
+      { runValidators: true }
+    );
+    return res.modifiedCount === 1;
+  }
+
   async claimLakeMemoryExtraction(id: string, at: Date, staleBefore: Date): Promise<boolean> {
     // Guard in the FILTER, not a prior read: an unset/missing field OR a stamp older than staleBefore (a
     // crashed run's expired lease) is claimable. A concurrent claimer that already wrote a FRESH stamp
