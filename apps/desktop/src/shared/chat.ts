@@ -2032,6 +2032,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       content: string;
+      /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
+      model?: string;
       stopReason?: string;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
