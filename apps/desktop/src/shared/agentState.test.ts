@@ -192,6 +192,31 @@ describe('agentOutcome', () => {
     });
   });
 
+  describe('summarizeSession lastModel', () => {
+    const session = (messages: ChatMessage[]) =>
+      ({
+        id: 's',
+        title: 't',
+        model: 'claude-opus-5-5',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        messages,
+      }) as ChatSession;
+
+    it('is the model the last assistant reply ran on, not the session model', () => {
+      const messages = [
+        assistant({ content: 'a', model: 'claude-opus-5-5' }),
+        assistant({ content: 'b', model: 'gpt-5.5' }),
+      ];
+      expect(summarizeSession(session(messages)).lastModel).toBe('gpt-5.5');
+    });
+
+    it('is absent when no assistant reply names a model', () => {
+      expect(summarizeSession(session([assistant({ content: 'a' })])).lastModel).toBeUndefined();
+      expect(summarizeSession(session([])).lastModel).toBeUndefined();
+    });
+  });
+
   describe('plainText', () => {
     it('drops markdown syntax and keeps the words', () => {
       expect(plainText('## Verdict: **ship with nits**')).toBe('Verdict: ship with nits');
