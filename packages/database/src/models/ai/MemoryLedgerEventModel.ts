@@ -414,7 +414,6 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     ownerUserId: string,
     subject: string
   ): Promise<number> {
-    await this.assertLakeWritable(principalKind, principalId);
     const res = await this.model.updateMany(
       { principalKind, principalId, ...ownerScope(principalKind, ownerUserId), subject },
       SHRED_UPDATE
@@ -513,7 +512,6 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     ownerUserId: string,
     source: string
   ): Promise<number> {
-    await this.assertLakeWritable(principalKind, principalId);
     if (principalKind === 'lake')
       await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, fabFileId: source });
     const res = await this.model.updateMany(

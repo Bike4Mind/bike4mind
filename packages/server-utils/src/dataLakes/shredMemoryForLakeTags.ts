@@ -1,4 +1,3 @@
-import { isLakeMemoryFencedError } from '@bike4mind/common';
 import { dataLakeRepository, memoryLedgerRepository } from '@bike4mind/database';
 import { dataLakeService } from '@bike4mind/services';
 import { shredMemoryFromSource } from '../memory/ledgerMemoryStore';
@@ -89,8 +88,6 @@ export const shredMemoryForLakeTags = async (
           shredded,
         });
       } catch (error) {
-        // A held fence is not a failed shred: swallowing it would leave the erased document's facts readable.
-        if (isLakeMemoryFencedError(error)) throw error;
         logger.error('[lakeMemory] failed to shred a purged document facts on one lake', {
           error: error instanceof Error ? error.message : 'Unknown error',
           lakeId,
