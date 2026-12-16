@@ -12,6 +12,10 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
     findIdsWithAdminRights: h.findIdsWithAdminRights,
   },
 }));
+vi.mock('./lakeSpaceMembership', () => ({
+  lakeSpaceMembership: { liveSpaceIdsForUser: async () => [] },
+  liveSpaceIdsForUser: async () => [],
+}));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements: h.getUserEntitlements }));
 
 import { buildLakeDigestRecipientContext } from './lakeDigestAccessContext';

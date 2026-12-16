@@ -1,4 +1,5 @@
 import { buildDataLakeAccessContext, type AccessContext, type LakeAuditPrincipal } from '@bike4mind/common';
+import { spaceIdsForTurn } from '../../../dataLakeService/spaceIdsForTurn';
 import type { ToolContext } from '../base/types';
 
 export type ToolAccessContext = AccessContext & { auditPrincipal?: LakeAuditPrincipal };
@@ -18,6 +19,8 @@ export async function buildToolAccessContext(
       membershipOrgIds: () => context.db.organizations.findMembershipOrgIds(context.userId),
       entitlementKeys: async () => context.entitlementKeys ?? [],
       administeredOrgIds: () => context.db.organizations.findIdsWithAdminRights(context.userId),
+      spaceIds: async () =>
+        context.db.spaceMembership ? spaceIdsForTurn(context, context.userId, context.db.spaceMembership) : [],
     }
   );
   const auditPrincipal = toolAuditPrincipal(context);

@@ -43,6 +43,10 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   },
 }));
 
+vi.mock('@bike4mind/server-utils/dataLakes/lakeSpaceMembership', () => ({
+  liveSpaceIdsForUser: async () => [],
+}));
+
 import { handler, runLakeDigestJob } from './lakeDigest';
 
 const summary = { users: 3, sent: 2, skipped: 0, failed: 1, deferred: 0, sections: 4 };

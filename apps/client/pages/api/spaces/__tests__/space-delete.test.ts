@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   handlers: {} as Record<string, Handler>,
   remove: vi.fn(),
   withdrawSpaceListings: vi.fn(),
+  removeAllForPrincipal: vi.fn(),
   txRuns: 0,
   inTx: false,
 }));
@@ -27,6 +28,9 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: (name: string) => ({ flag: name }),
 }));
 vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({ withdrawSpaceListings: mocks.withdrawSpaceListings }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
+  dataLakeAccessGrantRepository: { removeAllForPrincipal: mocks.removeAllForPrincipal },
+}));
 vi.mock('@server/spaces/spaceAccess', () => ({ loadSpaceView: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -65,6 +69,15 @@ describe('DELETE /api/spaces/[id]', () => {
       expect(mocks.inTx).toBe(true);
       return 1;
     });
+    mocks.removeAllForPrincipal.mockImplementation(async () => {
+      expect(mocks.inTx).toBe(true);
+      return 0;
+    });
+  });
+
+  it('removes the lake grants held by the Space inside the transaction', async () => {
+    await callDelete();
+    expect(mocks.removeAllForPrincipal).toHaveBeenCalledWith('space', SPACE_ID);
   });
 
   it('deletes the Space and withdraws its market listings in one transaction', async () => {
@@ -94,5 +107,6 @@ describe('DELETE /api/spaces/[id]', () => {
     mocks.remove.mockRejectedValue(new ForbiddenError('Only the owner can delete a Space'));
     await expect(callDelete()).rejects.toThrow('Only the owner');
     expect(mocks.withdrawSpaceListings).not.toHaveBeenCalled();
+    expect(mocks.removeAllForPrincipal).not.toHaveBeenCalled();
   });
 });

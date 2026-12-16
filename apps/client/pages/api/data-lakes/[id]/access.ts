@@ -11,6 +11,7 @@ import {
   organizationRepository,
 } from '@bike4mind/database';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
 import { Request } from 'express';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeAccessViewToCsv, lakeAccessViewCsvFilename } from '@server/dataLakes/lakeAccessViewCsv';
@@ -76,6 +77,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         lakeAccessEvents: lakeAccessEventRepository,
         users: userRepository,
         organizations: organizationRepository,
+        spaces: spaceRepository,
       },
     });
 
