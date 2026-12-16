@@ -26,10 +26,11 @@ export function signupGrantPoolSeedValues(legacyBudget: unknown): { signup: numb
   return { signup: parsed - trickle, trickle: trickle > 0 ? trickle : null };
 }
 
+// Record filters: the model types settingName by SettingKey, and the retired budget row is not one.
 export interface SignupGrantPoolSeedStore {
-  findOne(filter: { settingName: string }): PromiseLike<{ settingValue?: unknown } | null>;
+  findOne(filter: Record<string, unknown>): PromiseLike<{ settingValue?: unknown } | null>;
   updateOne(
-    filter: { settingName: string },
+    filter: Record<string, unknown>,
     update: { $setOnInsert: { settingName: string; settingValue: string } },
     options: { upsert: true }
   ): PromiseLike<unknown>;

@@ -28,7 +28,7 @@ const signals = [
   },
 ].map(signal => ({ ...signal, threshold: accountCreationAlarmThreshold(signal.raw, signal.env, signal.fallback) }));
 
-if (runsScheduledJobs && isMonitoredStage($app.stage, ['dev', 'production'], process.env.ENABLE_MONITORING)) {
+if (runsScheduledJobs && isMonitoredStage($app.stage, ['production'], process.env.ENABLE_MONITORING)) {
   if (!dlqAlarmTopic) throw new Error('account creation alarms require dlqAlarmTopic');
   const namespace = `${$app.name}/${$app.stage}/AccountCreation`;
   const failures = new aws.sqs.Queue('AccountCreationMetricsDlq', { messageRetentionSeconds: 14 * 24 * 3600 });
@@ -126,7 +126,7 @@ const emailSignals = [
 for (const { metric, name, raw } of emailSignals) {
   const threshold = emailRateThreshold(raw, name);
   if (threshold === undefined) continue;
-  if (!isMonitoredStage($app.stage, ['dev', 'production'], process.env.ENABLE_MONITORING)) continue;
+  if (!isMonitoredStage($app.stage, ['production'], process.env.ENABLE_MONITORING)) continue;
   if (!otcEmailConfigurationSet) throw new Error(`${name} requires ENABLE_OTC_SES_METRICS on a monitored stage`);
   if (!dlqAlarmTopic) throw new Error('OTC email alarms require dlqAlarmTopic');
   new aws.cloudwatch.MetricAlarm(`OtcEmail${metric}Rate`, {

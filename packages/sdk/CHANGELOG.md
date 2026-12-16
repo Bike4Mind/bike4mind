@@ -1,5 +1,17 @@
 # @bike4mind/sdk
 
+## 7.9.0
+
+### Minor Changes
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+### Patch Changes
+
+- [#10465](https://github.com/Bike4Mind/bike4mind/pull/10465) [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b) Thanks [@onoya](https://github.com/onoya)! - deprecate chat() and correct the API guides against the code
+
 ## 7.8.0
 
 ### Minor Changes

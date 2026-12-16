@@ -46,6 +46,15 @@ vi.mock('@tanstack/react-router', async () => {
 });
 vi.mock('@client/app/hooks/data/artifacts', () => ({
   useArtifact: () => h.artifactResult,
+  useArtifactVersions: () => ({
+    isPending: false,
+    error: null,
+    data: [
+      { _id: 'v1', version: 1, createdAt: '2026-10-01T12:00:00.000Z' },
+      { _id: 'v2', version: 2, createdAt: '2026-11-01T12:00:00.000Z' },
+    ],
+  }),
+  useSubscribeToArtifactVersions: () => undefined,
   useArtifactVersionContent: (artifactId: string | null, version: number | null) => {
     h.versionCalls.push([artifactId, version]);
     if (version && h.versionError) return { isPending: false, error: h.versionError };
@@ -54,13 +63,8 @@ vi.mock('@client/app/hooks/data/artifacts', () => ({
       : { isPending: false };
   },
 }));
-vi.mock('@client/app/components/artifacts/ArtifactVersionDropdown', () => ({
-  ArtifactVersionDropdown: ({ onVersionChange }: { onVersionChange: (version: number) => void }) => (
-    <div>
-      <button data-testid="version-1-btn" onClick={() => onVersionChange(1)} />
-      <button data-testid="version-2-btn" onClick={() => onVersionChange(2)} />
-    </div>
-  ),
+vi.mock('@client/app/components/common/HighlightedCode', () => ({
+  default: ({ code }: { code: string }) => <pre data-testid="highlighted-code">{code}</pre>,
 }));
 vi.mock('@client/app/components/artifacts/library/ArtifactContentView', () => ({
   ArtifactContentView: ({ content }: { content: string }) => <div data-testid="artifact-content">{content}</div>,
@@ -88,6 +92,8 @@ const LIVE_PAGE = {
   visibility: 'public',
   gateKind: 'passphrase',
   viewCount: 7,
+  viewsLast7Days: [0, 0, 1, 0, 2, 0, 4],
+  lastViewedAt: '2026-11-03T12:00:00.000Z',
   source: { kind: 'bundle', artifactId: ARTIFACT_ID },
 };
 
@@ -157,28 +163,66 @@ describe('ArtifactPage', () => {
     expect(screen.getByTestId('artifact-source-link')).toHaveAttribute('href', '/notebooks/session-1');
   });
 
-  it('offers Publish and no live bar when the artifact is not live', async () => {
+  it('offers Publish, and no live link or views, when the artifact is not live', async () => {
     h.artifactResult = loaded({});
     renderPage();
 
     expect(await screen.findByTestId('artifact-publish-btn')).toHaveTextContent('Publish');
-    expect(screen.queryByTestId('artifact-manage-access-btn')).toBeNull();
-    expect(screen.queryByTestId('artifact-live-bar')).toBeNull();
+    expect(screen.queryByTestId('artifact-share-btn')).toBeNull();
+    expect(screen.queryByTestId('artifact-live-url')).toBeNull();
+    expect(screen.queryByTestId('artifact-views-panel')).toBeNull();
   });
 
-  it('shows the live link, its access and views, and Manage access when live', async () => {
+  it('puts the live link, Open and Share in the header and the 7-day views in the side panel', async () => {
     h.livePages = [LIVE_PAGE];
     h.artifactResult = loaded({});
     renderPage();
 
-    const bar = await screen.findByTestId('artifact-live-bar');
-    expect(within(bar).getByTestId('artifact-live-url')).toHaveTextContent(
-      `${window.location.origin}/p/u/user-1/desktop-mods`
-    );
+    const url = await screen.findByTestId('artifact-live-url');
+    expect(url).toHaveTextContent(`${window.location.host}/p/u/\u2026/desktop-mods`);
+    expect(url).toHaveAttribute('title', `${window.location.origin}/p/u/user-1/desktop-mods`);
+    expect(screen.getByTestId('artifact-live-copy-btn')).toHaveTextContent('Copy');
+    expect(screen.getByTestId('artifact-live-open-btn')).toHaveTextContent('Open');
+    expect(screen.getByTestId('artifact-share-btn')).toHaveTextContent('Share');
     expect(screen.getByTestId('artifact-page-status')).toHaveAttribute('data-access', 'passphrase');
-    expect(screen.getByTestId('artifact-page-meta')).toHaveTextContent('7 views');
-    expect(screen.getByTestId('artifact-manage-access-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('artifact-publish-btn')).toBeNull();
+
+    const views = screen.getByTestId('artifact-views-panel');
+    expect(within(views).getByTestId('artifact-page-views')).toHaveTextContent('7 views');
+    expect(views).toHaveTextContent('7 in 7 days');
+    expect(within(views).getAllByTestId('artifact-views-bar')).toHaveLength(7);
+    expect(within(views).getByTestId('artifact-views-chart')).toHaveAttribute(
+      'aria-label',
+      'Views per day over the last 7 days, oldest first: 0, 0, 1, 0, 2, 0, 4'
+    );
+    expect(within(views).getByTestId('artifact-page-last-viewed')).toHaveTextContent('Nov 3');
+  });
+
+  it('draws an empty week when the page has no daily counts yet', async () => {
+    h.livePages = [{ ...LIVE_PAGE, viewsLast7Days: undefined, lastViewedAt: null }];
+    h.artifactResult = loaded({});
+    renderPage();
+
+    const views = await screen.findByTestId('artifact-views-panel');
+    expect(within(views).getAllByTestId('artifact-views-bar')).toHaveLength(7);
+    expect(within(views).getByTestId('artifact-page-last-viewed')).toHaveTextContent('Not recorded');
+  });
+
+  it('switches the preview to a phone width and to the source', () => {
+    h.artifactResult = loaded({});
+    renderPage();
+
+    expect(screen.getByTestId('artifact-page-preview-frame')).toHaveAttribute('data-width', 'desktop');
+    fireEvent.click(screen.getByTestId('artifact-preview-mobile-btn'));
+    expect(screen.getByTestId('artifact-page-preview-frame')).toHaveAttribute('data-width', 'mobile');
+
+    fireEvent.click(screen.getByTestId('artifact-preview-source-btn'));
+    expect(screen.getByTestId('highlighted-code')).toHaveTextContent('<p>current</p>');
+    expect(screen.queryByTestId('artifact-content')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('artifact-preview-desktop-btn'));
+    expect(screen.getByTestId('artifact-page-preview-frame')).toHaveAttribute('data-width', 'desktop');
+    expect(screen.getByTestId('artifact-content')).toBeInTheDocument();
   });
 
   it('opens the viewer full screen', () => {
@@ -196,7 +240,7 @@ describe('ArtifactPage', () => {
     h.livePages = [LIVE_PAGE];
     h.artifactResult = loaded({});
     renderPage();
-    await screen.findByTestId('artifact-live-bar');
+    await screen.findByTestId('artifact-live-url');
 
     fireEvent.click(screen.getByTestId('artifact-page-menu'));
     fireEvent.click(await screen.findByText('Delete...'));
@@ -216,7 +260,7 @@ describe('ArtifactPage', () => {
     h.livePageTotal = 201;
     h.artifactResult = loaded({});
     renderPage();
-    await screen.findByTestId('artifact-live-bar');
+    await screen.findByTestId('artifact-live-url');
 
     fireEvent.click(screen.getByTestId('artifact-page-menu'));
     fireEvent.click(await screen.findByText('Delete...'));
@@ -236,7 +280,7 @@ describe('ArtifactPage', () => {
 
     fireEvent.click(within(alert).getByText('Retry'));
 
-    expect(await screen.findByTestId('artifact-manage-access-btn')).toBeInTheDocument();
+    expect(await screen.findByTestId('artifact-share-btn')).toBeInTheDocument();
     expect(screen.getByTestId('artifact-page-menu')).toBeInTheDocument();
     expect(screen.queryByTestId('artifact-page-live-error')).toBeNull();
   });
@@ -271,11 +315,16 @@ describe('ArtifactPage', () => {
     h.artifactResult = loaded({});
     renderPage();
 
-    fireEvent.click(screen.getByTestId('version-1-btn'));
+    const versions = screen.getByTestId('artifact-versions-panel');
+    expect(within(versions).getByTestId('artifact-version-2')).toHaveTextContent('Latest');
+    expect(within(versions).getByTestId('artifact-version-2')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByTestId('artifact-version-1'));
     expect(screen.getByTestId('artifact-content')).toHaveTextContent('<p>version 1</p>');
     expect(h.versionCalls.at(-1)).toEqual([ARTIFACT_ID, 1]);
+    expect(screen.getByTestId('artifact-version-1')).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.click(screen.getByTestId('version-2-btn'));
+    fireEvent.click(screen.getByTestId('artifact-version-2'));
     expect(screen.getByTestId('artifact-content')).toHaveTextContent('<p>current</p>');
     expect(h.versionCalls.at(-1)).toEqual([null, null]);
   });
@@ -285,7 +334,7 @@ describe('ArtifactPage', () => {
     h.versionError = new Error('boom');
     renderPage();
 
-    fireEvent.click(screen.getByTestId('version-1-btn'));
+    fireEvent.click(screen.getByTestId('artifact-version-1'));
     expect(screen.getByTestId('artifact-page-version-error')).toBeInTheDocument();
     expect(screen.queryByTestId('artifact-page-no-content')).toBeNull();
   });

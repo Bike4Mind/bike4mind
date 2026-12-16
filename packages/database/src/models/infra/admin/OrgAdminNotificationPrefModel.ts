@@ -91,7 +91,7 @@ class OrgAdminNotificationPrefRepository
         .findOneAndUpdate(
           { organizationId: canonicalId, userId: canonicalUserId },
           { $set: { kinds: merged }, $setOnInsert: { organizationId: canonicalId, userId: canonicalUserId } },
-          { upsert: true, new: true, session }
+          { upsert: true, returnDocument: 'after', session }
         )
         .lean<IOrgAdminNotificationPrefDocument>();
     });

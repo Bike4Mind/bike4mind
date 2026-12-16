@@ -20,6 +20,7 @@ describe('buildDataLakeAccessContext', () => {
       organizationIds: ['org1', 'org2'],
       entitlementKeys: ['ent1'],
       administeredOrgIds: ['org1'],
+      spaceIds: [],
     });
   });
 
@@ -44,6 +45,7 @@ describe('buildDataLakeAccessContext', () => {
       organizationIds: ['org1', 'org2'],
       entitlementKeys: [],
       administeredOrgIds: [],
+      spaceIds: [],
     });
     expect(resolvers.entitlementKeys).not.toHaveBeenCalled();
     expect(resolvers.administeredOrgIds).not.toHaveBeenCalled();
@@ -66,6 +68,14 @@ describe('buildDataLakeAccessContext', () => {
 
     expect(ctx).toMatchObject({ isAdmin: true, entitlementKeys: ['ent1'], administeredOrgIds: [] });
     expect(resolvers.administeredOrgIds).not.toHaveBeenCalled();
+  });
+
+  it('resolves Space membership when a resolver is given, admin or not', async () => {
+    const spaceIds = vi.fn().mockResolvedValue(['s1']);
+
+    const ctx = await buildDataLakeAccessContext({ id: 'u1', isAdmin: true }, { ...makeResolvers(), spaceIds });
+
+    expect(ctx.spaceIds).toEqual(['s1']);
   });
 
   it('defaults null tags to an empty list', async () => {

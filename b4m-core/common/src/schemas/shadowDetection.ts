@@ -267,6 +267,19 @@ export const shadowDetectionAccountSchema = z.object({
 });
 export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema>;
 
+/**
+ * Activity of an account a listed detection names that the case brief's account facts do not carry:
+ * the latest use of any of its API keys (null when none was ever used), and whether its staged signup
+ * grant paid anything (null for an account without a staged grant, which predates them, or whose
+ * grant is still pending email verification). Its 30-day spend is DetectionCaseAccount.spent30d.
+ */
+export const shadowDetectionAccountActivitySchema = z.object({
+  userId: z.string(),
+  lastApiKeyUseAt: z.date().nullable(),
+  receivedSignupGrant: z.boolean().nullable(),
+});
+export type ShadowDetectionAccountActivity = z.infer<typeof shadowDetectionAccountActivitySchema>;
+
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
   userId: z.string(),
@@ -297,6 +310,8 @@ export const shadowDetectionListSchema = z.object({
   burstPeers: z.array(shadowDetectionBurstPeersSchema),
   /** Everyone who recorded a verdict on the listed detections, so the page can name them. */
   reviewers: z.array(shadowDetectionReviewerSchema),
+  /** API key use and signup grant per account in `accounts`; empty when that read failed. */
+  accountActivity: z.array(shadowDetectionAccountActivitySchema),
   /** The facts each case brief reads, one entry per account in `accounts`. */
   caseAccounts: z.array(detectionCaseAccountSchema),
   /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */

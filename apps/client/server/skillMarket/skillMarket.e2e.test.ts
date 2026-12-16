@@ -1790,7 +1790,10 @@ describe('global-skill write races (real mongod)', () => {
   describe('skillRepository.updateIfNonGlobal', () => {
     it('updates a non-global skill', async () => {
       const skill = await makeSkill(AUTHOR, 'original');
-      const updated = await skillRepository.updateIfNonGlobal({ id: skill.id, body: 'changed' }, { new: true });
+      const updated = await skillRepository.updateIfNonGlobal(
+        { id: skill.id, body: 'changed' },
+        { returnDocument: 'after' }
+      );
       expect(updated).toMatchObject({ id: skill.id, body: 'changed' });
       expect((await skillRepository.findById(skill.id))!.body).toBe('changed');
     });

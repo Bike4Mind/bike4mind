@@ -131,7 +131,7 @@ export class TrustedDeviceRepository {
     const excess = (await TrustedDeviceModel.countDocuments({ userId })) - MAX_TRUSTED_DEVICES_PER_USER;
     if (excess <= 0) return;
     const stale = await TrustedDeviceModel.find({ userId }).sort({ createdAt: 1 }).limit(excess).select('_id');
-    await TrustedDeviceModel.deleteMany({ _id: { $in: stale.map((d: { _id: unknown }) => d._id) } });
+    await TrustedDeviceModel.deleteMany({ _id: { $in: stale.map(d => d._id) } });
   }
 }
 

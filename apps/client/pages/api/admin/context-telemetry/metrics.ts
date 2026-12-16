@@ -95,7 +95,7 @@ const handler = adminApi({
       // Base query for completions in the period
       const baseQuery = {
         timestamp: { $gte: startDate, $lte: endDate },
-        type: 'message',
+        type: 'message' as const,
       };
 
       // Get total completions count

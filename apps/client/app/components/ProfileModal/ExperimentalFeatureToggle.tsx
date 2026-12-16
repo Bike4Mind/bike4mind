@@ -539,6 +539,7 @@ const FeatureContainer = ({
             checked={enabled}
             disabled={disabled}
             onChange={onChange}
+            aria-label={title}
             data-testid={featureKey ? `experimental-feature-toggle-${featureKey}` : 'experimental-feature-toggle'}
           />
         )}

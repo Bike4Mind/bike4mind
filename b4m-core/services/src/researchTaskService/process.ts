@@ -43,6 +43,7 @@ import { performDeepResearch } from '../llm/tools/implementation/deepResearch';
 import { CreateFabFileAdapters } from '../fabFileService';
 import type { ToolContext } from '../llm/tools/base/types';
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
+import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
 type ResearchTaskProcessParameters = { id: string };
 
@@ -93,7 +94,11 @@ interface ResearchTaskProcessAdapters {
     // three readers: retrieval's grant arm (`listByPrincipal`), `createFabFile`'s admission
     // contract (`listByLake`) and the per-turn manage re-check ToolContext.db requires
     // (`listActiveByLakes`).
-    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listByLake' | 'listActiveByLakes'>;
+    dataLakeAccessGrants?: Pick<
+      IDataLakeAccessGrantRepository,
+      'listByPrincipal' | 'listByLake' | 'listActiveByLakes' | 'listSpaceReaderLakes'
+    >;
+    spaceMembership?: LakeSpaceMembership;
     // Optional: absent, the research tools' unscoped search keeps unfollowed public lakes (flag-off behaviour).
     lakeFollows?: Pick<ILakeFollowRepository, 'listLakeIdsForUser'>;
   };

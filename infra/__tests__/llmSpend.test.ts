@@ -548,13 +548,13 @@ describe('LLM spend dashboard', () => {
 });
 
 describe('LLM spend stage gating', () => {
-  it.each(['dev', 'production'])('creates resources on %s', async stage => {
+  it.each(['production'])('creates resources on %s', async stage => {
     await load(stage);
     expect(resources.alarm).toHaveBeenCalledTimes(PROVIDERS.length * 3 + 4);
     expect(resources.dashboard).toHaveBeenCalledTimes(1);
   });
-  it('creates nothing on an unmonitored stage', async () => {
-    const { youngAccountSpendAlarms } = await load('preview');
+  it.each(['preview', 'dev'])('creates nothing on the unmonitored stage %s', async stage => {
+    const { youngAccountSpendAlarms } = await load(stage);
     expect(youngAccountSpendAlarms).toEqual([]);
     expect(resources.filter).not.toHaveBeenCalled();
     expect(resources.alarm).not.toHaveBeenCalled();

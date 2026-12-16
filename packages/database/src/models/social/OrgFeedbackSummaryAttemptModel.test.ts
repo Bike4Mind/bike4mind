@@ -86,7 +86,7 @@ describe('organization feedback attempt recovery with real transactions', () => 
 
   beforeAll(async () => {
     replSet = await createMongoReplSet();
-    await mongoose.connect(replSet.getUri(), { autoIndex: false });
+    await mongoose.connect(replSet.getUri(), { autoIndex: false, monitorCommands: true });
     await settleAutoIndexBuilds(mongoose);
     await OrgFeedbackSummaryResult.createIndexes();
   });
@@ -316,6 +316,27 @@ describe('organization feedback attempt recovery with real transactions', () => 
     );
     expect(await OrgFeedbackSummaryAttempt.countDocuments()).toBe(0);
     expect(await OrgFeedbackSummaryResult.countDocuments()).toBe(0);
+  });
+
+  it('sends a server time limit with every store command and commit', async () => {
+    const sent: { commandName: string; maxTimeMS?: number }[] = [];
+    const client = mongoose.connection.getClient();
+    const listener = (event: { commandName: string; command: { maxTimeMS?: number } }) =>
+      sent.push({ commandName: event.commandName, maxTimeMS: event.command.maxTimeMS });
+    client.on('commandStarted', listener);
+    try {
+      await stage();
+      await store().flushUsage(summaryJobId);
+      await store().markArtifactStored(summaryJobId);
+      await store().retire(summaryJobId);
+      await store().eraseSubject(userId);
+    } finally {
+      client.off('commandStarted', listener);
+    }
+    expect(new Set(sent.map(command => command.commandName))).toEqual(
+      new Set(['create', 'find', 'update', 'insert', 'delete', 'commitTransaction'])
+    );
+    expect(sent.filter(command => command.maxTimeMS !== 20_000)).toEqual([]);
   });
 
   it('retires into an anonymous terminal tombstone and removes retained results', async () => {

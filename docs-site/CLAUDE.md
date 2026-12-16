@@ -49,6 +49,10 @@ Pages under `self-host/` are the source of the self-hosting guide. `SELF_HOST.md
 - For a verified false positive only, put `<!-- docs-guard-ignore-next-line -->` on the line directly above it.
 - Do not add internal names to the script: it is public.
 
+## Build-time feeds
+
+`pnpm build` runs `scripts/fetch-whats-new.mjs`, which publishes whatever the public web release-notes feed, the desktop-releases GitHub releases and the CLI changelog say at build time, with no PR review of that text. Add a source only when its content is already public, and treat the deployer's scan of `build/` as the gate for it.
+
 ## Before pushing
 
 ```bash

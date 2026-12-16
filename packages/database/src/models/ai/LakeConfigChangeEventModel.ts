@@ -102,23 +102,22 @@ const LakeConfigLeverChangeSchema = new Schema(
  * three-year-retention collection is the outcome worth making structurally impossible. A change
  * naming a fingerprinted field must be a fingerprint change and must carry no literal value.
  */
-LakeConfigFieldChangeSchema.pre('validate', function enforceFingerprintedFields(next) {
+LakeConfigFieldChangeSchema.pre('validate', function enforceFingerprintedFields() {
   const change = this as unknown as { field?: string; kind?: string; before?: unknown; after?: unknown };
   const fingerprinted = (LAKE_CONFIG_FINGERPRINTED_FIELDS as readonly string[]).includes(change.field ?? '');
   if (fingerprinted && change.kind !== 'fingerprint') {
-    return next(new Error(`[lakeConfigChangeEvent] ${change.field} must be recorded as a fingerprint, not a literal`));
+    throw new Error(`[lakeConfigChangeEvent] ${change.field} must be recorded as a fingerprint, not a literal`);
   }
   if (fingerprinted && (change.before !== undefined || change.after !== undefined)) {
-    return next(new Error(`[lakeConfigChangeEvent] ${change.field} must not carry a literal before/after value`));
+    throw new Error(`[lakeConfigChangeEvent] ${change.field} must not carry a literal before/after value`);
   }
   // The caller-side cap (capLakeConfigValue) is the primary bound; this is the backstop for a
   // writer that never went through it.
   for (const value of [change.before, change.after]) {
     if (typeof value === 'string' && Array.from(value).length > LAKE_CONFIG_VALUE_MAX_CHARS) {
-      return next(new Error(`[lakeConfigChangeEvent] ${change.field} literal exceeds the stored-value cap`));
+      throw new Error(`[lakeConfigChangeEvent] ${change.field} literal exceeds the stored-value cap`);
     }
   }
-  return next();
 });
 
 const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(

@@ -255,12 +255,26 @@ async function readSize(db: Db): Promise<DatabaseSize> {
   };
 }
 
-function readDriver(client: MongoClient): Omit<DatabaseDriver, 'serverVersion'> {
+/** The handshake's driver entry, e.g. nodejs|Mongoose. Driver 7 keeps that metadata as an untyped internal promise. */
+async function readHandshakeDriver(client: MongoClient): Promise<{ name?: string; version?: string }> {
+  const metadata: unknown = await Reflect.get(client.options, 'metadata');
+  const driver: unknown = typeof metadata === 'object' && metadata !== null ? Reflect.get(metadata, 'driver') : null;
+  if (typeof driver !== 'object' || driver === null) return {};
+  const name: unknown = Reflect.get(driver, 'name');
+  const version: unknown = Reflect.get(driver, 'version');
+  return {
+    name: typeof name === 'string' ? name : undefined,
+    version: typeof version === 'string' ? version : undefined,
+  };
+}
+
+async function readDriver(client: MongoClient): Promise<Omit<DatabaseDriver, 'serverVersion'>> {
   const options = client.options;
   const w = options.writeConcern?.w;
+  const handshake = await readHandshakeDriver(client);
   return {
-    name: options.metadata?.driver?.name ?? 'nodejs',
-    version: options.metadata?.driver?.version ?? null,
+    name: handshake.name ?? 'nodejs',
+    version: handshake.version ?? null,
     odmVersion: mongoose.version,
     srv: Boolean(options.srvHost),
     tls: options.tls === true,
@@ -341,7 +355,7 @@ export async function getDatabaseView(
     ? { value: describeTopology(hello.value, { loadBalanced: client.options.loadBalanced === true, seeds }) }
     : { value: null, error: hello.error };
   const serverVersion = typeof buildInfo.value?.version === 'string' ? buildInfo.value.version : null;
-  const driver: DatabaseDriver = { ...readDriver(client), serverVersion };
+  const driver: DatabaseDriver = { ...(await readDriver(client)), serverVersion };
   const hostnames = [
     ...new Set(
       [...seeds, ...(topology.value?.members.map(member => member.host) ?? []), ...(srvHost ? [srvHost] : [])].map(

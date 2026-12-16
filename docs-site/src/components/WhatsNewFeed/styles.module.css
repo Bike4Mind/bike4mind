@@ -1,0 +1,78 @@
+.day {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.date {
+  color: var(--ifm-color-emphasis-700);
+  font-weight: 600;
+  padding-top: 2px;
+}
+
+.headline {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.items li {
+  display: flex;
+  min-width: 0;
+  gap: 10px;
+  align-items: baseline;
+  margin: 6px 0;
+}
+
+.pill {
+  flex: none;
+  width: 72px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 1px 0;
+  border: 1px solid currentColor;
+}
+
+.new {
+  /* The base success green is 3.3:1 on white, under the 4.5:1 minimum for text this small. */
+  color: var(--ifm-color-success-darkest);
+}
+
+:global([data-theme='dark']) .new {
+  color: var(--ifm-color-success);
+}
+
+.improved {
+  color: var(--ifm-color-primary);
+}
+
+.fixed {
+  color: var(--ifm-color-emphasis-700);
+}
+
+.more {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--ifm-color-emphasis-700);
+}
+
+.empty {
+  margin: 24px 0;
+  color: var(--ifm-color-emphasis-700);
+}
+
+@media (max-width: 600px) {
+  .day {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

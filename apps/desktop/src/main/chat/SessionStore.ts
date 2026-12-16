@@ -25,6 +25,7 @@ import type {
   ChatSessionOrigin,
   ChatSessionSummary,
   ChatSpawnSuggestion,
+  ChatWebParts,
   OrchestratorLabel,
   ReasoningEffortSetting,
 } from '@shared/chat';
@@ -1940,6 +1941,23 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       else session.messages.push(message);
       session.updatedAt = new Date().toISOString();
       if (options.running !== undefined) markLinkedRunning(session, options.running, session.updatedAt);
+      await this.write(directory, session);
+      return session;
+    });
+  }
+
+  /**
+   * Record what viewing a mirrored web message resolved (main/claudeImport/webParts.ts). Leaves
+   * `updatedAt` alone: opening an old chat is not a change to it and must not reorder the list.
+   */
+  async putWebParts(id: string, messageId: string, web: ChatWebParts): Promise<ChatSession | null> {
+    return this.serialize(id, async () => {
+      const directory = await this.directoryFor(false);
+      if (!directory) return null;
+      const session = await this.read(directory, id);
+      const target = session?.messages.find(message => message.id === messageId);
+      if (!session || !target?.web || target.web.questId !== web.questId) return null;
+      target.web = web;
       await this.write(directory, session);
       return session;
     });

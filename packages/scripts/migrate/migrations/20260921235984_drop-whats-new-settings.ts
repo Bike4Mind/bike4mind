@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 /**
  * The What's New generation pipeline was deleted, and its settings (`whatsNewConfig`,
@@ -34,7 +35,7 @@ const migration: MigrationFile = {
 
   up: async () => {
     // `hardDelete` is absent from mongoose's DeleteOptions, hence the cast.
-    const removed = await AdminSettings.deleteMany({ settingName: { $in: DEAD_SETTING_NAMES } }, {
+    const removed = await AdminSettings.deleteMany(settingNameFilter({ $in: DEAD_SETTING_NAMES }), {
       hardDelete: true,
     } as Record<string, unknown>);
     console.log(

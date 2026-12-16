@@ -13,7 +13,7 @@ import { dlqAlarmTopic } from './dlqAlarms';
 import { messageFilterPattern } from './logMessageFilterPattern';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 const metricNamespace = `${$app.name}/${$app.stage}/Turnstile`;

@@ -60,7 +60,7 @@ class ToolExecutionLogRepository
 
   async findByUserId(userId: string, limit: number = 100) {
     return this.model
-      .find({ userId: new Types.ObjectId(userId) })
+      .find({ userId: new Types.ObjectId(userId).toHexString() })
       .sort({ timestamp: -1 })
       .limit(limit)
       .lean();

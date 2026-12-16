@@ -1,3 +1,4 @@
+import { ARTIFACT_VIEW_TREND_DAYS, viewsForLastDays, type DailyViewBucket } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 // Sibling files, not the @server/services/publish barrel: the barrel reaches the annotations service,
@@ -66,6 +67,18 @@ const NON_OWNER_VISIBLE_FIELDS = [
   'viewCount',
   'versionsCount',
 ] as const;
+
+/** The owner's 7-day view trend and last view, as the artifact list's live state carries them. */
+function viewTrend(dailyViews: unknown, lastViewedAt: unknown, now: Date) {
+  return {
+    viewsLast7Days: viewsForLastDays(
+      Array.isArray(dailyViews) ? (dailyViews as DailyViewBucket[]) : undefined,
+      now,
+      ARTIFACT_VIEW_TREND_DAYS
+    ),
+    lastViewedAt: lastViewedAt instanceof Date ? lastViewedAt.toISOString() : null,
+  };
+}
 
 export async function listPublishedPages(input: ListPublishedPagesInput): Promise<ListPublishedPagesResult> {
   const { user, sourceArtifactId, sourceMessageId, mine = false, facets: wantFacets = false } = input;
@@ -139,7 +152,13 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
           { $limit: limit },
           ...(sortNeedsDerived ? [] : [{ $addFields: derived }]),
           // searchTerms only for the owner's own pages (Page settings shows the top places) and admins.
-          { $project: pageRowProjection({ withSearchTerms: ownerScoped || isAdmin }) },
+          {
+            $project: {
+              ...pageRowProjection({ withSearchTerms: ownerScoped || isAdmin }),
+              // Owner-scoped only, and reduced to the 7-day series below: raw buckets never leave the server.
+              ...(ownerScoped ? { dailyViews: 1, lastViewedAt: 1 } : {}),
+            },
+          },
         ],
         total: [{ $count: 'n' }],
       },
@@ -177,9 +196,14 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
       return acc;
     }, {});
 
+  const now = new Date();
   const rows = await Promise.all(
-    ((result?.rows ?? []) as Array<Record<string, unknown>>).map(async raw => {
-      const { row, thumbnailKey } = finishPageRow(raw);
+    ((result?.rows ?? []) as Array<Record<string, unknown>>).map(async ({ dailyViews, lastViewedAt, ...raw }) => {
+      const finished = finishPageRow(raw);
+      const { thumbnailKey } = finished;
+      const row: PublishedPageRecord = ownerScoped
+        ? { ...finished.row, ...viewTrend(dailyViews, lastViewedAt, now) }
+        : finished.row;
       // Thumbnails are owner-only: signed for the caller's own rows on `mine`, nowhere else.
       if (!mine || row.ownerId !== userId || typeof row.publicId !== 'string' || !thumbnailKey) return row;
       const thumbnailUrl = await signOwnerThumbnailUrl(row.publicId, thumbnailKey);

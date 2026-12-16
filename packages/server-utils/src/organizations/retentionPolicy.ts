@@ -34,7 +34,7 @@ export function retentionFileFilter(organizationId: string, cutoff: Date, genera
       : { organizationId: { $eq: organizationId, $exists: true } }),
     deletedAt: null,
     createdAt: { $lt: cutoff },
-    $or: [{ moderationStatus: { $ne: 'blocked' } }, { blockReason: 'unsupported_format' }],
+    $or: [{ moderationStatus: { $ne: 'blocked' as const } }, { blockReason: 'unsupported_format' as const }],
     ...retentionNotHeldFilter,
     sourceType: generated ? FabFileSourceType.TOOL_GENERATED : { $ne: FabFileSourceType.TOOL_GENERATED },
   };

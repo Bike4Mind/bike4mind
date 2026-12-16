@@ -261,7 +261,7 @@ Before you add the server:
 1. Run the model server on the server's `127.0.0.1`. Desktop looks on the usual ports: Ollama `11434`, LM Studio `1234`, llama-server and llama-swap `8080`, and vLLM `8000`. A server on another port works too; you enter its port.
 2. In a terminal on your computer, run `ssh user@gpu.example.com` once. This confirms you can sign in and trusts the server's host key.
 3. Sign in with a key. Desktop cannot type a password or a passphrase. If your key has a passphrase, load it into your SSH agent with `ssh-add` first.
-4. Check that the server's SSH daemon allows TCP forwarding. OpenSSH allows it by default; some systems set `AllowTcpForwarding no` in `sshd_config`. Set it to `yes` or `local`.
+4. Check that the server's SSH daemon allows TCP forwarding. OpenSSH allows it by default. If the server's `sshd_config` sets `AllowTcpForwarding no`, set it to `yes` or `local`.
 
 Then add it in Desktop:
 
@@ -273,17 +273,17 @@ Then add it in Desktop:
 
 Desktop names each server after the host, such as `gpu`, or after the host and what runs there, such as `gpu Ollama` and `gpu llama-server`, when it finds several. When a name is already used, it adds the port, such as `gpu 8080`, then a number.
 
-SSH does the sign-in, so Ollama over SSH takes no token. An OpenAI-compatible server started with its own API key, such as `llama-server --api-key`, shows "asks for an API key". Enter the key in that server's API key field. Desktop sends it as a bearer token, only to that server's port, never while looking on the usual ports, and never writes it to a log. A header credential is not available over SSH.
+SSH does the sign-in, so Ollama over SSH takes no token. An OpenAI-compatible server started with its own API key, such as `llama-server --api-key`, shows "asks for an API key". Enter the key in that server's API key field. Desktop sends it as a bearer token, only to that server's port, and never while looking on the usual ports. A header credential is not available over SSH.
 
 To change the kind of a saved SSH server, edit it in Settings.
 
-An SSH server's models appear in the model picker next to the ones on your computer, even when your computer runs the same model, and each chat goes to the server you picked. A llama-swap server lists every model it can load, and Desktop sends it only the sampling settings every OpenAI-compatible server understands.
+An SSH server's models appear in the model picker next to the ones on your computer, even when your computer runs the same model, and each chat goes to the server you picked. Desktop sends a llama-swap server only the sampling settings every OpenAI-compatible server understands.
 
 How Desktop runs `ssh`:
 
-- It never prompts. It runs with `BatchMode=yes`, a 15-second connect timeout, agent and X11 forwarding off, and no terminal. A `RemoteCommand` in your config, such as one that starts `tmux`, is turned off for this connection.
+- It never prompts. It runs with `BatchMode=yes`, a 15-second connect timeout, and agent and X11 forwarding off. A `RemoteCommand` in your config, such as one that starts `tmux`, is turned off for this connection.
 - It checks host keys strictly. A server whose host key you have not trusted yet fails with "Connect once from a terminal with `ssh <destination>` to trust this server's host key." A host key that changed fails too.
-- On a `ProxyJump` host, host key checks and sign-in follow your SSH config, not the settings above. Connect once from a terminal so that host's key is trusted too.
+- On a `ProxyJump` host, the host key is checked under your own SSH settings, not the ones above. Connect once from a terminal so that host's key is trusted too.
 - It passes `ssh` a minimal environment: your user and home, `PATH`, locale settings, `SSH_AUTH_SOCK` for your agent and a few other basics. API keys and other variables in Desktop's environment are not passed on, so a `ProxyCommand` that needs another variable, such as `AWS_PROFILE` for `aws ssm`, does not work.
 - The `PATH` it passes is the one your login shell sets, as in a terminal, so a `ProxyCommand` helper that your terminal finds is found here too, even when Desktop was opened from Finder or the Dock.
 - If your key needs an approval, such as an agent prompt or a security-key touch, approve it within about 20 seconds, or the check reports the server as unreachable.
@@ -293,7 +293,7 @@ The `b4m` CLI lists and uses the SSH servers you save in Desktop, through your `
 
 If an SSH server does not work, read the message under Test or on the server in Settings:
 
-- No saved SSH destination, or a saved destination or port that cannot be used: remove the server and add it again. Access, Kind, Credentials and Hardware stay disabled on this row; Check and Remove remain available.
+- No saved SSH destination, or a saved destination or port that cannot be used: remove the server and add it again. Access, Kind, Credentials and Hardware stay disabled on this row; Check now and Remove remain available.
 - Connect once from a terminal: run `ssh <destination>` in a terminal, accept the host key, then select Check now.
 - Refused the SSH login: run `ssh <destination>` in a terminal. If it asks for a password or passphrase, set up a key, or load your key with `ssh-add`.
 - Does not allow SSH port forwarding: set `AllowTcpForwarding` to `yes` or `local` in the server's `sshd_config` and restart its SSH daemon.
@@ -353,7 +353,7 @@ Removing a saved server or changing its Access to Chat only stops its downloads 
 
 ## Rate models for a server's hardware
 
-Desktop cannot measure a remote server's memory, so by default the Models screen shows no fit badges for a saved server and its Curated picks are not chosen for it. To rate models for the server, enter its hardware:
+Desktop cannot measure a remote server's memory, so by default the Models screen shows no fit badges for a saved server, and its Curated tab says that fit is not rated. To rate models for the server, enter its hardware:
 
 1. In Settings > Models > Model servers, select Hardware on the server.
 2. Enter its RAM and, if it has one, its GPU memory, in GB as the hardware is sold. Tick The GPU shares this RAM (unified memory) for a machine with unified memory, such as an Apple silicon Mac. For a machine whose GPU can use only part of that memory, enter that part as GPU memory.
@@ -361,7 +361,7 @@ Desktop cannot measure a remote server's memory, so by default the Models screen
 
 The Curated tab then picks models for that server and shows fit badges for it, as it does for your own computer. Explore and the download dialog use the same figures. RAM is required; without it the server stays unrated.
 
-This computer has the same Hardware fields, except the unified memory tick box. Desktop detects this computer's hardware itself and shows what it found next to the fields. Fill in only what it got wrong: an entered figure replaces the detected one for fit badges, Curated picks and the context size local chat uses. Select Use detected hardware to go back.
+This computer has the RAM, GPU memory and memory bandwidth fields, but not the unified memory tick box. Desktop detects this computer's hardware itself and shows what it found next to the fields. Fill in only what it got wrong: an entered figure replaces the detected one for fit badges, Curated picks and the context size local chat uses. Select Use detected hardware to go back.
 
 You can also enter memory bandwidth in GB/s. It does not change ratings. A fit badge's details use it to estimate how fast replies come early in a chat, unless the model has to be split between GPU memory and system RAM. Curated picks use the same estimate to rank a model that would reply slowly, or that has to be split, after one that would not. On a machine with a discrete GPU the field is the GPU memory bandwidth, so enter the GPU's figure and not the system RAM's. On a machine with unified memory, enter the bandwidth of the memory the CPU and GPU share. Without it, Desktop shows that estimate only for hardware whose bandwidth it already knows.
 

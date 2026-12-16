@@ -273,7 +273,7 @@ export function runAfterCommit(
  * once, and survive the caller's rollback or retry. Raw driver calls behave as they do anywhere else.
  */
 export function outsideTransaction<T>(fn: () => Promise<T>): Promise<T> {
-  // A real Mongoose 8 internal, not in its public types (see withAlsSession below).
+  // A real Mongoose internal, not in its public types (see withAlsSession below).
   const als = (mongoose as unknown as { transactionAsyncLocalStorage?: { exit<R>(callback: () => R): R } })
     .transactionAsyncLocalStorage;
   return als ? als.exit(fn) : fn();
@@ -520,7 +520,7 @@ function castIdFilter(filter: Record<string, unknown>): Record<string, unknown> 
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- plugin statics are typed against the `any` schema generic
 function withAlsSession(model: mongoose.Model<any>, options: Record<string, unknown> | undefined) {
-  // `transactionAsyncLocalStorage` is a real Mongoose 8 internal but not in its public types;
+  // `transactionAsyncLocalStorage` is a real Mongoose internal but not in its public types;
   // narrow via `unknown` rather than `any` to keep the access typed. Shape mirrors the store
   // Mongoose sets in connection.transaction() (`{ session }`).
   const als = (
@@ -626,18 +626,16 @@ export const softDeletePlugin = (
   };
 
   // Filter out soft-deleted documents by default; callers opt in via includeDeleted.
-  schema.pre('find', function (next) {
+  schema.pre('find', function () {
     if (!this.getOptions().includeDeleted) {
       this.where({ deletedAt: null });
     }
-    next();
   });
 
-  schema.pre('findOne', function (next) {
+  schema.pre('findOne', function () {
     if (!this.getOptions().includeDeleted) {
       this.where({ deletedAt: null });
     }
-    next();
   });
 
   // Same default for update and replace queries, so a whole-doc BaseRepository.update(snapshot) - which
@@ -655,7 +653,7 @@ export const softDeletePlugin = (
   schema.pre(
     ['findOneAndUpdate', 'updateOne', 'updateMany', 'findOneAndReplace', 'replaceOne'],
     { document: false, query: true },
-    function (next) {
+    function () {
       const opts = this.getOptions();
       // Query#op is set at runtime for every verb but missing from Mongoose's typings.
       const { op } = this as unknown as { op: string };
@@ -675,22 +673,21 @@ export const softDeletePlugin = (
       ) {
         this.where({ deletedAt: null });
       }
-      next();
     }
   );
 
   // Document-level middleware for deleteOne/deleteMany
-  schema.pre(['deleteOne', 'deleteMany'], { document: true, query: false }, async function (next) {
+  schema.pre(['deleteOne', 'deleteMany'], { document: true, query: false }, async function () {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Mongoose middleware 'this' type is dynamic
     if ((this as any).getOptions?.().hardDelete) {
-      return next();
+      return;
     }
     await this.softDelete();
   });
 
-  schema.pre(['findOneAndDelete'], { document: false, query: true }, async function (next) {
+  schema.pre(['findOneAndDelete'], { document: false, query: true }, async function () {
     if (this.getOptions().hardDelete) {
-      return next();
+      return;
     }
     // Auto-convert findOneAndDelete to soft delete instead of throwing
     // This is safer than throwing as it prevents accidental data loss
@@ -707,7 +704,6 @@ export const softDeletePlugin = (
     // This means the operation won't return the deleted document
     // If you need the document, use findOneAndUpdate with { $set: { deletedAt: new Date() } } directly
     this.setQuery({ _id: null }); // Set impossible filter to prevent actual deletion
-    return next();
   });
 
   schema.index({ deletedAt: 1 }, { sparse: true, background: false });

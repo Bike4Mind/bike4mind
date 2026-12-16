@@ -65,6 +65,8 @@ export interface ApiKeyInfo {
   allowedOrigins?: string[];
   /** OAuth clients allowed to mint identified sessions on this embed key. */
   identifiedClientIds?: string[];
+  /** Signed-in only: anonymous embed sessions and chats are refused. */
+  identifiedOnly?: boolean;
   /** White-label config for an embed key; drives the widget serve route theming. */
   branding?: IEmbedBranding;
   /** Spend ceiling in credits for an embed key. Present 0 = real cap; absent = uncapped. */
@@ -254,6 +256,7 @@ function toApiKeyInfo(v: {
   agentId?: string;
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
+  identifiedOnly?: boolean;
   branding?: IEmbedBranding;
   spendCap?: number;
   currentSpend?: number;
@@ -273,6 +276,7 @@ function toApiKeyInfo(v: {
     agentId: v.agentId,
     allowedOrigins: v.allowedOrigins,
     identifiedClientIds: v.identifiedClientIds,
+    identifiedOnly: v.identifiedOnly,
     branding: v.branding,
     spendCap: v.spendCap,
     currentSpend: v.currentSpend,

@@ -345,6 +345,11 @@ export interface AccessContext {
    */
   administeredOrgIds?: string[];
   /**
+   * Live Spaces the caller belongs to, resolved app-side (empty while `EnableSpaces` is off). A
+   * reader grant to one of these reaches the caller. Optional - absent -> no Space grants.
+   */
+  spaceIds?: string[];
+  /**
    * Caller's resolved entitlement keys (subscription- + tag-derived), resolved app-side
    * and injected here - core never imports the resolver or the Subscription model (same
    * seam as the retrieval path's `DataLakeAccessContext.entitlementKeys`). The management

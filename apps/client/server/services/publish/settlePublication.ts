@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Types } from 'mongoose';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
 import type { CitableSource, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
@@ -58,7 +59,7 @@ export async function settlePublication(input: SettlePublicationInput) {
   })
     .sort({ publishedAt: -1 })
     .lean<{
-      _id: unknown;
+      _id: Types.ObjectId;
       publicId: string;
       slug: string;
       tier: PublishScopeTier;
@@ -119,7 +120,7 @@ export async function settlePublication(input: SettlePublicationInput) {
     },
     // Upsert only for a first publish. If `existing` was deleted after the lookup, an upsert would
     // try to re-insert its _id over the soft-deleted row and fail with a duplicate key.
-    { upsert: !existing, new: true }
+    { upsert: !existing, returnDocument: 'after' }
   ).catch(async (err: unknown) => {
     await action.refund();
     throw err;

@@ -430,7 +430,8 @@ describe('provider admin key age alarms', () => {
     expect(description.length).toBeLessThanOrEqual(1024);
   });
 
-  it('is created on dev as well, under the dev prefix and namespace', async () => {
+  it('is created on dev when monitoring is opted in, under the dev prefix and namespace', async () => {
+    vi.stubEnv('ENABLE_MONITORING', 'true');
     await load('dev');
     expect(callFor(resources.alarm, 'ProviderAdminKeyAgeAlarm-openai')).toMatchObject({
       name: 'test-app-dev-provider-admin-key-age-openai',

@@ -176,7 +176,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     return this.model.findOneAndUpdate(
       { _id: id, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -188,7 +188,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     return this.model.findOneAndUpdate(
       { _id: id, status: EmailJobStatus.DRAFT },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

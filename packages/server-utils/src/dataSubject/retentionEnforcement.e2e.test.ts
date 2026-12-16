@@ -58,8 +58,13 @@ const EIGHT_YEARS_AGO = new Date('2032-01-01T00:00:00Z');
 const ERASED = new mongoose.Types.ObjectId();
 const LIVING = new mongoose.Types.ObjectId();
 
-// A numeric argument sets the id's timestamp; the rest stays unique.
-const idAt = (date: Date) => new mongoose.Types.ObjectId(Math.floor(date.getTime() / 1000));
+// The first four bytes are the id's timestamp; the rest of a fresh id keeps it unique.
+const idAt = (date: Date) => {
+  const seconds = Math.floor(date.getTime() / 1000)
+    .toString(16)
+    .padStart(8, '0');
+  return new mongoose.Types.ObjectId(seconds + new mongoose.Types.ObjectId().toHexString().slice(8));
+};
 
 async function insertLedger(date: Date, fields: Record<string, unknown>, updatedAt: Date = date) {
   const _id = idAt(date);

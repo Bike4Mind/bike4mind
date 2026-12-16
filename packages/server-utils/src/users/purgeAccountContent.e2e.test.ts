@@ -16,6 +16,7 @@ import {
   AppIdSchema,
   ConcurrencyConflictError,
   computeAppBundleHash,
+  FeedbackStatus,
   type AppBundleContent,
 } from '@bike4mind/common';
 import {
@@ -81,6 +82,7 @@ vi.mock('../billing/cancelAccountSubscriptions', () => ({
 }));
 
 import { purgeAccountContent } from './purgeAccountContent';
+import { SubjectMatcher } from '../dataSubject/subjectMatcher';
 import { completeAccountDeletion, type ErasureRegistry } from './completeAccountDeletion';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -555,7 +557,7 @@ describe('permanent personal-content purge', () => {
       email: 'reporter@example.test',
       deletion: { purgeStartedAt },
     });
-    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: 'New' });
+    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: FeedbackStatus.New });
     await FeedbackAiModel.create({
       feedbackId: report.id,
       inputHash: 'hash',
@@ -579,5 +581,43 @@ describe('permanent personal-content purge', () => {
     await purgeAccountContent(ownerId, { assertLease, logger });
     expect(await FeedbackAiModel.countDocuments()).toBe(0);
     expect(await collection('User').countDocuments({ _id: new mongoose.Types.ObjectId(ownerId) })).toBe(1);
+  });
+
+  describe('a personal lake carrying a Space grant row', () => {
+    const insertLake = async () => {
+      const lakeId = new mongoose.Types.ObjectId();
+      await collection('DataLake').insertOne({
+        _id: lakeId,
+        name: 'Personal lake',
+        slug: 'personal-space-lake',
+        createdByUserId: ownerId,
+        datalakeTag: 'datalake:personal-space-lake',
+        organizationId: null,
+      });
+      await collection('DataLakeAccessGrant').insertOne({
+        dataLakeId: String(lakeId),
+        principalType: 'space',
+        principalId: 'space-1',
+        role: 'reader',
+      });
+      return lakeId;
+    };
+
+    it('purges the lake and its grant rows instead of throwing', async () => {
+      const lakeId = await insertLake();
+
+      await purgeAccountContent(ownerId, { assertLease, logger });
+
+      expect(await collection('DataLake').countDocuments({ _id: lakeId })).toBe(0);
+      expect(await collection('DataLakeAccessGrant').countDocuments({ dataLakeId: String(lakeId) })).toBe(0);
+    });
+
+    it('is still read as owned by the subject', async () => {
+      const lakeId = await insertLake();
+
+      const { ownedIds } = await new SubjectMatcher({ userId: ownerId, emails: [] }).personalLakes();
+
+      expect([...ownedIds]).toEqual([String(lakeId)]);
+    });
   });
 });

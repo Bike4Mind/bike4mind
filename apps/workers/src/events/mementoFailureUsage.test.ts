@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { recordMementoFailureUsage, type MementoFailureUsageArgs } from './mementoFailureUsage';
 
@@ -133,7 +133,7 @@ describe('memento failure recording', () => {
     expect(event).not.toHaveProperty('fundingBreakdown');
     expect(event).not.toHaveProperty('writtenOffCredits');
     expect(event).not.toHaveProperty('sessionId');
-    expect(options).toEqual({ session: h.session });
+    expect(options).toEqual({ session: h.session, maxTimeMS: 500 });
     expect(h.steps).toEqual(['user', 'insert', 'commit', 'end']);
     expect(h.db.collection.mock.calls.map(([name]) => name)).toEqual(['users', 'organizations', 'usageevents']);
   });
@@ -144,7 +144,7 @@ describe('memento failure recording', () => {
     expect(h.organizations.updateOne).toHaveBeenCalledWith(
       { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
       { $inc: { __v: 1 } },
-      { session: h.session }
+      { session: h.session, maxTimeMS: 500 }
     );
     expect(h.events.insertOne.mock.calls[0][0]).toMatchObject({ ownerId: organizationId, ownerType: 'Organization' });
   });
@@ -159,8 +159,18 @@ describe('memento failure recording', () => {
         'accountFilePurge.startedAt': null,
       },
       { $inc: { __v: 1 } },
-      { projection: { _id: 1, organizationId: 1 }, returnDocument: 'after', session: h.session }
+      { projection: { _id: 1, organizationId: 1 }, returnDocument: 'after', session: h.session, maxTimeMS: 500 }
     );
+  });
+
+  it('limits the commit server-side and leaves session cleanup to the caller deadline', async () => {
+    await recordMementoFailureUsage(args());
+    expect(h.session.withTransaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxCommitTimeMS: 500,
+      readConcern: { level: 'snapshot' },
+      writeConcern: { w: 'majority' },
+    });
+    expect(h.session.endSession).toHaveBeenCalledExactlyOnceWith();
   });
 
   it.each([0, 1, 1499, -1, NaN, Infinity, 1500.5])(
@@ -281,7 +291,7 @@ describe('memento failure recording', () => {
     expect(await recordMementoFailureUsage(args())).toEqual({ status: 'unknown', reason: 'persistence_failed' });
     expect(h.events.insertOne).toHaveBeenCalledOnce();
     expect(h.users.findOneAndUpdate).toHaveBeenCalledOnce();
-    expect(h.session.endSession).toHaveBeenCalledWith({ timeoutMS: 100 });
+    expect(h.session.endSession).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('never retries insertion after commit acknowledgement loss', async () => {
@@ -313,6 +323,48 @@ describe('memento failure recording', () => {
     expect(h.events.insertOne).not.toHaveBeenCalled();
     expect(h.session.abortTransaction).toHaveBeenCalledOnce();
     expect(h.session.endSession).toHaveBeenCalledOnce();
+  });
+
+  describe('caller deadline', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('returns uncertainty at the deadline and starts no write once the stalled read settles', async () => {
+      vi.useFakeTimers();
+      let release!: (owner: { _id: mongoose.Types.ObjectId }) => void;
+      h.users.findOneAndUpdate.mockImplementation(
+        () =>
+          new Promise(resolve => {
+            release = resolve;
+          })
+      );
+      const settled = vi.fn();
+      const pending = recordMementoFailureUsage(args()).then(result => {
+        settled(result);
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(1_099);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual({ status: 'unknown', reason: 'persistence_failed' });
+      expect(h.session.endSession).not.toHaveBeenCalled();
+
+      release({ _id: new mongoose.Types.ObjectId(userId) });
+      await vi.waitFor(() => expect(h.session.endSession).toHaveBeenCalledOnce());
+      expect(h.events.insertOne).not.toHaveBeenCalled();
+      expect(h.session.commitTransaction).not.toHaveBeenCalled();
+      expect(h.steps).toEqual(['abort', 'end']);
+    });
+
+    it('returns uncertainty at the deadline when session cleanup stalls after commit', async () => {
+      vi.useFakeTimers();
+      h.session.endSession.mockImplementation(() => new Promise(() => {}));
+      const pending = recordMementoFailureUsage(args());
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(await pending).toEqual({ status: 'unknown', reason: 'persistence_failed' });
+      expect(h.steps).toEqual(['user', 'insert', 'commit']);
+    });
   });
 
   it('takes a deep snapshot before awaiting owner identity', async () => {

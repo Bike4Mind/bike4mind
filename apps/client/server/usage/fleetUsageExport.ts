@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { User, UsageEvent } from '@bike4mind/database';
 import {
+  CreditHolderType,
   FLEET_USAGE_DAY_MS,
   FLEET_USAGE_MAX_ROWS,
   FleetUsageExportQuerySchema,
@@ -58,6 +59,13 @@ function parseScope(raw: string | undefined): FleetUsageExportScope | null {
   }
 }
 
+// The scope schema spells owner types as string literals; the UsageEvent filter takes the enum.
+const OWNER_TYPES: Record<FleetUsageExportScope['owners'][number]['ownerType'], CreditHolderType> = {
+  User: CreditHolderType.User,
+  Organization: CreditHolderType.Organization,
+  Agent: CreditHolderType.Agent,
+};
+
 const sumFields = [
   'inputTokens',
   'outputTokens',
@@ -85,7 +93,7 @@ export async function readFleetUsageExport(
   // Both predicates constrain the database read, not just the returned payload.
   const cursor = UsageEvent.find({
     userId: { $in: scope.userIds },
-    $or: scope.owners.map(owner => ({ ownerId: owner.ownerId, ownerType: owner.ownerType })),
+    $or: scope.owners.map(owner => ({ ownerId: owner.ownerId, ownerType: OWNER_TYPES[owner.ownerType] })),
     createdAt: { $gte: new Date(start), $lt: new Date(end) },
   })
     .select(

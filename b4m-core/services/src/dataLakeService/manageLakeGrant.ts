@@ -6,6 +6,7 @@ import type {
   IDataLakeGrantOfferRepository,
   IDataLakeRepository,
   IOrganizationRepository,
+  ISpaceRepository,
   IUserRepository,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/utils';
@@ -13,7 +14,7 @@ import { canManageLake, type LakeGrant, type ManageActor } from './manageRule';
 import { assertLakeGrantable, isPlatformLake } from './assertLakeAccess';
 import { grantChange } from './diffLakeConfig';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
-import { refuseGrantWrite, refuseOwnerGrantChange } from './lakeGrantWriteRule';
+import { refuseGrantWrite, refuseOwnerGrantChange, refuseSpaceGrant } from './lakeGrantWriteRule';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
 import { cancelPendingOffer } from './cancelPendingOffer';
 import { createLakeGrantOffer, grantNeedsRecipientConsent } from './lakeGrantOffer';
@@ -33,12 +34,14 @@ interface ManageLakeGrantAdapters extends LakeConfigAuditAdapters {
     users: Pick<IUserRepository, 'findAllByEmailsOrUsernames'>;
     organizations: Pick<IOrganizationRepository, 'findMembershipOrgIds'>;
     grantOffers: Pick<IDataLakeGrantOfferRepository, 'create' | 'findPendingFor' | 'expirePendingFor' | 'resolve'>;
+    /** Wired only while `EnableSpaces` is on; absent refuses every Space grant. */
+    spaces?: Pick<ISpaceRepository, 'findLiveById'>;
   };
 }
 
 export interface GrantLakeAccessInput {
   principalType: DataLakePrincipalType;
-  /** The principal's id. An `organization` principal only - see `principalEmail`. */
+  /** The principal's id. An `organization` or `space` principal only - see `principalEmail`. */
   principalId?: string;
   /**
    * A `user` principal, named by email. The ONLY way to name one, deliberately: it is the only
@@ -157,6 +160,11 @@ export async function grantLakeAccess(
   const refusal = refuseGrantWrite(lake, { ...input, principalId });
   if (refusal) {
     throw new BadRequestError(refusal);
+  }
+  if (input.principalType === 'space') {
+    if (!db.spaces) throw new BadRequestError('Spaces are not available');
+    const spaceRefusal = refuseSpaceGrant(lake, await db.spaces.findLiveById(principalId), actor.userId);
+    if (spaceRefusal) throw new BadRequestError(spaceRefusal);
   }
   // The persisted row, not the ACTIVE grant set: a lapsed grant is still the row being overwritten,
   // so it is what the owner refusal and the expiry resolution below both have to be judged against.

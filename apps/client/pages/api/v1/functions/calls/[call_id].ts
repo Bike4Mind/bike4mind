@@ -18,7 +18,11 @@ const handler = nextRouteForContract(getFunctionCallContract, {
   await assertFunctionsEnabled(req.user);
   const call = await readFunctionCall(req.user, req.validatedParams.call_id);
   if (!call) throw new NotFoundError(FUNCTION_CALL_NOT_FOUND_MESSAGE);
-  return res.json(functionCallAnswer(call));
+  return res.json({
+    ...functionCallAnswer(call),
+    created_at: call.createdAt?.toISOString(),
+    updated_at: call.updatedAt?.toISOString(),
+  });
 });
 
 export default handler;

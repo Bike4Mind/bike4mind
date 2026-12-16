@@ -53,9 +53,9 @@ overrides:
   markdown-it@<14.3.3: ^14.3.3
   dompurify@>=3.0.0 <3.5.0: ^3.5.0
   decode-uri-component@>=0.5.0 <0.5.1: ^0.5.1
-  mongoose@>=8.0.0 <8.24.10: ^8.24.10
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   ws@>=8.0.0 <8.23.0: ^8.23.0
+  mongodb@>=7.0.0 <7.8.0: ^7.8.0
 
 patchedDependencies:
   '@mui/joy@5.0.0-beta.52':
@@ -288,7 +288,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@elevenlabs/client':
         specifier: ^1.39.0
         version: 1.39.0(@types/dom-mediacapture-record@1.0.22)
@@ -322,6 +322,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
       '@mui/icons-material':
         specifier: ^5.14.9
         version: 5.18.0(@mui/material@5.18.0(@emotion/react@11.14.0(@types/react@19.3.3)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
@@ -491,8 +494,8 @@ importers:
         specifier: ^3.0.2
         version: 3.0.2
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       next:
         specifier: 16.5.1
         version: 16.5.1(patch_hash=c3d0e2d8b05a131e37c540fb31a162073753ecaa68d76450a338a6d20690a8d8)(@babel/core@7.29.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.65.0)(@types/node@24.12.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -812,6 +815,9 @@ importers:
       eventsource-parser:
         specifier: ^3.1.0
         version: 3.1.0
+      graphql:
+        specifier: ^17.1.0
+        version: 17.1.0
       node-pty:
         specifier: 1.2.0-beta.15
         version: 1.2.0-beta.15
@@ -1105,7 +1111,7 @@ importers:
         version: link:../../b4m-core/utils
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
@@ -1149,8 +1155,8 @@ importers:
         specifier: ^7.8.0
         version: 7.10.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       playwright-core:
         specifier: 1.64.0
         version: 1.64.0
@@ -1372,8 +1378,8 @@ importers:
         version: link:../observability
     devDependencies:
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@6.0.3)(unrun@0.2.37)
@@ -1448,8 +1454,8 @@ importers:
         specifier: ^3.0.1
         version: 3.0.1
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@6.0.3)(unrun@0.2.37)
@@ -1601,13 +1607,19 @@ importers:
       '@bike4mind/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.1
-        version: 1.32.1(zod@4.6.6)
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
       zod:
         specifier: ^4.6.6
         version: 4.6.6
     devDependencies:
+      '@modelcontextprotocol/client':
+        specifier: 2.5.0
+        version: 2.5.0
+      '@modelcontextprotocol/ext-tasks':
+        specifier: 0.2.3
+        version: 0.2.3(@modelcontextprotocol/client@2.5.0)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
@@ -1790,8 +1802,8 @@ importers:
         specifier: ^3.12.4
         version: 3.12.4
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@6.0.3)(unrun@0.2.37)
@@ -1867,8 +1879,8 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@6.0.3)(unrun@0.2.37)
@@ -2045,6 +2057,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
       axios:
         specifier: 1.20.0
         version: 1.20.0
@@ -2103,8 +2118,8 @@ importers:
         specifier: ^15.2.0
         version: 15.2.0
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       ollama:
         specifier: ^0.6.3
         version: 0.6.3
@@ -2205,6 +2220,9 @@ importers:
       '@bike4mind/utils':
         specifier: workspace:*
         version: link:../../b4m-core/utils
+      '@modelcontextprotocol/client':
+        specifier: 2.5.0
+        version: 2.5.0
       '@types/better-sqlite3':
         specifier: ^7.6.13
         version: 7.6.13
@@ -2277,7 +2295,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -2285,11 +2303,11 @@ importers:
         specifier: ^1.11.23
         version: 1.11.23
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose-lean-virtuals:
         specifier: ^2.1.0
-        version: 2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 2.1.0(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       sst:
         specifier: 4.17.1
         version: 4.17.1
@@ -2446,8 +2464,8 @@ importers:
         specifier: ^14.0.2
         version: 14.0.6
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       sst:
         specifier: 4.17.1
         version: 4.17.1
@@ -2623,7 +2641,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@googleapis/drive':
         specifier: ^22.0.0
         version: 22.0.0
@@ -2658,11 +2676,11 @@ importers:
         specifier: ^9.0.3
         version: 9.0.3
       mongoose:
-        specifier: ^8.24.10
-        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^9.13.6
+        version: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose-lean-virtuals:
         specifier: ^2.1.0
-        version: 2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 2.1.0(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       nodemailer:
         specifier: ^10.2.1
         version: 10.2.1
@@ -3234,7 +3252,7 @@ packages:
     resolution: {integrity: sha512-dCUFBtNFLBKH01eDKFfC0DXfZGQimtFkxfzMfRAuURkbRM7aYOKzr3Yd5dTe30q2sDP6ocLtFKA0YM5DcprBnw==}
     peerDependencies:
       '@casl/ability': ^6.7.0
-      mongoose: ^8.24.10
+      mongoose: ^6.0.13 || ^7.0.0 || ^8.0.0 || ^9.0.0
 
   '@changesets/apply-release-plan@7.1.1':
     resolution: {integrity: sha512-9qPCm/rLx/xoOFXIHGB229+4GOL76S4MC+7tyOuTsR6+1jYlfFDQORdvwR5hDA6y4FL2BPt3qpbcQIS+dW85LA==}
@@ -4802,6 +4820,22 @@ packages:
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
+  '@modelcontextprotocol/client@2.5.0':
+    resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/core@2.5.0':
+    resolution: {integrity: sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/ext-tasks@0.2.3':
+    resolution: {integrity: sha512-MZKxyGKXDyZuc54GlnvzYBecBAlKNlYI/WgrTuIXLKV6h3ebDZU2sTpQpe7kKgKLJz0TTDIxmnM7HAmXL0GOcA==}
+    peerDependencies:
+      '@modelcontextprotocol/client': ^2.2.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/client':
+        optional: true
+
   '@modelcontextprotocol/sdk@1.32.1':
     resolution: {integrity: sha512-2DdE+SJDtzLEEWzY1ZjY7Q+VcPhcV1KisD3zI4u0XZyktsjHum1mwbMI+JaulUBi2OZk+KJAi2uPXzxichPkdw==}
     engines: {node: '>=18'}
@@ -4812,8 +4846,9 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@mongodb-js/saslprep@1.3.0':
-    resolution: {integrity: sha512-zlayKCsIjYb7/IdfqxorK5+xUMyi4vOKcFy10wKJYc63NSdKI8mNME+uJqfatkPmOSMMUiojrL58IePKBm3gvQ==}
+  '@modelcontextprotocol/server@2.5.0':
+    resolution: {integrity: sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g==}
+    engines: {node: '>=20'}
 
   '@mongodb-js/saslprep@1.6.0':
     resolution: {integrity: sha512-19jGXfpctLDJUELLUZGJ5BllcLT7rHdF+gTTaN2jzqu0bGkUhpdcYtgK2Vux+g3zuBAa0TM/W666QMIjYhYujw==}
@@ -6819,9 +6854,6 @@ packages:
   '@types/webxr@0.5.24':
     resolution: {integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==}
 
-  '@types/whatwg-url@11.0.5':
-    resolution: {integrity: sha512-coYR071JRaHa+xoEvvYqvnIHaVqaYrLPbsufM9BF63HkwI5Lgmy2QR8Q5K/lYDYo5AK82wOvSOS0UsLTpTG7uQ==}
-
   '@types/whatwg-url@13.0.0':
     resolution: {integrity: sha512-N8WXpbE6Wgri7KUSvrmQcqrMllKZ9uxkYWMt+mCSGwNc0Hsw9VQTW7ApqI4XNrx6/SaM2QQJCzMPDEXE058s+Q==}
 
@@ -7777,14 +7809,6 @@ packages:
     resolution: {integrity: sha512-EWazOblFYUvlGZcfGhPUPmYh3nikUxBVb+y9MJun5f3hBi812X+8MSQTujLBtgK3cf51fJWbWfOjyeO954d+Eg==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
-
-  bson@6.10.4:
-    resolution: {integrity: sha512-WIsKqkSC0ABoBJuT1LEX+2HEvNmNKKgnTAyd0fL8qzK4SH2i9NXg+t08YtdZp/V9IZ33cxe3iV4yM0qg8lMQng==}
-    engines: {node: '>=16.20.1'}
-
-  bson@7.3.1:
-    resolution: {integrity: sha512-h/C0qe6857pQhcSJHLfsR1uYGj98Ge3wKAD3Ed9KqH3wcVh+BM4Jq4xISD7vs9OPuT07n+q3QQVjslJ286j6ag==}
-    engines: {node: '>=20.19.0'}
 
   bson@7.3.4:
     resolution: {integrity: sha512-eb33j2Ha6xgygjJ8bhI3sYaI9cLAbSaopZLRJQ5/rxk32XyBSoVVcbeHIzVGJx1SyQpyyoElkoEZgQrg+RVVoA==}
@@ -9439,6 +9463,10 @@ packages:
     resolution: {integrity: sha512-Chq1s4CY7jmh8gO2qvLIJyfCDIN+EHLFW/9iShnp1z8FjBQMoodWP1kDC36VAMXXIvAjj4ARa7ntfAV2BrjsbA==}
     engines: {node: ^12.22.0 || ^14.16.0 || ^16.0.0 || >=17.0.0}
 
+  graphql@17.1.0:
+    resolution: {integrity: sha512-JKCOa7rSQNrket/JFhuua86hljUO+IIpyUHfKxlKD6FEfbrLX8jc1FDrA0KPKI+s8OspBCF/5npYccAICHXPpQ==}
+    engines: {node: ^22.0.0 || ^24.0.0 || >=26.0.0}
+
   gtoken@8.0.0:
     resolution: {integrity: sha512-+CqsMbHPiSTdtSO14O51eMNlrp9N79gmeqmXeouJOhfucAedHw9noVe/n5uJk3tbKE6a+6ZCQg3RPhVhHByAIw==}
     engines: {node: '>=18'}
@@ -10232,9 +10260,9 @@ packages:
   jws@4.0.1:
     resolution: {integrity: sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA==}
 
-  kareem@2.6.3:
-    resolution: {integrity: sha512-C3iHfuGUXK2u8/ipq9LfjFfXFxAZMQJJq7vLS45r3D9Y2xQ/m4S8zaR4zMLFWh9AsNPXmcFfUDhTEO8UIC/V6Q==}
-    engines: {node: '>=12.0.0'}
+  kareem@3.4.1:
+    resolution: {integrity: sha512-UlgCAFNAdk/HLSsbfkmbH8pJqpEN52Ek8RG53Ys1i3Q3gbCQruSrWpplZlgIGyDHX/LNoLW97ei3OG43s7UhUA==}
+    engines: {node: '>=18.0.0'}
 
   katex@0.18.10:
     resolution: {integrity: sha512-/B6p9eY9DX7aHBfpkHdpirDTZ5QH9xTwL9y837PWuzuv41O5jFdqNQwVQEQsimY0/iVNkwBY4+4hMfhQ7d4Dbw==}
@@ -10897,13 +10925,6 @@ packages:
     resolution: {integrity: sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==}
     hasBin: true
 
-  mongodb-connection-string-url@3.0.2:
-    resolution: {integrity: sha512-rMO7CGo/9BFwyZABcKAWL8UJwH/Kc2x0g72uhDWzG48URRax5TCIcJ7Rc3RZqffZzO/Gwff/jyKwCU9TN8gehA==}
-
-  mongodb-connection-string-url@7.0.1:
-    resolution: {integrity: sha512-h0AZ9A7IDVwwHyMxmdMXKy+9oNlF0zFoahHiX3vQ8e3KFcSP3VmsmfvtRSuLPxmyv2vjIDxqty8smTgie/SNRQ==}
-    engines: {node: '>=20.19.0'}
-
   mongodb-connection-string-url@7.0.3:
     resolution: {integrity: sha512-5I/pX3C2gPEz1EDdYMdZwBx1b/jE/f+J+KItSUJ02uQZ66bbe7kHKjv2uqCHJWaMCagem3dyfWqoAcv+XYZ6aw==}
     engines: {node: '>=20.19.0'}
@@ -10915,33 +10936,6 @@ packages:
   mongodb-memory-server@11.3.0:
     resolution: {integrity: sha512-8ZCDrraqKqmAikoeKuEq+16jeWdVKwjtEAuMxxeQctHiGSGYt17W9LmoRzV1Nwnz7owyxwDKMhow4IVkNYYRKw==}
     engines: {node: '>=20.19.0'}
-
-  mongodb@6.20.0:
-    resolution: {integrity: sha512-Tl6MEIU3K4Rq3TSHd+sZQqRBoGlFsOgNrH5ltAcFBV62Re3Fd+FcaVf8uSEQFOJ51SDowDVttBTONMfoYWrWlQ==}
-    engines: {node: '>=16.20.1'}
-    peerDependencies:
-      '@aws-sdk/credential-providers': ^3.188.0
-      '@mongodb-js/zstd': ^1.1.0 || ^2.0.0
-      gcp-metadata: ^5.2.0
-      kerberos: ^2.0.1
-      mongodb-client-encryption: '>=6.0.0 <7'
-      snappy: ^7.3.2
-      socks: ^2.7.1
-    peerDependenciesMeta:
-      '@aws-sdk/credential-providers':
-        optional: true
-      '@mongodb-js/zstd':
-        optional: true
-      gcp-metadata:
-        optional: true
-      kerberos:
-        optional: true
-      mongodb-client-encryption:
-        optional: true
-      snappy:
-        optional: true
-      socks:
-        optional: true
 
   mongodb@7.10.0:
     resolution: {integrity: sha512-BQuCo2KC+3iqWKYDJNMX3m/v5brHryW8HFzNLhZ0JVhfAxmAYd9n7bnFrbUj01vhQB6jc3EibillgxioT9ruxw==}
@@ -10970,8 +10964,8 @@ packages:
       socks:
         optional: true
 
-  mongodb@7.5.0:
-    resolution: {integrity: sha512-5FnrEDLnvp6ycUOGLNLLU33BfCx2qmp2mJjGPDwKLruYsVzXVSK5fsGpoDXvsXJwBfBsD7ebMRdawbDxC2814g==}
+  mongodb@7.9.1:
+    resolution: {integrity: sha512-OWtk/bcf8tx4Qe6lB8OsMksOwGGhC2FH+zl5UNwE+L7uz2VQDhCcnJThAvInEaBrEDaSsUWlMRbuFR4/TjF44w==}
     engines: {node: '>=20.19.0'}
     peerDependencies:
       '@aws-sdk/credential-providers': ^3.806.0
@@ -11001,11 +10995,11 @@ packages:
     resolution: {integrity: sha512-1fBeyRGzwB1yHs9L/q6QBybMgJmTcgZ8v1mjCEpRTP7FNOTOMo2yzSJmOBT9gJcpOso+mOHNQiXDfYzvMLIFTw==}
     engines: {node: '>=16.20.1'}
     peerDependencies:
-      mongoose: ^8.24.10
+      mongoose: '>=8.0.0 || ^9.0.0-0'
 
-  mongoose@8.24.12:
-    resolution: {integrity: sha512-Mr36sdQfeh7u33UiWSr1A8gN6it+PWNI7evEYNejmE7xXk8gEAqfzR7yyK53c/DvmMrkdxVHjz6Lj09Ihp2ylA==}
-    engines: {node: '>=16.20.1'}
+  mongoose@9.13.6:
+    resolution: {integrity: sha512-rvMnIP0Vrt17B+9HebV2SBI0KefT/3jlQpwIe5MDSWdVkpyKvS6eMWt+YA4bGdiYJYGVCR6ja/vDd9Udj0wE9w==}
+    engines: {node: '>=20.19.0'}
 
   motion-dom@11.18.1:
     resolution: {integrity: sha512-g76KvA001z+atjfxczdRtw/RXOM3OMSdd1f4DL77qCTF/+avrRJiawSG4yDibEQ215sr9kpinSlX2pCTJ9zbhw==}
@@ -11021,9 +11015,9 @@ packages:
     resolution: {integrity: sha512-ikJRQTk8hw5DEoFVxHG1Gn9T/xcjtdnOKIU1JTmGjZZlg9LST2mBLmcX3/ICIbgJydT2GOc15RnNy5mHmzfSew==}
     engines: {node: '>=4.0.0'}
 
-  mquery@5.0.1:
-    resolution: {integrity: sha512-C99lWV0TFI34pS008jBsi3JrE2xZPnTgUw5yApQR71nRP0hxLy8D5m1Lbbk83c8AQWJwdJ0329HzFtZ1MRTUIw==}
-    engines: {node: '>=14.0.0'}
+  mquery@6.0.1:
+    resolution: {integrity: sha512-/Nijmq3JcpHwDM+5CwBp5yEl6fUa6jLsIhPsoQywlGXU/ZrKIvSpBzfaGnW9BLqcne/CoUwd1ch7MRqptDgFTA==}
+    engines: {node: '>=20.19.0'}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -12489,8 +12483,8 @@ packages:
     resolution: {integrity: sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==}
     engines: {node: '>= 0.4'}
 
-  sift@17.1.3:
-    resolution: {integrity: sha512-Rtlj66/b0ICeFzYTuNvX/EF1igRbbnGSvEyT79McoZa/DeGhMyC5pWKOEsZKnpkqtSeovd5FL/bjHWC3CIIvCQ==}
+  sift@17.1.4:
+    resolution: {integrity: sha512-/OIVvj9Ts1mFwTYzW09YODMPeIOnDoigMOvKSIN44OmaCyhuCH/05UPF45XW7Ax0snmzDzCzdlSYqvqsn8+sIg==}
 
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
@@ -13016,10 +13010,6 @@ packages:
 
   tr46@1.0.1:
     resolution: {integrity: sha512-dTpowEjclQ7Kgx5SdBkqRzVhERQXov8/l9Ft9dVM9fmg0W0KQSVaXX9T4i6twCPNtYiZM53lpSSUAwJbFPOHxA==}
-
-  tr46@5.1.1:
-    resolution: {integrity: sha512-hdF5ZgjTqgAntKkklYw0R03MG2x/bSzTtkxmIRw/sTNV8YXsCJ1tfLAX23lhxhHJlEf3CRCOCGGWw3vI3GaSPw==}
-    engines: {node: '>=18'}
 
   tr46@6.0.0:
     resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
@@ -13582,10 +13572,6 @@ packages:
   webidl-conversions@4.0.2:
     resolution: {integrity: sha512-YQ+BmxuTgd6UXZW3+ICGfyqRyHXVlD5GtQr5+qjiNW7bF0cqrzX500HVXPBOvgXb5YnzDd+h0zqyv61KUD7+Sg==}
 
-  webidl-conversions@7.0.0:
-    resolution: {integrity: sha512-VwddBukDzu71offAQR975unBIGqfKZpM+8ZX6ySk8nYhVoo5CYaZyzt3YBvYtRtO+aoGlqxPg/B87NGVZ/fu6g==}
-    engines: {node: '>=12'}
-
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
     engines: {node: '>=20'}
@@ -13609,10 +13595,6 @@ packages:
   whatwg-mimetype@5.0.0:
     resolution: {integrity: sha512-sXcNcHOC51uPGF0P/D4NVtrkjSU2fNsm9iog4ZvZJsL3rjoDAzXZhkm2MWt1y+PUdggKAYVoMAIYcs78wJ51Cw==}
     engines: {node: '>=20'}
-
-  whatwg-url@14.2.0:
-    resolution: {integrity: sha512-De72GdQZzNTUBBChsXueQUnPKDkg/5A5zp7pFDuQAj5UFoENpiACU0wlCvzpAGnTkj++ihpKwKyYewn/XNUbKw==}
-    engines: {node: '>=18'}
 
   whatwg-url@15.1.0:
     resolution: {integrity: sha512-2ytDk0kiEj/yu90JOAp44PVPUkO9+jVhyf+SybKlRHSDlvOOZhdPIrr7xTH64l4WixO2cP+wQIcgujkGBPPz6g==}
@@ -14829,10 +14811,10 @@ snapshots:
     dependencies:
       '@ucast/mongo2js': 1.4.1
 
-  '@casl/mongoose@8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))':
+  '@casl/mongoose@8.0.5(@casl/ability@6.8.1)(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))':
     dependencies:
       '@casl/ability': 6.8.1
-      mongoose: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongoose: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
 
   '@changesets/apply-release-plan@7.1.1':
     dependencies:
@@ -16651,6 +16633,27 @@ snapshots:
 
   '@mixmark-io/domino@2.2.0': {}
 
+  '@modelcontextprotocol/client@2.5.0':
+    dependencies:
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.0
+      cross-spawn: 7.1.2
+      eventsource: 3.0.7
+      eventsource-parser: 3.1.0
+      jose: 6.2.12
+      pkce-challenge: 5.0.1
+      zod: 4.6.6
+
+  '@modelcontextprotocol/core@2.5.0':
+    dependencies:
+      zod: 4.6.6
+
+  '@modelcontextprotocol/ext-tasks@0.2.3(@modelcontextprotocol/client@2.5.0)':
+    dependencies:
+      zod: 4.6.6
+    optionalDependencies:
+      '@modelcontextprotocol/client': 2.5.0
+
   '@modelcontextprotocol/sdk@1.32.1(zod@4.6.6)':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.23)
@@ -16673,9 +16676,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mongodb-js/saslprep@1.3.0':
+  '@modelcontextprotocol/server@2.5.0':
     dependencies:
-      sparse-bitfield: 3.0.3
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.0
+      zod: 4.6.6
 
   '@mongodb-js/saslprep@1.6.0':
     dependencies:
@@ -17182,8 +17187,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@opentelemetry/api@1.9.0':
-    optional: true
+  '@opentelemetry/api@1.9.0': {}
 
   '@oxc-project/types@0.127.0':
     optional: true
@@ -18585,10 +18589,6 @@ snapshots:
 
   '@types/webxr@0.5.24': {}
 
-  '@types/whatwg-url@11.0.5':
-    dependencies:
-      '@types/webidl-conversions': 7.0.3
-
   '@types/whatwg-url@13.0.0':
     dependencies:
       '@types/webidl-conversions': 7.0.3
@@ -19552,10 +19552,6 @@ snapshots:
       electron-to-chromium: 1.5.422
       node-releases: 2.0.54
       update-browserslist-db: 1.3.2(browserslist@4.28.9)
-
-  bson@6.10.4: {}
-
-  bson@7.3.1: {}
 
   bson@7.3.4: {}
 
@@ -21531,6 +21527,8 @@ snapshots:
 
   graphql@16.14.2: {}
 
+  graphql@17.1.0: {}
+
   gtoken@8.0.0:
     dependencies:
       gaxios: 7.2.0
@@ -22463,7 +22461,7 @@ snapshots:
       jwa: 2.0.1
       safe-buffer: 5.2.1
 
-  kareem@2.6.3: {}
+  kareem@3.4.1: {}
 
   katex@0.18.10:
     dependencies:
@@ -23444,16 +23442,6 @@ snapshots:
     dependencies:
       minimist: 1.2.8
 
-  mongodb-connection-string-url@3.0.2:
-    dependencies:
-      '@types/whatwg-url': 11.0.5
-      whatwg-url: 14.2.0
-
-  mongodb-connection-string-url@7.0.1:
-    dependencies:
-      '@types/whatwg-url': 13.0.0
-      whatwg-url: 14.2.0
-
   mongodb-connection-string-url@7.0.3:
     dependencies:
       '@types/whatwg-url': 13.0.0
@@ -23467,7 +23455,7 @@ snapshots:
       find-cache-dir: 3.3.2
       follow-redirects: 1.16.2(debug@4.4.3)
       https-proxy-agent: 7.0.6(supports-color@10.2.2)
-      mongodb: 7.5.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongodb: 7.10.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       new-find-package-json: 2.0.0
       semver: 7.8.5
       tar-stream: 3.2.2
@@ -23503,15 +23491,6 @@ snapshots:
       - socks
       - supports-color
 
-  mongodb@6.20.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
-    dependencies:
-      '@mongodb-js/saslprep': 1.3.0
-      bson: 6.10.4
-      mongodb-connection-string-url: 3.0.2
-    optionalDependencies:
-      '@aws-sdk/credential-providers': 3.1050.0
-      socks: 2.8.6
-
   mongodb@7.10.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
     dependencies:
       '@mongodb-js/saslprep': 1.6.0
@@ -23521,29 +23500,29 @@ snapshots:
       '@aws-sdk/credential-providers': 3.1050.0
       socks: 2.8.6
 
-  mongodb@7.5.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
+  mongodb@7.9.1(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
     dependencies:
       '@mongodb-js/saslprep': 1.6.0
-      bson: 7.3.1
-      mongodb-connection-string-url: 7.0.1
+      bson: 7.3.4
+      mongodb-connection-string-url: 7.0.3
     optionalDependencies:
       '@aws-sdk/credential-providers': 3.1050.0
       socks: 2.8.6
 
-  mongoose-lean-virtuals@2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)):
+  mongoose-lean-virtuals@2.1.0(mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)):
     dependencies:
-      mongoose: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongoose: 9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mpath: 0.8.4
 
-  mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
+  mongoose@9.13.6(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
     dependencies:
-      bson: 6.10.4
-      kareem: 2.6.3
-      mongodb: 6.20.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      '@standard-schema/spec': 1.1.0
+      kareem: 3.4.1
+      mongodb: 7.9.1(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mpath: 0.9.0
-      mquery: 5.0.1
+      mquery: 6.0.1
       ms: 2.1.3
-      sift: 17.1.3
+      sift: 17.1.4
     transitivePeerDependencies:
       - '@aws-sdk/credential-providers'
       - '@mongodb-js/zstd'
@@ -23552,7 +23531,6 @@ snapshots:
       - mongodb-client-encryption
       - snappy
       - socks
-      - supports-color
 
   motion-dom@11.18.1:
     dependencies:
@@ -23564,11 +23542,7 @@ snapshots:
 
   mpath@0.9.0: {}
 
-  mquery@5.0.1:
-    dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - supports-color
+  mquery@6.0.1: {}
 
   mri@1.2.0: {}
 
@@ -25472,7 +25446,7 @@ snapshots:
       side-channel-map: 1.0.1
       side-channel-weakmap: 1.0.2
 
-  sift@17.1.3: {}
+  sift@17.1.4: {}
 
   siginfo@2.0.0: {}
 
@@ -26020,10 +25994,6 @@ snapshots:
   tr46@0.0.3: {}
 
   tr46@1.0.1:
-    dependencies:
-      punycode: 2.3.1
-
-  tr46@5.1.1:
     dependencies:
       punycode: 2.3.1
 
@@ -26679,8 +26649,6 @@ snapshots:
 
   webidl-conversions@4.0.2: {}
 
-  webidl-conversions@7.0.0: {}
-
   webidl-conversions@8.0.1: {}
 
   webrtc-adapter@9.0.6:
@@ -26696,11 +26664,6 @@ snapshots:
   whatwg-mimetype@4.0.0: {}
 
   whatwg-mimetype@5.0.0: {}
-
-  whatwg-url@14.2.0:
-    dependencies:
-      tr46: 5.1.1
-      webidl-conversions: 7.0.0
 
   whatwg-url@15.1.0:
     dependencies:

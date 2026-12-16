@@ -48,7 +48,7 @@ import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
-import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
+import { closingText, lastRanModelOf, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
@@ -77,7 +77,7 @@ import {
 } from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
-import { useLoop } from './LoopBar';
+import { LoopHeaderControls, useLoop } from './LoopBar';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
 import { AgentsPlace } from './rail/AgentsPlace';
 import { agentsBoard } from './rail/agentsBoard';
@@ -2103,7 +2103,10 @@ export function ChatShell({
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
       const reportFailure = (message: string) =>
-        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+        setDeleteFailures(current => [
+          ...current,
+          { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
+        ]);
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
         return;
@@ -2129,7 +2132,14 @@ export function ChatShell({
           setDeletingIds(new Set(pending));
         });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
+  );
+
+  const onDeleteMany = useCallback(
+    (sessionIds: readonly string[]) => {
+      for (const id of sessionIds) if (!pendingDeletions.current.has(id)) onDelete(id, false);
+    },
+    [onDelete]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2386,6 +2396,7 @@ export function ChatShell({
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
           defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
           onDelete={onDelete}
           onClose={() => setDeleteRequest(null)}
         />
@@ -2521,6 +2532,7 @@ export function ChatShell({
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
             onDelete={openDeleteDialog}
+            onDeleteMany={onDeleteMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2704,34 +2716,13 @@ export function ChatShell({
                   }}
                 >
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
-                    <Box
-                      role="status"
-                      data-testid="loop-header-status"
-                      sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
-                    >
-                      <Button
-                        size="sm"
-                        variant="soft"
-                        color={loop.phase === 'paused' ? 'warning' : 'neutral'}
-                        onClick={() => {
-                          if (!panelShown) togglePanel();
-                          if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
-                        }}
-                        data-testid="loop-header-open-btn"
-                      >
-                        Loop {loop.phase}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="plain"
-                        color="neutral"
-                        aria-label="Stop loop"
-                        data-testid="loop-header-stop-btn"
-                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
-                      >
-                        Stop
-                      </Button>
-                    </Box>
+                    <LoopHeaderControls
+                      state={loop}
+                      onOpen={() => {
+                        if (!panelShown) togglePanel();
+                        if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
+                      }}
+                    />
                   )}
                   {panelAvailable && (
                     <Tooltip
@@ -2798,7 +2789,15 @@ export function ChatShell({
                           : undefined
                       }
                       onCopy={kind =>
-                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                        void sessionCopy.copy(
+                          {
+                            id: persistedId,
+                            model: conversation.session?.model ?? '',
+                            engine: conversation.session?.engine,
+                            lastModel: lastRanModelOf(conversation.messages),
+                          },
+                          kind
+                        )
                       }
                     />
                   )}

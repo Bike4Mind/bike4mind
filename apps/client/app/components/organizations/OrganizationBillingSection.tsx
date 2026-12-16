@@ -138,7 +138,7 @@ const SubscriptionModal = ({
         <Box className="organization-billing-container">
           <Typography level="body-md" color="neutral" mb={3} className="organization-billing-modal-description">
             {subscription
-              ? 'Add more seats to your team subscription. Changes will be reflected in your next billing cycle.'
+              ? 'Added seats are charged right away, prorated for the rest of your billing period. Removing seats lowers your next bill, with no refund for the current period.'
               : 'Choose the number of seats for your team subscription.'}
           </Typography>
 

@@ -36,7 +36,7 @@ const STATES_AUTH = /\bauthOrigin\b|\b(?:request|execution)TurnAuth\(/;
  */
 const FORWARDERS = new Map<string, string>([
   [
-    'apps/client/pages/api/chat.ts',
+    'apps/client/server/chatCompletion/turns/chatTurnRoute.ts',
     'Spreads the turnAuth that the shared session turn core derived with requestTurnAuth(req).',
   ],
   [

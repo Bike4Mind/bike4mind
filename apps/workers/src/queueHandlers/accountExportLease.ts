@@ -72,7 +72,7 @@ export async function claimAccountExportLease(
         },
       },
     },
-    { new: true, projection: { email: 1 } }
+    { returnDocument: 'after', projection: { email: 1 } }
   ).lean<{ email?: string | null }>();
   if (!claimed) return null;
 

@@ -84,7 +84,7 @@ const handler = baseApi().put(
     const updatedModal = await ModalModel.findOneAndUpdate(
       { _id: id },
       { $set: updateData },
-      { new: true, runValidators: true } // Return the updated modal and ensure schema validations are applied
+      { returnDocument: 'after', runValidators: true } // Return the updated modal and ensure schema validations are applied
     );
 
     if (!updatedModal) throw new NotFoundError('Modal not found');

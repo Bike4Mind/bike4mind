@@ -10,7 +10,7 @@ tags: [artifacts, code, components, creative, beta]
 
 *(Beta feature - turn it on in [Profile > Settings > General > Beta Features](./profile-settings.md#beta-features))*
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is disabled with the note "Disabled by administrator", contact your organization admin to request access.
+> **Availability:** An administrator can turn this feature off. If the toggle is disabled with the note "Disabled by administrator", ask your administrator to enable it.
 
 Artifacts are interactive pieces of content that AI can generate during your conversations. They go beyond simple code blocks to provide live previews, version history, and publishing as a live link.
 
@@ -56,11 +56,15 @@ Interactive charts built with the Recharts library.
 
 ### Code Snippets
 
-Syntax-highlighted code in the language the AI specifies.
+Syntax-highlighted code in the language the AI specifies, or TypeScript when it specifies none.
 
 ### Python
 
 Python artifacts have their own viewer.
+
+### Other types
+
+Some tools produce their own artifact types, such as **Financial Model** artifacts from [Lattice](./lattice.md) and **Blog Draft** artifacts.
 
 ---
 
@@ -79,7 +83,7 @@ The artifact appears as a card in the conversation. The card has a copy button, 
 
 ### Viewing Artifacts
 
-Open an artifact in the full viewer from its card. The viewer has **Preview** and **Code** tabs for the rendered output and the source.
+Open an artifact in the full viewer from its card. For React, HTML and Mermaid artifacts, the viewer has **Preview** and **Code** tabs for the rendered output and the source.
 
 ### Editing Artifacts
 
@@ -87,13 +91,13 @@ React and Python artifacts can be edited in the viewer:
 
 1. Click **Enable Edit Mode** and confirm the warning
 2. Change the code
-3. Click **Save** to save the change as a new version
+3. Click **Save** (**Save to Database** for an artifact that is not saved yet) to save the change as a new version
 
 While in edit mode, **Lock** leaves edit mode and **Revert** discards your unsaved changes.
 
 ### Version History
 
-Each save creates a new version. In the viewer, the **Version** dropdown lists the versions, newest first, and marks the latest one. Pick a version to view it.
+Each save creates a new version. In the React and Python viewers, and on an artifact's own page opened from the Artifacts library, the **Version** dropdown lists the versions, newest first, and marks the latest one **Latest**. Pick a version to view it.
 
 ---
 
