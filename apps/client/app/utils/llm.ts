@@ -336,6 +336,12 @@ export async function createOptimisticQuest(
       if (!data.streamingStarted) {
         useStreamingState.getState().startStreaming(data.session.id);
       }
+      // A finished quest gets no further frame and the quest read omits creditsUsed, so the credits chip
+      // would wait for a reload. This only takes effect when the real list already exists (the
+      // session.created migration ran first); otherwise migrateQuests refetches it after seeding.
+      if (isSettledQuest(data.quest)) {
+        void queryClient.invalidateQueries({ queryKey: ['quests', 'session', data.session.id], exact: true });
+      }
     }
     return data;
   } catch (error) {
