@@ -59,6 +59,8 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
   'update',
   'visibility',
   'transfer-ownership',
+  /** A personal lake moved to platform ownership: owner grant, demotions, `ownerKind` and budget. */
+  'transfer-to-platform',
   'archive',
   'unarchive',
   'delete',
@@ -244,10 +246,10 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   lakeMemoryRehomeAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
-  // Platform-owner bookkeeping, set when a platform lake is created or released; no editor writes it yet.
-  ownerKind: 'excluded',
+  // Platform-owner bookkeeping; `ownerKind` and the budget are operator choices, so they are audited.
+  ownerKind: 'audited',
   releasedAt: 'excluded',
-  researchBudgetMonthlyUsd: 'excluded',
+  researchBudgetMonthlyUsd: 'audited',
 } as const satisfies Record<keyof IDataLake, 'audited' | 'excluded'>;
 
 /** The audited keys as a precise literal union, derived from the map so the two cannot drift. */
