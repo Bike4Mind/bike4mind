@@ -322,7 +322,16 @@ export function ReplyBox({
         for (const message of event.returned.messages) earlyReturns.current.set(message.id, event.returned);
       }
       const id = queuedId.current;
-      if (id && !ids.has(id)) {
+      if (!showQueueInHistory && event.returned && !sendingRef.current) {
+        // The host hands back the whole batch, which may include drafts queued before this box
+        // mounted or a return that lands before the first queue read resolves. Reversed so the
+        // restored text keeps its original order.
+        const { returned } = event;
+        for (const message of [...returned.messages].reverse()) {
+          if (!ids.has(message.id)) restoreQueued(message.id, returned);
+        }
+        if (id && !ids.has(id)) queuedId.current = null;
+      } else if (id && !ids.has(id)) {
         queuedId.current = null;
         if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
       }

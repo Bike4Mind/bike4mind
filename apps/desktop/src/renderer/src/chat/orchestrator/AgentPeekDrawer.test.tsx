@@ -607,6 +607,32 @@ describe('AgentPeekDrawer', () => {
     expect(input().value).toBe('use the second clip');
   });
 
+  it.each([false, true])(
+    'puts back every draft the Stop return hands back (before the first queue read: %s)',
+    async beforeRead => {
+      const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+      const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+      let finishRead: (messages: ChatQueuedMessage[]) => void = () => {};
+      chat.getQueuedMessages.mockReturnValue(new Promise(resolve => (finishRead = resolve)));
+      await themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming: true, stop: () => undefined }}
+        />
+      );
+      if (!beforeRead) await act(async () => finishRead([first, second]));
+      await act(async () =>
+        queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+      );
+      if (beforeRead) await act(async () => finishRead([]));
+      expect(input().value).toBe('first\n\nsecond');
+    }
+  );
+
   it('shows the error when the send is refused or throws', async () => {
     chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Signed out' });
     await renderDrawer(agentFixture('a1'));
