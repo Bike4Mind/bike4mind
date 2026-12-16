@@ -6,7 +6,7 @@
  * Lakes are left out: a lake search needs the caller to name at most two lakes and bills per lake, and fetching a
  * passage's file needs files:read, which this toolset's scope does not cover.
  */
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { isObjectId } from '../../ids';
 import { fail } from '../../results';
