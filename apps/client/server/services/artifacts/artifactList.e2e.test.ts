@@ -133,6 +133,24 @@ describe('artifact list - database sort and paging', () => {
     expect(ids(await list({ sortBy, sortOrder }))).toEqual(expected);
   });
 
+  it.each([
+    ['asc', ['add', 'counter', 'gear', 'user']],
+    ['desc', ['user', 'gear', 'counter', 'add']],
+  ])('sorts titles case-insensitively %s and pages through them', async (sortOrder, expected) => {
+    await seedArtifacts([
+      seedArtifact('user', { title: 'User Login' }),
+      seedArtifact('add', { title: 'add' }),
+      seedArtifact('counter', { title: 'Counter Component' }),
+      seedArtifact('gear', { title: 'gear_ratio' }),
+    ]);
+
+    expect(ids(await list({ sortBy: 'title', sortOrder }))).toEqual(expected);
+
+    const paged = [...ids(await list({ sortBy: 'title', sortOrder, limit: 2 }))];
+    paged.push(...ids(await list({ sortBy: 'title', sortOrder, limit: 2, offset: 2 })));
+    expect(paged).toEqual(expected);
+  });
+
   it('returns an empty page past the end', async () => {
     await seedArtifacts([seedArtifact('a'), seedArtifact('b')]);
 
