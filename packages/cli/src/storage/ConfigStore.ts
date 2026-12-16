@@ -2211,7 +2211,7 @@ export class ConfigStore {
     } catch (error) {
       if (!global) throw error;
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Removed '${toolName}' from the global trusted list, but: ${reason}`, { cause: error });
+      throw new Error(`Removed '${toolName}' from the global trusted list, but: ${reason}`);
     }
   }
 
