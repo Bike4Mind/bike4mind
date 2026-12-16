@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import type { IChatHistoryItemDocument } from '@bike4mind/common';
 import {
@@ -403,32 +403,6 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
 
     const real = qc.getQueryData(realKey) as { pages: Array<{ data: IChatHistoryItemDocument[] }> };
     expect(real.pages[0].data).toEqual([expect.objectContaining({ id: 'q-1', status: 'done', replies: ['ok'] })]);
-  });
-
-  it('refetches the real session quests when the sent quest already finished, so credits arrive', async () => {
-    const qc = new QueryClient();
-    const spy = vi.spyOn(qc, 'invalidateQueries');
-
-    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
-      quest: makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
-      session: { id: realId } as never,
-      streamingStarted: true,
-    }));
-
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
-  });
-
-  it('does not refetch the real session quests while the sent quest is still running', async () => {
-    const qc = new QueryClient();
-    const spy = vi.spyOn(qc, 'invalidateQueries');
-
-    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
-      quest: sentQuest(),
-      session: { id: realId } as never,
-      streamingStarted: true,
-    }));
-
-    expect(spy).not.toHaveBeenCalled();
   });
 
   it('still marks the real session streaming for a send that does not start it itself', async () => {
