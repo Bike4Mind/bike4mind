@@ -134,6 +134,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     assertDataLakeWriteScope(req);
     const userId = req.user.id;
     const params = CreateDataLakeRequestInput.parse(req.body);
+    const { isAdmin } = await toAccessContext(req);
+    if (params.ownerKind === 'platform' && !isAdmin) {
+      throw new ForbiddenError('Only an administrator can create a platform lake');
+    }
     // Same rule as the PUT: a readership gate field needs the share scope.
     if (params.requiredUserTag !== undefined || params.requiredEntitlement !== undefined) {
       assertDataLakeShareScope(req);
@@ -156,7 +160,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         logger: req.logger,
       },
       organizationId,
-      lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo)
+      lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),
+      { isAdmin, ...(params.ownerKind ? { ownerKind: params.ownerKind } : {}) }
     );
 
     return respond(res, dataLakeResponseSchema, dataLake, 201);

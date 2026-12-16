@@ -265,6 +265,7 @@ export async function createWizardLake(
     requiredUserTag: config.requiredUserTag || undefined,
     requiredEntitlement: config.requiredEntitlement || undefined,
     ...(organizationId ? { organizationId } : {}),
+    ...(config.platformLake ? { ownerKind: 'platform' as const } : {}),
     // The source card the user chose IS the declaration of who may fill this lake - a connector
     // source is born connector-fed rather than flipped on bind (see the schema comment on
     // CreateDataLakeRequestInput). Deriving it from the card rather than from a picked folder is

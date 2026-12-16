@@ -11,6 +11,8 @@ import {
   ConflictError,
   CreateDataLakeRequestInput,
   DATA_LAKES,
+  ForbiddenError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   isRegistryLakeKey,
   MAX_DATA_LAKE_SLUG_LENGTH,
   normalizeEntitlementKey,
@@ -211,9 +213,14 @@ export const createDataLake = async (
   /** Set by a route that accepts API-key auth, so a key-driven create is attributed to the key. */
   auditPrincipal?: LakeAuditPrincipal,
   // Server-decided, never read from the request body: only a connector-first create route sets it.
-  options?: { pendingConnector?: DataLakePendingConnector }
+  options?: { pendingConnector?: DataLakePendingConnector; ownerKind?: 'platform'; isAdmin?: boolean }
 ): Promise<IDataLakeDocument> => {
   const params = secureParameters(parameters, CreateDataLakeRequestInput);
+  const isAdmin = options?.isAdmin === true;
+  const isPlatformCreate = options?.ownerKind === 'platform';
+  if (isPlatformCreate && !isAdmin) {
+    throw new ForbiddenError('Only an administrator can create a platform lake');
+  }
 
   await assertLakeCountWithinCap(db, userId, logger);
 
@@ -246,6 +253,7 @@ export const createDataLake = async (
       // on CreateDataLakeRequestInput for why only the caller's own request may set this here.
       origin: params.origin,
       createdByUserId: userId,
+      ...(isPlatformCreate ? { ownerKind: 'platform' as const } : {}),
       organizationId,
       status: 'draft',
       ...(options?.pendingConnector ? { pendingConnector: options.pendingConnector } : {}),
@@ -254,31 +262,44 @@ export const createDataLake = async (
       totalChunkedChars: 0,
     } as Omit<IDataLakeDocument, 'id' | 'createdAt' | 'updatedAt'>);
 
-    // Seed the creator's explicit owner grant so the lake is self-describing for the membership
-    // view (#1672), succession, and transfer (transfer moves this owner row rather than mutating
-    // the immutable createdByUserId). Best-effort by design: management/ownership resolution falls
-    // back to createdByUserId when no owner grant exists, so a failed seed leaves the lake correctly
-    // owned - it just isn't yet listed as an explicit row. A hard failure here would strand an
-    // already-created lake, which is the worse outcome; log so a missing seed is diagnosable rather
-    // than silent.
-    try {
+    // A platform lake is owned through its principal grant (createdByUserId stays as provenance),
+    // so a failed write must fail the create. The creator gets no grant: an admin reaches the
+    // lake as an admin, never as its owner.
+    if (isPlatformCreate) {
       await db.dataLakeAccessGrants.upsertGrant({
         dataLakeId: dataLake.id,
         principalType: 'user',
-        principalId: userId,
+        principalId: PLATFORM_LAKES_SYSTEM_USER_ID,
         role: 'owner',
         grantedByUserId: userId,
       });
-    } catch (grantErr) {
-      logger?.warn(
-        '[dataLakes] failed to seed owner access grant for new lake; ownership falls back to createdByUserId',
-        { dataLakeId: dataLake.id, err: grantErr }
-      );
+    } else {
+      // Seed the creator's explicit owner grant so the lake is self-describing for the membership
+      // view (#1672), succession, and transfer (transfer moves this owner row rather than mutating
+      // the immutable createdByUserId). Best-effort by design: management/ownership resolution falls
+      // back to createdByUserId when no owner grant exists, so a failed seed leaves the lake correctly
+      // owned - it just isn't yet listed as an explicit row. A hard failure here would strand an
+      // already-created lake, which is the worse outcome; log so a missing seed is diagnosable rather
+      // than silent.
+      try {
+        await db.dataLakeAccessGrants.upsertGrant({
+          dataLakeId: dataLake.id,
+          principalType: 'user',
+          principalId: userId,
+          role: 'owner',
+          grantedByUserId: userId,
+        });
+      } catch (grantErr) {
+        logger?.warn(
+          '[dataLakes] failed to seed owner access grant for new lake; ownership falls back to createdByUserId',
+          { dataLakeId: dataLake.id, err: grantErr }
+        );
+      }
     }
 
     await recordLakeConfigChange(
       {
-        actor: { userId, isAdmin: false, administeredOrgIds: [], auditPrincipal },
+        actor: { userId, isAdmin, administeredOrgIds: [], auditPrincipal },
         lake: dataLake,
         action: 'create',
         changes: diffLakeConfig({}, dataLake).filter(change => !CREATE_ROW_OMITTED_FIELDS.has(change.field)),

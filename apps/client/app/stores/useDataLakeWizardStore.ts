@@ -73,6 +73,8 @@ export interface DataLakeFormValues {
   /** Namespaced entitlement key (e.g. "product:pro") gating this lake; blank means no entitlement gate. */
   requiredEntitlement: string;
   conflictResolution: 'skip' | 'update' | 'duplicate';
+  /** Admin-only: create the lake owned by the platform (private until released). */
+  platformLake?: boolean;
 }
 
 /**
@@ -178,6 +180,7 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
   requiredUserTag: '',
   requiredEntitlement: '',
   conflictResolution: 'skip',
+  platformLake: false,
 };
 
 const DEFAULT_TOPIC: TopicDraft = {
