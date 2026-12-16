@@ -354,7 +354,7 @@ export async function withdrawListing(listingId: string): Promise<boolean> {
   const before = await SkillListing.findOneAndUpdate(
     { _id: listingId, status: { $nin: ['withdrawn', 'delisted'] } },
     { $set: { status: 'withdrawn', pendingVersionId: null, pendingVersion: null }, $unset: { activeSlot: 1 } },
-    { new: false }
+    { returnDocument: 'before' }
   );
   if (!before) return false;
   await SkillListingVersion.updateMany(

@@ -126,7 +126,7 @@ class DeviceAuthorizationRepository
   /** Atomically flip approved -> consumed; returns the updated doc, or null if not (or no longer) approved. */
   claimApproved(id: string): Promise<IDeviceAuthorizationDocument | null> {
     return this.model
-      .findOneAndUpdate({ _id: id, status: 'approved' }, { $set: { status: 'consumed' } }, { new: true })
+      .findOneAndUpdate({ _id: id, status: 'approved' }, { $set: { status: 'consumed' } }, { returnDocument: 'after' })
       .exec();
   }
 
@@ -140,7 +140,7 @@ class DeviceAuthorizationRepository
           $or: [{ lastPolledAt: null }, { lastPolledAt: { $lte: new Date(now.getTime() - minIntervalMs) } }],
         },
         { $set: { lastPolledAt: now }, $inc: { pollCount: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .exec();
   }

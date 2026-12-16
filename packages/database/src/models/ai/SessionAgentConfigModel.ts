@@ -79,7 +79,7 @@ export class SessionAgentConfigRepository
     const result = await this.sessionAgentConfigModel.findOneAndUpdate(
       { sessionId, agentId },
       { 'proactiveMessaging.lastProactiveMessageAt': timestamp },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -92,7 +92,7 @@ export class SessionAgentConfigRepository
     const result = await this.sessionAgentConfigModel.findOneAndUpdate(
       { sessionId, agentId },
       { $set: data },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }

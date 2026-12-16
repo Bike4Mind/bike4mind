@@ -175,7 +175,7 @@ async function lockDownAccount(
       const updated = await User.findOneAndUpdate(
         { _id: userId, deletion: null },
         { $set: { deletion } },
-        { new: true, projection: { email: 1 } }
+        { returnDocument: 'after', projection: { email: 1 } }
       ).lean<{ email?: string }>();
       if (!updated) return null;
       await recordInTransaction?.(deletion);

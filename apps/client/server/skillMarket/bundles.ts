@@ -73,10 +73,10 @@ const ownerListingFilter = (owner: BundleOwner) => ({
   ...marketVisibilityFilter(
     owner.spaceId ? { orgIds: [], spaceIds: [owner.spaceId] } : { orgIds: [owner.organizationId ?? ''], spaceIds: [] }
   ),
-  visibility: owner.spaceId ? 'space' : 'organization',
+  visibility: owner.spaceId ? ('space' as const) : ('organization' as const),
   ...ownerFilter(owner),
   // Unnamed listings are not in the feed yet, so a bundle could not place them either.
-  claudePluginName: { $type: 'string' },
+  claudePluginName: { $type: 'string' as const },
 });
 
 async function canManage(actor: MarketActor, owner: BundleOwner): Promise<boolean> {
@@ -178,7 +178,7 @@ export async function updateBundle(actor: MarketActor, id: string, body: unknown
     );
     patch.listingIds = unique;
   }
-  const updated = await SkillBundle.findByIdAndUpdate(id, { $set: patch }, { new: true });
+  const updated = await SkillBundle.findByIdAndUpdate(id, { $set: patch }, { returnDocument: 'after' });
   if (!updated) throw new NotFoundError('Bundle not found');
   return toBundle(updated);
 }

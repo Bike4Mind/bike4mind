@@ -45,7 +45,7 @@ export async function migrateLowercaseFields<T>(
           [field]: { $exists: true },
           [`${field}Lower`]: { $exists: false },
         })),
-      } as mongoose.FilterQuery<T>)
+      } as mongoose.QueryFilter<T>)
       .limit(batchSize);
 
     if (docs.length === 0) break;

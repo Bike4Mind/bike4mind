@@ -434,7 +434,8 @@ export async function startAgentExecution(
   // doc carries the query for the completion handler.
   let persistedQuestId: string | undefined;
   try {
-    const quest = await Quest.create({
+    // The constructor, not create(): IChatHistoryItem's status union does not list the stored 'pending'.
+    const quest = await new Quest({
       sessionId: input.sessionId,
       type: 'message',
       prompt: input.query,
@@ -449,7 +450,7 @@ export async function startAgentExecution(
       // Message files only, matching the chat path (ChatCompletionInvoke): the sent message's
       // attachment chip reads them off the Quest.
       fabFileIds: input.messageFileIds ?? [],
-    });
+    }).save();
     const linkedQuestId = quest.id;
     persistedQuestId = linkedQuestId;
     // Persisted on the execution doc (not just forwarded in the start payload below) so a

@@ -22,7 +22,8 @@ const memberCounts = async (roleIds: readonly string[]): Promise<Map<string, num
 
 const removeFromMembers = async (roleId: string): Promise<number> => {
   const id = new Types.ObjectId(roleId);
-  const result = await User.updateMany({ adminRoleIds: id }, { $pull: { adminRoleIds: id } });
+  // IUser types adminRoleIds as strings; the schema path is ObjectId, so mongoose casts the filter.
+  const result = await User.updateMany({ adminRoleIds: roleId }, { $pull: { adminRoleIds: id } });
   return result.modifiedCount;
 };
 

@@ -209,7 +209,7 @@ describe('Slack identity and preference boundaries', () => {
           'slackSettings.customAgentId': 1,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   });
 
@@ -240,7 +240,7 @@ describe('Slack identity and preference boundaries', () => {
     expect(mockUserFindByIdAndUpdate).toHaveBeenCalledWith(
       OWN,
       expect.objectContaining({ $unset: expect.objectContaining({ 'slackSettings.keywordRouting': 1 }) }),
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   });
 
@@ -266,7 +266,7 @@ describe('Slack identity and preference boundaries', () => {
           'slackSettings.slackUserScopes': 1,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   });
 

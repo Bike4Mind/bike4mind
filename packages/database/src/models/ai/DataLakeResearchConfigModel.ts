@@ -197,7 +197,7 @@ class DataLakeResearchConfigRepository
     // `dataLakeId` in the FILTER, not just the caller's gate: it is what makes a config
     // unreachable from another lake's route even if the id leaks.
     const doc = await this.configModel
-      .findOneAndUpdate({ _id: id, dataLakeId }, { $set: input }, { new: true })
+      .findOneAndUpdate({ _id: id, dataLakeId }, { $set: input }, { returnDocument: 'after' })
       .catch(nullOnCastError);
     return doc ? this.toConfig(doc) : null;
   }
@@ -219,7 +219,7 @@ class DataLakeResearchConfigRepository
       const doc = await this.configModel.findOneAndUpdate(
         { cadence: { $ne: 'off' }, schedulePaused: { $ne: true }, nextRunAt: { $lte: now } },
         { $set: { nextRunAt: leaseUntil } },
-        { sort: { nextRunAt: 1 }, new: false }
+        { sort: { nextRunAt: 1 }, returnDocument: 'before' }
       );
       if (!doc) break;
       claimed.push(this.toConfig(doc));

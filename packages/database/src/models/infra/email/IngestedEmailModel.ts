@@ -183,7 +183,7 @@ class IngestedEmailRepository extends BaseRepository<IIngestedEmailDocument> imp
   }
 
   async findVisibleToUser(userId: string, organizationId?: string): Promise<IIngestedEmailDocument[]> {
-    const query: mongoose.FilterQuery<IIngestedEmail> = {
+    const query: mongoose.QueryFilter<IIngestedEmail> = {
       $or: [
         { userId }, // User's own emails
         { sharedWithUsers: userId }, // Shared with user

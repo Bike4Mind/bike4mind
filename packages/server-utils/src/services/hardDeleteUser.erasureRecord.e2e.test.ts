@@ -20,7 +20,7 @@ import {
 import { erasureIdHash } from '../privacy/erasureHash';
 import { readAccountSubscriptionCustomerIds } from '../billing/cancelAccountSubscriptions';
 import { logEvent } from '../utils/analyticsLog';
-import { UserApiKeyEvents } from '@bike4mind/common';
+import { FeedbackStatus, UserApiKeyEvents } from '@bike4mind/common';
 import { withTransaction, UserActivityCounter } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { deletePersonaAccount } from '../personas/personaAccounts';
@@ -110,7 +110,7 @@ beforeEach(async () => {
     { receiverId: id, organizationAlert: true },
     { receiverId: id, message: 'ordinary retained' },
   ]);
-  const report = await FeedbackModel.create({ userId: id, username: 'Reporter', status: 'New' });
+  const report = await FeedbackModel.create({ userId: id, username: 'Reporter', status: FeedbackStatus.New });
   await FeedbackAiModel.create({
     feedbackId: report.id,
     inputHash: 'hash',
