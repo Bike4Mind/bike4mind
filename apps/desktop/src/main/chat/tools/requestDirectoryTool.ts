@@ -237,7 +237,7 @@ export const requestDirectory: ToolDefinition = {
     }
     if (outcome.status === 'readable') {
       return (
-        `You can already READ ${path} (an installed skill folder or a place one links to): use your file ` +
+        `You can already READ ${path} (an installed skill folder, or where a link in a shared folder or skill points): use your file ` +
         'tools on it directly. It is not writable; if you must change files there, call request_directory ' +
         'again with write: true.'
       );

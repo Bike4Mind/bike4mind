@@ -108,6 +108,19 @@ describe('inspectDirectoryRequest', () => {
       });
     });
 
+    it('still asks when the read-only root no longer exists', async () => {
+      await expect(inspectRead(wanted, [join(base, 'gone')])).resolves.toMatchObject({ kind: 'ask' });
+    });
+
+    it('keeps a declined folder refused even when it is also read-only', async () => {
+      await expect(
+        inspectDirectoryRequest(
+          { path: wanted, reason: 'r' },
+          { roots: [], declined: [wanted], home, protectedPaths: [], readOnlyRoots: [wanted] }
+        )
+      ).resolves.toMatchObject({ kind: 'refused' });
+    });
+
     it('does not widen to the folder holding a read-only root or a linked file', async () => {
       const skillFile = join(wanted, 'SKILL.md');
       await writeFile(skillFile, 'x');

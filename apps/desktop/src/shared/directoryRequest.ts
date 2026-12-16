@@ -9,8 +9,8 @@ export const REQUEST_DIRECTORY_TOOL_NAME = 'request_directory';
 /**
  * What became of a request. 'already' never showed a card: the folder was inside a root before
  * the call. 'readable' never showed one either: the folder was inside a read-only root (an installed
- * skill folder), so it is read but not written. 'cancelled' is a stop, an interrupt or a new message
- * closing the card unanswered.
+ * skill folder, or where a link in a shared folder or skill points), so it is read but not written.
+ * 'cancelled' is a stop, an interrupt or a new message closing the card unanswered.
  */
 export type DirectoryRequestOutcome =
   /** `linked`: the places links directly inside the folder point at, which it also reads (home shown as `~`). */
