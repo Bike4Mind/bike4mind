@@ -9,8 +9,6 @@ tags: [quests, tasks, automation, planning]
 
 _(Retired feature - there is no longer a setting to enable it)_
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
-
 Quest Master is Bike4Mind's revolutionary autonomous task planning and execution system. It intelligently breaks down complex requests into manageable sub-tasks and executes them in parallel, dramatically improving efficiency and results.
 
 ## What is Quest Master?
