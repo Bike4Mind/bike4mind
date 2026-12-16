@@ -122,6 +122,18 @@ describe('AgentDevMenu', () => {
     expect(text).toContain('Model: gpt-5.5 (selected: claude-sonnet-5-5)');
   });
 
+  it('takes the engine from the provider of the model that ran when the session names none', async () => {
+    const other = agentFixture('6751c0ffee1234567890abcd', 'working', {
+      model: 'gpt-4o',
+      debug: { ...fullDebug, ranModel: 'claude-sonnet-5-5' },
+    });
+    await themed.render(<Harness agent={other} />);
+    await choose('orchestrator-peek-copy-debug-btn');
+    const text = String(writeText.mock.calls[0]?.[0]);
+    expect(text).toContain('Engine: anthropic');
+    expect(text).toContain('Model: claude-sonnet-5-5 (selected: gpt-4o)');
+  });
+
   it('leaves the title out of the debug block in Presenter mode', async () => {
     await themed.render(<Harness agent={full} presenting />);
     await choose('orchestrator-peek-copy-debug-btn');
