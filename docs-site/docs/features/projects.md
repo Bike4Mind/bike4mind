@@ -21,38 +21,22 @@ A project contains:
 
 ## Creating a Project
 
-Every project starts the same way: enter a **name** and **description**, optionally add initial notebooks or files, then click **Create Project**. How you open the create dialog depends on whether you already have a project.
+Enter a **Project Name** and **Description**, optionally add files and notebooks under **Add Files and Notebooks**, then click **Create Project**.
 
-### Your first project (from Gears)
+1. Select **Projects** in the sidebar
+2. Click **New Project**. If you have no projects yet, the page shows "No projects yet" and a **Create your first project** button instead
+3. Fill in the dialog and click **Create Project**
 
-On a new account, Projects has not earned a sidebar spot yet, so you start from **Gears**:
-
-1. Open **Gears** and find the **Projects** card
-2. Click **Create a project** (then **Create your first project** on the Projects page)
-3. Enter a name and description, optionally add notebooks or files, and click **Create Project**
-
-![Creating your first project from Gears](https://youtu.be/noO3j87PBF4)
-
-### From the sidebar
-
-Once you have at least one project, **Projects** appears in the sidebar:
-
-1. Navigate to **Projects** from the sidebar
-2. Click **New Project**
-3. Enter a name and description, optionally add notebooks or files, and click **Create Project**
-
-![Creating a project from the sidebar](https://youtu.be/EwOTKKsl110)
+The **Projects** card on the **Gears** page by default also has a **Create a project** button that opens the Projects page.
 
 ### Project Settings
 
 | Field | Limit | Description |
 |-------|-------|-------------|
-| Name | 50 characters | Unique name for the project |
+| Name | 50 characters | Must be unique among your projects |
 | Description | 500 characters | What the project is about |
 
 ---
-
-The Team Up gear requires another account with a verified email to have read access to a project you own. Ask your teammate to accept the invitation and verify their email, then return to Gears. Your own account must also meet the reward requirements shown there.
 
 ## Managing Notebooks in Projects
 
@@ -66,9 +50,9 @@ The Team Up gear requires another account with a verified email to have read acc
 5. Click the add button, which shows how many you selected (for example **Add 2 items**)
 
 **From a Notebook:**
-1. Open the notebook's menu
-2. Select **Add to Project**
-3. Choose the target project
+1. Open the notebook's three-dot menu in the sidebar
+2. Select **Add to project**
+3. Search for and choose the target project, then click **Add**
 
 ### Removing Notebooks
 
@@ -82,8 +66,8 @@ The Team Up gear requires another account with a verified email to have read acc
 ### Searching & Filtering
 
 - Use the search bar to find notebooks by name
-- Filter by tags
-- Sort alphabetically or by date
+- Filter by tag with the **Filter by tag** menu
+- Sort by name, A to Z or Z to A
 
 ---
 
@@ -122,10 +106,12 @@ Share projects with team members for collaborative work.
 2. Click **Add Members**
 3. Enter your teammate's full email address
 4. Then either:
-   - Select the matching users and click **Add N member(s)** to send the invitations, or
+   - Select the matching users and click **Add N members** (for example **Add 2 members**) to send the invitations, or
    - If no one on Bike4Mind matches, click the **Invite ... by email** option (it shows the address you typed). The invitation is sent right away; there is no separate Add step
 
-Invited users receive a notification and can accept to join the project.
+An invited user sees the invitation under **Pending invitations** on their Projects page and can click **Accept** or **Decline**.
+
+The **Team Up** gear on the **Gears** page pays out once a teammate with a verified email joins one of your projects. Ask your teammate to accept the invitation and verify their email, then return to **Gears**. Your own account must also meet the requirements the gear card shows, such as a verified email.
 
 ### Managing Members
 
@@ -138,14 +124,14 @@ Invited users receive a notification and can accept to join the project.
 
 | Action | Owner | Member |
 |--------|-------|--------|
-| View project | Yes | Yes |
-| Access notebooks | Yes | Yes |
-| Access files | Yes | Yes |
-| Add notebooks/files | Yes | No |
+| View project, notebooks and files | Yes | Yes |
+| Add notebooks, files and system prompts | Yes | Yes |
 | Invite members | Yes | No |
 | Edit project | Yes | No |
 | Delete project | Yes | No |
 | Leave project | No | Yes |
+
+Members you invite from the **Members** tab get read and update access, which is why they can add notebooks, files and system prompts. They do not get permission to share the project, so they do not see **Add Members**.
 
 ---
 
@@ -155,7 +141,7 @@ Add project-wide AI context that applies to all conversations.
 
 ### What Are System Prompts?
 
-System prompts are instructions or context given to AI before your conversation. Project system prompts provide consistent context across all notebooks in the project.
+System prompts are instructions or context given to AI before your conversation. When you open a notebook from the project and send a message, the project's enabled system prompts, project files, and files linked to the project's other notebooks are added to the AI's context.
 
 ### Adding System Prompts
 
@@ -171,13 +157,6 @@ System prompts are instructions or context given to AI before your conversation.
 - **View** - Click the eye icon to see the content of the prompt
 - **Delete** - Open the prompt's menu (three dots) and choose **Delete**. This removes the prompt from the project; the file stays in your library
 
-### Use Cases
-
-- **Brand guidelines** - Ensure consistent tone and style
-- **Project context** - Background information for AI
-- **Role instructions** - Define how AI should behave
-- **Domain knowledge** - Technical specifications or terminology
-
 ---
 
 ## Project Cards
@@ -186,9 +165,9 @@ On the Projects page, each project shows:
 
 - **Name** - Project title
 - **Description** - Brief summary
-- **Owner** - Who created the project
-- **Last Updated** - When changes were made
-- **Counts** - Number of notebooks, files, and members
+- **Owner** - The project owner's name
+- **Updated** - How long ago the project last changed
+- **Counts** - Number of notebooks, knowledge files, and members
 
 ### Quick Actions
 
@@ -214,9 +193,7 @@ Click the menu on a project card to:
 
 ### With Notebooks
 
-- **Create new notebooks within context** - Reference project files
-- **Use project-specific agents** - Consistent AI behavior
-- **Fork for experiments** - Branch without affecting shared work
+- **Open notebooks from the project** - Project context applies to chats started from the project page
 
 ---
 
@@ -228,15 +205,11 @@ Yes, notebooks can belong to multiple projects. This is useful when a conversati
 
 ### What happens when I delete a project?
 
-Deleting a project removes the organizational container. Notebooks and files within the project are NOT deleted—they remain in your library.
+Deleting a project removes the organizational container. Notebooks and files within the project are NOT deleted - they remain in your library. The confirmation says the action cannot be undone.
 
 ### Can I transfer project ownership?
 
 Currently, project ownership cannot be transferred. The original creator remains the owner.
-
-### How many members can a project have?
-
-There's no hard limit on project members, but consider your organization's seat limits.
 
 ---
 

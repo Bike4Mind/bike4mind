@@ -47,7 +47,7 @@ function parseThreshold(name: string, fallback: number): number {
   return value;
 }
 
-/** Deploy-time ceilings; see infra/signup-code-send-alarm.md. */
+/** Deploy-time ceilings. */
 export function readYoungAccountSpendThresholds(): YoungAccountSpendThresholds {
   return {
     credits: parseThreshold('YOUNG_ACCOUNT_SPEND_ALERT_CREDITS', 5000),

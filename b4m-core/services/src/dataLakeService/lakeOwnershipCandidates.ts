@@ -119,7 +119,7 @@ export interface LakeTransferAuthority {
  * owner grant on (`assertLakeGrantable`), so a surface that offered the action would only ever 400.
  */
 export function resolveLakeTransferAuthority(
-  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'organizationId'>,
+  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind' | 'organizationId'>,
   actor: LakeTransferActor,
   grants: readonly LakeGrant[] = []
 ): LakeTransferAuthority {
@@ -171,7 +171,7 @@ export interface ListLakeOwnershipCandidatesAdapters {
 export async function listLakeOwnershipCandidates(
   lake: Pick<
     IDataLakeDocument,
-    'id' | 'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
+    'id' | 'createdByUserId' | 'ownerKind' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
   >,
   actor: LakeTransferActor,
   { db }: ListLakeOwnershipCandidatesAdapters

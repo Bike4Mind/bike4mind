@@ -167,6 +167,9 @@ export type ResearchUnlistedSources = (typeof RESEARCH_UNLISTED_SOURCES)[number]
  */
 export const RESEARCH_RUN_STALE_AFTER_MS = 25 * 60 * 1000;
 
+/** Code default of the `platformLakeResearchBudgetMonthlyUsdDefault` admin setting, in USD. */
+export const PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT = 50;
+
 /**
  * Whether a run still holds the one-at-a-time guard shut, as of `now`.
  *
@@ -408,6 +411,8 @@ export const RESEARCH_SCHEDULE_SKIP_REASONS = [
   'spend_frozen',
   /** A manager paused this schedule after the scheduler had already claimed the config. */
   'schedule_paused',
+  /** A platform lake had used up this month's research budget. Clears when the UTC month rolls over or an admin raises it. */
+  'platform_budget_exhausted',
 ] as const;
 export type ResearchScheduleSkipReason = (typeof RESEARCH_SCHEDULE_SKIP_REASONS)[number];
 
@@ -759,6 +764,15 @@ export interface IDataLakeResearchConfigRepository extends IBaseRepository<IData
   listTrustedDomainsByLakes(lakeIds: string[], perLake: number): Promise<Record<string, string[]>>;
 }
 
+/** The columns of one run the monthly platform budget reads. */
+export interface ResearchBudgetLedgerRow {
+  status: ResearchRunStatus;
+  startedAt?: Date | string | null;
+  createdAt: Date | string;
+  spentMicroUsd: number;
+  costCeilingMicroUsd: number;
+}
+
 export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLakeResearchRunDocument> {
   createRun(
     input: Omit<IDataLakeResearchRun, 'status' | 'spentMicroUsd' | 'totals'>
@@ -793,6 +807,11 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    * settles. Optional so existing callers keep compiling; an omitted model leaves the field as is.
    */
   recordProgress(id: string, spentMicroUsd: number, totals: ResearchRunTotals, judgeModel?: string): Promise<void>;
+  /**
+   * Budget ledger rows: every run of the lake created at or after `since`, minus `excludeRunId`
+   * (the worker's own claimed row). Backs the platform lake monthly research budget.
+   */
+  listBudgetLedgerRows(dataLakeId: string, since: Date, excludeRunId?: string): Promise<ResearchBudgetLedgerRow[]>;
   /** How many runs a lake started since `since`. Backs the per-lake daily spend cap. */
   countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number>;
   /**

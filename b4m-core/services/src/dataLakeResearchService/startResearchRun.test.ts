@@ -12,6 +12,7 @@ vi.mock('../billing/isOperationalBillingEnabled', () => ({
 }));
 
 import {
+  isResearchRunBudgetRefusal,
   isResearchRunCreditRefusal,
   isResearchRunRefusal,
   RESEARCH_RUNS_PER_LAKE_PER_DAY,
@@ -427,5 +428,82 @@ describe('startResearchRun', () => {
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({ manageRung: 'system', principalKind: 'system', action: 'start-research-run' })
     );
+  });
+
+  describe('platform lake', () => {
+    const PRINCIPAL_LAKE = () => lake({ ownerKind: 'platform' });
+
+    const platformAdapters = (ledger: Array<Record<string, unknown>> = [], budgetUsd?: string) => {
+      const made = makeAdapters();
+      const listBudgetLedgerRows = vi.fn(async () => ledger);
+      (made.runs as Record<string, unknown>).listBudgetLedgerRows = listBudgetLedgerRows;
+      (made.adapters.db as unknown as Record<string, unknown>).adminSettings = {
+        findAll: vi.fn(async () => []),
+        findBySettingNames: vi.fn(async () =>
+          budgetUsd === undefined
+            ? []
+            : [{ settingName: 'platformLakeResearchBudgetMonthlyUsdDefault', settingValue: budgetUsd }]
+        ),
+      };
+      return { ...made, listBudgetLedgerRows };
+    };
+
+    it('starts a run under budget without reading the creator, the freeze or the balance', async () => {
+      const { adapters, runs, users, organizations, spendFreezes, listBudgetLedgerRows } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 1_000_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      const run = await startResearchRun('config-1', PRINCIPAL_LAKE(), PERIODIC, adapters);
+
+      expect(run.id).toBe('run-1');
+      expect(listBudgetLedgerRows).toHaveBeenCalledWith(LAKE, new Date('2026-03-01T00:00:00.000Z'), undefined);
+      expect(users.findById).not.toHaveBeenCalled();
+      expect(organizations.findById).not.toHaveBeenCalled();
+      expect(spendFreezes.findActiveForSubject).not.toHaveBeenCalled();
+      expect(areCreditsEnforcedMock).not.toHaveBeenCalled();
+      expect(runs.createRun).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not refuse a platform lake whose creator is blocked or broke', async () => {
+      const { adapters, users } = platformAdapters();
+      users.findById.mockResolvedValue(fundedOwner({ isBanned: true, currentCredits: 0 }) as never);
+
+      await expect(startResearchRun('config-1', PRINCIPAL_LAKE(), onDemand(), adapters)).resolves.toBeTruthy();
+      expect(users.findById).not.toHaveBeenCalled();
+    });
+
+    it('refuses with 422 platform_budget_exhausted when spend plus the ceiling passes the budget, and writes no run', async () => {
+      // Default $50 budget; $49.99 spent plus the config's $0.05 ceiling is over.
+      const { adapters, runs, users } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 49_990_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      const refusal = await startResearchRun('config-1', PRINCIPAL_LAKE(), PERIODIC, adapters).catch(e => e);
+
+      expect(isResearchRunBudgetRefusal(refusal)).toBe(true);
+      expect(isResearchRunCreditRefusal(refusal)).toBe(false);
+      expect(refusal.additionalInfo).toEqual({ errorCode: 'platform_budget_exhausted' });
+      expect(runs.createRun).not.toHaveBeenCalled();
+      expect(users.findById).not.toHaveBeenCalled();
+    });
+
+    it("uses the lake's own budget over the admin default", async () => {
+      const { adapters } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 1_000_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      await expect(
+        startResearchRun('config-1', lake({ ownerKind: 'platform', researchBudgetMonthlyUsd: 1 }), PERIODIC, adapters)
+      ).rejects.toSatisfy(isResearchRunBudgetRefusal);
+    });
+
+    it('leaves a lake without ownerKind on the creator pre-flight, never the budget', async () => {
+      const { adapters, listBudgetLedgerRows, users } = platformAdapters();
+
+      await startResearchRun('config-1', lake(), PERIODIC, adapters);
+
+      expect(listBudgetLedgerRows).not.toHaveBeenCalled();
+      expect(users.findById).toHaveBeenCalledWith(ACTOR);
+    });
   });
 });

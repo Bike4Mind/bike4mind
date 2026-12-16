@@ -3386,7 +3386,7 @@ export interface paths {
     put?: never;
     /**
      * Enhance an agent personality field
-     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved: send it back with `updateAgent` to keep it. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
+     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved, and `createAgent` and `updateAgent` do not accept personality fields. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
      */
     post: operations['enhanceAgentField'];
     delete?: never;
@@ -12224,6 +12224,10 @@ export interface components {
       citationStyle?: 'named' | 'indexed';
       temperature?: number;
       maxToolCalls?: number;
+      /** @description Knowledge-base searches allowed per completion. Absent uses the default of 3. */
+      kbMaxSearches?: number;
+      /** @description Knowledge-base retrieves allowed per completion. Absent uses the default of 2. */
+      kbMaxRetrieves?: number;
       autoNamePlaceholder?: string;
       tags?: {
         name: string;
@@ -13056,6 +13060,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13145,6 +13150,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13289,6 +13295,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13377,6 +13384,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13514,6 +13522,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;

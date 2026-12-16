@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   revokeLakeAccess: vi.fn(),
   toAccessContext: vi.fn(async () => ({ userId: 'u1', isAdmin: false, administeredOrgIds: [] })),
   sendOfferEmail: vi.fn(async () => undefined),
+  isFeatureEnabled: vi.fn(async () => true),
   inTransaction: [] as string[],
 }));
 
@@ -21,7 +22,11 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
-vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ requireFeatureEnabled: () => () => {} }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
+  requireFeatureEnabled: () => () => {},
+  isFeatureEnabled: h.isFeatureEnabled,
+}));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: { findLiveById: vi.fn() } }));
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: {
     assertLakeAccessWithGrantsById: h.assertLakeAccessWithGrantsById,
@@ -88,6 +93,7 @@ describe('/api/data-lakes/[id]/grants', () => {
     h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: LAKE, grants: GRANTS });
     h.grantLakeAccess.mockResolvedValue({ principalType: 'user', principalId: 'u2', role: 'reader' });
     h.revokeLakeAccess.mockResolvedValue({ revoked: true });
+    h.isFeatureEnabled.mockResolvedValue(true);
   });
 
   it('grants against the RESOLVED lake, trimming the principal, and wires the audit repos', async () => {
@@ -116,6 +122,25 @@ describe('/api/data-lakes/[id]/grants', () => {
       })
     );
     expect(json).toHaveBeenCalledWith({ data: { principalType: 'user', principalId: 'u2', role: 'reader' } });
+  });
+
+  it('passes the Spaces repository for a space principal only while EnableSpaces is on', async () => {
+    const body = { principalType: 'space', principalId: 's1', role: 'reader' };
+
+    await call({ method: 'POST', query: { id: 'lake1' }, body }, makeRes().res);
+    expect(h.isFeatureEnabled).toHaveBeenCalledWith('EnableSpaces');
+    expect(h.grantLakeAccess).toHaveBeenLastCalledWith(
+      expect.anything(),
+      LAKE,
+      GRANTS,
+      expect.objectContaining({ principalType: 'space', principalId: 's1' }),
+      expect.objectContaining({ db: expect.objectContaining({ spaces: expect.anything() }) })
+    );
+
+    h.isFeatureEnabled.mockResolvedValue(false);
+    await call({ method: 'POST', query: { id: 'lake1' }, body }, makeRes().res);
+    const db = h.grantLakeAccess.mock.lastCall![4].db;
+    expect(db).not.toHaveProperty('spaces');
   });
 
   it('emails the recipient after commit when the grant became an offer, and not otherwise', async () => {

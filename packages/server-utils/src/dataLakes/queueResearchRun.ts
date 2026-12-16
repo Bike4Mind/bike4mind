@@ -20,7 +20,7 @@ import { lakeConfigAuditDb } from './lakeConfigAuditDb';
  */
 export async function queueResearchRun(
   run: IDataLakeResearchRunDocument,
-  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'organizationId'>,
+  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind' | 'organizationId'>,
   queueUrl: string,
   logger: { warn: (message: string) => void }
 ): Promise<void> {

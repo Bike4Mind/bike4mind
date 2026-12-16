@@ -37,7 +37,7 @@ const ctx = (lakes: IDataLakeDocument[], ownerOfMine: string) => {
     db: {
       dataLakes: {
         findActiveByUserTagsAndEntitlements,
-        findIdsCreatedBy: vi.fn().mockResolvedValue(['mine']),
+        findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'mine', ownerKind: undefined }]),
       },
       organizations: { findMembershipOrgIds: vi.fn().mockResolvedValue([]) },
       dataLakeAccessGrants: {

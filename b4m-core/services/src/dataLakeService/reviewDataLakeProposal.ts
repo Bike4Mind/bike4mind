@@ -20,7 +20,7 @@ import {
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, HTTPError, NotFoundError } from '@bike4mind/utils';
 import { FinalUrlRejectedError } from '../fabFileService/FinalUrlRejectedError';
-import { assertLakeWritable } from './assertLakeAccess';
+import { assertLakeWritable, isPlatformLake } from './assertLakeAccess';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { autoApprovalChange, proposalReviewChange } from './diffLakeConfig';
 import {
@@ -59,6 +59,11 @@ export interface AdmitSourceParams {
    * file. Forwarded to `createFabFileByUrl`. Absent on a human approval, so that path is unchanged.
    */
   assertFinalUrl?: (finalUrl: string) => { trustedDomain: string };
+  /**
+   * Set on a platform lake. The admission door then writes the file as the platform principal and
+   * exempt from storage quota, so no person's quota fills and no person owns the file.
+   */
+  platformLake?: boolean;
 }
 
 export type AdmittedFile = { id: string; fileName: string };
@@ -310,6 +315,7 @@ async function runAdmission(
       // admitted document carries, readable by any lake editor auditing where content came from.
       sourceMetadata: plan.sourceMetadata(proposal, approvedAt),
     },
+    ...(isPlatformLake(lake) && { platformLake: true }),
     ...(assertFinalUrl && {
       assertFinalUrl: (finalUrl: string) => {
         const stamp = assertFinalUrl(finalUrl);

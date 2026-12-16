@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -40,6 +40,7 @@ vi.mock('sonner', () => ({ toast: { success: h.toastSuccess, error: vi.fn() } })
 
 import { ArtifactLibrary } from './ArtifactLibrary';
 import { useArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
+import type { ArtifactLibrarySearch } from './artifactLibrarySearch';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -50,12 +51,15 @@ const LIVE = {
   gateKind: 'passphrase',
   access: 'passphrase',
   viewCount: 42,
+  viewsLast7Days: [0, 0, 0, 0, 0, 0, 0],
+  lastViewedAt: null,
   thumbnailUrl: null,
   publishedAt: '2026-11-01T00:00:00.000Z',
   liveCount: 1,
 };
 
 const artifact = (index: number, extra: Record<string, unknown> = {}) => ({
+  rowKind: 'artifact',
   id: `artifact_html_item-${index}_1700000000000_${index}`,
   type: 'html',
   title: `Artifact ${index}`,
@@ -72,20 +76,50 @@ const FACETS = {
   live: 1,
   notPublished: 2,
   byAccess: { public: 0, passphrase: 1, domain: 0, organization: 0, project: 0, private: 0 },
+  byType: {},
 };
 
 const page = (artifacts: unknown[], offset: number, hasMore: boolean, facets: unknown = FACETS) => ({
   data: { artifacts, pagination: { total: 99, limit: 20, offset, hasMore }, ...(offset === 0 ? { facets } : {}) },
 });
 
-const renderLibrary = () =>
+// Holds the filters the way the route does, and exposes the latest so tests can assert on the URL state.
+let latestSearch: ArtifactLibrarySearch = {};
+// Navigates the way the route does, so a test can change the search while the library stays mounted.
+let navigate: (next: ArtifactLibrarySearch) => void = () => undefined;
+
+const LibraryHarness = ({ initialSearch }: { initialSearch: ArtifactLibrarySearch }) => {
+  const [search, setSearch] = useState<ArtifactLibrarySearch>(initialSearch);
+  useEffect(() => {
+    navigate = setSearch;
+  }, []);
+  useEffect(() => {
+    latestSearch = search;
+  }, [search]);
+  return <ArtifactLibrary search={search} onSearchChange={setSearch} />;
+};
+
+const renderLibrary = (initialSearch: ArtifactLibrarySearch = { show: 'all' }) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CssVarsProvider theme={appTheme}>
-        <ArtifactLibrary />
+        <LibraryHarness initialSearch={initialSearch} />
       </CssVarsProvider>
     </QueryClientProvider>
   );
+
+const openFilters = () => {
+  if (!screen.queryByTestId('artifact-library-filter-popover'))
+    fireEvent.click(screen.getByTestId('artifact-library-filter-btn'));
+  return screen.getByTestId('artifact-library-filter-popover');
+};
+
+/** A menu item's label, without its shortcut hint. */
+const menuLabel = (item: HTMLElement) => {
+  const copy = item.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('[data-shortcut]').forEach(node => node.remove());
+  return copy.textContent;
+};
 
 const listCalls = () => h.get.mock.calls.filter(([url]) => String(url).startsWith('/api/artifacts?'));
 const requestedParams = (callIndex: number) =>
@@ -99,6 +133,7 @@ describe('ArtifactLibrary', () => {
     h.publishAndShare.mockReset();
     h.toastSuccess.mockReset();
     useArtifactLibraryView.setState({ view: 'list' });
+    latestSearch = {};
   });
 
   it('shows skeleton rows while the first page loads', () => {
@@ -161,21 +196,24 @@ describe('ArtifactLibrary', () => {
     expect(params.get('sortBy')).toBe('updatedAt');
     expect(params.get('sortOrder')).toBe('desc');
     expect(params.get('facets')).toBe('true');
+    expect(params.get('includePages')).toBe('true');
+    expect(params.has('liveStatus')).toBe(false);
   });
 
-  it('shows facet counts and sends the chosen filters', async () => {
+  it('shows the status counts and sends the chosen filters from the Filter popover', async () => {
     h.get.mockResolvedValue(page([artifact(1, { live: LIVE })], 0, false));
     renderLibrary();
 
-    // The test id sits on the chip's action button; its label is a sibling inside the chip.
-    const chipText = (testId: string) => screen.getByTestId(testId).parentElement?.textContent;
     await screen.findByTestId('artifact-filter-status-live');
-    await waitFor(() => expect(chipText('artifact-filter-status-live')).toBe('Live 1'));
-    expect(chipText('artifact-filter-status-notPublished')).toBe('Not published 2');
-    expect(chipText('artifact-filter-access-passphrase')).toBe('Passphrase 1');
+    await waitFor(() => expect(screen.getByTestId('artifact-filter-status-live')).toHaveTextContent('Live 1'));
+    expect(screen.getByTestId('artifact-filter-status-notPublished')).toHaveTextContent('Not published 2');
+    // Access narrows live pages only, so its group waits for the Live view.
+    expect(within(openFilters()).queryByTestId('artifact-filter-access-passphrase')).toBeNull();
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).get('liveStatus')).toBe('live'));
+    const access = await within(openFilters()).findByRole('group', { name: 'Access' });
+    expect(access).toHaveTextContent('Passphrase1');
 
     fireEvent.click(screen.getByTestId('artifact-filter-access-passphrase'));
     fireEvent.click(screen.getByTestId('artifact-filter-access-public'));
@@ -185,42 +223,57 @@ describe('ArtifactLibrary', () => {
 
     fireEvent.click(screen.getByTestId('artifact-filter-type-code'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('type')).toEqual(['code', 'python']));
-    expect(screen.getByTestId('artifact-filter-type-code')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('artifact-filter-type-code')).toBeChecked();
+    expect(screen.getByTestId('artifact-library-filter-btn')).toHaveTextContent('Filter \u00b7 3');
+    expect(screen.getByTestId('artifact-filter-pill-type-code')).toHaveTextContent('Code');
   });
 
-  it('drops the access chips when the status goes back to All, and keeps them on Live', async () => {
+  it('drops the access filters when the status goes back to All, and keeps them on Live', async () => {
     h.get.mockResolvedValue(page([artifact(1, { live: LIVE })], 0, false));
     renderLibrary();
-    await screen.findByTestId('artifact-filter-access-passphrase');
+    await screen.findByTestId('artifact-filter-status-live');
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
+    await within(openFilters()).findByRole('group', { name: 'Access' });
     fireEvent.click(screen.getByTestId('artifact-filter-access-passphrase'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual(['passphrase']));
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
-    expect(screen.getByTestId('artifact-filter-access-passphrase')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('artifact-filter-access-passphrase')).toBeChecked();
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-all'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual([]));
     expect(requestedParams(listCalls().length - 1).get('liveStatus')).toBeNull();
-    expect(screen.getByTestId('artifact-filter-access-passphrase')).toHaveAttribute('aria-pressed', 'false');
+    expect(latestSearch.access).toBeUndefined();
+    expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
+    expect(screen.queryByTestId('artifact-filter-pill-access-passphrase')).toBeNull();
   });
 
-  it('hides the access chips when nothing is live', async () => {
+  it('offers no access filter when nothing is live', async () => {
     h.get.mockResolvedValueOnce(
       page([artifact(1)], 0, false, { ...FACETS, live: 0, byAccess: { ...FACETS.byAccess, passphrase: 0 } })
     );
-    renderLibrary();
+    renderLibrary({ show: 'live' });
 
     await screen.findByTestId('artifact-filter-status-all');
-    expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
+    expect(within(openFilters()).queryByTestId('artifact-filter-access-passphrase')).toBeNull();
+  });
+
+  it('focuses the search with the / shortcut', async () => {
+    h.get.mockResolvedValue(page([artifact(1)], 0, false));
+    renderLibrary();
+    await screen.findByTestId('artifact-library-table');
+
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(screen.getByTestId('artifact-library-search-input')).toHaveFocus();
   });
 
   it('says nothing matches the filters and clears them from the link', async () => {
     h.get.mockResolvedValueOnce(page([artifact(1)], 0, false)).mockResolvedValue(page([], 0, false));
     renderLibrary();
 
-    fireEvent.click(await screen.findByTestId('artifact-filter-type-html'));
+    await screen.findByTestId('artifact-library-table');
+    fireEvent.click(within(openFilters()).getByTestId('artifact-filter-type-html'));
     const noMatches = await screen.findByTestId('artifact-library-no-matches');
     expect(noMatches).toHaveTextContent('No artifacts match these filters');
 
@@ -228,7 +281,8 @@ describe('ArtifactLibrary', () => {
     fireEvent.click(within(noMatches).getByTestId('artifact-library-clear-filters'));
 
     expect(await screen.findByTestId('artifact-library-row-artifact_html_item-1_1700000000000_1')).toBeInTheDocument();
-    expect(screen.getByTestId('artifact-filter-type-html')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('artifact-filter-pill-type-html')).toBeNull();
+    expect(latestSearch).toEqual({ show: 'all' });
   });
 
   it('names the search term when a search matches nothing', async () => {
@@ -247,6 +301,48 @@ describe('ArtifactLibrary', () => {
       await waitFor(() => expect(listCalls()).toHaveLength(2));
       expect(requestedParams(1).get('search')).toBe('mods');
       expect(await screen.findByTestId('artifact-library-no-matches')).toHaveTextContent('No artifacts match "mods"');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows a search the route changes while the library stays mounted', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+    expect(requestedParams(0).get('search')).toBe('first');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      await waitFor(() => expect(requestedParams(listCalls().length - 1).get('search')).toBe('second'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a pending edit when the route changes the search', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.change(screen.getByTestId('artifact-library-search-input'), { target: { value: 'typed' } });
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      expect(listCalls().some((_, index) => requestedParams(index).get('search') === 'typed')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -272,7 +368,7 @@ describe('ArtifactLibrary', () => {
     renderLibrary();
 
     expect(await screen.findByTestId('artifact-library-load-more-btn')).toBeEnabled();
-    fireEvent.click(screen.getByTestId('artifact-filter-type-html'));
+    fireEvent.click(within(openFilters()).getByTestId('artifact-filter-type-html'));
 
     await waitFor(() => expect(screen.queryByTestId('artifact-library-load-more-btn')).toBeNull());
     const staleRows = screen.getByTestId('artifact-library-table').closest('[aria-busy="true"]');
@@ -373,31 +469,27 @@ describe('ArtifactLibrary', () => {
 
     fireEvent.click(await screen.findByTestId(`artifact-row-menu-${live.id}`));
     const liveMenu = await screen.findByTestId(`artifact-row-menu-${live.id}-list`);
-    expect(
-      within(liveMenu)
-        .getAllByRole('menuitem')
-        .map(item => item.textContent)
-    ).toEqual([
+    expect(within(liveMenu).getAllByRole('menuitem').map(menuLabel)).toEqual([
       'Open',
-      'Open in new tab',
-      'Copy live link',
-      'Manage access...',
+      'Copy link',
       'Rename',
+      'Share...',
+      'Page settings...',
+      'Open in new tab',
       'Download.html',
       'Open source notebook',
       'Unpublish',
       'Delete...',
     ]);
+    expect(within(liveMenu).getByText('Delete...').closest('[role="menuitem"]')).toHaveClass('MuiMenuItem-colorDanger');
     fireEvent.keyDown(liveMenu, { key: 'Escape' });
 
     fireEvent.click(screen.getByTestId(`artifact-row-menu-${draft.id}`));
     const draftMenu = await screen.findByTestId(`artifact-row-menu-${draft.id}-list`);
-    const draftItems = within(draftMenu)
-      .getAllByRole('menuitem')
-      .map(item => item.textContent);
+    const draftItems = within(draftMenu).getAllByRole('menuitem').map(menuLabel);
     expect(draftItems).toContain('Publish...');
     expect(draftItems).not.toContain('Unpublish');
-    expect(draftItems).not.toContain('Copy live link');
+    expect(draftItems).not.toContain('Copy link');
     expect(draftItems.some(item => item?.startsWith('Open source'))).toBe(false);
   });
 
@@ -413,6 +505,18 @@ describe('ArtifactLibrary', () => {
 
     await waitFor(() => expect(h.put).toHaveBeenCalledWith(`/api/artifacts/${row.id}`, { title: 'Pricing v2' }));
     expect(h.toastSuccess).toHaveBeenCalledWith('Renamed');
+  });
+
+  it('opens Rename with the R shortcut from the row menu', async () => {
+    const row = artifact(1);
+    h.get.mockResolvedValue(page([row], 0, false));
+    renderLibrary();
+
+    fireEvent.click(await screen.findByTestId(`artifact-row-menu-${row.id}`));
+    fireEvent.keyDown(await screen.findByTestId(`artifact-row-menu-${row.id}-list`), { key: 'r' });
+
+    expect(await screen.findByTestId('artifact-rename-input')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId(`artifact-row-menu-${row.id}-list`)).toBeNull());
   });
 
   it('opens the existing publish dialog with the artifact publish wiring', async () => {

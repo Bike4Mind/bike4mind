@@ -73,7 +73,9 @@ describe('buildComposerTurnBody', () => {
 describe('isComposerViaTurnsEnabled', () => {
   afterEach(() => localStorage.clear());
 
-  it('is off unless the switch is set to true', () => {
+  it('is on by default and only the explicit false switch forces the legacy path', () => {
+    expect(isComposerViaTurnsEnabled()).toBe(true);
+    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'false');
     expect(isComposerViaTurnsEnabled()).toBe(false);
     localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'true');
     expect(isComposerViaTurnsEnabled()).toBe(true);

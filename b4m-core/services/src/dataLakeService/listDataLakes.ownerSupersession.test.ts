@@ -40,7 +40,7 @@ const handedOnRepos = (lakes: IDataLakeDocument[]) => {
       lakes.filter(l => !(opts?.supersededOwnLakeIds ?? []).includes(l.id))
     ),
     find: vi.fn().mockResolvedValue([]),
-    findIdsCreatedBy: vi.fn().mockResolvedValue(['handed-on']),
+    findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'handed-on', ownerKind: undefined }]),
   };
   const dataLakeAccessGrants = {
     listActiveByLakes: vi

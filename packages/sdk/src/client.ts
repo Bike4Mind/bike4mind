@@ -281,7 +281,11 @@ export function createClient(options: ClientOptions) {
       if (!sawDone && !sawError) throw new B4mStreamEndedError();
     },
 
-    /** `POST /api/chat`, queued (the default): the turn's outcome is on the returned handle's `poll()`. */
+    /**
+     * `POST /api/chat`, queued (the default): the turn's outcome is on the returned handle's `poll()`.
+     * @deprecated `POST /api/chat` sunsets 2027-06-30. Create a session with `call('createSession', ...)` and
+     * stream each turn with `raw('createSessionTurn', ...)` instead.
+     */
     async chat(body: JsonBody<'sendChatMessage'>, opts: { signal?: AbortSignal } = {}) {
       const ack = await call('sendChatMessage', { body, signal: opts.signal });
       return questHandle(ack.id, ack);

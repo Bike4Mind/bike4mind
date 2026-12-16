@@ -151,6 +151,30 @@ describe('GET /api/artifacts identifier filter', () => {
   });
 });
 
+describe('GET /api/artifacts includePages', () => {
+  const includePagesArg = () => (mockRefs.listArgs?.[1] as { includePages?: unknown } | undefined)?.includePages;
+
+  it.each([
+    [{ includePages: 'true' }, true],
+    [{ includePages: 'false' }, false],
+    [{}, false],
+  ])('hands the service includePages for %j', async (query, expected) => {
+    const { req, res } = invokeGet(query);
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(includePagesArg()).toBe(expected);
+  });
+
+  it('wires the merged library query into the service', async () => {
+    const { req, res } = invokeGet({ includePages: 'true' });
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(mockRefs.listArgs?.[2]).toHaveProperty('library.listLibrary');
+  });
+});
+
 /**
  * The artifact opt-out has to hold at the route, not just in the browser: chat mode parses the
  * finished quest client-side and posts the rows itself, so a caller that skips the client check

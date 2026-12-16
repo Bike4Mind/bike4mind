@@ -1,8 +1,11 @@
 import {
+  ARTIFACT_VIEW_TREND_DAYS,
   SCOPE_URL_PREFIX,
   toArtifactAccessLevel,
+  viewsForLastDays,
   type ArtifactAccessGateKind,
   type ArtifactLiveState,
+  type DailyViewBucket,
   type PublishScopeTier,
   type PublishVisibility,
 } from '@bike4mind/common';
@@ -37,6 +40,8 @@ type LiveStateRow = LivePublicationRow & {
   scopeId: string;
   slug: string;
   viewCount?: number;
+  dailyViews?: DailyViewBucket[];
+  lastViewedAt?: Date | null;
   publishedAt?: Date | null;
   thumbnail?: { key?: string } | null;
 };
@@ -52,20 +57,48 @@ function gateKindOf(row: LivePublicationRow): ArtifactAccessGateKind | null {
   return row.accessGate?.kind ?? null;
 }
 
-async function toLiveState(row: LiveStateRow, liveCount: number): Promise<ArtifactLiveState> {
-  const gateKind = gateKindOf(row);
-  const thumbnailUrl = row.thumbnail?.key ? await signOwnerThumbnailUrl(row.publicId, row.thumbnail.key) : undefined;
+/** A live page reduced to what its ArtifactLiveState needs. */
+export type LivePageFields = {
+  publicId: string;
+  tier: PublishScopeTier;
+  scopeId: string;
+  slug: string;
+  visibility: PublishVisibility;
+  gateKind: ArtifactAccessGateKind | null;
+  viewCount?: number;
+  dailyViews?: DailyViewBucket[];
+  lastViewedAt?: Date | null;
+  publishedAt?: Date | null;
+};
+
+/**
+ * The library's live state for a page. `thumbnailUrl` is already signed: the caller is the page's
+ * owner (the list is scoped to userId = ownerId), which is what signOwnerThumbnailUrl requires.
+ */
+export function toLiveState(
+  page: LivePageFields,
+  liveCount: number,
+  thumbnailUrl: string | null,
+  now: Date = new Date()
+): ArtifactLiveState {
   return {
-    publicId: row.publicId,
-    url: `${SCOPE_URL_PREFIX[row.tier]}/${row.scopeId}/${row.slug}`,
-    visibility: row.visibility,
-    gateKind,
-    access: toArtifactAccessLevel(row.visibility, gateKind),
-    viewCount: row.viewCount ?? 0,
-    thumbnailUrl: thumbnailUrl ?? null,
-    publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+    publicId: page.publicId,
+    url: `${SCOPE_URL_PREFIX[page.tier]}/${page.scopeId}/${page.slug}`,
+    visibility: page.visibility,
+    gateKind: page.gateKind,
+    access: toArtifactAccessLevel(page.visibility, page.gateKind),
+    viewCount: page.viewCount ?? 0,
+    viewsLast7Days: viewsForLastDays(page.dailyViews, now, ARTIFACT_VIEW_TREND_DAYS),
+    lastViewedAt: page.lastViewedAt ? page.lastViewedAt.toISOString() : null,
+    thumbnailUrl,
+    publishedAt: page.publishedAt ? page.publishedAt.toISOString() : null,
     liveCount,
   };
+}
+
+async function liveStateOf(row: LiveStateRow, liveCount: number): Promise<ArtifactLiveState> {
+  const thumbnailUrl = row.thumbnail?.key ? await signOwnerThumbnailUrl(row.publicId, row.thumbnail.key) : undefined;
+  return toLiveState({ ...row, gateKind: gateKindOf(row) }, liveCount, thumbnailUrl ?? null);
 }
 
 export const artifactLiveStateReader: ArtifactLiveStateReader = {
@@ -94,6 +127,8 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
         visibility: 1,
         'accessGate.kind': 1,
         viewCount: 1,
+        dailyViews: 1,
+        lastViewedAt: 1,
         publishedAt: 1,
         'thumbnail.key': 1,
         'source.artifactId': 1,
@@ -109,11 +144,9 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
       counts.set(artifactId, (counts.get(artifactId) ?? 0) + 1);
     }
 
-    // The caller is the artifact's owner (the list is scoped to userId = ownerId), which is what
-    // signOwnerThumbnailUrl requires.
     const entries = await Promise.all(
       [...newest].map(
-        async ([artifactId, row]) => [artifactId, await toLiveState(row, counts.get(artifactId) ?? 1)] as const
+        async ([artifactId, row]) => [artifactId, await liveStateOf(row, counts.get(artifactId) ?? 1)] as const
       )
     );
     for (const [artifactId, state] of entries) states.set(artifactId, state);

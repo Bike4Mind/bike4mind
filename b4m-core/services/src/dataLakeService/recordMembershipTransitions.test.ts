@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { IDataLakeDocument } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type IDataLakeDocument } from '@bike4mind/common';
 import { recordMembershipTransitions, type MembershipTransitionFile } from './recordMembershipTransitions';
 import type { MembershipLake } from './lakeMembership';
 
@@ -54,6 +54,25 @@ describe('recordMembershipTransitions', () => {
     expect(record).toHaveBeenCalledTimes(1);
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({ dataLakeId: 'lake1', fabFileId: 'file1', action: 'removed', origin: 'person' })
+    );
+  });
+
+  it('shreds a platform lake source under the platform principal, not the creator', async () => {
+    const { adapters } = audit();
+
+    await recordMembershipTransitions(
+      actor,
+      [lake({ ownerKind: 'platform' })],
+      [file({ beforeTagNames: ['lk:reports'], afterTagNames: [] })],
+      adapters,
+      { origin: 'person' }
+    );
+
+    expect(adapters.db.memoryLedger.markSourceShredded).toHaveBeenCalledWith(
+      'lake',
+      'datalake:lake',
+      PLATFORM_LAKES_SYSTEM_USER_ID,
+      'file1'
     );
   });
 

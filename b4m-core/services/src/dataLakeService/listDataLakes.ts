@@ -14,6 +14,7 @@ import type {
 } from '@bike4mind/common';
 import {
   DATA_LAKES,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   registryOverridingSlugs,
   DATA_LAKE_TRANSITIONAL_STATUSES,
   LAKE_ATTACHABLE_STATUSES,
@@ -221,7 +222,9 @@ type ResolvedOwner = { name: string; username?: string };
  * same reason).
  */
 const effectiveOwnerId = (dl: IDataLakeDocument, grants?: LakeGrant[]): string | undefined =>
-  resolveEffectiveOwnerIds(dl, grants).sort()[0];
+  resolveEffectiveOwnerIds(dl, grants)
+    .filter(id => id !== PLATFORM_LAKES_SYSTEM_USER_ID)
+    .sort()[0];
 
 /**
  * Batch-resolve effective-owner names (name || username, never email - the same PII rule as the
@@ -449,7 +452,7 @@ const toManageableConfig = (
  */
 const fallbackViewerFlags = (dl: DataLakeConfig, ctx: Pick<AccessContext, 'isAdmin'>) => {
   const { canManage, canRebuild, canManageSettings, isOwn } = describeLakeForViewer(
-    { id: dl.id, createdByUserId: '', organizationId: dl.organizationId },
+    { id: dl.id, createdByUserId: '', ownerKind: undefined, organizationId: dl.organizationId },
     { userId: '', isAdmin: ctx.isAdmin },
     []
   );
@@ -532,7 +535,13 @@ export const listDataLakes = async (
   // includeReaders - so the recomputing branch would return an empty org half here too.
   const { grantedLakeIds, orgGrantedLakes } = precomputedGrantedLakeIds
     ? { grantedLakeIds: precomputedGrantedLakeIds, orgGrantedLakes: {} }
-    : await grantedLakeReachFor(ctx.userId, ctx.organizationIds ?? [], db.dataLakeAccessGrants, includeReaders);
+    : await grantedLakeReachFor(
+        ctx.userId,
+        ctx.organizationIds ?? [],
+        db.dataLakeAccessGrants,
+        includeReaders,
+        ctx.spaceIds
+      );
   let dynamicLakes: IDataLakeDocument[] = [];
   try {
     // Withheld from the owner arm: lakes this caller created but has since been transferred or

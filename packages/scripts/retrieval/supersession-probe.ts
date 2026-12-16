@@ -361,6 +361,7 @@ async function findOrCreateProbeLake(userId: string): Promise<{ lakeId: string }
     fileTagPrefix: FILE_TAG_PREFIX,
     datalakeTag: DATALAKE_TAG,
     createdByUserId: userId,
+    ownerKind: undefined,
     status: 'active',
     // Unlike the help-corpus cron, this lake is only ever seeded by a developer running this
     // script by hand - never on a schedule - so 'curated' is the accurate declaration here.

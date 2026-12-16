@@ -22,6 +22,7 @@ export type ArtifactsApi = Pick<
   | 'readArtifact'
   | 'listArtifactVersions'
   | 'readArtifactVersion'
+  | 'readArtifactThumbnail'
   | 'publishArtifact'
   | 'readArtifactPublishState'
   | 'renameArtifact'
@@ -34,12 +35,13 @@ export type ArtifactsApi = Pick<
 
 export interface ArtifactsQuery {
   search: string;
-  type: string | null;
+  /** Empty is every type; several match any of them. */
+  types: readonly string[];
   origin: ArtifactOriginFilter;
   /** Null is "All". */
   liveStatus: ChatArtifactLiveStatus | null;
-  /** Null is any access. */
-  access: ChatArtifactAccessLevel | null;
+  /** Empty is any access; several match any of them. */
+  access: readonly ChatArtifactAccessLevel[];
   sortBy: ChatArtifactSortBy;
 }
 
@@ -59,6 +61,11 @@ export interface ArtifactsFeed {
   patchItem: (id: string, patch: Partial<ChatArtifactSummary>) => void;
 }
 
+/** A single pick goes as a plain value, as it did before multi-select. */
+function oneOrMany<T>(values: readonly T[]): T | T[] {
+  return values.length === 1 ? values[0] : [...values];
+}
+
 function toListQuery(query: ArtifactsQuery, offset: number): ChatArtifactListQuery {
   const search = query.search.trim();
   return {
@@ -67,10 +74,10 @@ function toListQuery(query: ArtifactsQuery, offset: number): ChatArtifactListQue
     sortBy: query.sortBy,
     sortOrder: query.sortBy === 'title' || query.sortBy === 'type' ? 'asc' : 'desc',
     ...(search ? { search } : {}),
-    ...(query.type ? { type: query.type } : {}),
+    ...(query.types.length > 0 ? { type: oneOrMany(query.types) } : {}),
     ...(query.origin !== 'all' ? { origin: query.origin } : {}),
     ...(query.liveStatus ? { liveStatus: query.liveStatus } : {}),
-    ...(query.access ? { access: query.access } : {}),
+    ...(query.access.length > 0 ? { access: oneOrMany(query.access) } : {}),
     // Counts do not change with the page, so only the first one asks for them.
     ...(offset === 0 ? { facets: true } : {}),
   };
@@ -104,10 +111,10 @@ export function useArtifactsFeed(
   const generation = useRef(0);
   // The server offset of the next page; not items.length, since the Web fallback filters a page.
   const nextOffset = useRef(0);
-  const { search, type, origin, liveStatus, access, sortBy } = query;
+  const { search, types, origin, liveStatus, access, sortBy } = query;
   const stableQuery = useMemo(
-    () => ({ search, type, origin, liveStatus, access, sortBy }),
-    [search, type, origin, liveStatus, access, sortBy]
+    () => ({ search, types, origin, liveStatus, access, sortBy }),
+    [search, types, origin, liveStatus, access, sortBy]
   );
 
   const fetchPage = useCallback(

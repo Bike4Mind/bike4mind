@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import {
   MAX_LAKE_SPEND_ADDRESSEES,
   MAX_ORG_IDS_TO_RESOLVE,
@@ -313,5 +314,30 @@ describe('resolveLakeSpendAddressees', () => {
     await resolveLakeSpendAddressees('lake-1', db, logger);
 
     expect(findByIdOrg).toHaveBeenCalledTimes(MAX_ORG_IDS_TO_RESOLVE);
+  });
+});
+
+describe('resolveLakeSpendAddressees platform lakes', () => {
+  const platformDb = (admins: Array<{ id: string; email: string }>) =>
+    makeDb({
+      dataLakes: {
+        findById: vi.fn().mockResolvedValue(lake({ ownerKind: 'platform', createdByUserId: 'someone' })),
+      },
+      dataLakeAccessGrants: {
+        listByLake: vi
+          .fn()
+          .mockResolvedValue([{ principalType: 'user', principalId: PLATFORM_LAKES_SYSTEM_USER_ID, role: 'owner' }]),
+      },
+      users: {
+        findActiveEmailsByIds: vi.fn().mockResolvedValue([]),
+        findActiveAdminEmails: vi.fn().mockResolvedValue(admins),
+      },
+    });
+
+  it('never addresses the principal and falls back to platform admins', async () => {
+    const db = platformDb([{ id: 'admin-1', email: 'admin@example.com' }]);
+    const result = await resolveLakeSpendAddressees('lake-1', db, logger);
+    expect(result).toEqual([{ userId: 'admin-1', email: 'admin@example.com' }]);
+    expect(db.users.findActiveEmailsByIds).not.toHaveBeenCalled();
   });
 });

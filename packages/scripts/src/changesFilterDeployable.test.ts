@@ -114,7 +114,7 @@ describe('changes-filter deployable', () => {
   // docs tree, a workflow template, a design note inside a component tree, a root doc and a
   // package README. Each used to be deployable and ran the full pipeline.
   it.each([
-    'infra/preview-shared-response-function.md',
+    'infra/preview-shared-origin-certificate.md',
     'docs/architecture/org-credit-hard-stop.md',
     '.github/pull_request_template.md',
     'apps/client/app/components/admin/DESIGN_GUIDE.md',
@@ -161,7 +161,7 @@ describe('changes-filter deployable', () => {
   });
 
   it('is true when a PR mixes markdown with a source change', () => {
-    expect(outputsFor(['infra/preview-shared-response-function.md', 'scripts/preview.mjs']).deployable).toBe('true');
+    expect(outputsFor(['infra/preview-shared-origin-certificate.md', 'scripts/preview.mjs']).deployable).toBe('true');
   });
 
   it('treats an empty content-paths list as no carve-out rather than as every file', () => {

@@ -40,7 +40,7 @@ import {
  */
 export type AdmissionLake = Pick<
   IDataLakeDocument,
-  'id' | 'name' | 'datalakeTag' | 'requiredPassageTokenTarget' | 'createdByUserId' | 'organizationId'
+  'id' | 'name' | 'datalakeTag' | 'requiredPassageTokenTarget' | 'createdByUserId' | 'ownerKind' | 'organizationId'
 >;
 
 /** A file whose lake membership is being written, as the gate sees it. */

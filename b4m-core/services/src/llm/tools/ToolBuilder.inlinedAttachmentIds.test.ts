@@ -106,4 +106,11 @@ describe('ToolBuilder threads inlinedAttachmentIds into ToolContext', () => {
     callBuildTools(makeBuilder(undefined, undefined, { sessionIncludeLibraryFiles: true }), tool);
     expect(getContext()?.sessionIncludeLibraryFiles).toBe(true);
   });
+
+  it('forwards the session knowledge-base limits to the tool context', () => {
+    const { tool, getContext } = probeTool();
+    callBuildTools(makeBuilder(undefined, undefined, { sessionKbMaxSearches: 6, sessionKbMaxRetrieves: 4 }), tool);
+    expect(getContext()?.sessionKbMaxSearches).toBe(6);
+    expect(getContext()?.sessionKbMaxRetrieves).toBe(4);
+  });
 });
