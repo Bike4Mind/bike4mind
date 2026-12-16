@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from 'axios';
+import { MAX_MEDIA_BYTES } from '../chat/media/MediaStore';
 import type { ChatSession, ChatWebFile, ChatWebMedia, ChatWebParts, ChatWebPartsResult } from '@shared/chat';
 
 /**
@@ -261,7 +262,12 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
  * origin. Axios errors pass through, so an unreachable network reads as offline.
  */
 export async function fetchSignedBytes(url: string): Promise<{ bytes: Buffer; contentType: string }> {
-  const response = await axios.get<ArrayBuffer>(url, { responseType: 'arraybuffer', timeout: DOWNLOAD_TIMEOUT_MS });
+  const response = await axios.get<ArrayBuffer>(url, {
+    responseType: 'arraybuffer',
+    timeout: DOWNLOAD_TIMEOUT_MS,
+    // The media store's own cap, so a larger body is refused before it is buffered.
+    maxContentLength: MAX_MEDIA_BYTES,
+  });
   const header = response.headers['content-type'];
   return { bytes: Buffer.from(response.data), contentType: typeof header === 'string' ? header : '' };
 }

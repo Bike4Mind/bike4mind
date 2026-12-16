@@ -76,6 +76,8 @@ import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindo
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
 import { WebFileRow, WebMediaList } from './WebParts';
+import { isWebMirroredId } from '@shared/claudeImport';
+import { stripCitationMarkers } from '@shared/webCitations';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -586,6 +588,7 @@ const AssistantTurn = memo(function AssistantTurn({
   rail?: boolean;
 }) {
   const railDrawn = useRailDrawn(message.id) && rail;
+  const webMirrored = !!message.web || isWebMirroredId(message.id);
   const toolCalls = message.toolCalls ?? [];
   const rounds = roundsOf(message);
   // Hidden from the front of the WHOLE list rather than drawn from a slice of it, so a round
@@ -623,7 +626,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        const presented = presentReply(round.text, streaming);
+        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
+        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -660,7 +664,7 @@ const AssistantTurn = memo(function AssistantTurn({
 
       {/* After both, because an artifact is what the turn produced rather than part of how it
           got there. `content` has already had the markup removed, so nothing is shown twice. */}
-      <ArtifactList artifacts={message.artifacts ?? []} showPublish={!message.web} />
+      <ArtifactList artifacts={message.artifacts ?? []} showPublish={!webMirrored} />
 
       {(message.web?.media?.length ?? 0) > 0 && (
         <WebMediaList sessionId={sessionId ?? null} message={message} caption={imagePromptOf(toolCalls)} />

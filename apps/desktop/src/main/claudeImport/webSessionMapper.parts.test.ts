@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@shared/chat';
 import { needsWebImport } from './WebSessionSync';
 import { carryWebParts, mapQuests, readNotebook, webReplyMessage } from './webSessionMapper';
-import { presentWebReply, stripCitationMarkers, webMediaOf } from './webReplyParts';
+import { stripCitationMarkers } from '@shared/webCitations';
+import { presentWebReply, webMediaOf } from './webReplyParts';
 
 const AT = '2026-01-01T00:00:00.000Z';
 
@@ -96,9 +97,21 @@ describe('mapQuests web parts', () => {
     expect(reply({ reply: 'x', promptMeta: 'nope' }).toolCalls).toBeUndefined();
   });
 
-  it('removes reasoning blocks, closed or still open', () => {
+  it('removes closed reasoning blocks, and an open one only while the reply streams', () => {
     expect(reply({ reply: '<think>plan</think>Answer' }).content).toBe('Answer');
-    expect(reply({ reply: 'Answer<think>still thinking' }).content).toBe('Answer');
+    expect(reply({ reply: 'Answer<think>still thinking', status: 'running' }).content).toBe('Answer');
+    expect(reply({ reply: 'Write <think> to open one.' }).content).toBe('Write <think> to open one.');
+  });
+
+  it('never cuts a settled reply at an unclosed artifact tag', () => {
+    const text = 'Wrap it in an <artifact type="text/html" title="x"> tag and close it.';
+    const message = reply({ reply: text });
+    expect(message.content).toBe(text);
+    expect(message.artifacts).toBeUndefined();
+  });
+
+  it('keeps the stored text whole: citation markers are stripped only when drawn', () => {
+    expect(reply({ reply: 'Cheaper than both [1].' }).content).toBe('Cheaper than both [1].');
   });
 
   it('leaves unparseable artifact markup as text', () => {
@@ -117,12 +130,8 @@ describe('citation markers', () => {
     expect(stripCitationMarkers('Since [2016] it has grown.')).toBe('Since [2016] it has grown.');
   });
 
-  it('strips a marker even when a web search step ran, since nothing here can resolve it yet', () => {
-    const message = reply({
-      reply: 'Cheaper than both [1].',
-      promptMeta: { functionCalls: [{ name: 'web_search', parameters: { query: 'q' }, returnValue: '1. a' }] },
-    });
-    expect(message.content).toBe('Cheaper than both.');
+  it('strips a marker even when a web search step could name it, since nothing here resolves one yet', () => {
+    expect(stripCitationMarkers('Cheaper than both [1].')).toBe('Cheaper than both.');
   });
 });
 
@@ -140,12 +149,23 @@ describe('live replies', () => {
   });
 
   it('cuts an artifact tag that has not finished its attributes', () => {
-    const presented = presentWebReply('q1', `Done ${HTML_ARTIFACT} next <artifact type="image/svg+xml" title="Logo">`);
+    const presented = presentWebReply(
+      'q1',
+      `Done ${HTML_ARTIFACT} next <artifact type="image/svg+xml" title="Logo">`,
+      true
+    );
     expect(presented.artifacts.map(artifact => [artifact.type, !!artifact.writing])).toEqual([
       ['html', false],
       ['svg', true],
     ]);
     expect(presented.content).toBe('Done  next');
+  });
+});
+
+describe('streaming artifacts in code', () => {
+  it('does not cut at a tag quoted in a code span while streaming', () => {
+    const text = 'Use `<artifact type="text/html">` to start one.';
+    expect(presentWebReply('q1', text, true)).toEqual({ content: text, artifacts: [] });
   });
 });
 
@@ -155,6 +175,8 @@ describe('webMediaOf', () => {
     expect(webMediaOf('report-1a.xlsx')?.kind).toBe('file');
     expect(webMediaOf('noext')).toEqual({ key: 'noext', kind: 'file', mimeType: 'application/octet-stream' });
     expect(webMediaOf('a\\b.png')).toBeNull();
+    expect(webMediaOf('..')).toBeNull();
+    expect(webMediaOf('voice.m4a')?.kind).toBe('file');
   });
 });
 
@@ -183,6 +205,10 @@ describe('carryWebParts', () => {
       { key: 'b.png', kind: 'image', mimeType: 'image/png' },
     ]);
     expect(carryWebParts(fresh, undefined)).toBe(fresh);
+    const gone: ChatMessage[] = [
+      { ...fresh[0], web: { questId: 'q1', files: [{ id: 'f1', name: 'a.pdf', missing: true }] } },
+    ];
+    expect(carryWebParts(fresh, gone)[0].web?.files?.[0]).toEqual({ id: 'f1', name: 'a.pdf' });
   });
 });
 

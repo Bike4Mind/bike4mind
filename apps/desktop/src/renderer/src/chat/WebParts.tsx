@@ -102,6 +102,14 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
   }, [sessionId, message.id, needs, attempt]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
+
+  // Back online after an offline resolve: try again without waiting for a remount.
+  useEffect(() => {
+    if (!state.offline || !needs) return;
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [state.offline, needs, retry]);
+
   return { ...state, retry };
 }
 
@@ -115,7 +123,8 @@ function stateOf(
   if (ready) return 'ready';
   if (resolution.failed.has(id)) return 'failed';
   if (resolution.offline) return 'offline';
-  return 'loading';
+  // Settled without this item and without saying why (a local copy, a store error): it is not coming.
+  return resolution.loading ? 'loading' : 'failed';
 }
 
 function openWebPart(sessionId: string | null, messageId: string, ref: string): void {
@@ -141,6 +150,15 @@ function extensionOf(name: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+function placeholderText(state: Exclude<WebPartState, 'ready' | 'missing'>, kind: 'image' | 'audio'): string {
+  if (kind === 'audio') {
+    if (state === 'failed') return 'Could not load this clip.';
+    return state === 'offline' ? 'Clip not downloaded. Reconnect to load it.' : 'Loading clip';
+  }
+  if (state === 'failed') return 'Could not load this image.';
+  return state === 'offline' ? 'Image not downloaded. Reconnect to load it.' : 'Loading image';
+}
+
 /**
  * An image that is not on this computer yet: a Skeleton while it loads, a Try again when it could
  * not be read, and a note when there is no network to read it over.
@@ -149,21 +167,18 @@ export function WebImagePlaceholder({
   state,
   onRetry,
   size = 'full',
+  kind = 'image',
 }: {
   state: Exclude<WebPartState, 'ready' | 'missing'>;
   onRetry: () => void;
   size?: 'full' | 'tile';
+  kind?: 'image' | 'audio';
 }) {
   const tile = size === 'tile';
   const box = tile
     ? { width: TILE, height: TILE }
     : { width: PLACEHOLDER_WIDTH, maxWidth: '100%', height: PLACEHOLDER_HEIGHT };
-  const text =
-    state === 'failed'
-      ? 'Could not load this image.'
-      : state === 'offline'
-        ? 'Image not downloaded. Reconnect to load it.'
-        : 'Loading image';
+  const text = placeholderText(state, kind);
 
   if (state === 'loading') {
     return (
@@ -445,6 +460,7 @@ export function WebMediaList({
             key={entry.key}
             state={state === 'failed' || state === 'offline' ? state : 'loading'}
             onRetry={resolution.retry}
+            kind={entry.kind}
           />
         );
       })}

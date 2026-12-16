@@ -56,6 +56,14 @@ export function webQuestMessageId(questId: string, part: 'p' | 'r'): string {
   return `${IMPORTED_MESSAGE_PREFIX['b4m-web']}${questId}-${part}`;
 }
 
+/**
+ * A message or tool step mirrored from a Bike4Mind web chat (`bw-<quest>-p|r|t<n>`). A reply Desktop
+ * sent through the web session carries the same ids (webQuestMessageId).
+ */
+export function isWebMirroredId(id: string): boolean {
+  return id.startsWith(IMPORTED_MESSAGE_PREFIX['b4m-web']);
+}
+
 /** A tool step a Bike4Mind web reply ran on the server, as the web mapper ids it (`bw-<quest>-t<n>`). */
 export function isWebToolCallId(id: string): boolean {
   return id.startsWith(IMPORTED_MESSAGE_PREFIX['b4m-web']);

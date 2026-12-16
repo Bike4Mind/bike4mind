@@ -1,5 +1,5 @@
-import { findCitationMarkers } from '@bike4mind/common';
 import type { ChatArtifact, ChatToolCall, ChatWebMedia } from '@shared/chat';
+import { CODE_SPAN } from '@shared/webCitations';
 import { extractArtifacts } from '../chat/artifacts/extract';
 import { capOutput } from '../chat/tools/types';
 
@@ -11,14 +11,25 @@ import { capOutput } from '../chat/tools/types';
 
 type Json = Record<string, unknown>;
 
-/** A bare generated-bucket basename, as the media signer accepts it (generated-media route). */
+/**
+ * A bare generated-bucket basename, as the media signer accepts it (generated-media route), and
+ * not a dot segment. Shared with the IPC guard that lets the renderer open one (claudeImport/index).
+ */
 const GENERATED_KEY = /^[^/\\]{1,256}$/;
+/** A control character, which no stored key carries; checked by code point to keep it out of a regex. */
+const hasControl = (value: string): boolean => [...value].some(char => char.charCodeAt(0) < 0x20);
 
-const THINK_BLOCK = /<think>[\s\S]*?(?:<\/think>|$)/gi;
+export function isGeneratedKey(value: unknown): value is string {
+  return (
+    typeof value === 'string' && GENERATED_KEY.test(value) && !hasControl(value) && value !== '.' && value !== '..'
+  );
+}
+
+const THINK_BLOCK = /<think>[\s\S]*?<\/think>/gi;
+/** A reasoning block the reply is still writing: everything after its open tag. */
+const OPEN_THINK = /<think>(?![\s\S]*<\/think>)[\s\S]*$/i;
 /** An `<artifact ...>` tag with no closing tag after it: the reply is still writing it. */
-const OPEN_ARTIFACT = /<artifact\b([^>]*)>(?![\s\S]*<\/artifact>)/i;
-/** Fenced and inline code: a `[3]` in code is code, not a citation. */
-const CODE_SPAN = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+const OPEN_ARTIFACT = /<artifact\b([^>]*)>(?![\s\S]*<\/artifact>)/gi;
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -30,7 +41,6 @@ const IMAGE_TYPES: Record<string, string> = {
 const AUDIO_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
-  m4a: 'audio/mp4',
   ogg: 'audio/ogg',
 };
 const FILE_TYPES: Record<string, string> = {
@@ -53,7 +63,7 @@ export function extensionOf(name: string): string {
 
 /** A generated key as a media reference; null for anything the signer would refuse. */
 export function webMediaOf(key: unknown): ChatWebMedia | null {
-  if (typeof key !== 'string' || !GENERATED_KEY.test(key)) return null;
+  if (!isGeneratedKey(key)) return null;
   const extension = extensionOf(key);
   if (IMAGE_TYPES[extension]) return { key, kind: 'image', mimeType: IMAGE_TYPES[extension] };
   if (AUDIO_TYPES[extension]) return { key, kind: 'audio', mimeType: AUDIO_TYPES[extension] };
@@ -109,56 +119,42 @@ export function webToolCallsOf(quest: Json, idPrefix: string): ChatToolCall[] {
   return rows;
 }
 
-/**
- * Removes every `[N]` citation marker outside code, with the space before it. Desktop has no
- * citation chip yet, so a marker is never resolved to a source; stripping keeps a literal `[3]`
- * from reading as broken output. A bracketed number that is a link's text (`[3](url)`) stays.
- */
-export function stripCitationMarkers(text: string): string {
-  let result = '';
-  let last = 0;
-  for (const code of text.matchAll(CODE_SPAN)) {
-    result += stripInProse(text.slice(last, code.index));
-    result += code[0];
-    last = code.index + code[0].length;
-  }
-  return result + stripInProse(text.slice(last));
-}
-
-function stripInProse(prose: string): string {
-  let result = '';
-  let last = 0;
-  for (const marker of findCitationMarkers(prose)) {
-    const end = marker.start + marker.text.length;
-    if (prose[end] === '(' || prose[end] === ':') continue;
-    let start = marker.start;
-    while (start > last && (prose[start - 1] === ' ' || prose[start - 1] === '\t')) start--;
-    result += prose.slice(last, start);
-    last = end;
-  }
-  return result + prose.slice(last);
-}
-
 /** The attribute `name` of an open artifact tag, as the shared parser reads quoted attributes. */
 function attributeOf(attributes: string, name: string): string | undefined {
   const match = new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)')`).exec(attributes);
   return match?.[1] ?? match?.[2];
 }
 
+/** Where an unclosed artifact tag starts outside code, or -1: one quoted in a code span is prose. */
+function openArtifactOutsideCode(text: string): RegExpExecArray | null {
+  const code = [...text.matchAll(CODE_SPAN)].map(span => [span.index, span.index + span[0].length]);
+  for (const match of text.matchAll(OPEN_ARTIFACT)) {
+    if (!code.some(([start, end]) => match.index >= start && match.index < end)) return match;
+  }
+  return null;
+}
+
 /**
- * A web reply's text as the thread shows it: reasoning removed, finished artifacts pulled out into
- * cards, an artifact still being written cut off into a `writing` card, and citation markers
- * stripped. Artifact ids are derived from the quest so a re-sync keeps them stable.
+ * A web reply's text as stored and shown: reasoning removed, finished artifacts pulled out into
+ * cards and, while `streaming`, an artifact still being written cut off into a `writing` card. A
+ * settled reply never cuts: an unclosed tag there is prose or a reply cut short, and stays as text.
+ * Artifact ids are derived from the quest so a re-sync keeps them stable. Citation markers are left
+ * in; the thread strips them when it draws the reply (shared/webCitations.ts).
  */
-export function presentWebReply(questId: string, reply: string): { content: string; artifacts: ChatArtifact[] } {
-  const withoutThinking = reply.replace(THINK_BLOCK, '');
+export function presentWebReply(
+  questId: string,
+  reply: string,
+  streaming = false
+): { content: string; artifacts: ChatArtifact[] } {
+  const closedThinking = reply.replace(THINK_BLOCK, '');
+  const withoutThinking = streaming ? closedThinking.replace(OPEN_THINK, '') : closedThinking;
   const extracted = extractArtifacts(withoutThinking);
   let content = extracted.content;
   const artifacts: ChatArtifact[] = extracted.artifacts.map((artifact, index) => ({
     ...artifact,
     id: `${questId}-a${index}`,
   }));
-  const open = OPEN_ARTIFACT.exec(content);
+  const open = streaming ? openArtifactOutsideCode(content) : null;
   if (open) {
     const type = attributeOf(open[1], 'type') ?? '';
     const identifier = attributeOf(open[1], 'identifier');
@@ -173,7 +169,7 @@ export function presentWebReply(questId: string, reply: string): { content: stri
     });
     content = content.slice(0, open.index);
   }
-  return { content: stripCitationMarkers(content).trim(), artifacts };
+  return { content: content.trim(), artifacts };
 }
 
 /** The card's type chip for a tag the parser has not seen close yet: `text/html` reads as html. */

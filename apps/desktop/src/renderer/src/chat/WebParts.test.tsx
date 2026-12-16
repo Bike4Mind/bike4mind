@@ -221,6 +221,21 @@ describe('resolving a mirrored message when it is drawn', () => {
     expect(byTestId('web-image-offline')).not.toBeNull();
   });
 
+  it('shows the failed state, not an endless skeleton, when main has nothing for the message', async () => {
+    stubBridge({ web: null, failed: [], offline: false });
+    await render(<WebMediaList sessionId="s1" message={reply} caption="Hero image" />);
+    expect(byTestId('web-image-loading')).toBeNull();
+    expect(byTestId('web-image-failed')).not.toBeNull();
+  });
+
+  it('tries again when the network comes back', async () => {
+    const { resolveWebParts } = stubBridge({ web: reply.web!, failed: [], offline: true });
+    await render(<WebMediaList sessionId="s1" message={reply} caption="Hero image" />);
+    expect(byTestId('web-image-offline')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(resolveWebParts).toHaveBeenCalledTimes(2);
+  });
+
   it('does not ask main again for an image already downloaded', async () => {
     const { resolveWebParts } = stubBridge({ web: null, failed: [], offline: false });
     const downloaded: ChatMessage = {

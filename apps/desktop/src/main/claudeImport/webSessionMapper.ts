@@ -117,9 +117,10 @@ export function webReplyMessage(
   questId: string,
   reply: string,
   createdAt: string,
-  parts: { toolCalls?: ChatToolCall[]; media?: ChatWebMedia[] } = {}
+  /** `streaming` defaults to true: the live-update path calls this with the reply so far. */
+  parts: { toolCalls?: ChatToolCall[]; media?: ChatWebMedia[]; streaming?: boolean } = {}
 ): ChatMessage {
-  const presented = presentWebReply(questId, reply);
+  const presented = presentWebReply(questId, reply, parts.streaming ?? true);
   const content = capOutput(presented.content, MAX_IMPORTED_TEXT_CHARS);
   const toolCalls = parts.toolCalls ?? [];
   const media = parts.media ?? [];
@@ -168,7 +169,13 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
     const toolCalls = webToolCallsOf(quest, `${PREFIX}${id}-t`);
     const media = webMediaOfQuest(quest);
     if (reply || toolCalls.length > 0 || media.length > 0) {
-      messages.push(webReplyMessage(id, reply, iso(quest.updatedAt) ?? at, { toolCalls, media }));
+      messages.push(
+        webReplyMessage(id, reply, iso(quest.updatedAt) ?? at, {
+          toolCalls,
+          media,
+          streaming: quest.status === 'running',
+        })
+      );
     }
   }
   return { messages, settled };
@@ -194,9 +201,18 @@ function mergeWebParts(next: ChatWebParts, old: ChatWebParts): ChatWebParts {
   const oldMedia = new Map((old.media ?? []).map(entry => [entry.key, entry]));
   return {
     ...next,
-    ...(next.files ? { files: next.files.map(file => ({ ...oldFiles.get(file.id), ...file, id: file.id })) } : {}),
+    // `missing` is not carried: a re-read checks a vanished file once more.
+    ...(next.files
+      ? { files: next.files.map(file => ({ ...withoutMissing(oldFiles.get(file.id)), ...file, id: file.id })) }
+      : {}),
     ...(next.media ? { media: next.media.map(entry => ({ ...entry, ...pickMediaUrl(oldMedia.get(entry.key)) })) } : {}),
   };
+}
+
+function withoutMissing(file: ChatWebFile | undefined): Partial<ChatWebFile> {
+  if (!file) return {};
+  const { missing: _missing, ...rest } = file;
+  return rest;
 }
 
 function pickMediaUrl(entry: ChatWebMedia | undefined): Partial<ChatWebMedia> {
