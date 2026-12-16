@@ -150,7 +150,7 @@ class DataLakeAccessGrantRepository
   async listSpaceReaderLakes(
     spaceIds: string[],
     opts?: { activeAsOf?: Date }
-  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null }[]> {
+  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null; spaceIds: string[] }[]> {
     if (spaceIds.length === 0) return [];
     const rows = await this.grantModel
       .find(
@@ -160,15 +160,20 @@ class DataLakeAccessGrantRepository
           role: 'reader',
           ...buildActiveGrantFilter(opts?.activeAsOf),
         },
-        { dataLakeId: 1 }
+        { dataLakeId: 1, principalId: 1 }
       )
       .lean();
-    const lakeIds = Array.from(new Set(rows.map(r => r.dataLakeId))).filter(id => mongoose.isValidObjectId(id));
-    if (lakeIds.length === 0) return [];
-    const lakes = await DataLakeModel.find({ _id: { $in: lakeIds } }, { organizationId: 1 }).lean();
+    const spacesByLake = new Map<string, string[]>();
+    for (const r of rows) {
+      if (!mongoose.isValidObjectId(r.dataLakeId)) continue;
+      spacesByLake.set(r.dataLakeId, [...(spacesByLake.get(r.dataLakeId) ?? []), r.principalId]);
+    }
+    if (spacesByLake.size === 0) return [];
+    const lakes = await DataLakeModel.find({ _id: { $in: [...spacesByLake.keys()] } }, { organizationId: 1 }).lean();
     return lakes.map(l => ({
       dataLakeId: String(l._id),
       lakeOrganizationId: l.organizationId ? String(l.organizationId) : null,
+      spaceIds: spacesByLake.get(String(l._id)) ?? [],
     }));
   }
 

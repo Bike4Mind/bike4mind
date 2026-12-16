@@ -467,6 +467,8 @@ export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
 export interface ManageableDataLakeConfig extends DataLakeConfig {
   /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
   accessReason?: LakeAccessReason;
+  /** The caller's Space that shares this lake, when a Space grant is the caller's only grant on it. */
+  sharedViaSpace?: { id: string; name: string };
   /**
    * Per-lake system prompt (see IDataLake.systemPrompt). EDITOR-ONLY: a user who can merely
    * read the lake must never receive the wording, only its effect on answers. Present only
@@ -822,6 +824,8 @@ export interface LakeAccessReasonCaller {
   grantedLakeIds: string[];
   orgGrantedLakes: Record<string, string[]>;
   followedLakeIds: ReadonlySet<string>;
+  /** Lakes the caller reaches only through a Space grant, keyed by lake id. */
+  spaceSharedLakes?: Record<string, { id: string; name: string }>;
 }
 
 /**

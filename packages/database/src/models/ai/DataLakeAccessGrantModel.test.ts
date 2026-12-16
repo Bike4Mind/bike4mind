@@ -234,8 +234,8 @@ describe('DataLakeAccessGrantRepository.listSpaceReaderLakes', () => {
     expect(res).toHaveLength(2);
     expect(res).toEqual(
       expect.arrayContaining([
-        { dataLakeId: personal.id, lakeOrganizationId: null },
-        { dataLakeId: orgLake.id, lakeOrganizationId: orgId },
+        { dataLakeId: personal.id, lakeOrganizationId: null, spaceIds: ['s1'] },
+        { dataLakeId: orgLake.id, lakeOrganizationId: orgId, spaceIds: ['s1'] },
       ])
     );
   });
@@ -252,7 +252,20 @@ describe('DataLakeAccessGrantRepository.listSpaceReaderLakes', () => {
 
     const res = await repo.listSpaceReaderLakes(['s1'], { activeAsOf: new Date('2026-06-01T00:00:00Z') });
 
-    expect(res).toEqual([{ dataLakeId: reader.id, lakeOrganizationId: null }]);
+    expect(res).toEqual([{ dataLakeId: reader.id, lakeOrganizationId: null, spaceIds: ['s1'] }]);
+  });
+
+  it('collapses two Spaces granting one lake into a row listing both, and omits Spaces not asked for', async () => {
+    const lake = await makeLake('shared-lake');
+    await spaceGrant(lake.id, { principalId: 's1' });
+    await spaceGrant(lake.id, { principalId: 's2' });
+    await spaceGrant(lake.id, { principalId: 's3' });
+
+    const res = await repo.listSpaceReaderLakes(['s1', 's2']);
+
+    expect(res).toHaveLength(1);
+    expect(res[0].dataLakeId).toBe(lake.id);
+    expect([...res[0].spaceIds].sort()).toEqual(['s1', 's2']);
   });
 
   it('returns nothing for an empty Space list', async () => {
