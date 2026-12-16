@@ -28,8 +28,9 @@ export function getPendingTitleLabel(
 }
 
 /**
- * True when a notebook has prompts and every one is low-signal ("Hello"), which the server
- * never names from (see autoNameEligibility.ts in @bike4mind/common), so no title is coming.
+ * True when a notebook has prompts and every one is low-signal ("Hello"), which the chat
+ * completion path never names from (see autoNameEligibility.ts in @bike4mind/common), so no
+ * title is coming from it.
  */
 export function hasOnlyLowSignalPrompts(quests: Pick<IChatHistoryItem, 'prompt' | 'fabFileIds'>[]): boolean {
   return (
