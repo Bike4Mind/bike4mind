@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   usdToCredits,
   VIDEO_MODEL_CATALOG,
@@ -8,6 +8,9 @@ import {
   type VideoProviderId,
 } from '@bike4mind/common';
 import { createVideoProviderRegistry, TestVideoProvider, type VideoProvider } from '@bike4mind/utils/videoProviders';
+vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
+
+import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
 import { hasUsableKey, listUsableVideoModels, toPublicVideoModel } from './listUsableVideoModels';
 
 // The real Gemini adapter is registered by a later task; the listing only needs a provider that serves its catalog model.
@@ -52,6 +55,10 @@ const deps = (
 });
 
 describe('listUsableVideoModels', () => {
+  beforeEach(() => {
+    vi.mocked(isMediaModelAdmitted).mockReset().mockResolvedValue(true);
+  });
+
   it('lists enabled, registered models with a usable key, priced in credits per second', async () => {
     const models = await listUsableVideoModels('u1', deps());
     expect(models.map(m => m.id)).toEqual(['gemini-omni-1.1-flash']);
@@ -95,6 +102,24 @@ describe('listUsableVideoModels', () => {
     expect(d.resolveApiKey).toHaveBeenCalledTimes(2);
     expect(d.resolveApiKey).toHaveBeenCalledWith('test', 'u1');
     expect(d.resolveApiKey).toHaveBeenCalledWith('gemini-omni', 'u1');
+  });
+});
+
+describe('listUsableVideoModels model access', () => {
+  beforeEach(() => {
+    vi.mocked(isMediaModelAdmitted).mockReset();
+  });
+
+  it('skips a model the caller is refused and keeps the next one', async () => {
+    vi.mocked(isMediaModelAdmitted).mockImplementation(async (_user, modelId) => modelId !== 'gemini-omni-1.1-flash');
+    const models = await listUsableVideoModels('u1', deps({ withTest: true }), { organizationId: 'org-1' });
+    expect(models.map(m => m.id)).toEqual(['test-video']);
+    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'test-video', undefined, 'org-1');
+  });
+
+  it('lists nothing when the caller is refused every model', async () => {
+    vi.mocked(isMediaModelAdmitted).mockResolvedValue(false);
+    expect(await listUsableVideoModels('u1', deps({ withTest: true }))).toEqual([]);
   });
 });
 

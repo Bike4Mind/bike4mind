@@ -53,6 +53,8 @@ export type ProductionActionConfigInput = {
   runId: string;
   /** Only the media the action needs are wired; the others stay null. */
   needs: { image?: boolean; video?: boolean; music?: boolean; audio?: boolean };
+  /** The org the actions bill; the caller's model access rules for it decide which video and music models are offered. */
+  organizationId?: string | null;
   now?: number;
 };
 
@@ -60,6 +62,7 @@ export async function buildProductionActionConfig({
   userId,
   runId,
   needs,
+  organizationId,
   now = Date.now(),
 }: ProductionActionConfigInput): Promise<ProductionToolConfig> {
   const adapters = studioCompositionAdapters;
@@ -74,10 +77,18 @@ export async function buildProductionActionConfig({
         ).then(models => models.map(model => model.id))
       : Promise.resolve([] as string[]),
     needs.video
-      ? buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps() })
+      ? buildVideoToolConfig(userId, {
+          availability: getVideoJobDeps(),
+          createDeps: getCreateVideoJobDeps(),
+          caller: { organizationId },
+        })
       : Promise.resolve(null),
     needs.music
-      ? buildMusicToolConfig(userId, { availability: getMusicJobDeps(), createDeps: getCreateMusicJobDeps() })
+      ? buildMusicToolConfig(userId, {
+          availability: getMusicJobDeps(),
+          createDeps: getCreateMusicJobDeps(),
+          caller: { organizationId },
+        })
       : Promise.resolve(null),
   ]);
   return {
