@@ -86,6 +86,28 @@ describe('ReplyBox skill picker', () => {
     });
   });
 
+  it('closes the picker on Escape without stopping a running turn', async () => {
+    const stop = vi.fn();
+    await themed.render(
+      <ReplyBox
+        agentId="s1"
+        hostId="local"
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        skills={controller()}
+        stopTurn={{ streaming: true, stop }}
+      />
+    );
+    await typeInto(input(), '/');
+    expect(query('skill-picker')).not.toBeNull();
+    await press('Escape');
+    expect(query('skill-picker')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    await press('Escape');
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a slash as an ordinary character when the box has no skills', async () => {
     await renderBox();
     await typeInto(input(), '/hyper');
