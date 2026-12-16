@@ -4581,6 +4581,7 @@ export class ChatService {
         sessionId,
         messageId,
         content: slots.text,
+        model: session.model,
         ...(localResults.length ? { toolCalls: localResults } : {}),
         ...(stopReason ? { stopReason } : {}),
       });
