@@ -115,7 +115,7 @@ describe('rejectLandedUpload', () => {
     expect(h.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'ff1', status: { $ne: 'complete' }, deletedAt: null },
       { $set: { deletedAt: expect.any(Date), uploadRejectedAt: expect.any(Date) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 

@@ -51,7 +51,7 @@ describe('SubjectRecordExport over the real registry', () => {
       generation: 'epoch',
       fingerprint: 'a'.repeat(64),
       token: 'claim',
-      status: 'pending',
+      status: 'pending' as const,
     };
     await LakeMemorySourceCoverage.create({ ...fields, ownerUserId });
     await LakeMemorySourceCoverage.create({ ...fields, dataLakeId: 'other-lake', ownerUserId: other });

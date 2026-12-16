@@ -104,7 +104,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     limit,
   }: LegacyApiKeyCandidateQuery): Promise<LegacyApiKeyCandidatePage> {
     const now = new Date();
-    const filter = {
+    const filter: mongoose.QueryFilter<IUserApiKeyDocument> = {
       status: ApiKeyStatus.ACTIVE,
       // Explicit because countDocuments and aggregate skip the soft-delete filter.
       deletedAt: null,
@@ -451,7 +451,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     organizationId: string,
     { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
   ): Promise<string[]> {
-    const filter = {
+    const filter: mongoose.QueryFilter<IUserApiKeyDocument> = {
       userId,
       organizationId,
       billingOwnerType: CreditHolderType.Organization,
@@ -474,7 +474,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     oauthClientId: string,
     { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
   ): Promise<{ revokedCount: number; keyIds: string[] }> {
-    const scope = { 'metadata.createdFrom': 'oauth-exchange', 'metadata.oauthClientId': oauthClientId };
+    const scope = { 'metadata.createdFrom': 'oauth-exchange' as const, 'metadata.oauthClientId': oauthClientId };
     const revokedAt = new Date();
     const result = await this.model.updateMany(
       { ...scope, status: { $ne: ApiKeyStatus.DISABLED } },
@@ -529,7 +529,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
   // Mirror findActiveByKeyPrefix: an expired key cannot authenticate, so it must
   // not consume a per-user slot. `expiresAt: null` also matches rows with no expiry.
   // `$ne` (not `$nin` on a list) so a legacy row with no metadata stays in the standard pool.
-  private activeKeyFilter(userId: string, pool: ApiKeyCapPool) {
+  private activeKeyFilter(userId: string, pool: ApiKeyCapPool): mongoose.QueryFilter<IUserApiKeyDocument> {
     return {
       userId,
       status: ApiKeyStatus.ACTIVE,

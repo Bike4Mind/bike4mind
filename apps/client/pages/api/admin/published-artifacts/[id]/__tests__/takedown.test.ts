@@ -135,7 +135,7 @@ describe('takedown and restore - owner-only thumbnails', () => {
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(mockFindOneAndUpdate.mock.calls[0][1].$unset).toEqual({ thumbnail: 1 });
-    expect(mockFindOneAndUpdate.mock.calls[0][2]).toEqual({ new: false });
+    expect(mockFindOneAndUpdate.mock.calls[0][2]).toEqual({ returnDocument: 'before' });
     expect(thumbnails.deletePublishThumbnail).toHaveBeenCalledWith('pub1', key, expect.anything());
     expect(thumbnails.deletePublishThumbnails).not.toHaveBeenCalled();
   });

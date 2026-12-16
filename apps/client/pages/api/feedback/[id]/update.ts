@@ -146,7 +146,7 @@ const handler = baseApi().put(
           // that legacy content outright (unsetLegacyContent).
           ...(contentStoredChange === true || unsetLegacyContent ? { $unset: { content: '' } } : {}),
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
     } catch (error) {
       await cleanupOrphanedSibling('a failed update');

@@ -35,7 +35,7 @@ const seedSession = (sid: string, userId: string, fields: Record<string, unknown
     sid,
     userId,
     refreshTokenHash: `hash-${sid}`,
-    createdVia: 'password',
+    createdVia: 'otc',
     lastUsedAt: new Date(),
     expiresAt: new Date(Date.now() + HOUR),
     ...fields,

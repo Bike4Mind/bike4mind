@@ -334,8 +334,9 @@ export class ShareableDocumentRepository<T> implements IShareableStaticMethods<T
 
     const doc = await checkedOrganizationSharingQuery(
       this.model.findOneAndUpdate({ _id: id }, stages as mongoose.UpdateWithAggregationPipeline, {
-        new: true,
+        returnDocument: 'after',
         ...(includeDeleted ? { includeDeleted: true } : {}),
+        updatePipeline: true,
       })
     );
     return (doc?.toJSON() ?? null) as T | null;

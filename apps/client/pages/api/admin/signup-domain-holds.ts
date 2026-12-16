@@ -126,7 +126,7 @@ const handler = adminApi({
           },
           // An admin decision supersedes an automated one (signupDomainHoldTriage), so its marker goes.
           { $set: { status, reviewedBy: req.user.id, reviewedAt: new Date() }, $unset: { autoDecision: 1 } },
-          { new: false }
+          { returnDocument: 'before' }
         );
         if (!previous) return null;
         await recordAdminActionFromRequest(req, {

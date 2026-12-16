@@ -41,7 +41,7 @@ describe('AgentRepository.update with unset', () => {
 
     const updated = await agentRepository.update(
       { id: agent.id, name: 'Renamed' },
-      { new: true, unset: ['preferredModel', 'temperature', 'maxTokens'] }
+      { returnDocument: 'after', unset: ['preferredModel', 'temperature', 'maxTokens'] }
     );
 
     expect(updated).toMatchObject({ name: 'Renamed' });

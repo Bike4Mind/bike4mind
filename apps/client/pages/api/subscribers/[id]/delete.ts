@@ -12,7 +12,7 @@ const handler = adminApi({ adminPermissions: { DELETE: 'credits:adjust' } }).del
     const subscriber = await Subscriber.findOneAndUpdate(
       { _id: id, deletedAt: null },
       { $set: { deletedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!subscriber) throw new BadRequestError('Subscriber not found');

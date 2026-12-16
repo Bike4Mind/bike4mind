@@ -106,7 +106,8 @@ export const createMongoServer = async (): Promise<MongoMemoryServer> =>
  *
  * A standalone mongod cannot run a transaction at all: the first write inside the session fails
  * with `MongoServerError` code 20 ("Transaction numbers are only allowed on a replica set member
- * or mongos"), and `withTransaction` does not classify that as transient, so it rethrows. A
+ * or mongos", which driver 7 reports as "This MongoDB deployment does not support retryable
+ * writes"), and `withTransaction` does not classify that as transient, so it rethrows. A
  * transaction-shaped test against `createMongoServer` therefore errors out loudly - it does NOT
  * quietly pass with no transactional guarantee. If you are staring at a code-20 failure, this
  * helper is the fix.

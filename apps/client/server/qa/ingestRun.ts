@@ -49,7 +49,13 @@ export async function ingestRun(input: QaRunInput): Promise<IngestRunResult> {
   const result = await QaRun.findOneAndUpdate(
     { externalRunId: input.externalRunId },
     { $set: withoutUndefined({ ...run, startedAt: new Date(run.startedAt), status }) },
-    { upsert: true, new: true, includeResultMetadata: true, runValidators: true, setDefaultsOnInsert: true }
+    {
+      upsert: true,
+      returnDocument: 'after',
+      includeResultMetadata: true,
+      runValidators: true,
+      setDefaultsOnInsert: true,
+    }
   );
   const doc = result.value;
   if (!doc) throw new Error('QaRun upsert returned no document');

@@ -110,7 +110,7 @@ describe('userApiKeyService writers vs concurrent writes (real repo + Mongo)', (
     const legacyDoc = await UserApiKey.findByIdAndUpdate(
       minted.id,
       { $set: { keyPrefix: minted.key.substring(0, 12) } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<IUserApiKeyDocument>();
     expect(legacyDoc!.keyHash).toBeUndefined();
 

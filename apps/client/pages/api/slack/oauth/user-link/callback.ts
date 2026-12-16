@@ -216,7 +216,7 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
     }
 
     // Update user's Slack settings
-    await User.findByIdAndUpdate(userId, { $set: updatePayload }, { new: true });
+    await User.findByIdAndUpdate(userId, { $set: updatePayload }, { returnDocument: 'after' });
 
     logger.info('✅ Slack user linking successful', {
       userId,

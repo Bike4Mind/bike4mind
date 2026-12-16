@@ -1,5 +1,5 @@
 import { DAILY_VIEWS_KEPT, utcDayKey } from '@bike4mind/common';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import { PublishedArtifact, type IPublishedArtifactDocument } from './PublishedArtifactModel';
 
 /** What one counted view changes besides the per-day bucket and `lastViewedAt`. */
@@ -18,7 +18,7 @@ export type PublishedArtifactViewBump = {
  * series to DAILY_VIEWS_KEPT. Deciding whether a view counts (owner, crawler) is the caller's job.
  */
 export async function recordPublishedArtifactView(
-  filter: FilterQuery<IPublishedArtifactDocument>,
+  filter: QueryFilter<IPublishedArtifactDocument>,
   bump: PublishedArtifactViewBump,
   now: Date = new Date()
 ): Promise<void> {

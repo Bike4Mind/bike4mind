@@ -71,7 +71,6 @@ export function defaultBridgeDeps(logger: Logger): MissionBridgeDeps {
         type: 'system',
         prompt,
         reply,
-        deletedAt: null,
       });
     },
   };
