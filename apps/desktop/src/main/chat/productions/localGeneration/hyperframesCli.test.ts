@@ -93,6 +93,25 @@ describe('runHyperframes', () => {
     );
   });
 
+  it('does not call an output overflow a timeout', async () => {
+    answer(
+      Object.assign(new Error('stdout maxBuffer length exceeded'), {
+        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+        killed: true,
+      })
+    );
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow(
+      /render printed too much output/
+    );
+  });
+
+  it('looks for the CLI again after the found one disappears', async () => {
+    answer(Object.assign(new Error('spawn /bin/npx ENOENT'), { code: 'ENOENT' }));
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow();
+    findOnPath.mockImplementation(async (name: string) => (name === 'hyperframes' ? '/bin/hyperframes' : null));
+    expect(await findHyperframes()).toEqual({ command: '/bin/hyperframes', args: [] });
+  });
+
   it('rejects with the abort reason once the signal aborts', async () => {
     const controller = new AbortController();
     execFile.mockImplementationOnce((_f: string, _a: string[], _o: unknown, callback: Callback) => {

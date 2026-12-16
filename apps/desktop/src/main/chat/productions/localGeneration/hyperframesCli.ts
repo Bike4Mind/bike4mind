@@ -92,8 +92,14 @@ export async function runHyperframes(
       (error, stdout, stderr) => {
         if (!error) return resolve({ stdout, stderr });
         if (opts.signal.aborted) return reject(opts.signal.reason ?? error);
+        if (error.code === 'ENOENT') found = undefined;
         const detail = tail(stderr) || tail(stdout) || error.message;
-        const how = error.killed ? 'timed out' : `exited with code ${String(error.code)}`;
+        const how =
+          error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+            ? 'printed too much output'
+            : error.killed
+              ? 'timed out'
+              : `exited with code ${String(error.code)}`;
         reject(new Error(`hyperframes ${args[0] ?? ''} ${how}: ${detail}`));
       }
     );
