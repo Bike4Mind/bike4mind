@@ -286,12 +286,14 @@ export async function createWizardLake(
 export function canReuseRecoverableLake(
   recoverableLake: RecoverableLake | null,
   tagPrefix: string,
-  organizationId: string | undefined
+  organizationId: string | undefined,
+  platformLake: boolean
 ): recoverableLake is RecoverableLake {
   return (
     recoverableLake !== null &&
     recoverableLake.tagPrefix === tagPrefix &&
-    recoverableLake.organizationId === organizationId
+    recoverableLake.organizationId === organizationId &&
+    !!recoverableLake.platformLake === platformLake
   );
 }
 
@@ -361,7 +363,7 @@ export async function resolveCreateModeLake(
 ): Promise<{ id: string; status?: DataLakeStatus; slug: string }> {
   // Read at call time, like createWizardLake does, so a switch made behind the wizard modal counts.
   const organizationId = activeOrgId();
-  if (!canReuseRecoverableLake(recoverableLake, tagPrefix, organizationId)) {
+  if (!canReuseRecoverableLake(recoverableLake, tagPrefix, organizationId, !!config.platformLake)) {
     return createWizardLake(config, tagPrefix, createSource);
   }
 
@@ -760,7 +762,15 @@ export async function runBatchUpload(
         // Remember it for a same-session retry - but only once we know the archive
         // actually took, so a retry never tries to restore a lake still live in some other state.
         cb.setRecoverableLake(
-          archived ? { id: dataLakeId, tagPrefix, slug: committedLake.slug, organizationId: activeOrgId() } : null
+          archived
+            ? {
+                id: dataLakeId,
+                tagPrefix,
+                slug: committedLake.slug,
+                organizationId: activeOrgId(),
+                platformLake: !!config.platformLake,
+              }
+            : null
         );
       }
       // A presign refusal already says WHY (e.g. the request did not name the batch's lake),
@@ -855,7 +865,15 @@ export async function runBatchUpload(
           .then(() => true)
           .catch(() => false);
         cb.setRecoverableLake(
-          archived ? { id: dataLakeId, tagPrefix, slug: committedLake.slug, organizationId: activeOrgId() } : null
+          archived
+            ? {
+                id: dataLakeId,
+                tagPrefix,
+                slug: committedLake.slug,
+                organizationId: activeOrgId(),
+                platformLake: !!config.platformLake,
+              }
+            : null
         );
       }
     }

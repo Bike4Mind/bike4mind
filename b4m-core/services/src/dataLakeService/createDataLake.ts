@@ -25,16 +25,22 @@ import {
   collidesWithRegistryPrefix,
   findCollidingPrefixLakes,
 } from './tagPrefixCollision';
+import { getOrCreatePlatformLakesSystemUser } from '../userApiKeyService/getSystemUser';
 import { diffLakeConfig } from './diffLakeConfig';
 import { assertLakeCountWithinCap } from './assertLakeCountWithinCap';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
 import type { z } from 'zod';
 
+type PlatformLakesSystemUserAdapters = Parameters<typeof getOrCreatePlatformLakesSystemUser>[0];
+
 type CreateDataLakeParams = z.infer<typeof CreateDataLakeRequestInput>;
 
 interface CreateDataLakeAdapters {
   db: LakeConfigAuditAdapters['db'] & {
-    dataLakes: Pick<IDataLakeRepository, 'create' | 'find' | 'countCountedCreatedBy'>;
+    dataLakes: Pick<IDataLakeRepository, 'create' | 'find' | 'countCountedCreatedBy'> &
+      Partial<Pick<IDataLakeRepository, 'findOne'>>;
+    /** Required, with `dataLakes.findOne`, for a platform create, which materialises the principal user first. */
+    users?: PlatformLakesSystemUserAdapters['db']['users'];
     adminSettings: Pick<IAdminSettingsRepository, 'findBySettingNames' | 'findAll'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant'>;
   };
@@ -209,7 +215,7 @@ export const createDataLake = async (
   // The lake's org scope. The route resolves this from the caller's active-switcher org and
   // authorization-validates it (resolveActiveOrg) before passing it here - the service trusts
   // it as an already-checked value and never re-derives it from the raw request body.
-  organizationId?: string,
+  requestedOrganizationId?: string,
   /** Set by a route that accepts API-key auth, so a key-driven create is attributed to the key. */
   auditPrincipal?: LakeAuditPrincipal,
   // Server-decided, never read from the request body: only a connector-first create route sets it.
@@ -221,6 +227,8 @@ export const createDataLake = async (
   if (isPlatformCreate && !isAdmin) {
     throw new ForbiddenError('Only an administrator can create a platform lake');
   }
+  // A platform lake is never org-scoped: an org id would hand that org's admins manage rights on it.
+  const organizationId = isPlatformCreate ? undefined : requestedOrganizationId;
 
   await assertLakeCountWithinCap(db, userId, logger);
 
@@ -236,6 +244,17 @@ export const createDataLake = async (
   // and no already-persisted lake is reclassified by this change.
   const slug = await disambiguateSlug(db, params.slug.toLowerCase(), organizationId);
   const datalakeTag = buildDatalakeTag(slug, organizationId);
+
+  if (isPlatformCreate) {
+    const { users } = db;
+    const { findOne } = db.dataLakes;
+    if (!users || !findOne) throw new Error('A platform lake create needs the users and dataLakes.findOne adapters');
+    const logError = logger?.error?.bind(logger);
+    await getOrCreatePlatformLakesSystemUser({
+      db: { users, dataLakes: { findOne } },
+      logger: logError ? { error: logError } : undefined,
+    });
+  }
 
   // Lakes start in 'draft' and stay invisible to Discover and retrieval until published via
   // `promoteDataLake` - nothing else moves them out of draft, so the client reads `status` off

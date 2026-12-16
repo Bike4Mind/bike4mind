@@ -5,6 +5,7 @@ import {
   assertDataLakeWriteScope,
 } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { withTransaction } from '@bike4mind/database';
 import { createDataLake } from '@bike4mind/services/dataLakeService/createDataLake';
 import { listAllDataLakes, listDataLakes } from '@bike4mind/services/dataLakeService/listDataLakes';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
@@ -145,23 +146,28 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
 
     // Scope to the caller's active account-switcher org (sent in the body), authorization-
     // validated against their memberships first - never trusted as-is. Undefined -> personal.
-    const organizationId = await resolveActiveOrg(req, params.organizationId);
+    const organizationId =
+      params.ownerKind === 'platform' ? undefined : await resolveActiveOrg(req, params.organizationId);
     await assertLakePlanAllowed(req, organizationId);
 
-    const dataLake = await createDataLake(
-      userId,
-      params,
-      {
-        db: {
-          dataLakes: dataLakeRepository,
-          dataLakeAccessGrants: dataLakeAccessGrantRepository,
-          ...lakeConfigAuditDb,
+    // One transaction so a failed principal grant rolls the lake row back instead of leaving an ownerless draft.
+    const dataLake = await withTransaction(() =>
+      createDataLake(
+        userId,
+        params,
+        {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            ...lakeConfigAuditDb,
+          },
+          logger: req.logger,
         },
-        logger: req.logger,
-      },
-      organizationId,
-      lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),
-      { isAdmin, ...(params.ownerKind ? { ownerKind: params.ownerKind } : {}) }
+        organizationId,
+        lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),
+        { isAdmin, ...(params.ownerKind ? { ownerKind: params.ownerKind } : {}) }
+      )
     );
 
     return respond(res, dataLakeResponseSchema, dataLake, 201);

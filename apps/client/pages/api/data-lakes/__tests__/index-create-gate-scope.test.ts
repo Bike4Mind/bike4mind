@@ -54,7 +54,11 @@ vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOr
     dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
   };
 });
-vi.mock('@bike4mind/database', () => ({ dataLakeRepository: {}, dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database', () => ({
+  dataLakeRepository: {},
+  dataLakeAccessGrantRepository: {},
+  withTransaction: async (fn: () => unknown) => fn(),
+}));
 vi.mock('@bike4mind/services', () => ({ dataLakeService: { createDataLake: h.createDataLake } }));
 
 import '../index';

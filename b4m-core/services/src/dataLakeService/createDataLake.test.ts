@@ -10,6 +10,7 @@ import {
 import { ForbiddenError } from '@bike4mind/utils';
 import { buildDatalakeTag, createDataLake, isDatalakeTagWellFormed, previewDataLakeSlug } from './createDataLake';
 import { classifyLakeAccess } from './classifyLakeAccess';
+import { canManageLake } from './manageRule';
 import { assertLakeCountWithinCap } from './assertLakeCountWithinCap';
 
 // The cap has its own unit tests (assertLakeCountWithinCap.test.ts); these mocks keep it out of
@@ -284,14 +285,17 @@ describe('createDataLake for a platform lake', () => {
     const create = vi.fn(async (doc: Record<string, unknown>) => ({ id: 'newLakeId', ...doc }) as IDataLakeDocument);
     const upsertGrant = vi.fn(async () => ({}) as never);
     const record = vi.fn(async () => ({}) as never);
+    const findById = vi.fn(async () => ({ id: PLATFORM_LAKES_SYSTEM_USER_ID }) as never);
     return {
       create,
       upsertGrant,
       record,
+      findById,
       db: {
-        dataLakes: { find: vi.fn(async () => []), create },
+        dataLakes: { find: vi.fn(async () => []), findOne: vi.fn(async () => null), create },
         dataLakeAccessGrants: { upsertGrant },
         lakeConfigChangeEvents: { record },
+        users: { findById, findByEmail: vi.fn(), findOrCreateByEmail: vi.fn() },
       },
     };
   };
@@ -314,6 +318,31 @@ describe('createDataLake for a platform lake', () => {
       role: 'owner',
       grantedByUserId: 'admin-1',
     });
+  });
+
+  it('materialises the principal user before the insert, for platform creates only', async () => {
+    const { db, create, findById } = makeDb();
+    findById.mockImplementation((async () => {
+      expect(create).not.toHaveBeenCalled();
+      return { id: PLATFORM_LAKES_SYSTEM_USER_ID };
+    }) as never);
+    await createDataLake('admin-1', params, { db } as never, undefined, undefined, platform);
+    expect(findById).toHaveBeenCalledWith(PLATFORM_LAKES_SYSTEM_USER_ID);
+
+    findById.mockClear();
+    await createDataLake('user-1', params, { db } as never);
+    expect(findById).not.toHaveBeenCalled();
+  });
+
+  it('stores no organizationId and the org-less tag even when an org is passed, so org admins cannot manage it', async () => {
+    const { db, create } = makeDb();
+    await createDataLake('admin-1', params, { db } as never, 'org-1', undefined, platform);
+
+    const doc = create.mock.calls[0][0] as unknown as IDataLakeDocument;
+    expect(doc.organizationId).toBeUndefined();
+    expect(doc.datalakeTag).toBe('datalake:sales');
+    const orgAdmin = { userId: 'org-admin', isAdmin: false, administeredOrgIds: ['org-1'] };
+    expect(canManageLake({ ...doc, ownerKind: 'platform' }, orgAdmin, [])).toBe(false);
   });
 
   it('fails the create when the principal grant cannot be written', async () => {

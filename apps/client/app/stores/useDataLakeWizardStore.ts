@@ -334,6 +334,11 @@ export interface RecoverableLake {
    */
   organizationId?: string;
   /**
+   * Whether the lake was created as a platform lake. A retry that flips the checkbox must not
+   * reuse it: the reused lake would silently keep the other ownership.
+   */
+  platformLake?: boolean;
+  /**
    * Set once the unarchive has landed. The steps after it can still fail, and re-issuing an
    * unarchive against a lake already back in 'active' status is a 400 - which, not being the
    * 404 that means "really gone", would leave every later retry stuck on the same refusal.

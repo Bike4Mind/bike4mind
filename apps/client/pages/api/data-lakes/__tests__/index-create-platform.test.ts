@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   createDataLake: vi.fn(),
   assertLakePlanAllowed: vi.fn(),
   toAccessContext: vi.fn(),
+  resolveActiveOrg: vi.fn(),
+  withTransaction: vi.fn(),
 }));
 
 // The plan gate has its own tests (server/entitlements/lakePlanGate.test.ts).
@@ -37,7 +39,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 vi.mock('@server/dataLakes/resolveLakeListRetrievalScope', () => ({ resolveLakeListRetrievalScope: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({
-  resolveActiveOrg: vi.fn().mockResolvedValue(undefined),
+  resolveActiveOrg: h.resolveActiveOrg,
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@bike4mind/services/dataLakeService/createDataLake', async importOriginal => {
@@ -61,7 +63,11 @@ vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOr
     dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
   };
 });
-vi.mock('@bike4mind/database', () => ({ dataLakeRepository: {}, dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database', () => ({
+  dataLakeRepository: {},
+  dataLakeAccessGrantRepository: {},
+  withTransaction: h.withTransaction,
+}));
 vi.mock('@bike4mind/services', () => ({ dataLakeService: { createDataLake: h.createDataLake } }));
 
 import '../index';
@@ -77,6 +83,8 @@ beforeEach(() => {
   h.createDataLake.mockReset().mockResolvedValue({ id: 'lake-1' });
   h.assertLakePlanAllowed.mockReset().mockResolvedValue(undefined);
   h.toAccessContext.mockReset();
+  h.resolveActiveOrg.mockReset().mockResolvedValue(undefined);
+  h.withTransaction.mockReset().mockImplementation(async (fn: () => unknown) => fn());
 });
 
 describe('POST /api/data-lakes - platform lake', () => {
@@ -96,5 +104,26 @@ describe('POST /api/data-lakes - platform lake', () => {
     h.toAccessContext.mockResolvedValue({ isAdmin: true });
     await post({});
     expect(h.createDataLake.mock.calls[0][5]).toEqual({ isAdmin: true });
+  });
+
+  it('ignores the active org for a platform create, so no org id reaches the service or the plan gate', async () => {
+    h.toAccessContext.mockResolvedValue({ isAdmin: true });
+    h.resolveActiveOrg.mockResolvedValue('org-1');
+    await post({ ownerKind: 'platform', organizationId: 'org-1' });
+    expect(h.resolveActiveOrg).not.toHaveBeenCalled();
+    expect(h.createDataLake.mock.calls[0][3]).toBeUndefined();
+  });
+
+  it('still scopes an ordinary create to the resolved active org', async () => {
+    h.toAccessContext.mockResolvedValue({ isAdmin: true });
+    h.resolveActiveOrg.mockResolvedValue('org-1');
+    await post({});
+    expect(h.createDataLake.mock.calls[0][3]).toBe('org-1');
+  });
+
+  it('runs the create inside a transaction', async () => {
+    h.toAccessContext.mockResolvedValue({ isAdmin: true });
+    await post({ ownerKind: 'platform' });
+    expect(h.withTransaction).toHaveBeenCalledTimes(1);
   });
 });
