@@ -25,8 +25,11 @@ export type SubSessionDebugFacts = {
 
 export type SessionDebugInfoInput = {
   sessionId: string;
+  /** The model selected for the session. */
   model: string;
-  /** The model's provider from the catalog ("anthropic", "ollama", ...); undefined when the catalog does not list it. */
+  /** The model the last reply actually ran on, when known; printed beside `model` only when it differs. */
+  ranModel?: string;
+  /** The session's runtime engine, else the model's provider from the catalog ("anthropic", "ollama", ...); undefined when neither is known. */
   engine: string | undefined;
   /** Null when main could not be asked; the lines it feeds then say so rather than going missing. */
   appInfo: Pick<
@@ -44,6 +47,11 @@ const PLATFORM_NAMES: Readonly<Record<string, string>> = {
 };
 
 const UNKNOWN = 'unknown';
+
+function modelLine(model: string, ranModel: string | undefined): string {
+  if (!ranModel) return model || UNKNOWN;
+  return model && model !== ranModel ? `${ranModel} (selected: ${model})` : ranModel;
+}
 
 function describeOs(appInfo: NonNullable<SessionDebugInfoInput['appInfo']>): string {
   const name = PLATFORM_NAMES[appInfo.platform] ?? appInfo.platform;
@@ -86,6 +94,7 @@ function subSessionLines(facts: SubSessionDebugFacts): { place: string[]; run: s
 export function formatSessionDebugInfo({
   sessionId,
   model,
+  ranModel,
   engine,
   appInfo,
   subSession,
@@ -96,7 +105,7 @@ export function formatSessionDebugInfo({
     `Session: ${sessionId}`,
     ...(sub?.place ?? []),
     `Engine: ${engine || UNKNOWN}`,
-    `Model: ${model || UNKNOWN}`,
+    `Model: ${modelLine(model, ranModel)}`,
     ...(sub?.run ?? []),
     `App: ${appInfo ? `${appInfo.appVersion} (${appInfo.buildChannel})` : UNKNOWN}`,
     `Electron: ${appInfo?.electronVersion || UNKNOWN}`,

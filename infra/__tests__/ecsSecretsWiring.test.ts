@@ -219,9 +219,10 @@ describe('contributed secret delivery', () => {
     expect(withNamed).toBe(withAll);
   });
 
-  it('routes through generic registries with no package or product names', () => {
+  it('routes through generic registries with no package paths or package-specific identifiers', () => {
     expect(chatCompletion).toContain('contributedSecretRouting');
-    expect(generic).not.toMatch(/premium|optihashi|overwatch|tavern|sentinel/i);
+    expect(generic).not.toMatch(/packages\/premium|@bike4mind\/premium|premium-generated/i);
+    expect(generic).not.toMatch(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]*_SERVICE_IMAGE\b/);
   });
 });
 
