@@ -11,7 +11,7 @@ Common issues you may encounter when using the CLI sandbox, with symptoms, cause
 
 ## "Sandbox runtime not available"
 
-**Symptoms:** Warning message when enabling sandbox. Commands run unsandboxed despite sandbox being enabled.
+**Symptoms:** Warning message when enabling sandbox. Commands run unsandboxed despite sandbox being enabled, or, with `allowUnsandboxedCommands: false`, every shell command is blocked with "no sandbox runtime is available on this platform".
 
 **Cause:** The sandbox runtime binary is not installed or not found in PATH.
 

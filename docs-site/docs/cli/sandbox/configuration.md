@@ -167,12 +167,14 @@ The sandbox extracts the base command name — `docker compose up` checks agains
 
 **Type:** `boolean` | **Default:** `true`
 
-Controls what happens when an excluded command is executed:
+Controls what happens when a command cannot run inside the sandbox: it is an excluded command, or no sandbox runtime is available on this platform.
 
-- **`true`** — Excluded commands run unsandboxed (with normal permission prompts)
-- **`false`** — Excluded commands are **blocked entirely** and recorded as violations
+- **`true`** - The command runs unsandboxed (with normal permission prompts)
+- **`false`** - The command is **blocked entirely** and recorded as a violation
 
-Set to `false` for maximum security when you want to prevent any unsandboxed execution.
+It also decides whether a command the OS sandbox denied can be retried outside the sandbox: with `false`, it is not retried.
+
+Set to `false` for maximum security when you want to prevent any unsandboxed execution. With `false` and no sandbox runtime installed, every shell command is refused until you install one (see [Troubleshooting](./troubleshooting.md)).
 
 ### `allowContainerSockets`
 

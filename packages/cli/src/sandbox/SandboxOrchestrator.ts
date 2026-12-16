@@ -56,8 +56,11 @@ export class SandboxOrchestrator {
    *
    * Decision logic:
    * 1. If sandbox is disabled -> unsandboxed (no permission change)
-   * 2. If command matches an excluded command -> unsandboxed (requires permission)
-   * 3. If runtime is not available -> unsandboxed with warning
+   * 2. If command matches an excluded command -> unsandboxed (requires permission),
+   *    or blocked when allowUnsandboxedCommands is false
+   * 3. If runtime is not available -> unsandboxed with warning,
+   *    or blocked when allowUnsandboxedCommands is false
+   *    (the same rule sandboxEscalation applies to a retry outside the sandbox)
    * 4. Otherwise -> sandbox the command
    */
   shouldSandbox(
@@ -88,6 +91,15 @@ export class SandboxOrchestrator {
 
     // 3. Runtime not available
     if (!this.runtime) {
+      if (!this.config.allowUnsandboxedCommands) {
+        return {
+          type: 'blocked',
+          reason:
+            'no sandbox runtime is available on this platform (Seatbelt on macOS, bubblewrap on Linux) ' +
+            'and unsandboxed commands are not allowed. Install a sandbox runtime, or set ' +
+            'allowUnsandboxedCommands to true to run commands without the sandbox',
+        };
+      }
       return {
         type: 'unsandboxed',
         requiresPermission: true,

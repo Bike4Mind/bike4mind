@@ -60,6 +60,62 @@ describe('prepareSandbox', () => {
     });
   });
 
+  describe('when no sandbox runtime is available', () => {
+    function orchestratorWithoutRuntime(allowUnsandboxedCommands: boolean) {
+      const config = structuredClone(DEFAULT_SANDBOX_CONFIG);
+      config.enabled = true;
+      config.mode = 'auto-allow';
+      config.allowUnsandboxedCommands = allowUnsandboxedCommands;
+      return new SandboxOrchestrator(config, null);
+    }
+
+    it('refuses the call when allowUnsandboxedCommands is false', () => {
+      const sandbox = orchestratorWithoutRuntime(false);
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const result = prepareSandbox(bashDescriptor, { command: 'ls' }, sandbox, [process.cwd()]);
+        expect(result.kind).toBe('blocked');
+        if (result.kind === 'blocked') {
+          expect(result.message).toContain('no sandbox runtime is available');
+          expect(result.message).toContain('unsandboxed commands are not allowed');
+        }
+        expect(sandbox.getStats()).toMatchObject({ blocked: 1, unsandboxed: 0 });
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
+    it('runs the call unsandboxed when allowUnsandboxedCommands is true', () => {
+      const sandbox = orchestratorWithoutRuntime(true);
+      expect(prepareSandbox(bashDescriptor, { command: 'ls' }, sandbox, [process.cwd()])).toEqual({
+        kind: 'unchanged',
+      });
+      expect(sandbox.getStats()).toMatchObject({ blocked: 0, unsandboxed: 1 });
+    });
+  });
+
+  it('wraps the call when a runtime is present, even with allowUnsandboxedCommands false', () => {
+    const runtime: SandboxRuntime = {
+      platform: 'linux',
+      name: 'test',
+      isAvailable: () => true,
+      wrapCommand: options => ({
+        executable: 'bwrap',
+        args: [],
+        env: {},
+        commandString: `bwrap -- ${options.command}`,
+      }),
+    };
+    const config = structuredClone(DEFAULT_SANDBOX_CONFIG);
+    config.enabled = true;
+    config.mode = 'auto-allow';
+    config.allowUnsandboxedCommands = false;
+    const result = prepareSandbox(bashDescriptor, { command: 'ls' }, new SandboxOrchestrator(config, runtime), [
+      process.cwd(),
+    ]);
+    expect(result).toMatchObject({ kind: 'sandboxed', args: { command: 'bwrap -- ls' } });
+  });
+
   it('checks cwd confinement before the runtime can create workspace metadata', () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sandbox-cwd-check-'));
     const workspace = path.join(directory, 'workspace');
