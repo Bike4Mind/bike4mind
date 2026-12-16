@@ -146,13 +146,20 @@ describe('rehomeLakeMemoryToPrincipal', () => {
     expect((await createRehomeLakeMemoryDeps().verifyChain(principal, PLATFORM_LAKES_SYSTEM_USER_ID)).ok).toBe(true);
   });
 
-  it('refuses a shred while the fence is held', async () => {
+  it('lets every shred through while the fence is held', async () => {
+    const events = await memoryLedgerRepository.listChain('lake', TAG, CREATOR);
     const outcome = await dataLakeService.withLakeMemoryFence(
       lakeId,
-      () => memoryLedgerRepository.markSourceShredded('lake', TAG, CREATOR, 'file-1').catch(error => error),
+      async () => ({
+        subject: await memoryLedgerRepository.markSubjectShredded('lake', TAG, CREATOR, events[0].subject),
+        source: await memoryLedgerRepository.markSourceShredded('lake', TAG, CREATOR, 'file-1'),
+        chain: await memoryLedgerRepository.markShredded('lake', TAG, CREATOR),
+      }),
       fastDeps()
     );
-    expect(isLakeMemoryFencedError(outcome)).toBe(true);
+    expect(outcome.subject).toBe(1);
+    expect(outcome.source).toBeGreaterThanOrEqual(1);
+    expect(outcome.chain).toBeGreaterThanOrEqual(1);
   });
 
   it('waits out nothing but fails retryably when an extraction never releases', async () => {

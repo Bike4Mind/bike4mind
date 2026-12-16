@@ -80,6 +80,15 @@ export async function withLakeMemoryFence<T>(
   );
   if (!fenceAt) throw new LakeMemoryFencedError({ reason: 'fence-held' });
   let extractionAt: Date | null = null;
+  let fnFailed = false;
+  // A release failure must not replace the error that made fn fail.
+  const release = async (op: () => Promise<unknown>) => {
+    try {
+      await op();
+    } catch (error) {
+      if (!fnFailed) throw error;
+    }
+  };
   try {
     extractionAt = await claimWithBackoff(
       (at, staleBefore) => repo.claimLakeMemoryExtraction(lakeId, at, staleBefore),
@@ -88,8 +97,14 @@ export async function withLakeMemoryFence<T>(
     );
     if (!extractionAt) throw new LakeMemoryFencedError({ reason: 'extraction-in-flight' });
     return await fn();
+  } catch (error) {
+    fnFailed = true;
+    throw error;
   } finally {
-    if (extractionAt) await repo.releaseLakeMemoryExtraction(lakeId, extractionAt);
-    await repo.releaseLakeMemoryRehome(lakeId, fenceAt);
+    try {
+      if (extractionAt) await release(() => repo.releaseLakeMemoryExtraction(lakeId, extractionAt!));
+    } finally {
+      await release(() => repo.releaseLakeMemoryRehome(lakeId, fenceAt));
+    }
   }
 }
