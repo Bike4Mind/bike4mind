@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { UiNavigationEvents } from '@bike4mind/common';
@@ -589,6 +589,72 @@ describe('ProfileMenu - keyboard', () => {
     });
     fireEvent.click(screen.getByTestId('profile-menu-billing'));
     expect(focusedWhenOpened).toBe(trigger);
+  });
+});
+
+describe('ProfileMenu - More placement by available room', () => {
+  // The drawer's right edge at 100%: 21.5625rem less the footer's padding.
+  const MENU_RIGHT_EDGE = 337;
+  let notifyResize: () => void = () => {};
+
+  const setLayout = (viewportWidth: number, textSize: number) => {
+    document.documentElement.style.fontSize = `${(16 * textSize) / 100}px`;
+    vi.stubGlobal('innerWidth', viewportWidth);
+  };
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () =>
+        ({ right: (MENU_RIGHT_EDGE * parseFloat(document.documentElement.style.fontSize)) / 16 }) as unknown as DOMRect
+    );
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notifyResize = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.documentElement.style.fontSize = '';
+  });
+
+  const openMore = () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('profile-menu-card'));
+    fireEvent.click(screen.getByTestId('profile-menu-more'));
+    return screen.getByTestId('profile-menu-more-flyout');
+  };
+
+  it.each([
+    { viewportWidth: 768, textSize: 100, position: 'absolute' },
+    { viewportWidth: 768, textSize: 150, position: 'static' },
+    { viewportWidth: 1280, textSize: 150, position: 'absolute' },
+  ])('is $position at $viewportWidth px and $textSize% text', ({ viewportWidth, textSize, position }) => {
+    setLayout(viewportWidth, textSize);
+    expect(openMore()).toHaveStyle({ position });
+  });
+
+  it('moves inline when the text size grows while the menu is open', () => {
+    setLayout(768, 100);
+    const flyout = openMore();
+    expect(flyout).toHaveStyle({ position: 'absolute' });
+
+    setLayout(768, 150);
+    act(() => notifyResize());
+    expect(flyout).toHaveStyle({ position: 'static' });
+    expect(screen.getByTestId('profile-menu-panel')).toHaveStyle({ overflowY: 'auto' });
   });
 });
 

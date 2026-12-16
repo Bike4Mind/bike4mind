@@ -29,6 +29,7 @@ import { useAppVersion } from '@client/app/hooks/useAppVersion';
 import { useDesktopPromoEnabled } from '@client/app/hooks/useDesktopPromoEnabled';
 import { usePreferenceArenaEnabled } from '@client/app/hooks/usePreferenceArenaEnabled';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
+import { useHasRoomBeside } from '@client/app/hooks/useHasRoomBeside';
 import { useIsMobile, useIsTablet } from '@client/app/hooks/useIsMobile';
 import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
@@ -266,8 +267,12 @@ export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare
   </Box>
 );
 
+const MORE_FLYOUT_GAP = 16;
+/** Fits every built-in label; a longer overlay label truncates rather than pushing the flyout off screen. */
+const MORE_FLYOUT_MAX_WIDTH = 260;
+
 const MORE_CHEVRON_ROTATION = {
-  phone: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
+  inline: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
   side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
 } as const;
 
@@ -282,7 +287,6 @@ const ProfileMenu = () => {
   const navigate = useNavigate();
   const pathname = useLocation({ select: location => location.pathname });
   const isOverlay = useIsTablet();
-  const isPhone = useIsMobile();
   const setOpenSideNav = useNotebookLayout(s => s.setOpenSideNav);
   const theme = useTheme();
   const { setMode } = useColorScheme();
@@ -326,6 +330,9 @@ const ProfileMenu = () => {
   const appVersion = useAppVersion();
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const isPhone = useIsMobile();
+  const hasRoomForFlyout = useHasRoomBeside(rootRef, MORE_FLYOUT_GAP + MORE_FLYOUT_MAX_WIDTH);
+  const isMoreInline = isPhone || !hasRoomForFlyout;
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
@@ -472,14 +479,14 @@ const ProfileMenu = () => {
             left: 0,
             right: 0,
             zIndex: 10001,
-            // Scroll rather than push the top off a short screen or a large text size: the whole panel on a
-            // phone, where More expands inline, else only the rows above More, whose flyout it would clip.
+            // Scroll rather than push the top off a short screen or a large text size: the whole panel
+            // when More expands inline, else only the rows above More, whose flyout it would clip.
             // 96px clears the 8px gap, the 56px account chip and the footer's bottom padding (24px in a PWA).
             maxHeight: `calc(${VIEWPORT_ABOVE_COOKIE_BANNER} - 96px)`,
-            ...(isPhone ? { overflowY: 'auto' } : { display: 'flex', flexDirection: 'column' }),
+            ...(isMoreInline ? { overflowY: 'auto' } : { display: 'flex', flexDirection: 'column' }),
           })}
         >
-          <Box data-testid="profile-menu-scroll" sx={isPhone ? undefined : { minHeight: 0, overflowY: 'auto' }}>
+          <Box data-testid="profile-menu-scroll" sx={isMoreInline ? undefined : { minHeight: 0, overflowY: 'auto' }}>
             <Stack sx={{ gap: 1, p: 0.5 }}>
               {orderedAccounts.map(account => (
                 <AccountCard
@@ -680,8 +687,8 @@ const ProfileMenu = () => {
                     fontSize: '18px',
                     color: 'text.tertiary',
                     transition: 'transform 0.2s ease',
-                    // Desktop: points right, turning left on expand. Phone: the list expands inline, so down/up.
-                    transform: MORE_CHEVRON_ROTATION[isPhone ? 'phone' : 'side'][moreOpen ? 'open' : 'closed'],
+                    // Beside: points right, turning left on expand. Inline: down/up.
+                    transform: MORE_CHEVRON_ROTATION[isMoreInline ? 'inline' : 'side'][moreOpen ? 'open' : 'closed'],
                   }}
                 />
               }
@@ -697,12 +704,18 @@ const ProfileMenu = () => {
                 onKeyDown={handleFlyoutKeyDown}
                 sx={theme2 => ({
                   // 12px, one step softer than the main panel's 8px, so the flyout reads as its own
-                  // surface whether it floats beside the panel or sits inline inside it on a phone.
+                  // surface whether it floats beside the panel or sits inline inside it.
                   ...menuSurfaceSx(theme2, '12px'),
-                  // Beside the panel it needs ~580px, so on a phone it expands inline under More instead.
-                  ...(isPhone
+                  ...(isMoreInline
                     ? { position: 'static', mt: 0.5 }
-                    : { position: 'absolute', left: 'calc(100% + 16px)', bottom: 0, minWidth: 220, zIndex: 10002 }),
+                    : {
+                        position: 'absolute',
+                        left: `calc(100% + ${MORE_FLYOUT_GAP}px)`,
+                        bottom: 0,
+                        minWidth: 220,
+                        maxWidth: MORE_FLYOUT_MAX_WIDTH,
+                        zIndex: 10002,
+                      }),
                 })}
               >
                 <MenuRow
