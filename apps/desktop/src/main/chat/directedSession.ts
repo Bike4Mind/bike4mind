@@ -44,11 +44,19 @@ export const DIRECT_ONE_TURN_RULE =
 export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
-  briefing: StudioDirectorBriefing | undefined
+  briefing: StudioDirectorBriefing | undefined,
+  localSteps: readonly string[] = []
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${local}`,
   };
 }
+
+/** Told only when some step runs locally, so a cloud-only production's prompt is unchanged. */
+export const directLocalStepsRule = (localSteps: readonly string[]): string =>
+  `These steps run on the user's computer and spend no credits: ${localSteps.join(', ')}. ` +
+  'Do not warn about credits for them; they show no approval card. A local step that fails is reported per shot; ' +
+  'carry on with the rest.';

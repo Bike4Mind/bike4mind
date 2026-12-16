@@ -2,7 +2,12 @@ import type { IpcMain } from 'electron';
 import { normalizeDirectorSteps, sameDirectorSteps, type StudioCompositionResponse } from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
 import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
-import type { DirectPricing } from '@shared/directSteps';
+import {
+  normalizeDirectStepModes,
+  type DirectLocalSteps,
+  type DirectPricing,
+  type DirectStepModes,
+} from '@shared/directSteps';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
   productionDirectRequestSchema,
@@ -24,6 +29,11 @@ export interface DirectDeps {
   /** Saves the step choices; the production tools read them from the production on every call. */
   saveSteps(id: string, steps: Required<NonNullable<StudioCompositionResponse['directorSteps']>>): Promise<unknown>;
   pricing(): Promise<DirectPricing>;
+  /** The production's saved local/cloud choice per step, kept on this computer. Absent: every step is cloud. */
+  readModes?(id: string): Promise<DirectStepModes>;
+  saveModes?(id: string, modes: DirectStepModes): Promise<void>;
+  /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
+  probeLocal?(): Promise<DirectLocalSteps>;
 }
 
 async function settle<T>(work: () => Promise<T>): Promise<ProductionsResult<T>> {
@@ -48,10 +58,12 @@ export function createDirect(deps: DirectDeps) {
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing] = await Promise.all([
+        const [composition, sessions, pricing, modes, local] = await Promise.all([
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
+          deps.readModes?.(ref.id).catch(() => ({})),
+          deps.probeLocal?.().catch(() => undefined),
         ]);
         const existing = directedSessionFor(sessions, ref.id);
         return {
@@ -61,6 +73,8 @@ export function createDirect(deps: DirectDeps) {
           durationMs: composition.timeline.durationMs,
           steps: composition.directorSteps ?? {},
           pricing,
+          ...(modes && Object.keys(modes).length > 0 ? { modes } : {}),
+          ...(local ? { local } : {}),
         };
       }),
     start: (request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>> =>
@@ -68,6 +82,9 @@ export function createDirect(deps: DirectDeps) {
         const composition = await deps.getProduction(request.id);
         if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
           await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
+        }
+        if (request.modes && deps.saveModes) {
+          await deps.saveModes(composition.id, normalizeDirectStepModes(request.modes));
         }
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
         return {

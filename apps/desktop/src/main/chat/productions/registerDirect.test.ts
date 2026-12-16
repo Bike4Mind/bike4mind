@@ -105,6 +105,30 @@ describe('Direct main half', () => {
     expect(deps.saveSteps).not.toHaveBeenCalled();
   });
 
+  it('carries the saved modes and local availability, and saves new modes on start', async () => {
+    const local = {
+      images: { available: false, reason: 'none' },
+      clips: { available: true },
+      voiceover: { available: false, reason: 'none' },
+      music: { available: false, reason: 'none' },
+      soundEffects: { available: false, reason: 'none' },
+    };
+    const saveModes = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readModes: async () => ({ clips: 'local' }),
+      saveModes,
+      probeLocal: async () => local,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ modes: { clips: 'local' }, local });
+    await direct.start({ id: ID, brief: 'x', modes: { clips: 'local', music: 'cloud' } });
+    expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
+  });
+
   it('reports a production failure with its kind', async () => {
     const direct = createDirect({
       getProduction: async () => Promise.reject(new ProductionsError('signed-out', 'Sign in.')),

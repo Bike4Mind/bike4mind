@@ -1,0 +1,316 @@
+import { STUDIO_COMPOSITION_LIMITS, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
+import { runsLocally } from '@shared/directSteps';
+import type { LocalProductionContext } from '../productions/localGeneration/localContext';
+import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
+import { DEFAULT_SHOT_DURATION_MS, directorClips, layoutShots, withDirectorTracks } from './productionLayout';
+import type { ProductionComposition, ProductionToolContext } from './productionTools';
+
+/**
+ * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is uploaded to the user's Files
+ * and written onto the shot or the timeline the way the server's production actions write theirs, so
+ * production_assemble and the editor read it the same. The audio levels and fades mirror the server's
+ * production/layout.ts; keep them in sync.
+ */
+
+const MUSIC_FADE_IN_MS = 300;
+const MUSIC_FADE_OUT_MS = 1000;
+const MUSIC_VOLUME_UNDER_VOICE = 0.35;
+const MUSIC_VOLUME_ALONE = 0.8;
+// production_add_audio caps each sound effect at this length.
+const SFX_MAX_MS = 5000;
+
+type LocalProduction = ProductionToolContext & { local: LocalProductionContext };
+
+export const runsHere = (production: ProductionToolContext, step: LocalStepKey): production is LocalProduction =>
+  !!production.local && runsLocally(production.local.modes, step);
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Runs one local step once per remembered call; a failure is reported, an abort is rethrown. */
+export async function localStep(
+  steps: Map<string, { runId: string; done: boolean }>,
+  key: string,
+  signal: AbortSignal,
+  work: () => Promise<void>,
+  failed: (message: string) => void
+): Promise<boolean> {
+  if (steps.get(key)?.done) return true;
+  try {
+    await work();
+    steps.set(key, { runId: '', done: true });
+    return true;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    failed(errorText(error));
+    return false;
+  }
+}
+
+const aspectOf = (composition: ProductionComposition): string => composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
+
+const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SHOT_DURATION_MS) / 1000;
+
+type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
+
+/** One generation in a work dir of its own, removed afterwards; returns the uploaded file and its measured length. */
+async function make(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  ask: Ask,
+  signal: AbortSignal,
+  inputFileId?: string
+): Promise<{ fileId: string; durationMs?: number }> {
+  const { local } = production;
+  const generator = await local.pick(ask.step);
+  if (!generator) {
+    throw new Error(
+      `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
+    );
+  }
+  const workDir = await local.makeWorkDir();
+  try {
+    const inputPath = inputFileId ? await local.download(inputFileId, workDir) : undefined;
+    const result = await generator.generate({
+      ...ask,
+      ...(inputPath ? { inputPath } : {}),
+      productionId: production.compositionId,
+      aspectRatio: aspectOf(composition),
+      workDir,
+      signal,
+    });
+    signal.throwIfAborted();
+    const fileId = await local.upload(result);
+    return {
+      fileId,
+      ...(result.durationSeconds && result.durationSeconds > 0
+        ? { durationMs: Math.round(result.durationSeconds * 1000) }
+        : {}),
+    };
+  } finally {
+    await local.removeWorkDir(workDir).catch(() => undefined);
+  }
+}
+
+/** Adds a file, evicting the oldest one that is neither the pick nor the clip once the shot is full (as the server). */
+function withFile(shot: Pick<StudioShot, 'fileIds' | 'chosenFileId' | 'clipFileId'>, fileId: string): string[] {
+  if (shot.fileIds.includes(fileId)) return [...shot.fileIds];
+  const files = [...shot.fileIds, fileId];
+  if (files.length <= STUDIO_COMPOSITION_LIMITS.shotFilesMax) return files;
+  const evict = files.findIndex(id => id !== shot.chosenFileId && id !== shot.clipFileId && id !== fileId);
+  return files.filter((_, index) => index !== evict);
+}
+
+async function patchShot(
+  production: ProductionToolContext,
+  shotId: string,
+  patch: (shot: StudioShot) => StudioShot,
+  action: string
+): Promise<void> {
+  const current = await production.client.get(production.compositionId);
+  const shots = current.shots.map(shot => (shot.id === shotId ? patch(shot) : shot));
+  await production.client.updateContent(production.compositionId, { shots }, action);
+}
+
+/** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
+export async function localTake(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  shot: StudioShot,
+  signal: AbortSignal
+): Promise<void> {
+  const { fileId } = await make(
+    production,
+    composition,
+    { step: 'images', shotId: shot.id, prompt: shot.prompt, durationSeconds: shotSeconds(shot) },
+    signal
+  );
+  await patchShot(
+    production,
+    shot.id,
+    ({ clipFileId: _dropped, ...rest }) => ({ ...rest, fileIds: withFile(rest, fileId), chosenFileId: fileId }),
+    'Saving a local take'
+  );
+}
+
+export async function localClip(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  shot: StudioShot,
+  signal: AbortSignal
+): Promise<void> {
+  if (!shot.chosenFileId) throw new Error('the shot has no chosen take to animate.');
+  const { fileId } = await make(
+    production,
+    composition,
+    { step: 'clips', shotId: shot.id, durationSeconds: shotSeconds(shot) },
+    signal,
+    shot.chosenFileId
+  );
+  await patchShot(
+    production,
+    shot.id,
+    entry => ({ ...entry, fileIds: withFile({ ...entry, clipFileId: fileId }, fileId), clipFileId: fileId }),
+    'Saving a local clip'
+  );
+}
+
+const audioClip = (
+  id: string,
+  fileId: string,
+  startMs: number,
+  durationMs: number,
+  extra: Partial<Pick<StudioAudioClip, 'volume' | 'fadeInMs' | 'fadeOutMs'>> = {}
+): StudioAudioClip => ({
+  id,
+  fileId,
+  startMs,
+  durationMs: Math.max(1, Math.round(durationMs)),
+  trimStartMs: 0,
+  volume: 1,
+  fadeInMs: 0,
+  fadeOutMs: 0,
+  ...extra,
+});
+
+type AudioLane = 'voice' | 'music' | 'sfx';
+
+async function writeLane(
+  production: ProductionToolContext,
+  lane: AudioLane,
+  clips: StudioAudioClip[],
+  totalMs: number,
+  action: string
+): Promise<void> {
+  const current = await production.client.get(production.compositionId);
+  const timeline = withDirectorTracks(current.timeline, { [lane]: clips }, totalMs);
+  await production.client.updateContent(production.compositionId, { timeline }, action);
+}
+
+/** Every result failed: report them all as the part's failure rather than claiming it was added. */
+function requireSome(made: number, failures: string[]): void {
+  if (made === 0 && failures.length > 0) throw new Error(failures.join(' '));
+}
+
+async function localVoiceover(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  signal: AbortSignal
+): Promise<string[]> {
+  const { slots, totalMs } = layoutShots(composition.shots);
+  const notes: string[] = [];
+  const failures: string[] = [];
+  const made: { shotId: string; fileId: string; startMs: number; durationMs: number }[] = [];
+  for (const { shot, startMs, durationMs } of slots) {
+    if (!shot.voiceLine) continue;
+    try {
+      const result = await make(
+        production,
+        composition,
+        { step: 'voiceover', shotId: shot.id, line: shot.voiceLine, durationSeconds: durationMs / 1000 },
+        signal
+      );
+      made.push({ shotId: shot.id, fileId: result.fileId, startMs, durationMs: result.durationMs ?? durationMs });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      failures.push(`${shot.id} voiceover failed: ${errorText(error)}`);
+    }
+  }
+  requireSome(made.length, failures);
+  const clips = made.map((line, index) => {
+    const roomMs = (made[index + 1]?.startMs ?? totalMs) - line.startMs;
+    if (line.durationMs > roomMs) {
+      notes.push(`${line.shotId}'s line runs ${((line.durationMs - roomMs) / 1000).toFixed(1)}s long and was cut.`);
+    }
+    return audioClip(`${line.shotId}-voice`, line.fileId, line.startMs, Math.min(line.durationMs, roomMs));
+  });
+  await writeLane(production, 'voice', clips, totalMs, 'Placing the local voiceover');
+  return [...notes, ...failures];
+}
+
+function readEffects(input: Record<string, unknown>): { shotId: string; prompt: string }[] {
+  if (!Array.isArray(input.soundEffects)) return [];
+  return input.soundEffects.flatMap(entry => {
+    const value = entry as Record<string, unknown> | null;
+    return value && typeof value.shotId === 'string' && typeof value.prompt === 'string'
+      ? [{ shotId: value.shotId, prompt: value.prompt }]
+      : [];
+  });
+}
+
+async function localSoundEffects(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  input: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<string[]> {
+  const { slots, totalMs } = layoutShots(composition.shots);
+  const failures: string[] = [];
+  const clips: StudioAudioClip[] = [];
+  const seen = new Set<string>();
+  for (const effect of readEffects(input)) {
+    const slot = slots.find(candidate => candidate.shot.id === effect.shotId);
+    if (!slot || seen.has(effect.shotId)) {
+      failures.push(`${effect.shotId}: ${slot ? 'only one effect per shot' : 'no such shot'}.`);
+      continue;
+    }
+    seen.add(effect.shotId);
+    const maxMs = Math.min(SFX_MAX_MS, slot.durationMs);
+    try {
+      const result = await make(
+        production,
+        composition,
+        { step: 'soundEffects', shotId: effect.shotId, prompt: effect.prompt, durationSeconds: maxMs / 1000 },
+        signal
+      );
+      clips.push(
+        audioClip(`${effect.shotId}-sfx`, result.fileId, slot.startMs, Math.min(result.durationMs ?? maxMs, maxMs))
+      );
+    } catch (error) {
+      if (signal.aborted) throw error;
+      failures.push(`${effect.shotId} sound effect failed: ${errorText(error)}`);
+    }
+  }
+  requireSome(clips.length, failures);
+  await writeLane(production, 'sfx', clips, totalMs, 'Placing the local sound effects');
+  return failures;
+}
+
+async function localMusic(
+  production: LocalProduction,
+  composition: ProductionComposition,
+  input: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<string[]> {
+  const { totalMs } = layoutShots(composition.shots);
+  const music = input.music as { prompt?: unknown } | undefined;
+  const prompt = typeof music?.prompt === 'string' ? music.prompt : undefined;
+  const result = await make(
+    production,
+    composition,
+    { step: 'music', prompt, durationSeconds: totalMs / 1000 },
+    signal
+  );
+  const current = await production.client.get(production.compositionId);
+  const durationMs = Math.min(result.durationMs ?? totalMs, totalMs);
+  const fadeOutMs = Math.min(MUSIC_FADE_OUT_MS, Math.floor(durationMs / 2));
+  const clip = audioClip('music-bed', result.fileId, 0, durationMs, {
+    volume: directorClips(current.timeline, 'voice').length > 0 ? MUSIC_VOLUME_UNDER_VOICE : MUSIC_VOLUME_ALONE,
+    fadeInMs: Math.min(MUSIC_FADE_IN_MS, durationMs - fadeOutMs),
+    fadeOutMs,
+  });
+  await writeLane(production, 'music', [clip], totalMs, 'Placing the local music');
+  return [];
+}
+
+/** Makes one audio part locally and places it on its director track; returns notes for the director. */
+export function localAudio(
+  part: 'voiceover' | 'music' | 'soundEffects',
+  production: LocalProduction,
+  composition: ProductionComposition,
+  input: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<string[]> {
+  if (part === 'voiceover') return localVoiceover(production, composition, signal);
+  if (part === 'soundEffects') return localSoundEffects(production, composition, input, signal);
+  return localMusic(production, composition, input, signal);
+}

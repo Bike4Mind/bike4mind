@@ -24,7 +24,7 @@ import {
   type StudioCompositionResponse,
   type StudioFileMediaKind,
 } from '@bike4mind/common';
-import type { DirectPricing } from './directSteps';
+import type { DirectLocalSteps, DirectPricing, DirectStepModes } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -204,12 +204,25 @@ export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boole
   RENDER_IN_FLIGHT_STATES.includes(job.state);
 
 // Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+const directStepModeSchema = z.enum(['local', 'cloud']).optional();
+export const directStepModesSchema = z
+  .object({
+    images: directStepModeSchema,
+    clips: directStepModeSchema,
+    voiceover: directStepModeSchema,
+    music: directStepModeSchema,
+    soundEffects: directStepModeSchema,
+  })
+  .strict();
+
 export const productionDirectRequestSchema = z
   .object({
     id: productionIdSchema,
     brief: z.string().trim().min(1).max(1000),
     steps: DirectorStepsSchema.optional(),
     productFileId: productionIdSchema.optional(),
+    /** Saved on this computer for the production; absent leaves the saved choice alone. */
+    modes: directStepModesSchema.optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -229,6 +242,10 @@ export interface ProductionDirectState {
   /** The saved step choices; an unset step is on. */
   steps: DirectorSteps;
   pricing: DirectPricing;
+  /** The saved local/cloud choice per step; an unset step runs in the cloud. */
+  modes?: DirectStepModes;
+  /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
+  local?: DirectLocalSteps;
 }
 
 export interface ProductionDirectStart {
