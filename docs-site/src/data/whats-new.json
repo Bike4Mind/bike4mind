@@ -1,11 +1,15 @@
 {
   "web": {
-    "fetchedAt": "2026-12-16T02:59:53.992Z",
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
     "entries": [
       {
         "date": "2026-12-16",
-        "headline": "Manage artifacts with live status and filters",
+        "headline": "New layout and features in the Artifacts section of the desktop app",
         "items": [
+          {
+            "category": "new",
+            "text": "The Artifacts section in the desktop app now features a new layout with live status, filters, and actions similar to the web version."
+          },
           {
             "category": "new",
             "text": "The Artifacts page shows live status and allows filtering and management of artifacts."
@@ -13,12 +17,20 @@
           {
             "category": "improved",
             "text": "Desktop now prompts before running code outside the sandbox for approved app launches."
+          },
+          {
+            "category": "fixed",
+            "text": "The \"Report an issue\" dialog now has smaller text and icons, and its description box matches light and dark mode."
           }
         ],
         "links": [
           {
             "text": "v2026.12.15.4",
             "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.4"
+          },
+          {
+            "text": "v2026.12.15.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.5"
           }
         ]
       },
@@ -3501,8 +3513,24 @@
     ]
   },
   "desktop": {
-    "fetchedAt": "2026-12-16T02:59:53.992Z",
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
     "entries": [
+      {
+        "date": "2026-12-16",
+        "headline": "Desktop v0.375.0",
+        "items": [
+          {
+            "category": "fixed",
+            "text": "Skip the request_directory card for a folder already readable."
+          }
+        ],
+        "links": [
+          {
+            "text": "v0.375.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.375.0"
+          }
+        ]
+      },
       {
         "date": "2026-12-15",
         "headline": "Desktop v0.367.0 to v0.373.0",
@@ -3694,7 +3722,7 @@
     ]
   },
   "cli": {
-    "fetchedAt": "2026-12-16T02:59:53.992Z",
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
     "entries": [
       {
         "date": "2026-12-14",
@@ -4252,6 +4280,18 @@
       "0.22.0": "2026-09-14T23:46:04.041Z",
       "0.21.0": "2026-09-11T14:46:00.061Z",
       "0.20.0": "2026-08-12T09:16:56.068Z"
-    }
+    },
+    "unpublished": [
+      "5.8.0",
+      "4.7.0",
+      "4.5.0",
+      "4.4.0",
+      "4.3.0",
+      "4.2.0",
+      "4.1.0",
+      "1.4.0",
+      "1.3.0",
+      "0.19.0"
+    ]
   }
 }
