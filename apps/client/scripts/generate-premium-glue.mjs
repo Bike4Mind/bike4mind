@@ -2591,7 +2591,8 @@ function generateContracts(packages) {
 // --- Generate infra glue ---
 
 // For each premium package that declares `b4mContributions.infra`, emit a thin
-// glue file at infra/premium-generated/<dir>-infra.generated.ts so sst.config.ts
+// glue file at infra/premium-generated/<name>-infra.generated.ts (<name> is
+// b4mContributions.infraGlueName, else the overlay dir) so sst.config.ts
 // can import a stable path instead of the hard-coded overlay source path.
 //
 // TWO forms:

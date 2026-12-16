@@ -10,12 +10,12 @@ const PKG_NAME = '@bike4mind/premium-named';
 let sandbox: string;
 let clientRoot: string;
 
-function writeOverlay(contributions: Record<string, unknown>) {
-  const overlayDir = join(sandbox, 'packages/premium/named');
+function writeOverlay(contributions: Record<string, unknown>, dir = 'named', name = PKG_NAME) {
+  const overlayDir = join(sandbox, 'packages/premium', dir);
   mkdirSync(join(overlayDir, 'src'), { recursive: true });
   writeFileSync(
     join(overlayDir, 'package.json'),
-    JSON.stringify({ name: PKG_NAME, b4mContributions: { infra: true, ...contributions } })
+    JSON.stringify({ name, b4mContributions: { infra: true, ...contributions } })
   );
   writeFileSync(join(overlayDir, 'src/infra.ts'), 'export function contributeInfra() {}\n');
 }
@@ -82,5 +82,14 @@ describe('infra glue naming', () => {
     const result = runCodegen();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('no matching import');
+  });
+
+  it('fails when two overlays claim the same glue name', () => {
+    writeOverlay({ infraGlueName: 'neutral-a' });
+    writeOverlay({ infraGlueName: 'neutral-a' }, 'other', '@bike4mind/premium-other');
+    writeSst('neutral-a');
+    const result = runCodegen();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('is claimed by both');
   });
 });
