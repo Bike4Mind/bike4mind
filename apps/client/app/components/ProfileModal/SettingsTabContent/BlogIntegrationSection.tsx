@@ -330,7 +330,10 @@ const BlogIntegrationSection = () => {
                   {'\u2022'} The AI shows a draft preview; click Publish in the preview to make it live
                 </Typography>
                 <Typography level="body-sm" sx={{ color: 'text.primary' }}>
-                  {'\u2022'} If you give exact text, the AI saves it as a draft that you publish from your blog
+                  {'\u2022'} If you give exact text, the AI saves a draft and asks you to confirm before it goes live
+                </Typography>
+                <Typography level="body-sm" sx={{ color: 'text.primary' }}>
+                  {'\u2022'} Changes to a post wait for your Update click
                 </Typography>
               </Stack>
             </Box>

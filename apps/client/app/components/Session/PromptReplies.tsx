@@ -117,7 +117,11 @@ import type { CitableSource, WebSearchPlace } from '@bike4mind/common';
 
 // Artifact system (extracted modules)
 import ArtifactRenderer from './artifacts/ArtifactRenderer';
-import { isConfirmableMcpTool, isCustomConnectorAction } from '@client/app/utils/confirmableMcpTool';
+import {
+  isBlogPendingAction,
+  isConfirmableMcpTool,
+  isCustomConnectorAction,
+} from '@client/app/utils/confirmableMcpTool';
 import {
   extractChessJson,
   validateChessFen,
@@ -810,8 +814,27 @@ const formatConfirmedOutput = (output: string) => {
   }
 };
 
+const BLOG_PREVIEW_MAX = 500;
+
+/** Card text for a blog_publish / blog_edit action (params written by those tools, see blogPendingAction.ts). */
+function blogCardText({ tool, params }: PendingActionButtonsProps['pendingAction']) {
+  const str = (value: unknown) => (typeof value === 'string' ? value : '');
+  const publishing = tool === 'blog_publish' || params.status === 'published';
+  const preview = str(params.preview) || str(params.content);
+  return {
+    heading: publishing ? 'Publish this post?' : 'Update this blog post?',
+    note: tool === 'blog_edit' ? 'If the post is published, the change shows right away.' : '',
+    title: str(params.title),
+    preview: preview.length > BLOG_PREVIEW_MAX ? `${preview.slice(0, BLOG_PREVIEW_MAX)}...` : preview,
+    tags: Array.isArray(params.tags) ? params.tags.filter(tag => typeof tag === 'string').join(', ') : '',
+    confirmLabel: publishing ? 'Publish' : 'Update',
+  };
+}
+
 export const PendingActionButtons: FC<PendingActionButtonsProps> = props =>
-  isConfirmableMcpTool(props.pendingAction.tool) || isCustomConnectorAction(props.pendingAction) ? (
+  isConfirmableMcpTool(props.pendingAction.tool) ||
+  isCustomConnectorAction(props.pendingAction) ||
+  isBlogPendingAction(props.pendingAction.tool) ? (
     <PendingActionButtonsContent key={props.pendingAction.ts} {...props} />
   ) : null;
 
@@ -937,6 +960,7 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
   }
 
   const customConnector = pendingAction.customConnector;
+  const blog = !customConnector && isBlogPendingAction(pendingAction.tool) ? blogCardText(pendingAction) : null;
   const toolDisplayName = pendingAction.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 
   return (
@@ -950,10 +974,42 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
         borderColor: 'primary.outlinedBorder',
       }}
     >
-      <Typography level="body-sm" sx={{ mb: 1.5, fontWeight: 'md' }}>
-        Ready to execute: {toolDisplayName}
-        {customConnector && ` on ${customConnector.displayName} (${customConnector.urlHost})`}
-      </Typography>
+      {blog ? (
+        <Box data-testid="blog-confirm-card" sx={{ mb: 1.5 }}>
+          <Typography level="body-sm" sx={{ fontWeight: 'md' }}>
+            {blog.heading}
+          </Typography>
+          {blog.note && (
+            <Typography level="body-xs" sx={{ mt: 0.5 }}>
+              {blog.note}
+            </Typography>
+          )}
+          {blog.title && (
+            <Typography level="body-sm" sx={{ mt: 1, fontWeight: 'lg' }}>
+              {blog.title}
+            </Typography>
+          )}
+          {blog.preview && (
+            <Typography
+              level="body-sm"
+              data-testid="blog-confirm-preview"
+              sx={{ mt: 0.5, whiteSpace: 'pre-wrap', maxHeight: 200, overflow: 'auto' }}
+            >
+              {blog.preview}
+            </Typography>
+          )}
+          {blog.tags && (
+            <Typography level="body-xs" sx={{ mt: 0.5 }}>
+              Tags: {blog.tags}
+            </Typography>
+          )}
+        </Box>
+      ) : (
+        <Typography level="body-sm" sx={{ mb: 1.5, fontWeight: 'md' }}>
+          Ready to execute: {toolDisplayName}
+          {customConnector && ` on ${customConnector.displayName} (${customConnector.urlHost})`}
+        </Typography>
+      )}
       {customConnector && (
         <Box
           component="pre"
@@ -964,7 +1020,9 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
         </Box>
       )}
       {/* display_* params are injected by the built-in wrappers; on a custom action they are model-supplied. */}
-      {!customConnector && <GitHubProjectActionTarget tool={pendingAction.tool} params={pendingAction.params} />}
+      {!customConnector && !blog && (
+        <GitHubProjectActionTarget tool={pendingAction.tool} params={pendingAction.params} />
+      )}
       <Stack direction="row" spacing={1}>
         <Button
           size="sm"
@@ -975,7 +1033,7 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
           startDecorator="✅"
           data-testid="mcp-confirm-btn"
         >
-          Confirm
+          {blog?.confirmLabel ?? 'Confirm'}
         </Button>
         <Button
           size="sm"

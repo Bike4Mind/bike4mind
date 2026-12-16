@@ -308,6 +308,38 @@ describe('PendingActionButtons (MCP confirmation card)', () => {
     expect(screen.queryByTestId('mcp-confirm-btn')).not.toBeInTheDocument();
   });
 
+  it('renders a Publish card with the title, preview and tags for blog_publish', () => {
+    renderCard({
+      tool: 'blog_publish',
+      params: { postId: 'p1', title: 'My Post', preview: 'Hello world', tags: ['ai', 'news'] },
+      ts: Date.now(),
+    });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByText('My Post')).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('Hello world');
+    expect(screen.getByText('Tags: ai, news')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+    expect(screen.getByTestId('mcp-cancel-btn')).toBeInTheDocument();
+    expect(screen.queryByText(/Ready to execute/)).not.toBeInTheDocument();
+  });
+
+  it('renders an Update card for a blog_edit change', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'New text' }, ts: Date.now() });
+
+    expect(screen.getByText('Update this blog post?')).toBeInTheDocument();
+    expect(screen.getByText(/the change shows right away/)).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('New text');
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Update');
+  });
+
+  it('renders a Publish card for a blog_edit that publishes', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', status: 'published' }, ts: Date.now() });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+  });
+
   it.each(['add_issue_to_project', 'update_project_item_fields'])(
     'shows the resolved project and issue target before confirming %s',
     async tool => {

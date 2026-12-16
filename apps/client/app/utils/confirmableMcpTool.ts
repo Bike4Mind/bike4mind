@@ -1,3 +1,4 @@
+import { BLOG_CONFIRMABLE_TOOLS } from '@bike4mind/common';
 import { ATLASSIAN_CONFIRMABLE_TOOLS } from '@bike4mind/mcp/atlassian/constants';
 import { GITHUB_CONFIRMABLE_TOOLS } from '@bike4mind/mcp/github/constants';
 import { NOTION_CONFIRMABLE_TOOLS } from '@bike4mind/mcp/notion/constants';
@@ -15,4 +16,9 @@ export function isConfirmableMcpTool(tool: string): boolean {
 /** A custom-connector action: the confirm route executes it against the stored connection. */
 export function isCustomConnectorAction(action: { customConnector?: unknown }): boolean {
   return action.customConnector != null;
+}
+
+/** A built-in blog card (blog_publish / blog_edit): the confirm route runs it with runBlogPendingAction. */
+export function isBlogPendingAction(tool: string): boolean {
+  return BLOG_CONFIRMABLE_TOOLS.has(tool);
 }
