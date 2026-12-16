@@ -15,8 +15,17 @@ const emptySnapshot = () => ({
   cli: { fetchedAt: null, entries: [], dates: {} },
 });
 
-/** Fetch with a deadline, so a hung source cannot stall the build. */
-const timedFetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+
+/** Fetch with a deadline, so a hung source cannot stall the build. A GitHub token, when set, goes to api.github.com only. */
+const timedFetch = (url, init = {}) => {
+  const headers = { ...init.headers };
+  if (GITHUB_TOKEN && new URL(url).hostname === 'api.github.com') headers.Authorization = `Bearer ${GITHUB_TOKEN}`;
+  return fetch(url, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+};
+
+const withoutFetchTimes = (snapshot) =>
+  JSON.stringify(Object.fromEntries(Object.entries(snapshot).map(([name, source]) => [name, { ...source, fetchedAt: null }])));
 
 async function main() {
   let snapshot;
@@ -25,12 +34,13 @@ async function main() {
   } catch {
     snapshot = emptySnapshot();
   }
+  const before = withoutFetchTimes(snapshot);
 
   const now = new Date();
   const sources = [
     ['web', () => fetchWeb({ fetchImpl: timedFetch, now })],
     ['desktop', () => fetchDesktop({ fetchImpl: timedFetch, now })],
-    ['cli', () => fetchCli({ fetchImpl: timedFetch, now })],
+    ['cli', () => fetchCli({ fetchImpl: timedFetch, now, publishTimes: snapshot.cli.dates ?? {}, fetchMissingTimes: true })],
   ];
   const results = await Promise.allSettled(sources.map(([, run]) => run()));
 
@@ -48,7 +58,10 @@ async function main() {
     updated = true;
   });
 
-  if (updated) {
+  // Rewriting only the fetch times would leave a tracked file modified after every local build.
+  if (updated && withoutFetchTimes(snapshot) === before) {
+    console.log('[whats-new] snapshot content unchanged, file left as is');
+  } else if (updated) {
     mkdirSync(dirname(OUT), { recursive: true });
     writeFileSync(OUT, `${JSON.stringify(snapshot, null, 2)}\n`);
   }
