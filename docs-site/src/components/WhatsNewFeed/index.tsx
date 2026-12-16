@@ -54,9 +54,10 @@ async function refresh(product: Product, current: FeedEntry[]): Promise<FeedEntr
       resolveMissingFromTags: true,
     });
   }
-  const next = pruneWindow(mergeRefresh(current, fresh), now);
-  // The web feed is authoritative, so a note it withholds disappears even when nothing is left. Desktop and CLI only
-  // see part of their source, so an empty result there is treated as a bad response.
+  const next = pruneWindow(mergeRefresh(current, fresh, { authoritative: product === 'web' }), now);
+  // The web feed is authoritative, so a note it withholds disappears even when nothing is left and even when the walk
+  // stopped at its page limit. Desktop and CLI only see part of their source, so an empty result there is treated as
+  // a bad response.
   if (next.length === 0 && current.length > 0 && product !== 'web') throw new Error('refresh returned no entries');
   writeCache(product, next);
   return next;
