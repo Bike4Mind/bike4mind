@@ -80,7 +80,8 @@ describe('the decider order', () => {
   });
 
   it('offers the sandbox rule only on an escape whose script check did not fail', () => {
-    const prompt = (effects: Effect[], reasonCodes: string[] = []) => ({ effects, reasonCodes }) as ApprovalPrompt;
+    const prompt = (effects: Effect[], reasonCodes: string[] = []) =>
+      ({ effects, reasonCodes }) as unknown as ApprovalPrompt;
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
     expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(false);
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
