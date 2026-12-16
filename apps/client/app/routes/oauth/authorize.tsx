@@ -45,7 +45,7 @@ import {
 import type { ApiKeyExposureCeiling } from '@bike4mind/common';
 import useGetLogo from '@client/app/hooks/useGetLogo';
 import { EXPOSURE_CEILING_OPTIONS } from '@client/app/utils/exposureCeilingOptions';
-import { parseMonthlySpendCap } from '@client/app/components/profile/MonthlySpendCapModal';
+import { parseMonthlySpendCap } from '@client/app/utils/monthlySpendCap';
 import { toConsentScopes } from './consentScopes';
 
 interface ConsentInfo {
@@ -297,7 +297,7 @@ const OAuthAuthorizePage = () => {
     const spendCapInvalid = needsSpendCap && typeof spendCap !== 'number';
     // An empty field holds Allow but is not flagged as an error until something has been typed.
     const showSpendCapError = spendCapInvalid && spendCapDraft.trim() !== '';
-    const grantsNothing = listedScopes.length === 0 && optedInSpending.length === 0 && grantedScopes.length === 0;
+    const grantsNothing = listedScopes.length === 0 && optedInSpending.length === 0;
     const toggleSpending = (id: string, checked: boolean) =>
       setOptedInSpending(current => (checked ? [...current, id] : current.filter(s => s !== id)));
     // The grant keeps every scope it already holds and the ceiling covers all of them, so show them all.

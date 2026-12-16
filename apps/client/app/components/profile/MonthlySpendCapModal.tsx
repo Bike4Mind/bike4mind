@@ -12,7 +12,7 @@ import {
   ModalDialog,
   Typography,
 } from '@mui/joy';
-import { MONTHLY_SPEND_CAP_MAX_CREDITS } from '@bike4mind/common';
+import { parseMonthlySpendCap } from '@client/app/utils/monthlySpendCap';
 
 const formatCredits = (credits: number): string => Math.round(credits).toLocaleString();
 
@@ -21,15 +21,6 @@ export const formatMonthlySpend = (spentCredits: number, cap: number | null | un
   cap === null || cap === undefined
     ? `${formatCredits(spentCredits)} credits this month`
     : `${formatCredits(spentCredits)} / ${formatCredits(cap)} credits this month`;
-
-/** A cap field's value: a whole number of credits, null for an empty field, or 'invalid'. */
-export const parseMonthlySpendCap = (raw: string): number | null | 'invalid' => {
-  const trimmed = raw.trim();
-  if (trimmed === '') return null;
-  if (!/^\d+$/.test(trimmed)) return 'invalid';
-  const value = Number(trimmed);
-  return value > 0 && value <= MONTHLY_SPEND_CAP_MAX_CREDITS ? value : 'invalid';
-};
 
 type MonthlySpendCapModalProps = {
   open: boolean;
