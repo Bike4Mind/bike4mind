@@ -26,10 +26,12 @@ export const setPlatformLakeRelease = async (
   const stamp = lakeConfigWriteStamp(actor);
 
   if (released) {
-    if (existing.releasedAt) {
+    const isDraft = existing.status === 'draft' || existing.status == null;
+    // A released lake that was later demoted to draft is promoted again rather than left hidden.
+    if (existing.releasedAt && !isDraft) {
       return existing;
     }
-    if (existing.status === 'draft' || existing.status == null) {
+    if (isDraft) {
       await promoteDataLake(actor, dataLakeId, adapters);
     } else if (existing.status !== 'active') {
       throw new BadRequestError(`Cannot release a data lake in '${existing.status}' status`);
