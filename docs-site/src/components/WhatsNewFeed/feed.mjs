@@ -264,13 +264,15 @@ async function getText(fetchImpl, url, init) {
 }
 
 /**
+ * Walks the web feed newest first until a note falls outside the window or the cursor runs out.
  * @param {{ fetchImpl?: typeof fetch, now?: Date, pageSize?: number, maxPages?: number }} [options]
  * @returns {Promise<FetchResult>} `floorDate` is the oldest day fetched when older notes remain unfetched, else null.
  */
 export async function fetchWeb({ fetchImpl = fetch, now = new Date(), pageSize = 100, maxPages = 6 } = {}) {
   const notes = [];
   let cursor = null;
-  let floorDate = null;
+  let oldestDay = null;
+  let truncated = false;
   for (let page = 0; page < maxPages; page++) {
     const query = new URLSearchParams({ limit: String(pageSize) });
     if (cursor) query.set('cursor', cursor);
@@ -278,15 +280,21 @@ export async function fetchWeb({ fetchImpl = fetch, now = new Date(), pageSize =
     if (!Array.isArray(body.data)) throw new Error('whats-new feed returned an unexpected shape');
     notes.push(...body.data);
     const oldest = body.data[body.data.length - 1];
-    const reachedWindowEnd = !oldest || dayOf(oldest.published_at) < windowStart(now);
+    if (oldest && hasText(oldest.published_at)) oldestDay = dayOf(oldest.published_at);
+    // The feed hides notes after paging, so a page can be empty and still carry a cursor: only a note older than
+    // the window or a missing cursor ends the walk.
+    const reachedWindowEnd = oldestDay !== null && oldestDay < windowStart(now);
     if (!body.next_cursor || reachedWindowEnd) {
-      floorDate = null;
+      truncated = false;
       break;
     }
     cursor = body.next_cursor;
-    floorDate = dayOf(oldest.published_at);
+    truncated = true;
   }
-  return { entries: pruneWindow(buildWebEntries(notes), now), floorDate };
+  return {
+    entries: pruneWindow(buildWebEntries(notes), now),
+    floorDate: truncated ? (oldestDay ?? dayOf(now.toISOString())) : null,
+  };
 }
 
 /** @param {{ fetchImpl?: typeof fetch, now?: Date, pageSize?: number, maxPages?: number }} [options] @returns {Promise<FetchResult>} */
@@ -317,24 +325,72 @@ export async function fetchCliPublishTimes(fetchImpl = fetch) {
   return packument.time;
 }
 
+const GITHUB_API = 'https://api.github.com';
+const CLI_TAG_REF_URL = `${GITHUB_API}/repos/Bike4Mind/bike4mind/git/ref/tags/@bike4mind/cli@`;
+const MAX_TAG_LOOKUPS = 5;
+
+/** Date of the `@bike4mind/cli@<version>` git tag: a small stand-in for the npm publish time, a few minutes earlier. */
+async function fetchCliTagDate(version, fetchImpl) {
+  const init = { headers: { Accept: 'application/vnd.github+json' } };
+  const ref = await getJson(fetchImpl, CLI_TAG_REF_URL + version, init);
+  const { type, url } = ref.object ?? {};
+  if (typeof url !== 'string' || !url.startsWith(`${GITHUB_API}/`)) throw new Error('unexpected tag reference');
+  const object = await getJson(fetchImpl, url, init);
+  const date = type === 'tag' ? object.tagger?.date : object.committer?.date;
+  if (!hasText(date)) throw new Error(`no date for @bike4mind/cli@${version}`);
+  return new Date(date).toISOString();
+}
+
 /**
- * @param {{ fetchImpl?: typeof fetch, now?: Date, publishTimes?: Record<string, string>, fetchMissingTimes?: boolean }} [options]
- * `publishTimes` are the dates already known. Without them the npm record is always fetched; with them it is fetched
- * only when `fetchMissingTimes` is set and a changelog version has no known date.
- * @returns {Promise<FetchResult & { dates: Record<string, string> }>} `dates` is the publish time of every changelog version with one.
+ * @param {{ fetchImpl?: typeof fetch, now?: Date, publishTimes?: Record<string, string>, fetchMissingTimes?: boolean, resolveMissingFromTags?: boolean, unpublished?: string[] }} [options]
+ * `publishTimes` are the dates already known. Without them the npm record (about 78 MB) is always fetched; with them it
+ * is fetched only when `fetchMissingTimes` is set and a changelog version has no known date. `resolveMissingFromTags` is
+ * the browser's alternative: releases newer than the newest known date get their date from the git tag instead.
+ * `unpublished` lists changelog versions npm skipped, which never get a date and must not trigger lookups.
+ * @returns {Promise<FetchResult & { dates: Record<string, string>, unpublished: string[] }>} `dates` is the publish time of every changelog version with one.
  */
-export async function fetchCli({ fetchImpl = fetch, now = new Date(), publishTimes, fetchMissingTimes = false } = {}) {
+export async function fetchCli({
+  fetchImpl = fetch,
+  now = new Date(),
+  publishTimes,
+  fetchMissingTimes = false,
+  resolveMissingFromTags = false,
+  unpublished = [],
+} = {}) {
   const versions = parseCliChangelog(await getText(fetchImpl, CLI_CHANGELOG_RAW_URL));
   if (versions.length === 0) throw new Error('CLI changelog has no Minor or Major entries');
   let times = publishTimes ?? {};
-  const missing = versions.some(({ version }) => !hasText(times[version]));
+  const skipped = new Set(unpublished);
+  const missing = versions.some(({ version }) => !hasText(times[version]) && !skipped.has(version));
   if (!publishTimes || (fetchMissingTimes && missing)) {
-    times = { ...times, ...(await fetchCliPublishTimes(fetchImpl)) };
+    const npmTimes = await fetchCliPublishTimes(fetchImpl);
+    times = { ...times, ...npmTimes };
+    // npm publishes in order, so a changelog version with no time that sits below a published one was skipped for good.
+    const npmVersions = Object.keys(npmTimes).filter((key) => /^\d/.test(key));
+    for (const { version } of versions) {
+      if (!hasText(times[version]) && npmVersions.some((published) => compareVersions(published, version) > 0)) {
+        skipped.add(version);
+      }
+    }
+  } else if (resolveMissingFromTags && missing) {
+    // The changelog is newest first, so the versions above the first dated one were released since the snapshot.
+    const added = [];
+    for (const { version } of versions) {
+      if (skipped.has(version)) continue;
+      if (hasText(times[version])) break;
+      added.push(version);
+    }
+    const lookups = added.slice(0, MAX_TAG_LOOKUPS);
+    const resolved = await Promise.allSettled(lookups.map((version) => fetchCliTagDate(version, fetchImpl)));
+    times = { ...times };
+    resolved.forEach((result, index) => {
+      if (result.status === 'fulfilled') times[lookups[index]] = result.value;
+    });
   }
   const entries = pruneWindow(buildCliEntries(versions, times), now);
   const dates = {};
   for (const { version } of versions) if (hasText(times[version])) dates[version] = times[version];
-  return { entries, floorDate: null, dates };
+  return { entries, floorDate: null, dates, unpublished: [...skipped] };
 }
 
 /**
