@@ -2,7 +2,8 @@
 /**
  * The hosted MCP sendChatMessage route runs the same chat turn chain as POST /api/chat, minus the deprecation
  * headers. Driven through the real adapter chain; a rejected body keeps it clear of the handler's data edges.
- */ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
