@@ -1,17 +1,24 @@
 import { z } from 'zod';
 import type { LegacyArgs } from '../../tool';
 import type { TransportResponse } from '../../transport/types';
-import { apiError, httpFailure } from '../http';
+import { httpFailure } from '../http';
 
 export const BOB_UNAVAILABLE = 'Bob is not available on this server.';
 
+/** The server's own words: `error`, else `message`, as the CLI's extractServerMessage reads them. */
+function bobMessage(res: TransportResponse): string {
+  const body = res.json as { error?: unknown; message?: unknown } | undefined;
+  for (const text of [body?.error, body?.message]) if (typeof text === 'string' && text.trim()) return text;
+  return '';
+}
+
 /**
  * A deployment without Bob: the hosted transport answers 501 for a route it does not link, and over HTTP the route
- * is a 404 with no error body (the CLI's mapBobApiError reads it the same way).
+ * is a 404 with no message (the CLI's mapBobApiError reads it the same way).
  */
 export function isBobUnavailable(res: TransportResponse): boolean {
   if (res.status === 501) return true;
-  return res.status === 404 && apiError(res, '') === '';
+  return res.status === 404 && bobMessage(res) === '';
 }
 
 /** A 2xx `{ ok: false, error }` is Bob refusing (the daily cap, credits), in its own words. */
@@ -23,11 +30,13 @@ export function bobRefusal(res: TransportResponse): string | null {
 /** Every non-success answer from a Bob route, as a message a model can act on. */
 export function bobFailure(res: TransportResponse, action: string, scope: string): string {
   if (isBobUnavailable(res)) return BOB_UNAVAILABLE;
+  // A 404 with a message is a run or comparison that does not exist: retrying will not help.
+  if (res.status === 404) return `${action} failed: ${bobMessage(res)}.`;
   const body = (res.json ?? {}) as { code?: unknown; required_scopes?: unknown; retryAfterMs?: unknown };
   // Bob's own scope refusal carries `code: missing_scope` rather than the host gate's `required_scopes`.
   if (res.status === 403 && body.code === 'missing_scope') return `${action} was refused: the key needs ${scope}.`;
   if ((res.status === 429 || res.status === 503) && typeof body.retryAfterMs === 'number') {
-    return `${apiError(res, 'Bob is busy')} (retry after ${Math.ceil(body.retryAfterMs / 1000)}s).`;
+    return `${bobMessage(res) || 'Bob is busy'} (retry after ${Math.ceil(body.retryAfterMs / 1000)}s).`;
   }
   return bobRefusal(res) ?? httpFailure(res, action, scope);
 }

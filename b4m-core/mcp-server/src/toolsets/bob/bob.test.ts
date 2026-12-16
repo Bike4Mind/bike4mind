@@ -8,6 +8,7 @@ import { DEFAULT_TOOLSETS, OPT_IN_TOOLSETS, parseToolsets } from '../../toolsets
 import type { OperationName } from '../../transport/operations';
 import type { TransportResponse } from '../../transport/types';
 import { bobTools } from '.';
+import { BOB_UNAVAILABLE } from './shared';
 
 const RUN = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 const CMP = '2c5f39cb-3fb2-42e3-994f-1127e4ddb538';
@@ -90,14 +91,44 @@ describe('bob toolset', () => {
     }
   );
 
-  it.each(Object.entries(TOOL_ARGS))('%s names the scope a scope refusal needs', async (name, args) => {
-    const res = await call(
-      mockTransport(async () => json(403, { error: 'no', required_scopes: ['bob:x'] })),
-      name,
-      args
-    );
-    expect(resultText(res)).toMatch(/the key needs bob:(read|run)/);
+  it.each(Object.entries(TOOL_ARGS))('%s answers an HTML 404 as "Bob is not available"', async (name, args) => {
+    const html: TransportResponse = { status: 404, headers: {}, bytes: new TextEncoder().encode('<html>404</html>') };
+    expect(
+      resultText(
+        await call(
+          mockTransport(async () => html),
+          name,
+          args
+        )
+      )
+    ).toBe(BOB_UNAVAILABLE);
   });
+
+  const SCOPE: Record<string, string> = {
+    bob_read_site: 'bob:run',
+    bob_compare_sites: 'bob:run',
+    bob_recheck: 'bob:run',
+    get_bob_report: 'bob:read',
+    get_bob_comparison: 'bob:read',
+    list_bob_reports: 'bob:read',
+    bob_runs_left: 'bob:read',
+  };
+  it.each(Object.entries(TOOL_ARGS))(
+    "%s names its own scope on the gate's refusal and on Bob's missing_scope",
+    async (name, args) => {
+      for (const body of [
+        { error: 'no', required_scopes: ['bob:x'] },
+        { error: 'no', code: 'missing_scope' },
+      ]) {
+        const res = await call(
+          mockTransport(async () => json(403, body)),
+          name,
+          args
+        );
+        expect(resultText(res)).toMatch(new RegExp(`the key needs ${SCOPE[name]}\\.$`));
+      }
+    }
+  );
 
   it('covers every tool', () => {
     expect(bobTools.map(t => t.name).sort()).toEqual(Object.keys(TOOL_ARGS).sort());
@@ -273,6 +304,23 @@ describe('Bob read tools', () => {
     expect(transport.call).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['get_bob_report', { run_id: RUN }],
+    ['get_bob_comparison', { comparison_id: CMP }],
+  ])('%s passes on a 404 with a message as not found, in the server words', async (name, args) => {
+    for (const body of [{ error: 'Run not found' }, { message: 'Run not found' }]) {
+      const text = resultText(
+        await call(
+          mockTransport(async () => json(404, body)),
+          name,
+          args
+        )
+      );
+      expect(text).toMatch(/failed: Run not found\.$/);
+      expect(text).not.toMatch(/Try again|not available/);
+    }
+  });
+
   it('get_bob_comparison reads the agent view', async () => {
     const transport = routed({ getBobComparison: () => json(200, { comparison: comparisonView() }) });
     const res = await call(transport, 'get_bob_comparison', { comparisonId: CMP });
@@ -345,6 +393,18 @@ describe('bob_run and bob_compare jobs', () => {
   ])('bob_run maps %s to %s', async (status, state) => {
     const res = await bobRunJob.poll(RUN, ctxAnswering(json(200, { run: runView({ status }) })), signal);
     expect(res.state).toBe(state);
+  });
+
+  it('bob_compare surfaces each side reason when the comparison failed', async () => {
+    const failed = comparisonView({
+      status: 'failed',
+      you: runView({ status: 'failed', error: 'blocked' }),
+      them: runView({ url: 'https://other.io', status: 'failed', error: 'timed out' }),
+    });
+    expect(await bobCompareJob.poll(CMP, ctxAnswering(json(200, { comparison: failed })), signal)).toEqual({
+      state: 'failed',
+      error: 'Bob could not read either site: https://acme.io: blocked; https://other.io: timed out.',
+    });
   });
 
   it('report a missing job, Bob absent, and throw on a transient status', async () => {
