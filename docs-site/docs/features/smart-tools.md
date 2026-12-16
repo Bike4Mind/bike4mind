@@ -12,7 +12,7 @@ Bike4Mind equips your AI conversations with a set of smart tools that extend wha
 
 This page describes how to switch tools on and off and the main tools in the list. More rows may appear in the **Tools** list than are described here, and some rows appear only when your administrator has enabled the feature.
 
-> **Tool Availability:** Some tools may be enabled or disabled at the organizational level by your administrator. If a tool you expect to see is not available, contact your organization administrator. A tool whose required API key is not configured is dimmed, and hovering it shows a tooltip saying what it needs.
+> **Tool Availability:** Some rows appear only when an administrator has enabled the feature. A tool whose required API key is not configured is dimmed, and hovering it shows a tooltip saying what it needs.
 
 ## Enabling Tools
 
@@ -27,7 +27,7 @@ Weather Info, Dice Roll, Chess Engine, On This Day, ISS Tracker, Sunrise/Sunset,
 
 The **Smart tools** switch (labelled **Enable** on wider screens) sets the mode for all tools at once:
 
-- **Smart** (switch on, the default) - the AI uses your enabled tools as needed. The app also adds tools it recommends from your message, and adds Web Search and Web Fetch on every message unless **Only tools I pick** is on, the tool's key is missing, or your session denies the tool. When it adds a recommended tool, a "Smart tools:" notice names it.
+- **Smart** (switch on, the default) - the AI uses your enabled tools as needed. The app also adds tools it recommends from your message, and adds Web Search and Web Fetch on every message unless **Only tools I pick** is on, the tool's key is missing, or your session denies the tool. When it adds a recommended tool, a "Smart tools:" notice names it. A model that cannot run tools gets no tools in either mode.
 - **Fast** (switch off) - no tools are used. The AI replies as quickly as possible. Tool rows are dimmed, and their tooltip reads "Disabled in Fast mode. Switch to Smart mode to let the AI use tools."
 
 The composer **Tools** button reads **Fast Tools** while Fast mode is on.
@@ -36,8 +36,9 @@ The composer **Tools** button reads **Fast Tools** while Fast mode is on.
 
 Besides the tools you switch on, the assistant sometimes adds one of its own when a message looks
 like it needs it - searching your files, navigating the app, or drafting a blog post. Turn on
-**Only tools I pick**, the last row of the tool list, to stop that. It also withholds the tools of
-your connected integrations, which you pick per server rather than per tool. Like your tool
+**Only tools I pick**, the row just above the **Fun & Novelty** section, to stop that. It also withholds the tools of
+your connected integrations, which you pick per server rather than per tool, except the agent-only ones such as
+**Atlassian Tools** and **Github Tools**. Like your tool
 selection, it applies across every notebook. Tools you enabled yourself are unaffected, and so is
 knowledge retrieval that is forced for the notebook or files already attached to it.
 
@@ -68,7 +69,7 @@ Fetch and read the content of a specific URL. Give the AI a link and it extracts
 
 ### Deep Research
 
-Conduct multi-step research on a topic. The AI performs iterative web searches and analysis across various sources. It needs a Firecrawl key or URL, or a web search provider, configured by an administrator in **Admin > API Keys**.
+Conduct multi-step research on a topic. The AI performs iterative web searches and analysis across various sources. The row appears when an administrator has enabled deep research, and it needs a Firecrawl key or URL, or a web search provider, configured by an administrator in **Admin > API Keys**.
 
 **Example prompts:**
 - "Do a deep research report on the state of AI regulation in the EU"
@@ -96,7 +97,7 @@ Save text the AI writes for you -- a summary, meeting notes, a table -- as a fil
 
 ### Image Generation
 
-Generate images from text descriptions using multiple AI image models, including FLUX, GPT-Image, DALL-E, Gemini and Grok models. Under the tool name the row shows the selected image model and an estimated credit price per image at your saved settings; the assistant can change the size, quality or number of images, which changes the final charge. See [Image Generation](./image-processing-generation.md) for full details on available models and options.
+Generate images from text descriptions using multiple AI image models, including FLUX, GPT-Image, Gemini and Grok models. Under the tool name the row shows the selected image model and an estimated credit price per image at your saved settings; the assistant can change the size, quality or number of images, which changes the final charge. See [Image Generation](./image-processing-generation.md) for full details on available models and options.
 
 **Example prompts:**
 - "Generate an image of a sunset over a mountain lake"

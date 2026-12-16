@@ -38,8 +38,8 @@ curl https://app.bike4mind.com/api/v1/me \
 - [Functions](./functions.md) - write, test, share and call live functions
 - [Automate lake research](./automate-lake-research.md) - drive data lake research from code
 - [Migrate from /api/chat to /api/v1/turns](./migrate-chat-to-turns.md) - `POST /api/chat` is deprecated; move to streamed session turns before 2027-06-30
-- [SDKs & Examples](./examples.md) - code samples over plain HTTPS
-- [Authentication & Authorization](./auth.md) - JWTs and permissions
-- [Error Handling](./errors.md) - error handling and troubleshooting
+- [SDKs & Examples](./examples.md) - JavaScript and Python samples over plain HTTPS
+- [Authentication & Authorization](./auth.md) - API keys, JWTs and scopes
+- [Error Handling](./errors.md) - read an error, decide whether to retry, and catch async failures
 
 To build an app that signs users in with Bike4Mind, see [Building on B4M](../developers/building-on-b4m.md).

@@ -249,6 +249,9 @@ export const IPC_CHANNELS = {
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',
   productionsUploadImage: 'productions:upload-image',
+  productionsAddContext: 'productions:add-context',
+  productionsClearLinkedFolder: 'productions:clear-linked-folder',
+  productionsLinkedFolder: 'productions:linked-folder',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
@@ -359,6 +362,7 @@ export const IPC_CHANNELS = {
   chatArtifactCounts: 'chat:artifact-counts',
   chatListArtifactVersions: 'chat:list-artifact-versions',
   chatReadArtifactVersion: 'chat:read-artifact-version',
+  chatReadArtifactThumbnail: 'chat:read-artifact-thumbnail',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   chatRenameArtifact: 'chat:rename-artifact',
@@ -448,6 +452,8 @@ export const IPC_CHANNELS = {
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
   claudeImportWatchWebChat: 'claude:watch-web-chat',
+  claudeImportResolveWebParts: 'claude:resolve-web-parts',
+  claudeImportOpenWebPart: 'claude:open-web-part',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
@@ -1260,6 +1266,8 @@ export interface DesktopApi {
     listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
     /** One stored version's body. Never rejects. */
     readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
+    /** The live page's thumbnail as a data: URL, or null when there is none to draw. Never rejects. */
+    readArtifactThumbnail(artifactId: string): Promise<string | null>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
@@ -1565,6 +1573,10 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
+    /** Fetches the files and media of one mirrored web message that are not local yet; see main/claudeImport/webParts. */
+    resolveWebParts(sessionId: string, messageId: string): Promise<import('./chat').ChatWebPartsResult>;
+    /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
+    openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {

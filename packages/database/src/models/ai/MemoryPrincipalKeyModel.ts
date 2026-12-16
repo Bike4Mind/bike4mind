@@ -140,7 +140,7 @@ class MemoryPrincipalKeyRepository extends BaseRepository<IMemoryPrincipalKey> {
         { $set: { principalKind, principalId, ownerUserId, dek: candidateDek } },
         // runValidators so the principalKind enum actually gates this upsert - the only production
         // write path for a key. Without it an unknown kind would mint a key the ledger enum rejects.
-        { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true }
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, runValidators: true }
       );
       return doc.dek ?? null;
     } catch (err) {

@@ -81,6 +81,8 @@ export interface ArtifactCoverProps {
   publicId: string;
   /** Square size in px, or 'fill' to take the parent's whole box (the parent clips the corners). */
   size?: number | 'fill';
+  /** Letter size in px, for a 'fill' slot much smaller than a card. */
+  letterSize?: number;
   /** Shown as a single initial, purely as a secondary recognition cue. */
   title?: string;
   'data-testid'?: string;
@@ -91,7 +93,7 @@ export interface ArtifactCoverProps {
 const FILL_LETTER_SIZE = 44;
 const titleSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-export function ArtifactCover({ publicId, size = 28, title, ...rest }: ArtifactCoverProps) {
+export function ArtifactCover({ publicId, size = 28, letterSize, title, ...rest }: ArtifactCoverProps) {
   const [firstCharacter] = titleSegmenter.segment(title?.trim() ?? '');
   const initial = firstCharacter?.segment.toUpperCase() ?? '';
   const fill = size === 'fill';
@@ -112,7 +114,7 @@ export function ArtifactCover({ publicId, size = 28, title, ...rest }: ArtifactC
         border: fill ? 'none' : '1px solid',
         borderColor: 'divider',
         color: COVER_LETTER_COLOR,
-        fontSize: fill ? FILL_LETTER_SIZE : Math.max(10, Math.round(size * 0.42)),
+        fontSize: letterSize ?? (fill ? FILL_LETTER_SIZE : Math.max(10, Math.round(size * 0.42))),
         fontWeight: 600,
         lineHeight: 1,
         userSelect: 'none',

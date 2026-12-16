@@ -1,5 +1,5 @@
 import '../../../registerMongoosePlugins';
-import mongoose, { Model, RootFilterQuery, Schema } from 'mongoose';
+import mongoose, { Model, QueryFilter, Schema } from 'mongoose';
 import {
   AdminSettingDoc,
   IAdminSettings,
@@ -127,7 +127,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
     const now = new Date();
     try {
       const res = await this.model.updateOne(
-        { settingName } as RootFilterQuery<IAdminSettings>,
+        { settingName } as QueryFilter<IAdminSettings>,
         { $setOnInsert: { settingValue: { claimId, claimedAt: now } } },
         { upsert: true }
       );
@@ -140,7 +140,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
       {
         settingName,
         'settingValue.claimedAt': { $lt: new Date(now.getTime() - staleAfterMs) },
-      } as RootFilterQuery<IAdminSettings>,
+      } as QueryFilter<IAdminSettings>,
       { $set: { settingValue: { claimId, claimedAt: now } } }
     );
     return takeover.modifiedCount === 1;
@@ -149,7 +149,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
   // Keyed by claimId so a caller can only release the claim it took.
   async releaseClaim(settingName: string, claimId: string): Promise<boolean> {
     const res = await this.model.deleteOne(
-      { settingName, 'settingValue.claimId': claimId } as RootFilterQuery<IAdminSettings>,
+      { settingName, 'settingValue.claimId': claimId } as QueryFilter<IAdminSettings>,
       { hardDelete: true }
     );
     return (res?.deletedCount ?? 0) > 0;

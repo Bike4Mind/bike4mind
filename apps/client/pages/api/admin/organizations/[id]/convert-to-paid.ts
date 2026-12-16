@@ -79,7 +79,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       const won = await Organization.findOneAndUpdate(
         { _id: organization.id, stripeCustomerId: null },
         { $set: { stripeCustomerId: customer.id } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (won) {
         organization.stripeCustomerId = customer.id;

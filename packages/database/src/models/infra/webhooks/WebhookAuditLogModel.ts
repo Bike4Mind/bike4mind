@@ -208,7 +208,11 @@ class WebhookAuditLogRepository extends BaseRepository<IWebhookAuditLogDocument>
     deliveryId: string,
     update: Partial<IWebhookAuditLog>
   ): Promise<IWebhookAuditLogDocument | null> {
-    const result = await this.model.findOneAndUpdate({ deliveryId }, { $set: update }, { new: true, upsert: false });
+    const result = await this.model.findOneAndUpdate(
+      { deliveryId },
+      { $set: update },
+      { returnDocument: 'after', upsert: false }
+    );
 
     return result?.toJSON() as IWebhookAuditLogDocument | null;
   }

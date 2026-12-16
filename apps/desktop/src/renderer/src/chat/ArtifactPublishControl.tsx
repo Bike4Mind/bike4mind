@@ -356,11 +356,11 @@ export function ArtifactPublishControl({
                 color={entry.value === 'public' ? 'warning' : 'neutral'}
                 data-testid={`artifact-publish-visibility-${entry.value}`}
                 label={
-                  <Box>
-                    <Typography level="body-xs" fontWeight="lg">
+                  <Box component="span" sx={{ display: 'flex', flexDirection: 'column' }}>
+                    <Typography component="span" level="body-xs" fontWeight="lg">
                       {entry.label}
                     </Typography>
-                    <Typography level="body-xs" textColor="text.tertiary">
+                    <Typography component="span" level="body-xs" textColor="text.tertiary">
                       {entry.detail}
                     </Typography>
                   </Box>

@@ -16,7 +16,11 @@ import {
 const NOW = new Date('2026-12-10T12:00:00Z');
 const PERIOD = '2026-12';
 
-const makeDb = (key: UserApiKeySpendState | null, grant: OAuthGrantSpendState | null = null) => {
+const makeDb = (
+  key: UserApiKeySpendState | null,
+  grant: OAuthGrantSpendState | null = null,
+  connectorGrant: OAuthGrantSpendState | null = null
+) => {
   const db = {
     userApiKeys: {
       findSpendState: vi.fn(async () => key),
@@ -24,7 +28,9 @@ const makeDb = (key: UserApiKeySpendState | null, grant: OAuthGrantSpendState | 
     },
     oauthGrants: {
       findSpendState: vi.fn(async () => grant),
+      findSpendStateById: vi.fn(async () => connectorGrant),
       incrementMonthlySpend: vi.fn(async () => {}),
+      incrementMonthlySpendById: vi.fn(async () => {}),
     },
   } satisfies KeySpendMeterDb;
   return db;
@@ -102,6 +108,33 @@ describe('assertKeyMonthlySpendWithinCap', () => {
     const db = makeDb(mcpKey());
     await assertKeyMonthlySpendWithinCap('key-1', db, NOW);
     expect(db.oauthGrants.findSpendState).not.toHaveBeenCalled();
+    expect(db.oauthGrants.findSpendStateById).not.toHaveBeenCalled();
+  });
+
+  describe('MCP connector grant (its id stands where a key id would)', () => {
+    it("refuses a connector grant at its cap with the key cap's error shape", async () => {
+      const db = makeDb(null, null, { monthlySpendCap: 300, monthSpend: { period: PERIOD, credits: 300 } });
+      const { code, message } = await refusal(assertKeyMonthlySpendWithinCap('grant-1', db, NOW));
+      expect(code).toBe('spend_cap_exceeded');
+      expect(message).toContain('This connected app has reached its monthly spend cap of 300 credits');
+      expect(message).toContain('in Security > Approved apps');
+      expect(db.oauthGrants.findSpendStateById).toHaveBeenCalledWith('grant-1');
+    });
+
+    it('passes a connector grant under its cap', async () => {
+      const db = makeDb(null, null, { monthlySpendCap: 300, monthSpend: { period: PERIOD, credits: 299 } });
+      await expect(assertKeyMonthlySpendWithinCap('grant-1', db, NOW)).resolves.toBeUndefined();
+    });
+
+    it('passes a connector grant with no cap', async () => {
+      const db = makeDb(null, null, { monthSpend: { period: PERIOD, credits: 1_000_000 } });
+      await expect(assertKeyMonthlySpendWithinCap('grant-1', db, NOW)).resolves.toBeUndefined();
+    });
+
+    it("reads a connector grant's meter from last month as zero spend", async () => {
+      const db = makeDb(null, null, { monthlySpendCap: 300, monthSpend: { period: '2026-11', credits: 900 } });
+      await expect(assertKeyMonthlySpendWithinCap('grant-1', db, NOW)).resolves.toBeUndefined();
+    });
   });
 });
 
@@ -129,6 +162,19 @@ describe('recordKeySpend', () => {
     const db = makeDb(mcpKey());
     await recordKeySpend(undefined, 42, db, NOW);
     expect(db.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('meters a connector grant when the id names no key', async () => {
+    const db = makeDb(null);
+    await recordKeySpend('grant-1', 42, db, NOW);
+    expect(db.oauthGrants.incrementMonthlySpendById).toHaveBeenCalledWith('grant-1', 42, PERIOD);
+    expect(db.oauthGrants.incrementMonthlySpend).not.toHaveBeenCalled();
+  });
+
+  it('never meters a grant by id for a real key', async () => {
+    const db = makeDb(mcpKey({ oauthClientId: 'client-1' }));
+    await recordKeySpend('key-1', 42, db, NOW);
+    expect(db.oauthGrants.incrementMonthlySpendById).not.toHaveBeenCalled();
   });
 });
 

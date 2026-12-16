@@ -655,6 +655,14 @@ export function ReloadIcon() {
   );
 }
 
+export function LoopIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M2.5 7V5.5a2 2 0 0 1 2-2h8m-2.5-2.25 2.5 2.25L10 5.75M13.5 9v1.5a2 2 0 0 1-2 2h-8M6 10.25l-2.5 2.25L6 14.75" />
+    </Glyph>
+  );
+}
+
 /** The account itself, for the menu row that opens the profile. */
 export function UserIcon() {
   return (
@@ -1101,6 +1109,35 @@ export function ListIcon() {
   return (
     <Glyph>
       <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+    </Glyph>
+  );
+}
+
+/** View counts: an open eye. */
+export function EyeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Glyph>
+  );
+}
+
+/** The filter popover's button: a funnel. */
+export function FilterIcon() {
+  return (
+    <Glyph>
+      <path d="M2.5 3.5h11l-4.25 5v4l-2.5 1v-5z" />
+    </Glyph>
+  );
+}
+
+/** Desktop-width preview: a screen on its stand. */
+export function MonitorIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="8" rx="1.25" />
+      <path d="M8 11v2.5M5.5 13.5h5" />
     </Glyph>
   );
 }

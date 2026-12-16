@@ -1,3 +1,4 @@
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import type { Request } from 'express';
 import { ApiKeyScope, BadRequestError, NotFoundError } from '@bike4mind/common';
 import {
@@ -62,6 +63,7 @@ const handler = adminApi({
         { db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository } }
       );
       await withdrawSpaceListings(space.id);
+      await dataLakeAccessGrantRepository.removeAllForPrincipal('space', space.id);
       await recordAdminActionFromRequest(req, {
         action: 'space.deleted',
         target: { kind: 'space', id: space.id, displayName: space.name },

@@ -34,7 +34,12 @@ import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
 const notFrozen = { findActiveForSubject: async () => null };
 const noKeySpend = {
   userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
-  oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+  oauthGrants: {
+    findSpendState: async () => null,
+    findSpendStateById: async () => null,
+    incrementMonthlySpend: async () => undefined,
+    incrementMonthlySpendById: async () => undefined,
+  },
 };
 
 // The real stochastic rounding, with its draw pinned so the final debit is assertable.

@@ -319,6 +319,7 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.READ_PROJECTS,
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
+  ApiKeyScope.READ_AGENTS,
 ];
 
 /**
@@ -335,6 +336,7 @@ export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.READ_PROJECTS,
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
+  ApiKeyScope.READ_AGENTS,
 ];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
@@ -680,6 +682,11 @@ export interface IUserApiKey {
    * tenant; without it any federated client could pair its users with any public key.
    */
   identifiedClientIds?: string[];
+  /**
+   * Signed-in only: refuse anonymous (owner-paid) embed sessions and chats, so every turn is
+   * an identified one paid by the signed-in user. Absent or false = anonymous allowed.
+   */
+  identifiedOnly?: boolean;
   /**
    * Lake ids this key is bound to for the manage-but-not-member session admission (see
    * `preauthorizedLakeIds` on the session, and its containment check at

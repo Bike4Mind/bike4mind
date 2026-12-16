@@ -33,7 +33,7 @@ export interface paths {
     put?: never;
     /**
      * Start an agent execution
-     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. Authenticate with an API key (`b4m_live_`) or a JWT.
+     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key (`b4m_live_`) or a JWT.
      */
     post: operations['startAgentExecution'];
     delete?: never;
@@ -515,14 +515,14 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Get a pending publish action
+     * Get an action awaiting confirmation
      * @description Reports whether the owner approved, denied or has yet to answer the action. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between.
      */
     get: operations['getMcpConfirmation'];
     put?: never;
     post?: never;
     /**
-     * Withdraw a pending publish action
+     * Withdraw an action awaiting confirmation
      * @description Cancels an action nobody answered yet; it never runs.
      */
     delete: operations['withdrawMcpConfirmation'];
@@ -3386,7 +3386,7 @@ export interface paths {
     put?: never;
     /**
      * Enhance an agent personality field
-     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved: send it back with `updateAgent` to keep it. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
+     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved, and `createAgent` and `updateAgent` do not accept personality fields. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
      */
     post: operations['enhanceAgentField'];
     delete?: never;
@@ -4589,25 +4589,40 @@ export interface components {
        */
       public_lakes?: 'all' | 'followed';
     };
-    startAgentExecutionResponse202: {
-      id: string;
-      /** @enum {string} */
-      status: 'pending';
-      session_id: string;
-      model: string;
-      timestamp: string;
-      tracking_info: {
-        execution_id: string;
-        quest_id?: string;
-        poll_url: string;
-      };
-    };
+    startAgentExecutionResponse202:
+      | {
+          id: string;
+          /** @enum {string} */
+          status: 'pending';
+          session_id: string;
+          model: string;
+          timestamp: string;
+          tracking_info: {
+            execution_id: string;
+            quest_id?: string;
+            poll_url: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          status: 'needs_confirmation';
+          /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+          confirmation_id: string;
+          /** @description Where the key owner approves or denies the action, signed in. */
+          confirm_url: string;
+          /** @description When the action lapses unanswered (ISO 8601). */
+          expires_at: string;
+        };
     startAgentExecutionResponse403: {
       error: string;
       request_id?: string;
       /** @enum {string} */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed'
+        | 'account_trust_required';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -4624,6 +4639,17 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @enum {string} */
+      trustReason?: 'email_unverified' | 'not_yet_trusted' | 'paid_standing_required';
+      /** Format: date-time */
+      trustedAfter?: string;
+    };
+    startAgentExecutionResponse502: {
+      error: string;
+      request_id?: string;
+      /** @enum {boolean} */
+      dispatch_unconfirmed?: true;
+      execution_id?: string;
     };
     /**
      * @example {
@@ -7699,7 +7725,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7722,7 +7748,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7756,7 +7782,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7790,7 +7816,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -20222,7 +20248,7 @@ export interface components {
     getFunctionCallResponse200: {
       call_id: string;
       /**
-       * @description `queued` and `running` carry nothing else; poll again. `finished` carries how the call ended.
+       * @description `queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.
        * @enum {string}
        */
       status: 'queued' | 'running' | 'finished';
@@ -20287,6 +20313,16 @@ export interface components {
         path: string;
         message: string;
       }[];
+      /**
+       * Format: date-time
+       * @description When the call was created.
+       */
+      created_at?: string;
+      /**
+       * Format: date-time
+       * @description When the call record last changed.
+       */
+      updated_at?: string;
     };
     cancelFunctionCallResponse200: {
       call_id: string;
@@ -22486,7 +22522,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer. */
+      /** @description Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run. */
       202: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22543,7 +22579,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`). */
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool, or the account does not meet the outbound-action trust requirements. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22694,7 +22730,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The executor could not be dispatched. The run did not start, so a retry is safe. */
+      /** @description The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before starting another run. */
       502: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22714,7 +22750,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['startAgentExecutionResponse502'];
         };
       };
     };
@@ -27238,7 +27274,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27341,7 +27377,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -42015,7 +42051,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling. Nothing is started. */
+      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

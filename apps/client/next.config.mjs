@@ -341,6 +341,12 @@ const nextConfig = {
         source: '/embed/:path*',
         destination: '/api/embed/serve',
       },
+      // Browser composer send: same-origin passthrough to the ChatCompletion turns route for local
+      // dev and self-host. Hosted never reaches it (CloudFront serves /api/v1/turns before the app).
+      {
+        source: '/api/v1/turns',
+        destination: '/api/turns-proxy',
+      },
       // Share links: sets the referral cookie and redirects to signup (apps/client/server/referrals/shareLink.ts).
       {
         source: '/r/:code',

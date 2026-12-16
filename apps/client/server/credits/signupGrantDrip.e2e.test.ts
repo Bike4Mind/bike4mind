@@ -477,8 +477,9 @@ describe('signup activity drip', () => {
     config.signupGrantDailyBudget = '0';
     try {
       await seedSignupGrantPools({
-        findOne: async ({ settingName }) => (settingName in config ? { settingValue: config[settingName] } : null),
-        updateOne: async ({ settingName }, { $setOnInsert }) => {
+        findOne: async ({ settingName }: { settingName: string }) =>
+          settingName in config ? { settingValue: config[settingName] } : null,
+        updateOne: async ({ settingName }: { settingName: string }, { $setOnInsert }) => {
           if (!(settingName in config)) config[settingName] = $setOnInsert.settingValue;
         },
       });

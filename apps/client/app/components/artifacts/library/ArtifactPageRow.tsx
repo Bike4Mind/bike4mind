@@ -18,11 +18,12 @@ import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutl
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import LinkIcon from '@mui/icons-material/Link';
-import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import PublicIcon from '@mui/icons-material/Public';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
 import { ArtifactThumbnail } from '@client/app/components/common/ArtifactThumbnail';
+import { MenuShortcut, useMenuShortcuts } from './menuShortcut';
 import { absoluteLiveUrl, displayTitle, type ArtifactActions, type ArtifactActionTarget } from './useArtifactActions';
 
 /**
@@ -79,7 +80,16 @@ export function PageSourceLine({ row }: { row: ArtifactListPageRow }) {
 }
 
 /** A reply or file gets its glyph; an orphaned bundle keeps its screenshot when it has one. */
-export function PageThumbnail({ row, size }: { row: ArtifactListPageRow; size: number | 'fill' }) {
+export function PageThumbnail({
+  row,
+  size,
+  glyphSize,
+}: {
+  row: ArtifactListPageRow;
+  size: number | 'fill';
+  /** The glyph's size in px; defaults to 40 when filling, else 60% of `size`. */
+  glyphSize?: number;
+}) {
   const kind = row.page.source.kind;
   if (kind === 'bundle') {
     return (
@@ -88,6 +98,7 @@ export function PageThumbnail({ row, size }: { row: ArtifactListPageRow; size: n
         title={row.title}
         thumbnailUrl={row.page.thumbnailUrl}
         size={size}
+        letterSize={glyphSize}
       />
     );
   }
@@ -108,7 +119,7 @@ export function PageThumbnail({ row, size }: { row: ArtifactListPageRow; size: n
         color: 'text.tertiary',
       }}
     >
-      <Glyph sx={{ fontSize: fill ? 40 : Math.round(Number(size) * 0.6) }} />
+      <Glyph sx={{ fontSize: glyphSize ?? (fill ? 40 : Math.round(Number(size) * 0.6)) }} />
     </Box>
   );
 }
@@ -126,8 +137,9 @@ export type ArtifactPageActionsMenuProps = {
 export function ArtifactPageActionsMenu({ row, actions, 'data-testid': testId }: ArtifactPageActionsMenuProps) {
   const target = pageActionTarget(row);
   const notebookLink = getPageSourceLink(row);
+  const menu = useMenuShortcuts({ c: () => void actions.copyLiveLink(target) });
   return (
-    <Dropdown>
+    <Dropdown open={menu.open} onOpenChange={menu.onOpenChange}>
       <Tooltip title="More actions" size="sm">
         <MenuButton
           slots={{ root: IconButton }}
@@ -148,27 +160,30 @@ export function ArtifactPageActionsMenu({ row, actions, 'data-testid': testId }:
       <Menu
         placement="bottom-end"
         size="sm"
-        sx={{ minWidth: 220, zIndex: 'var(--joy-zIndex-modal)' }}
+        sx={{ minWidth: 230, zIndex: 'var(--joy-zIndex-modal)' }}
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
+        onKeyDown={menu.onKeyDown}
         data-testid={testId ? `${testId}-list` : undefined}
       >
         <MenuItem onClick={() => actions.openLivePage(target)}>
           <ListItemDecorator>
             <OpenInNewIcon />
           </ListItemDecorator>
-          Open live page
+          Open
+          <MenuShortcut>{'\u21b5'}</MenuShortcut>
         </MenuItem>
         <MenuItem onClick={() => void actions.copyLiveLink(target)}>
           <ListItemDecorator>
             <LinkIcon />
           </ListItemDecorator>
-          Copy live link
+          Copy link
+          <MenuShortcut>C</MenuShortcut>
         </MenuItem>
         <MenuItem onClick={() => actions.managePageAccess(row.page)} data-testid="artifact-row-menu-manage-access">
           <ListItemDecorator>
-            <ShieldOutlinedIcon />
+            <PublicIcon />
           </ListItemDecorator>
-          Manage access...
+          Share...
         </MenuItem>
         <MenuItem onClick={() => actions.openPageSettings(row.page)} data-testid="artifact-row-menu-page-settings">
           <ListItemDecorator>

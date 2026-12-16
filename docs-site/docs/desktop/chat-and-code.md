@@ -51,7 +51,7 @@ Type `/` in the composer to see the commands.
 ## Working in a conversation
 
 - **Queue a follow-up:** send while a reply is still streaming, and your message waits for the turn to finish.
-- **Edit and resend** a prompt, or **Regenerate** a reply, once the reply finishes.
+- **Edit and resend** a prompt, or **Regenerate reply**, once the reply finishes.
 - **Drafts are kept:** an unsent prompt survives quitting the app.
 - **Find in conversation:** press Cmd/Ctrl+F.
 - **Attach files,** including PDFs.
@@ -72,7 +72,7 @@ A remote image in a reply offers only **Copy > Markdown**. If you see "That imag
 
 ### Suggested next prompt
 
-**Settings > General > Suggest a next prompt** offers a prompt to send next. **Suggestion model** picks the model: **Automatic**, or a specific hosted or Ollama model. A saved model that is no longer offered is marked **(unavailable)**; use **Refresh models** after changing your models.
+**Settings > General > Suggest a next prompt** offers a prompt to send next. **Suggestion model** picks the model: **Automatic**, or a specific model from the list. A saved model that is no longer offered is marked **(unavailable)**; use **Refresh models** after changing your models.
 
 ## Panes
 
@@ -81,7 +81,7 @@ Open panes from the **Panes** menu in the conversation header, so you and the ag
 - **Terminal:** a shell in the session's folder. Toggle it with Ctrl+\` on every platform.
 - **Browser:** a browser the agent can use to preview and test what it builds.
 - **iOS Simulator:** macOS only.
-- **3D model:** in Code sessions.
+- **3D model:** listed in Code sessions that have a project folder.
 - **Studio**.
 
 ## Local history

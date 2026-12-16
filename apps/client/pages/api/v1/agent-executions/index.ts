@@ -11,20 +11,10 @@
  * Auth mode, scopes and body validation all come from `startAgentExecutionContract`.
  */
 
-import {
-  BadRequestError,
-  ConflictError,
-  ForbiddenError,
-  NotFoundError,
-  BadGatewayError,
-} from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { adminSettingsRepository } from '@bike4mind/database';
-import {
-  BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
-  ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
-  startAgentExecutionContract,
-} from '@bike4mind/common';
+import { startAgentExecutionContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
@@ -32,7 +22,16 @@ import { isChatModelUsable, resolveDefaultChatModel } from '@bike4mind/server-ut
 import { resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { startAgentExecution } from '@server/utils/startAgentExecution';
-import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
+import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import { isMcpKey } from '@server/mcp/hosted/credential';
+import {
+  agentRunStartInput,
+  assertAgentRunStarted,
+  mcpAgentRunToolPolicy,
+  refuseNeverGrantedTools,
+  requestAgentRunConfirmation,
+  type McpAgentRunToolPolicy,
+} from '@server/services/publish/agentRunConfirmation';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
 
@@ -77,68 +76,34 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
     }
   }
 
+  // An MCP key acts from outside the app, so its run gets no outbound tools unless the owner approves the ones it
+  // names, and no user integrations (agentRunConfirmation.ts; pages/api/chat.ts holds the same rule for chat).
+  let mcpPolicy: McpAgentRunToolPolicy | undefined;
+  if (isInProcessDispatch(req) || isMcpKey(req.apiKeyInfo)) {
+    mcpPolicy = mcpAgentRunToolPolicy(req, body.tools);
+    refuseNeverGrantedTools(mcpPolicy.refused);
+    if (mcpPolicy.needsApproval.length > 0) {
+      await requestAgentRunConfirmation({
+        user: req.user,
+        request: req,
+        apiKeyInfo: req.apiKeyInfo,
+        body,
+        model,
+        outboundTools: mcpPolicy.needsApproval,
+        logger: req.logger,
+      });
+    }
+  }
+
   // Billing target is an explicit, opt-in choice: omitted means the run is billed to
   // the caller personally, unless an org-billed key is calling, which always bills its
   // own org. Both rules live in `startAgentExecution` - one gate, shared with the
   // WebSocket transport, rather than a second one here that would disagree with it.
   const result = await startAgentExecution(
-    {
-      userId: req.user.id,
-      sessionId: body.session_id,
-      // Back-reference the session, matching what the WebSocket client sends. The
-      // prompt Quest the service creates is a separate, real id, returned below.
-      questId: body.session_id,
-      query: body.message,
-      model,
-      // No WebSocket peer on this transport: the caller polls instead of streaming.
-      connectionId: HEADLESS_CONNECTION_ID,
-      organizationId: body.organization_id,
-      agentId: body.agent_id,
-      enabledTools: body.tools,
-      apiKeyInfo: req.apiKeyInfo,
-      maxIterations: body.max_iterations,
-      messageFileIds: body.file_ids,
-      sessionFabFileIds: body.session_file_ids,
-      temperature: body.temperature,
-      maxTokens: body.max_tokens,
-      thinking: body.thinking,
-      enableMementos: body.enable_mementos,
-      enableLattice: body.enable_lattice,
-      enableArtifacts: body.enable_artifacts,
-      publicLakes: body.public_lakes,
-      confidenceOverrides: body.confidence_overrides,
-      // No `routingSource`: that field records which UI signal routed a send to the
-      // agent pipeline, and a REST caller chose the pipeline outright. Its enum has no
-      // value for "the API asked", and inventing one would be rejected by the Quest
-      // schema and swallowed as a best-effort write failure.
-    },
+    agentRunStartInput(req.user.id, body, model, req.apiKeyInfo, mcpPolicy),
     req.logger
   );
-
-  if (!result.ok) {
-    switch (result.reason) {
-      case 'session_not_found':
-        // Also covers "exists but is not yours" - deliberately indistinguishable, so
-        // the endpoint cannot be used to probe which session ids exist.
-        throw new NotFoundError('Session not found');
-      case 'organization_not_found':
-        // Same reasoning as the session case: "no such org" and "not your org" are one
-        // response, so membership cannot be probed.
-        throw new NotFoundError('Organization not found');
-      case 'billing_organization_mismatch':
-        throw new ForbiddenError(result.message, { errorCode: BILLING_ORGANIZATION_MISMATCH_ERROR_CODE });
-      case 'org_tool_not_allowed':
-        throw new ForbiddenError(result.message, { errorCode: ORG_TOOL_NOT_ALLOWED_ERROR_CODE });
-      case 'billing_key_stale':
-        throw new BadRequestError(result.message);
-      case 'confidence_overrides_forbidden':
-        throw new ForbiddenError(result.message);
-      case 'concurrent_limit':
-        throw new ConflictError(result.message);
-      case 'dispatch_failed':
-        throw new BadGatewayError(result.message);
-    }
-  }
+  assertAgentRunStarted(result);
 
   return res.status(202).json({
     id: result.executionId,

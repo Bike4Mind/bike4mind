@@ -56,6 +56,19 @@ export function webQuestMessageId(questId: string, part: 'p' | 'r'): string {
   return `${IMPORTED_MESSAGE_PREFIX['b4m-web']}${questId}-${part}`;
 }
 
+/**
+ * A message or tool step mirrored from a Bike4Mind web chat (`bw-<quest>-p|r|t<n>`). A reply Desktop
+ * sent through the web session carries the same ids (webQuestMessageId).
+ */
+export function isWebMirroredId(id: string): boolean {
+  return id.startsWith(IMPORTED_MESSAGE_PREFIX['b4m-web']);
+}
+
+/** A tool step a Bike4Mind web reply ran on the server, as the web mapper ids it (`bw-<quest>-t<n>`). */
+export function isWebToolCallId(id: string): boolean {
+  return id.startsWith(IMPORTED_MESSAGE_PREFIX['b4m-web']);
+}
+
 export function isImportedMessageId(id: string): boolean {
   return IMPORT_KINDS.some(kind => id.startsWith(IMPORTED_MESSAGE_PREFIX[kind]));
 }
@@ -116,14 +129,26 @@ export interface ClaudeChatImportSummary {
   retryable?: boolean;
 }
 
+/** What the user chose for web sync; null means never chosen, which is on by default. */
+export type WebSyncChoice = 'on' | 'off' | null;
+
 export interface WebSyncSettings {
+  choice: WebSyncChoice;
+  /** Derived from `choice` (see webSyncSettings); stored too, so an older build reads it the same way. */
   enabled: boolean;
 }
 
-/** The sidebar's dismissible pointers to the syncs; see renderer chat/SyncHints. */
-export type SyncHintId = 'sidebar-empty' | 'claude-code' | 'web';
+export function webSyncSettings(choice: WebSyncChoice): WebSyncSettings {
+  return { choice, enabled: choice !== 'off' };
+}
 
-const SYNC_HINT_IDS: readonly SyncHintId[] = ['sidebar-empty', 'claude-code', 'web'];
+/**
+ * The sidebar's dismissible pointers to the syncs; see renderer chat/SyncHints. 'web-on' is the
+ * one-time notice that web sync came on by default.
+ */
+export type SyncHintId = 'sidebar-empty' | 'claude-code' | 'web' | 'web-on';
+
+const SYNC_HINT_IDS: readonly SyncHintId[] = ['sidebar-empty', 'claude-code', 'web', 'web-on'];
 
 export function isSyncHintId(value: unknown): value is SyncHintId {
   return SYNC_HINT_IDS.includes(value as SyncHintId);

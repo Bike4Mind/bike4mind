@@ -94,6 +94,19 @@ describe('userApiKeyService - updateEmbedKey', () => {
     expect(disabled.identifiedClientIds).toEqual([]);
   });
 
+  it('turns signed-in only on and off', async () => {
+    const repo = makeRepo(embedKey());
+    const on = await updateEmbedKey('user1', { keyId: 'key-1', identifiedOnly: true }, deps(repo));
+    expect(on.identifiedOnly).toBe(true);
+    expect(repo.update).toHaveBeenCalledWith({ id: 'key-1', identifiedOnly: true });
+
+    const off = await updateEmbedKey('user1', { keyId: 'key-1', identifiedOnly: false }, deps(repo));
+    expect(off.identifiedOnly).toBe(false);
+    await expect(
+      updateEmbedKey('user1', { keyId: 'key-1', identifiedOnly: 'yes' as unknown as boolean }, deps(repo))
+    ).rejects.toThrow();
+  });
+
   it('replaces the branding fields', async () => {
     const repo = makeRepo(embedKey());
 

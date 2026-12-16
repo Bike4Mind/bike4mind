@@ -1,14 +1,14 @@
-import { ToolDefinition } from '../../base/types';
+import { ToolContext, ToolDefinition } from '../../base/types';
 import { IUserDocument } from '@bike4mind/common';
 import { guardedFetch } from '../webfetch/guardedFetch';
 import { resolveBlogApiKey } from '../blogIntegration';
+import { canAskBlogConfirm } from '../blogPendingAction';
 
 interface BlogPublishParams {
   title: string;
   content: string;
   summary?: string;
   tags?: string[];
-  status?: 'draft' | 'published';
 }
 
 interface BlogPublishResponse {
@@ -21,7 +21,8 @@ interface BlogPublishResponse {
   };
 }
 
-async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Promise<string> {
+async function publishToBlog(context: ToolContext, params: BlogPublishParams): Promise<string> {
+  const user: IUserDocument = context.user;
   // Check user's blog integration settings
 
   if (!user?.blogIntegration) {
@@ -39,7 +40,8 @@ async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Pr
     content: params.content,
     summary: params.summary,
     tags: params.tags || defaultTags || [],
-    status: params.status || 'published',
+    // Always a draft first; it goes live only from a Publish click (the card below, the preview or the blog).
+    status: 'draft',
     author: defaultAuthor || user.name || 'Unknown',
   };
 
@@ -55,16 +57,34 @@ async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Pr
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to publish blog post: ${response.status} ${response.statusText}. ${errorText}`);
+    throw new Error(`Failed to save blog draft: ${response.status} ${response.statusText}. ${errorText}`);
   }
 
   const data: BlogPublishResponse = await response.json();
+  const postId = data.post.postId;
 
-  // Return success message with published URL
-  const publishedUrl = `${baseUrl}/blog/post/${data.post.postId}`;
-  const statusText = params.status === 'draft' ? 'saved as draft' : 'published';
+  if (canAskBlogConfirm(context)) {
+    try {
+      await context.requestConfirmation!({
+        tool: 'blog_publish',
+        params: {
+          postId,
+          title: params.title,
+          // One past the card's 500-character cap, so the card can tell the text was cut.
+          preview: params.content.slice(0, 501),
+          tags: requestBody.tags,
+        },
+        ts: Date.now(),
+      });
+      return `Blog post "${params.title}" saved as a draft (Post ID: ${postId}). A "Publish this post?" card is shown below. It goes live only if the user clicks Publish; Cancel keeps it as a draft.`;
+    } catch (error) {
+      context.logger.warn('[blog_publish] Could not show the publish card', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
-  return `✅ Blog post "${params.title}" ${statusText} successfully!\n\n🔗 URL: ${publishedUrl}\n\n📝 Post ID: ${data.post.postId}`;
+  return `Blog post "${params.title}" saved as a draft. It is not published yet: the user can publish it from their blog.\n\nPost ID: ${postId}`;
 }
 
 export const blogPublishTool: ToolDefinition = {
@@ -72,12 +92,12 @@ export const blogPublishTool: ToolDefinition = {
   implementation: context => ({
     toolFn: async value => {
       const params = value as BlogPublishParams;
-      return publishToBlog(context.user, params);
+      return publishToBlog(context, params);
     },
     toolSchema: {
       name: 'blog_publish',
       description:
-        "⚠️ ADVANCED USE ONLY: DO NOT use this for normal blogging requests! This tool bypasses the preview step. ONLY use when: (1) User provides exact pre-formatted title, content, summary, and tags, OR (2) User explicitly says 'publish without preview'. For normal requests like 'publish to my blog' or 'blog this conversation', use blog_draft tool instead. That tool creates a preview for user review first.",
+        "Saves exact, pre-formatted text to the user's blog as a DRAFT. In the app chat it then shows the user a Publish button; the post goes live only if they click it. Elsewhere the user publishes the draft from their blog. ONLY use when the user provides the exact title and content to save. For normal requests like 'publish to my blog' or 'blog this conversation', use the blog_draft tool instead, which shows a preview the user can publish with one click.",
       parameters: {
         type: 'object',
         properties: {
@@ -97,11 +117,6 @@ export const blogPublishTool: ToolDefinition = {
             type: 'array',
             items: { type: 'string' },
             description: 'Optional array of tags/categories for the post',
-          },
-          status: {
-            type: 'string',
-            description: 'Publication status: "draft" to save as draft, "published" to publish immediately',
-            enum: ['draft', 'published'],
           },
         },
         required: ['title', 'content'],

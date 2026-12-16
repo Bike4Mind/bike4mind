@@ -384,14 +384,14 @@ describe('provider spend dashboard', () => {
 });
 
 describe('provider spend stage gating', () => {
-  it.each(['dev', 'production'])('creates resources on %s', async stage => {
+  it.each(['production'])('creates resources on %s', async stage => {
     await load(stage);
     expect(resources.alarm).toHaveBeenCalledTimes(12);
     expect(resources.dashboard).toHaveBeenCalledTimes(1);
   });
 
-  it('creates nothing on an unmonitored stage', async () => {
-    await load('preview');
+  it.each(['preview', 'dev'])('creates nothing on the unmonitored stage %s', async stage => {
+    await load(stage);
     expect(resources.alarm).not.toHaveBeenCalled();
     expect(resources.dashboard).not.toHaveBeenCalled();
   });

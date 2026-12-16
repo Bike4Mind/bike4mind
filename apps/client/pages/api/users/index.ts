@@ -148,7 +148,7 @@ const handler = baseApi({
     const effectiveSortOrder = sortOrder ?? (effectiveSortField === PUBLIC_DEFAULT_SORT_FIELD ? 'asc' : 'desc');
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let query: mongoose.FilterQuery<any> = publicView
+    let query: mongoose.QueryFilter<any> = publicView
       ? User.find().getQuery()
       : accessibleBy(req.ability!, 'read').ofType(User);
 
@@ -176,7 +176,7 @@ const handler = baseApi({
     if (createdWindow) conditions.push(createdWindow);
     if (search) {
       const escapedSearch = escapeRegex(search);
-      const idConditions: mongoose.FilterQuery<typeof User>[] = /^[0-9a-fA-F]{24}$/.test(search)
+      const idConditions: mongoose.QueryFilter<typeof User>[] = /^[0-9a-fA-F]{24}$/.test(search)
         ? [{ _id: new mongoose.Types.ObjectId(search) }]
         : [];
 

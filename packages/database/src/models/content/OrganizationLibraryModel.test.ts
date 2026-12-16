@@ -37,7 +37,7 @@ describe('organization-owned library snapshots', () => {
         await OrganizationLibrary.findOneAndUpdate(
           { _id: item._id, organizationId: 'org-b' },
           { pinned: true },
-          { new: true }
+          { returnDocument: 'after' }
         )
       ).toBeNull();
       await OrganizationLibrary.updateOne({ _id: item._id, organizationId: 'org-a' }, { pinned: true });

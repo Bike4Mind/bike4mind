@@ -4,7 +4,7 @@ import { FabFile, fabFileRepository } from './FabFileModel';
 import { setupMongoTest } from '../../__test__/utils';
 
 // The superseding write and the first-error-wins guard it deliberately bypasses, run as a pair
-// against a real server. Every claim below lives inside a query or a `new: false` option, so a
+// against a real server. Every claim below lives inside a query or a `returnDocument: 'before'` option, so a
 // mocked caller can only assert that the method was called, not that the write did what its
 // caller's ordering argument rests on (see accountFileFailure in fabFileChunk.ts).
 describe('supersedeFailureError - the unconditional counterpart to markFailedIfNotAlready', () => {
@@ -38,9 +38,9 @@ describe('supersedeFailureError - the unconditional counterpart to markFailedIfN
     expect(await storedError(id)).toBe('Could not hand off: refused');
   });
 
-  // `new: false` is the whole contract of the return value: this write is the only thing that
+  // `returnDocument: 'before'` is the whole contract of the return value: this write is the only thing that
   // destroys the outgoing text, and the caller logs what comes back so it survives somewhere.
-  // Flip it to `new: true` and the log echoes the incoming message instead.
+  // Flip it to `returnDocument: 'after'` and the log echoes the incoming message instead.
   it('hands back the error it destroyed, not the one it wrote', async () => {
     const file = await makeFile({ error: 'Chunking failed: corrupt PDF' });
 

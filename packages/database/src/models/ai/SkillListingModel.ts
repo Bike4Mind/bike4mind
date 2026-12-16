@@ -83,20 +83,16 @@ const SkillListingSchema = new Schema<ISkillListingDocument>(
 
 SkillListingSchema.plugin(softDeletePlugin);
 
-SkillListingSchema.pre('validate', function (next) {
+SkillListingSchema.pre('validate', function () {
   if (this.visibility === 'organization' && !this.organizationId) {
-    next(new Error('An organization listing requires organizationId'));
-    return;
+    throw new Error('An organization listing requires organizationId');
   }
   if (this.visibility === 'space' && !this.spaceId) {
-    next(new Error('A space listing requires spaceId'));
-    return;
+    throw new Error('A space listing requires spaceId');
   }
   if (this.spaceId && this.visibility !== 'space') {
-    next(new Error('spaceId is only allowed on a space listing'));
-    return;
+    throw new Error('spaceId is only allowed on a space listing');
   }
-  next();
 });
 
 // Per CLAUDE.md MongoDB guideline: performance indexes declared together at the bottom.
@@ -159,7 +155,7 @@ export async function setPendingListingVersion(
       ],
     },
     { $set: { pendingVersionId: versionId, pendingVersion: version } },
-    { new: false }
+    { returnDocument: 'before' }
   );
   if (!before) return false;
   // A resubmission after a rejection is under review again, not still "Not published".

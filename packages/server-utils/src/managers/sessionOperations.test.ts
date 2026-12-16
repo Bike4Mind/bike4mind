@@ -198,7 +198,7 @@ describe('sessionOperations', () => {
       expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: 'q9', status: { $nin: ['done', 'stopped'] } },
         { status: 'stopped', statusMessage: 'Generation cancelled by user' },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(result).toMatchObject({ status: 'stopped' });
     });
@@ -250,7 +250,7 @@ describe('sessionOperations', () => {
       expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: 'q5', status: { $nin: ['done', 'stopped'] } },
         { status: 'stopped', statusMessage: 'Generation cancelled by user' },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(result).toMatchObject({ id: 'q5', status: 'stopped' });
     });

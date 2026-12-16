@@ -45,6 +45,8 @@ Research Mode is a beta feature, so you turn it on in two places.
 2. Go to the **Settings** tab
 3. On the **General** tab, find **Beta Features** and toggle **Research Mode** on
 
+The **Beta Features** section shows only when your administrator has made at least one of these available: **Agents**, **Artifacts**, **Mementos**, **Private Model Hub**, **Rapid Reply** or **Research Engine**.
+
 **Then enable it in a notebook:**
 
 1. Open **AI Settings** in your notebook
@@ -52,9 +54,11 @@ Research Mode is a beta feature, so you turn it on in two places.
 3. Toggle **Enable** on
 4. Configure your model slots (below)
 
+Once the profile toggle is on, the **+** menu in the composer also has a **Research Mode** row: its switch turns Research Mode on and off, and the row opens the **Research Mode** tab.
+
 ### Configuring Models
 
-Each of the 4 slots starts empty. Select **+ Add** to fill a slot, then set:
+There are 4 slots. An empty slot shows **+ Add**. Select it to fill the slot, then set:
 
 | Setting | Description |
 |---------|-------------|
@@ -100,7 +104,7 @@ Results appear under **Research Mode Results**, with a view switch for **Tabs** 
 - The metrics button shows total, input and output tokens and the success rate
 - **Full screen** opens a larger comparison, **Copy All** copies every response and **Export** exports them
 
-Select **Select for Conversation** on a response to continue the conversation from it. Select **Use This Model** to apply that model and its settings as your default for future prompts.
+Select **Select for Conversation** on a response to make it the reply and continue the conversation from it with that model and its settings. Select **Use This Model** to apply that model and its settings as your default for future prompts. Both turn Research Mode off.
 
 ### Comparing Responses
 
@@ -133,7 +137,7 @@ Look for differences in:
 1. **Use consistent prompts**: Ask the exact same question to all models
 2. **Test multiple times**: Run a few comparisons to see patterns
 3. **Note the differences**: Keep track of which model excels at what
-4. **Consider cost**: Research Mode uses credits for every configuration
+4. **Consider cost**: each configuration that runs uses credits
 
 ---
 

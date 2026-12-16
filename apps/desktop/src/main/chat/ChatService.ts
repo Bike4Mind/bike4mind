@@ -2,6 +2,7 @@ import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
 import type { SandboxRunReport } from './tools/sandboxRunNote';
+import type { GitHubGrant } from './tools/githubGrant';
 import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
@@ -261,6 +262,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -1333,6 +1335,13 @@ export class ChatService {
   private readonly attendedChildTurns = new Map<string, string>();
 
   /**
+   * Agent children archived with a turn in flight that reports to the parent when it ends. Decided
+   * when the archive starts, before its abort can settle the turn, so whichever of the two finishes
+   * first, exactly one of the archive's report and the turn's report counts toward the parent's wake.
+   */
+  private readonly archivedTurns = new Set<string>();
+
+  /**
    * Spawns that have passed the cap check but whose session does not exist yet.
    *
    * Counted separately and incremented SYNCHRONOUSLY, because the model can ask for several
@@ -1637,6 +1646,9 @@ export class ChatService {
     // Read before the cleanup below clears the live state it is read from.
     const before = archived ? await this.deps.store.get(sessionId) : null;
     const lastState = before ? this.childArchiveStatus(before) : 'finished';
+    const turnWillReport = archived && this.parentAwaitsTurnOf(sessionId) && this.turnPending(sessionId);
+    if (turnWillReport) this.archivedTurns.add(sessionId);
+    else if (!archived) this.archivedTurns.delete(sessionId);
     if (archived) this.archiveCleanup(sessionId);
     // Read inside the serialized mutation, so of two concurrent archives only one saw it live.
     let wasLive = false;
@@ -1650,17 +1662,21 @@ export class ChatService {
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
       // Only a session that was live: archiving one already archived tells its parent nothing new.
-      if (wasLive) await this.tellParentArchived(sessionId, lastState);
+      if (wasLive) await this.tellParentArchived(sessionId, lastState, turnWillReport);
     }
     // Restores the decision card archiving put away; see archiveCleanup.
     if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
     return this.liveSummary(updated);
   }
 
-  private async tellParentArchived(sessionId: string, lastState: ArchivedChild['lastState']): Promise<void> {
+  private async tellParentArchived(
+    sessionId: string,
+    lastState: ArchivedChild['lastState'],
+    turnWillReport: boolean
+  ): Promise<void> {
     try {
       const child = await this.deps.store.get(sessionId);
-      if (child) await this.reportArchivedAgent(child, lastState);
+      if (child) await this.reportArchivedAgent(child, lastState, turnWillReport);
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not tell the parent of ${sessionId} it was archived: ${String(error)}`);
     }
@@ -1699,7 +1715,7 @@ export class ChatService {
       await this.announceSuggestions(id);
       this.emitSummary(updated);
       // Checked 'finished' above, so none of these was waiting on the user.
-      await this.tellParentArchived(id, 'finished');
+      await this.tellParentArchived(id, 'finished', false);
     }
   }
 
@@ -4095,6 +4111,7 @@ export class ChatService {
     // running spawned session does not leak one for the rest of the run.
     this.spawnWatch.delete(sessionId);
     this.attendedChildTurns.delete(sessionId);
+    this.archivedTurns.delete(sessionId);
     this.childReports.delete(sessionId);
     this.waitNoticed.delete(sessionId);
     this.agentWakes.forget(sessionId);
@@ -4581,6 +4598,7 @@ export class ChatService {
         sessionId,
         messageId,
         content: slots.text,
+        model: session.model,
         ...(localResults.length ? { toolCalls: localResults } : {}),
         ...(stopReason ? { stopReason } : {}),
       });
@@ -4891,6 +4909,9 @@ export class ChatService {
       : { session: claimed };
     if ('error' in settled) return { ok: false, error: settled.error };
     const existing = settled.session;
+    // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
+    // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
+    if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -6284,14 +6305,16 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );
@@ -6380,6 +6403,7 @@ export class ChatService {
           sessionId,
           messageId: replyId,
           content: finalContent,
+          model: message.model,
           stopReason,
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
@@ -7739,6 +7763,7 @@ export class ChatService {
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
             proxyDeferred: gated.proxyDeferred,
+            githubGrant: gated.githubGrant,
             ...(gated.sandboxRoute === 'proxy' || gated.sandboxed ? { callId: call.id } : {}),
             // Ignored only when the call ran in the sandbox with no escape card; otherwise the flag was honored.
             ...(gated.input.unsandboxed === true
@@ -9498,6 +9523,7 @@ export class ChatService {
   private async settleChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const watch = this.spawnWatch.get(sessionId);
     if (!watch) return this.settleAttendedChildTurn(sessionId, localOnly);
+    const archived = this.archivedTurns.delete(sessionId);
     const parentId = watch.parentSessionId;
     this.spawnWatch.delete(sessionId);
     const settling = Symbol();
@@ -9525,7 +9551,9 @@ export class ChatService {
       }
       this.emitSummary(summarizeSession(child));
       // Waiting on the user is not settled: the parent hears once they answer and the task resumes, or skip.
-      if (!pendingDecisionOf(child.workerTask)) await this.reportSettledAgent(parentId, child, localOnly);
+      // An archived child's decision waits on no one, and its archive left this report to tell the parent.
+      if (archived || !pendingDecisionOf(child.workerTask))
+        await this.reportSettledAgent(parentId, child, localOnly, { archived });
     } finally {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
@@ -9542,15 +9570,17 @@ export class ChatService {
    */
   private async settleAttendedChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const parentId = this.attendedChildTurns.get(sessionId);
+    const archived = this.archivedTurns.delete(sessionId);
     if (!parentId) return;
     this.attendedChildTurns.delete(sessionId);
     const settling = Symbol();
     this.agentsSettling.set(sessionId, { parentId, settling });
     try {
       const child = await this.deps.store.get(sessionId);
-      if (!child || !this.childIdle(child)) return;
+      // An archived child runs nothing more, and its archive left this report to tell the parent.
+      if (!child || (!archived && !this.childIdle(child))) return;
       this.emitSummary(summarizeSession(child));
-      await this.reportSettledAgent(parentId, child, localOnly, ATTENDED_CHILD_TURN_NOTE);
+      await this.reportSettledAgent(parentId, child, localOnly, { lead: ATTENDED_CHILD_TURN_NOTE, archived });
     } finally {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
@@ -9560,6 +9590,11 @@ export class ChatService {
   /** True while a parent will hear how `sessionId`'s current turn ended (see settleChildTurn). */
   private parentAwaitsTurnOf(sessionId: string): boolean {
     return this.spawnWatch.has(sessionId) || this.attendedChildTurns.has(sessionId);
+  }
+
+  /** A turn running or launching, whose end has not been settled yet. */
+  private turnPending(sessionId: string): boolean {
+    return this.hasTurnInFlight(sessionId) || this.launching.has(sessionId);
   }
 
   /** Mark a turn the user started by hand in an agent child, so its end is reported to the parent. */
@@ -9585,7 +9620,11 @@ export class ChatService {
    * archived mid-turn still reports that turn when it ends (settleChildTurn), so it is not
    * counted toward the wake here.
    */
-  private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
+  private async reportArchivedAgent(
+    child: ChatSession,
+    lastState: ArchivedChild['lastState'],
+    turnWillReport: boolean
+  ): Promise<void> {
     const parentId = child.origin?.parentSessionId;
     if (!parentId || !isAgentSession(child)) return;
     const parent = await this.deps.store.get(parentId);
@@ -9614,11 +9653,9 @@ export class ChatService {
       withheld,
     });
     await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
-    // A turn still in flight reports when it ends (settleChildTurn), and a report of its last turn
-    // still waiting to wake the parent says more than "archived" does. A child 'running' only
-    // background processes or a held queue has no such report coming, so it counts here.
-    const turnWillReport =
-      this.parentAwaitsTurnOf(child.id) && (this.hasTurnInFlight(child.id) || this.launching.has(child.id));
+    // A turn in flight at the archive reports when it ends (see archivedTurns), and a report of its
+    // last turn still waiting to wake the parent says more than "archived" does. A child 'running'
+    // only background processes or a held queue has no such report coming, so it counts here.
     if (turnWillReport || this.agentWakes.hasPendingFor(parentId, child.id)) return;
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
@@ -9686,7 +9723,7 @@ export class ChatService {
     parentId: string,
     child: ChatSession,
     localOnly: boolean,
-    lead?: string
+    { lead, archived = false }: { lead?: string; archived?: boolean } = {}
   ): Promise<void> {
     const details = await childReportDetails(child);
     const replyBlock = childReplyBlock(child, details);
@@ -9721,7 +9758,7 @@ export class ChatService {
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
-      ...(child.archived ? { archived: true as const } : {}),
+      ...(child.archived || archived ? { archived: true as const } : {}),
     });
   }
 
@@ -10013,6 +10050,7 @@ export class ChatService {
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
       proxyDeferred?: ProxyDeferral;
+      githubGrant?: GitHubGrant;
       /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
       callId?: string;
       unsandboxedFlag?: 'honored' | 'ignored';
@@ -10049,6 +10087,7 @@ export class ChatService {
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
+        ...(details.githubGrant ? { githubGrant: details.githubGrant } : {}),
         ...(details.callId ? { callId: details.callId } : {}),
         ...(details.unsandboxedFlag ? { unsandboxedFlag: details.unsandboxedFlag } : {}),
         approval,
@@ -10071,6 +10110,7 @@ export class ChatService {
         networkHosts: report.networkHosts,
         ...(report.fallback ? { proxyFallback: report.fallback } : {}),
         ...(report.install ? { proxyWrites: report.install.proxyWrites, sessionCode: report.install.sessionCode } : {}),
+        ...(report.github ? { github: report.github } : {}),
       })
       .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
@@ -10263,6 +10303,7 @@ export class ChatService {
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
     const proxyDeferred = prompt.proxyDeferred;
+    const githubGrant = prompt.githubGrant;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -10288,6 +10329,7 @@ export class ChatService {
           sandboxed,
           sandboxRoute,
           proxyDeferred,
+          githubGrant,
         };
       }
     }
@@ -10607,6 +10649,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10633,6 +10676,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10647,6 +10691,7 @@ export class ChatService {
       sandboxed,
       sandboxRoute,
       proxyDeferred,
+      githubGrant,
     };
   }
 
@@ -12392,6 +12437,8 @@ interface ApprovalOutcome {
   sandboxRoute?: SandboxRoute;
   /** A proxyable call kept on the `network` route for now. For the approval log. */
   proxyDeferred?: ProxyDeferral;
+  /** A `proxy` route given the GitHub read grant. For the approval log. */
+  githubGrant?: GitHubGrant;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */

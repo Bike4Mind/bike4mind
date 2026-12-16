@@ -834,6 +834,13 @@ describe('replyDone', () => {
       expect(drawn).toBe('Here you go.');
     });
 
+    it('takes the model the reply ran on, which the streamed copy never held', () => {
+      const message = streaming([{ text: 'Hi.', toolCallIds: [] }]);
+      expect(message.model).toBeUndefined();
+      expect(applyReplyDone(message, done({ content: 'Hi.', model: 'claude-opus-5' })).model).toBe('claude-opus-5');
+      expect(applyReplyDone({ ...message, model: 'kept' }, done({ content: 'Hi.' })).model).toBe('kept');
+    });
+
     it('drops the streamed rounds when the event omits them, so content is what draws', () => {
       // A turn that ran no tools: main sends no `rounds`, and roundsOf rebuilds the single round
       // from `content`. Defaulting to the message's own rounds here would keep the raw markup.

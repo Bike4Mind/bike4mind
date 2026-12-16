@@ -77,7 +77,7 @@ class TransformBatchRepository extends BaseRepository<ITransformBatch> implement
     return this.model.findOneAndUpdate(
       { _id: id, status: 'in_progress' },
       { $set: { ...update, status: 'completed' } },
-      { new: false }
+      { returnDocument: 'before' }
     );
   }
 

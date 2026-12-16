@@ -1,6 +1,11 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { GoneException } from '@aws-sdk/client-apigatewaymanagementapi';
-import { DataSubscribeRequestAction, Permission, canViewOrgMemberCredits } from '@bike4mind/common';
+import {
+  DataSubscribeRequestAction,
+  Permission,
+  canViewOrgMemberCredits,
+  type IDataSubscriptionUpdateAction,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import {
   AdminSettings,
@@ -152,7 +157,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   // mostly it uses the accessibleBy function from the casl/mongoose package.  There
   // are some cases where a Model isn't handled by casl/mongoose, and we handle those
   // cases explicitly.
-  let scope: mongoose.FilterQuery<unknown>;
+  let scope: mongoose.QueryFilter<unknown>;
   // Set only for the quests branch below - whether the single session this subscription's
   // `query.sessionId` names (the only shape the client actually sends, sessions.ts:598) belongs
   // to the caller. Determines whether resolveFieldLimits' owner-only exclusion applies.
@@ -333,9 +338,10 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     for (let start = 0; start < results.length; start += INITIAL_SEND_BATCH_SIZE) {
       if (start > 0) await assertConnectionStillRegistered();
       const batch = results.slice(start, start + INITIAL_SEND_BATCH_SIZE).map(async r => {
+        // toJSON declares the wire shape: sending serializes the ObjectId _id to its string.
         const payload = r.deletedAt
-          ? { operationType: 'delete', data: { _id: r._id.toString(), id: r.id } }
-          : { operationType: 'insert', data: r.toJSON() };
+          ? { operationType: 'delete', data: { _id: String(r._id), id: r.id } }
+          : { operationType: 'insert', data: r.toJSON<IDataSubscriptionUpdateAction['data']>() };
         return sendToConnection(connectionId, endpoint, {
           action: 'data_update',
           subscriptionId: clientSubscriberId,

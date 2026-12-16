@@ -327,8 +327,8 @@ export const enhanceAgentFieldContract = defineEndpoint({
   summary: 'Enhance an agent personality field',
   description:
     'Rewrites one personality field of an agent you own into a richer version that keeps the original idea. ' +
-    'The result is returned and not saved: send it back with `updateAgent` to keep it. Unknown body fields ' +
-    'are rejected. ' +
+    'The result is returned and not saved, and `createAgent` and `updateAgent` do not accept personality ' +
+    'fields. Unknown body fields are rejected. ' +
     AUTHORING_SCOPE_NOTE,
   tags: ['Agents'],
   auth: 'apiKeyOrJwt',

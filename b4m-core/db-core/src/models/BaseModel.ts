@@ -63,14 +63,15 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
   }
 
   async find(filter: Record<string, unknown>, options: Record<string, unknown> = {}) {
-    // Separate projection from query options (skip, limit, sort)
-    const { skip, limit, sort, ...projection } = options;
+    // Separate projection from query options (skip, limit, sort, collation)
+    const { skip, limit, sort, collation, ...projection } = options;
 
     let query = this.model.find(filter, Object.keys(projection).length > 0 ? projection : undefined);
 
     if (skip !== undefined) query = query.skip(Number(skip));
     if (limit !== undefined) query = query.limit(Number(limit));
     if (sort) query = query.sort(sort as any);
+    if (collation) query = query.collation(collation as mongoose.mongo.CollationOptions);
 
     return (await query).map(d => d.toObject());
   }
@@ -80,7 +81,8 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     return (result?.toJSON() ?? null) as T | null;
   }
   async create(data: Omit<T, 'id' | 'updatedAt' | 'createdAt'>) {
-    const result = await this.model.create(data);
+    // Sound for every T, but TS cannot prove a generic Omit<T> is the Partial<T> mongoose 9 takes.
+    const result = await this.model.create(data as Partial<T>);
     return result.toObject();
   }
   /**
@@ -174,11 +176,11 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     const { __v: _ignoredVersion, ...writable } = data as { __v?: unknown } & Record<string, unknown>;
     const { setData, unsetOperand, queryOptions } = splitUnsetOption(writable, options);
     const query = this.model.findOneAndUpdate(
-      idFilter as mongoose.FilterQuery<T>,
+      idFilter as mongoose.QueryFilter<T>,
       (unsetOperand
         ? { ...extraOps, $set: setData, $unset: unsetOperand }
         : { ...extraOps, $set: setData }) as mongoose.UpdateQuery<T>,
-      { new: true, ...queryOptions }
+      { returnDocument: 'after', ...queryOptions }
     );
     // Only attach an explicit session when one is set. Passing `.session(null)` tells Mongoose "no
     // session", which overrides the global `transactionAsyncLocalStorage` propagation and silently
@@ -205,14 +207,14 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     const versioned = typeof __v === 'number';
     const { setData, unsetOperand, queryOptions } = splitUnsetOption(writable, options);
 
-    const filter = (versioned ? { ...idFilter, __v } : { ...idFilter }) as mongoose.FilterQuery<T>;
+    const filter = (versioned ? { ...idFilter, __v } : { ...idFilter }) as mongoose.QueryFilter<T>;
     const update = {
       $set: setData,
       ...(unsetOperand ? { $unset: unsetOperand } : {}),
       ...(versioned ? { $inc: { __v: 1 } } : {}),
     } as mongoose.UpdateQuery<T>;
 
-    const query = this.model.findOneAndUpdate(filter, update, { new: true, ...queryOptions });
+    const query = this.model.findOneAndUpdate(filter, update, { returnDocument: 'after', ...queryOptions });
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity (see `_plainUpdate`).
     if (this._txn) {
@@ -225,7 +227,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     // A versioned miss is ambiguous: either the row is gone, or a concurrent writer advanced `__v`
     // past ours. Only the race is worth surfacing; a genuine not-found keeps `update`'s null contract.
     if (versioned) {
-      const existsQuery = this.model.exists(idFilter as mongoose.FilterQuery<T>);
+      const existsQuery = this.model.exists(idFilter as mongoose.QueryFilter<T>);
       // A write that may reach a tombstone must also see one here, or a race on it reads as not-found.
       if (queryOptions.includeDeleted) existsQuery.setOptions({ includeDeleted: true });
       if (this._txn) existsQuery.session(this._txn);

@@ -72,7 +72,7 @@ const handler = adminApi({
           },
           $unset: { thumbnail: 1 },
         },
-        { new: false }
+        { returnDocument: 'before' }
       );
       if (!takenDown) return null;
 
@@ -128,7 +128,7 @@ const handler = adminApi({
         const restored = await PublishedArtifact.findOneAndUpdate(
           { publicId, moderationStatus: 'taken_down', ...ownerFilter },
           { $set: { moderationStatus: 'active', takedownReason: null, deletedAt: null, deletedBy: null } },
-          { new: true }
+          { returnDocument: 'after' }
         );
         if (!restored) return null;
 

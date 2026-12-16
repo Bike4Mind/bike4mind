@@ -129,7 +129,7 @@ class RapidReplyPromptRepository
   }
 
   async updatePrompt(id: string, data: Partial<IRapidReplyPromptDocument>): Promise<IRapidReplyPromptDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, data, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, data, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IRapidReplyPromptDocument | null;
   }
 
@@ -175,12 +175,12 @@ class RapidReplyPromptRepository
   }
 
   async incrementUsageCount(id: string): Promise<IRapidReplyPromptDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, { $inc: { usageCount: 1 } }, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, { $inc: { usageCount: 1 } }, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IRapidReplyPromptDocument | null;
   }
 
   async updateSuccessRate(id: string, successRate: number): Promise<IRapidReplyPromptDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, { successRate }, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, { successRate }, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IRapidReplyPromptDocument | null;
   }
 }

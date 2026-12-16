@@ -14,7 +14,7 @@ describe('resolveEffectiveModel', () => {
         requestedModel: 'requested',
         agentModelResolved: true,
         parentModel: 'parent',
-        sessionDefaultModel: 'session',
+        sessionModel: 'session',
       })
     ).toBe('requested');
   });
@@ -25,7 +25,7 @@ describe('resolveEffectiveModel', () => {
         agentModel: 'agent-declared',
         agentModelResolved: true,
         parentModel: 'parent',
-        sessionDefaultModel: 'session',
+        sessionModel: 'session',
       })
     ).toBe('agent-declared');
   });
@@ -35,7 +35,7 @@ describe('resolveEffectiveModel', () => {
       resolveEffectiveModel({
         ...base,
         parentModel: 'parent',
-        sessionDefaultModel: 'session',
+        sessionModel: 'session',
       })
     ).toBe('parent');
   });
@@ -44,7 +44,7 @@ describe('resolveEffectiveModel', () => {
     expect(
       resolveEffectiveModel({
         ...base,
-        sessionDefaultModel: 'session',
+        sessionModel: 'session',
       })
     ).toBe('session');
   });
@@ -59,7 +59,7 @@ describe('resolveEffectiveModel', () => {
     const result = resolveEffectiveModel({
       ...base,
       parentModel: 'parent-granted',
-      sessionDefaultModel: 'stronger-session-default',
+      sessionModel: 'stronger-session-default',
     });
     expect(result).toBe('parent-granted');
   });

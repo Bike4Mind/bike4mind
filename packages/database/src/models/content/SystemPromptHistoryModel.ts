@@ -48,7 +48,7 @@ export class SystemPromptHistoryRepository {
     const result = await this.historyModel.findOneAndUpdate(
       { promptId, version },
       { $set: rest },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     );
     return result.toJSON() as IAdminSystemPromptHistory;
   }
@@ -124,7 +124,7 @@ export class SystemPromptHistoryRepository {
           ...(updates.changeReason !== undefined && { changeReason: updates.changeReason }),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() as IAdminSystemPromptHistory | null;
   }

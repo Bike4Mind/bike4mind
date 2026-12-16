@@ -394,6 +394,73 @@ describe('OAuthAuthorizePage MCP connector parameters', () => {
     expect(screen.getByTestId('oauth-consent-ceiling-public')).toBeDisabled();
     expect(screen.getByTestId('oauth-consent-ceiling-upgrade-note')).toBeInTheDocument();
   });
+  describe('credit-spending opt-in', () => {
+    const spendingConsent = (overrides: Record<string, unknown> = {}) =>
+      primeConnector({
+        scopes: ['me:read', 'ai:chat', 'ai:generate'],
+        spending_scopes: ['ai:chat', 'ai:generate'],
+        monthly_spend_cap: null,
+        ...overrides,
+      });
+    const postedBody = () => JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body);
+
+    it('shows each spending scope unchecked and keeps it out of the plain list', async () => {
+      spendingConsent();
+      renderPage();
+
+      const chat = (await screen.findByTestId('oauth-consent-spending-ai:chat')) as HTMLInputElement;
+      const generate = screen.getByTestId('oauth-consent-spending-ai:generate') as HTMLInputElement;
+      expect(chat.checked).toBe(false);
+      expect(generate.checked).toBe(false);
+      expect(screen.getByTestId('oauth-consent-scopes')).not.toHaveTextContent('ai:chat');
+      expect(screen.queryByTestId('oauth-consent-spend-cap-input')).not.toBeInTheDocument();
+    });
+
+    it('posts no spending scope on a bare Allow', async () => {
+      spendingConsent();
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-allow-btn'));
+      await waitFor(() => expect((global.fetch as unknown as Mock).mock.calls).toHaveLength(2));
+      expect(postedBody()).not.toHaveProperty('spending_scopes');
+      expect(postedBody()).not.toHaveProperty('monthly_spend_cap');
+    });
+
+    it('asks for a cap once a spending scope is ticked and holds Allow until it is valid', async () => {
+      spendingConsent();
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-spending-ai:chat'));
+      const capInput = screen.getByTestId('oauth-consent-spend-cap-input');
+      const allow = screen.getByTestId('oauth-consent-allow-btn');
+      expect(allow).toBeDisabled();
+
+      fireEvent.change(capInput, { target: { value: '0' } });
+      expect(allow).toBeDisabled();
+
+      fireEvent.change(capInput, { target: { value: '750' } });
+      expect(allow).not.toBeDisabled();
+      fireEvent.click(allow);
+      await waitFor(() => expect((global.fetch as unknown as Mock).mock.calls).toHaveLength(2));
+      expect(postedBody()).toMatchObject({ consent: true, spending_scopes: ['ai:chat'], monthly_spend_cap: 750 });
+    });
+
+    it('prefills the cap the grant already has', async () => {
+      spendingConsent({ monthly_spend_cap: 300 });
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-spending-ai:generate'));
+      expect(screen.getByTestId('oauth-consent-spend-cap-input')).toHaveValue(300);
+      expect(screen.getByTestId('oauth-consent-allow-btn')).not.toBeDisabled();
+    });
+
+    it('holds Allow when the request asks only for spending scopes and none is ticked', async () => {
+      spendingConsent({ scopes: ['ai:chat'], spending_scopes: ['ai:chat'] });
+      renderPage();
+
+      expect(await screen.findByTestId('oauth-consent-allow-btn')).toBeDisabled();
+    });
+  });
 });
 
 describe('OAuthAuthorizePage scope label readability', () => {

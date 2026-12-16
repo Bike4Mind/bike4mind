@@ -19,7 +19,12 @@ import { silentLogger } from '../__tests__/utils/testUtils';
 const notFrozen = { findActiveForSubject: async () => null };
 const noKeySpend = {
   userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
-  oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+  oauthGrants: {
+    findSpendState: async () => null,
+    findSpendStateById: async () => null,
+    incrementMonthlySpend: async () => undefined,
+    incrementMonthlySpendById: async () => undefined,
+  },
 };
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({

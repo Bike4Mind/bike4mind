@@ -314,6 +314,8 @@ export async function getAdoptionReceipts(
     throw new FeatureAdoptionNotFoundError('No such user in the selected audience.');
   }
   const from = new Date(`${window.from}T00:00:00Z`);
+  // 'unknown' is an adoption bucket, not a stored client, so IFeatureOperation cannot type it; it matches no row.
+  const clientFilter: Record<string, unknown> = query.client === 'all' ? {} : { client: query.client };
   const rows = await FeatureOperation.find({
     userId: query.userId,
     feature: query.feature,
@@ -321,7 +323,7 @@ export async function getAdoptionReceipts(
       $gte: new Date(`${window.previousFrom}T00:00:00Z`),
       $lt: new Date(`${shiftDay(window.to, 1)}T00:00:00Z`),
     },
-    ...(query.client === 'all' ? {} : { client: query.client }),
+    ...clientFilter,
     ...(query.cursor ? { _id: { $lt: query.cursor } } : {}),
   })
     .sort({ _id: -1 })

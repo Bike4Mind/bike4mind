@@ -138,6 +138,14 @@ export const setLakeVisibility = async (
     return existing; // already in the requested visibility - no-op
   }
 
+  // A Space grant on an org lake reaches only that org's members (containedGrants). Taking the lake
+  // out of its org would hand it to every member of the Space, so the shares must go first.
+  if (currentOrg && currentOrg !== targetOrg && grants.some(g => g.principalType === 'space')) {
+    throw new BadRequestError(
+      'This data lake is shared with a Space. Remove the Space shares before moving it out of its organization.'
+    );
+  }
+
   // Slug uniqueness is scoped by (organizationId, slug). Only a scope MOVE (org change) can
   // introduce a collision; flipping isPublic within the same org scope cannot. Guard the move
   // and surface a clear error instead of a raw E11000. (Same scope shape as createDataLake.)
