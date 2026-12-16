@@ -1,7 +1,7 @@
 import Foundation
 
 /// Picks the model a turn is sent with: the server's default, or the closest usable text model when the
-/// account is locked out of it. Cached per account, because one `APIClient` outlives a sign-out.
+/// account cannot call it (a paid-only default, or one whose provider a self-hosted server has no key for). Cached per account, because one `APIClient` outlives a sign-out.
 actor DefaultChatModel {
   static let cacheLifetime: TimeInterval = 5 * 60
 
@@ -22,8 +22,8 @@ actor DefaultChatModel {
       let available: [Model]
     }
     struct Catalog: Decodable {
-      struct Locked: Decodable { let id: String }
-      let lockedModels: [Locked]
+      struct Superseded: Decodable { let id: String }
+      let supersededModels: [Superseded]
     }
     let models: Models
     let catalog: Catalog?
@@ -70,12 +70,18 @@ actor DefaultChatModel {
     decoder.keyDecodingStrategy = .convertFromSnakeCase
     guard let config = try? decoder.decode(Config.self, from: body) else { throw APIError.malformedResponse }
     let models = config.models
-    let locked = Set(config.catalog?.lockedModels.map(\.id) ?? [])
-    if !locked.contains(models.defaultId) { return models.defaultId }
-    let text = Dictionary(
-      models.available.filter { $0.type == "text" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    if let recommended = models.recommendedIds.first(where: { text[$0] != nil }) { return recommended }
-    // With nothing usable the locked default still goes out, so the server gives the refusal.
-    return models.available.first { $0.type == "text" }?.id ?? models.defaultId
+    let text = models.available.filter { $0.type == "text" && !isLikelyEmbeddingModel($0.id) }.map(\.id)
+    // The server runs a retired default on its successor, so that one still goes out as is.
+    let isRetired = config.catalog?.supersededModels.contains { $0.id == models.defaultId } ?? false
+    if isRetired || text.contains(models.defaultId) { return models.defaultId }
+    // With nothing usable the default still goes out, so the server gives the refusal.
+    return models.recommendedIds.first(where: text.contains) ?? text.first ?? models.defaultId
+  }
+
+  /// Local embedding models are listed as `text` but answer a chat with nothing. Keep in sync with
+  /// `isLikelyEmbeddingModel` in packages/server-utils/src/utils/chatCompletionDefaults.ts.
+  private static func isLikelyEmbeddingModel(_ id: String) -> Bool {
+    let id = id.lowercased()
+    return ["embed", "bge-", "bge:", "minilm"].contains { id.contains($0) }
   }
 }

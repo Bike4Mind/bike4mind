@@ -118,34 +118,41 @@ final class DefaultChatModelTests: XCTestCase {
     XCTAssertEqual(requests.first?.url?.path(), "/api/v1/client-config")
   }
 
-  func testALockedDefaultFallsToTheFirstRecommendedTextModel() async throws {
+  func testAnUnavailableDefaultFallsToTheFirstRecommendedTextModel() async throws {
     let (model, _) = model(
       F.config(
         default: "d", recommended: ["gone", "img", "r1", "r2"],
-        available: [("d", "text"), ("img", "image"), ("r1", "text"), ("r2", "text")], locked: ["d"]))
+        available: [("img", "image"), ("r1", "text"), ("r2", "text")]))
     let id = try await model.modelID()
     XCTAssertEqual(id, "r1")
   }
 
-  func testLockedWithoutARecommendedTextModelTakesTheFirstAvailableText() async throws {
+  func testWithoutARecommendedTextModelTakesTheFirstAvailableText() async throws {
     let (model, _) = model(
       F.config(
-        default: "d", recommended: ["img"], available: [("img", "image"), ("t1", "text"), ("t2", "text")],
-        locked: ["d"]))
+        default: "d", recommended: ["img"], available: [("img", "image"), ("t1", "text"), ("t2", "text")]))
     let id = try await model.modelID()
     XCTAssertEqual(id, "t1")
   }
 
-  func testNothingUsableKeepsTheLockedDefaultSoTheServerRefuses() async throws {
-    let (model, _) = model(F.config(default: "d", recommended: [], available: [("img", "image")], locked: ["d"]))
+  func testNothingUsableKeepsTheDefaultSoTheServerRefuses() async throws {
+    let (model, _) = model(F.config(default: "d", recommended: [], available: [("img", "image")]))
     let id = try await model.modelID()
     XCTAssertEqual(id, "d")
   }
 
-  func testAnUnlockedDefaultOutsideTheAvailableListIsStillUsed() async throws {
-    let (model, _) = model(F.config(default: "d", available: [("t1", "text")], locked: []))
+  func testARetiredDefaultIsStillSentForTheServerToSwap() async throws {
+    let (model, _) = model(F.config(default: "d", available: [("t1", "text")], superseded: ["d"]))
     let id = try await model.modelID()
     XCTAssertEqual(id, "d")
+  }
+
+  func testTheFallbackSkipsEmbeddingModels() async throws {
+    let (model, _) = model(
+      F.config(
+        default: "d", available: [("all-minilm", "text"), ("bge-m3", "text"), ("Nomic-Embed", "text"), ("t1", "text")]))
+    let id = try await model.modelID()
+    XCTAssertEqual(id, "t1")
   }
 
   func testNonOKAndMalformedAnswersThrow() async {
@@ -321,7 +328,7 @@ final class TurnSenderTests: XCTestCase {
   }
 
   func testTheTurnRequestCarriesBearerSSEAcceptAndModel() async throws {
-    let rig = rig(config: F.config(default: "picked"))
+    let rig = rig(config: F.config(default: "picked", available: [("picked", "text")]))
     _ = try await rig.client.sendChatMessage(ChatSendRequest(message: "Hi", target: .session("s1"), fileIDs: ["f1"]))
     let requests = await rig.transport.requests(to: "/api/v1/turns")
     let request = try XCTUnwrap(requests.first)

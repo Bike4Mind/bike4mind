@@ -35,7 +35,7 @@ enum TurnFixtures {
 
   static func config(
     default defaultID: String = "model-default", recommended: [String] = [],
-    available: [(id: String, type: String)] = [("model-default", "text")], locked: [String]? = nil
+    available: [(id: String, type: String)] = [("model-default", "text")], superseded: [String]? = nil
   ) -> Data {
     var object: [String: Any] = [
       "models": [
@@ -43,7 +43,7 @@ enum TurnFixtures {
         "available": available.map { ["id": $0.id, "type": $0.type] },
       ]
     ]
-    if let locked { object["catalog"] = ["locked_models": locked.map { ["id": $0] }] }
+    if let superseded { object["catalog"] = ["superseded_models": superseded.map { ["id": $0] }] }
     return try! JSONSerialization.data(withJSONObject: object)
   }
 
