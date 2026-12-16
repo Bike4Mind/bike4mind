@@ -391,6 +391,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/data-lakes/:id/lifecycle',
     'POST /api/data-lakes/:id/membership-decisions',
     'GET /api/data-lakes/:id/membership-duplicates',
+    'POST /api/data-lakes/:id/platform',
     'GET /api/data-lakes/:id/proposals',
     'POST /api/data-lakes/:id/proposals/:proposalId',
     'GET|POST /api/data-lakes/:id/rechunk',
