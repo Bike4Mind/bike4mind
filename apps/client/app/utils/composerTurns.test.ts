@@ -121,20 +121,28 @@ describe('sendComposerTurn', () => {
     expect(JSON.parse(init.body).session_id).toBe('s-new');
     expect(result).toEqual({
       session: { id: 's-new' },
-      quest: expect.objectContaining({ id: 'q-9', sessionId: 's-new', status: 'running' }),
+      quest: { id: 'q-9' },
       streamingStarted: true,
     });
   });
 
-  it('resolves on the turn event with a running quest stub, without waiting on a quest read', async () => {
-    get.mockReturnValue(new Promise(() => undefined));
+  it('falls back to a running quest stub when the quest read fails', async () => {
+    get.mockRejectedValue(new Error('read failed'));
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
 
     const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
 
-    expect(get).not.toHaveBeenCalled();
     expect(result.quest).toMatchObject({ id: 'q-9', sessionId: 's-1', status: 'running' });
     expect(result.streamingStarted).toBe(true);
+  });
+
+  it('returns the quest it reads, so a turn that already ended carries its finished state', async () => {
+    get.mockResolvedValue({ data: { id: 'q-9', status: 'done', replies: ['ok'] } });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(result.quest).toMatchObject({ id: 'q-9', status: 'done', replies: ['ok'] });
   });
 
   it('marks the session streaming before the turn is posted', async () => {
@@ -263,19 +271,19 @@ describe('sendComposerTurn', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('spends one budget across session creation and the turn', async () => {
+  it('spends one budget across session creation, the turn and the quest read', async () => {
     post.mockResolvedValue({ data: { id: 's-new' } });
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
 
     await sendComposerTurn(payload, null, 1000);
 
     expect(post.mock.calls[0][2].timeout).toBeLessThanOrEqual(1000);
+    expect(get.mock.calls[0][1].timeout).toBeLessThanOrEqual(1000);
   });
 
-  it('gives the turn only what is left of the budget after session creation', async () => {
+  it('gives the quest read only what is left of the budget after session creation', async () => {
     let now = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    const timers = vi.spyOn(globalThis, 'setTimeout');
     post.mockImplementation(async () => {
       now += 400;
       return { data: { id: 's-new' } };
@@ -283,10 +291,8 @@ describe('sendComposerTurn', () => {
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
 
     await sendComposerTurn(payload, null, 1000);
-    const abortDelay = timers.mock.calls.find(([, delay]) => typeof delay === 'number' && delay <= 1000)?.[1];
     vi.mocked(Date.now).mockRestore();
-    timers.mockRestore();
 
-    expect(abortDelay).toBeLessThanOrEqual(600);
+    expect(get.mock.calls[0][1].timeout).toBeLessThanOrEqual(600);
   });
 });
