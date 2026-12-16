@@ -262,6 +262,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -6304,14 +6305,16 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );
