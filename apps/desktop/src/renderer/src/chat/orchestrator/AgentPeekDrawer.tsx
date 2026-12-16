@@ -314,14 +314,17 @@ export function ReplyBox({
       }
       setQueue(event.queued);
     });
-    if (showQueueInHistory) {
-      void hostChat.getQueuedMessages(agentId).then(
-        messages => {
-          if (active && latestQueue.current.version === 0 && !sendingRef.current) setQueue(messages);
-        },
-        () => undefined
-      );
-    }
+    void hostChat.getQueuedMessages(agentId).then(
+      messages => {
+        if (!active || latestQueue.current.version !== 0 || sendingRef.current) return;
+        setQueue(messages);
+        // A box mounted over an existing queue (Direct reopened mid-turn) must still own the newest
+        // entry, or a Stop that hands it back would be dropped.
+        const newest = messages.at(-1);
+        if (!showQueueInHistory && newest && !queuedId.current) queuedId.current = newest.id;
+      },
+      () => undefined
+    );
     return () => {
       active = false;
       unsubscribe();

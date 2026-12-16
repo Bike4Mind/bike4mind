@@ -588,6 +588,25 @@ describe('AgentPeekDrawer', () => {
     expect(input().value).toBe('use the second clip');
   });
 
+  it('puts back a message queued before the box mounted when Stop hands it back', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.getQueuedMessages.mockResolvedValue([message]);
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(input().value).toBe('use the second clip');
+  });
+
   it('shows the error when the send is refused or throws', async () => {
     chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Signed out' });
     await renderDrawer(agentFixture('a1'));
