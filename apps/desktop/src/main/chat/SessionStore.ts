@@ -1969,7 +1969,15 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       const session = await this.read(directory, id);
       const target = session?.messages.find(message => message.id === messageId);
       if (!session || !target?.web || target.web.questId !== web.questId) return null;
-      target.web = web;
+      // Merged by id, not replaced: a live write may have added items while the resolve ran.
+      const files = new Map((web.files ?? []).map(file => [file.id, file]));
+      const media = new Map((web.media ?? []).map(entry => [entry.key, entry]));
+      const stored = target.web;
+      target.web = {
+        ...stored,
+        ...(stored.files ? { files: stored.files.map(file => files.get(file.id) ?? file) } : {}),
+        ...(stored.media ? { media: stored.media.map(entry => media.get(entry.key) ?? entry) } : {}),
+      };
       await this.write(directory, session);
       return session;
     });
