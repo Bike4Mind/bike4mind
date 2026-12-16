@@ -322,16 +322,30 @@ describe('embed loader (executed in jsdom) - page context', () => {
     window.removeEventListener('b4m:sign-in', onSignIn);
   });
 
-  it('goes to data-sign-in-url unless the host handles the event', () => {
-    location.hash = '';
-    const fromFrame = remountWithSignInUrl('#login');
-    const handled = (e: Event) => e.preventDefault();
-    window.addEventListener('b4m:sign-in', handled);
-    fromFrame({ type: 'b4m:sign-in' });
-    expect(location.hash).toBe('');
-    window.removeEventListener('b4m:sign-in', handled);
+  it('goes to data-sign-in-url unless the host handles the event, and never to a non-http(s) URL', () => {
+    const originalLocation = window.location;
+    const assign = vi.fn();
+    // jsdom's location.assign is non-configurable, so spyOn cannot wrap it (same as ClientOutdatedBanner.test.tsx).
+    Object.defineProperty(window, 'location', { configurable: true, value: { href: originalLocation.href, assign } });
+    try {
+      let fromFrame = remountWithSignInUrl('/login?next=chat');
+      const handled = (e: Event) => e.preventDefault();
+      window.addEventListener('b4m:sign-in', handled);
+      fromFrame({ type: 'b4m:sign-in' });
+      expect(assign).not.toHaveBeenCalled();
+      window.removeEventListener('b4m:sign-in', handled);
 
-    fromFrame({ type: 'b4m:sign-in' });
-    expect(location.hash).toBe('#login');
+      fromFrame({ type: 'b4m:sign-in' });
+      expect(assign).toHaveBeenCalledWith(new URL('/login?next=chat', originalLocation.href).href);
+
+      for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'ftp://news.example.com/login']) {
+        assign.mockClear();
+        fromFrame = remountWithSignInUrl(bad);
+        fromFrame({ type: 'b4m:sign-in' });
+        expect(assign).not.toHaveBeenCalled();
+      }
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    }
   });
 });
