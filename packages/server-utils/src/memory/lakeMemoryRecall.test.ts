@@ -120,7 +120,6 @@ describe('recallLakeMemoryForSession', () => {
       id: 'lake-p',
       createdByUserId: 'creator-1',
       ownerKind: 'platform',
-      releasedAt: new Date('2026-12-01'),
       requiredUserTag: 'researcher',
       // Released, so the tag gate applies: an unreleased platform lake reaches no reader through a tag.
       releasedAt: new Date('2026-01-01T00:00:00Z'),

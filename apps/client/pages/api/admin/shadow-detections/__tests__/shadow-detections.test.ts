@@ -284,8 +284,22 @@ describe('GET /api/admin/shadow-detections', () => {
 
   it('returns the API key use and signup grant of every listed account', async () => {
     const accounts = [
-      { userId: 'u1', status: 'active', signupMethod: 'google', currentCredits: 377, activeApiKeys: 1 },
-      { userId: 'u2', status: 'active', signupMethod: 'otc', currentCredits: 0, activeApiKeys: 0 },
+      {
+        userId: 'u1',
+        status: 'active',
+        signupMethod: 'google',
+        currentCredits: 377,
+        activeApiKeys: 1,
+        sameMailboxAccounts: 0,
+      },
+      {
+        userId: 'u2',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
     ];
     const keyUse = new Date('2026-12-15T11:56:00Z');
     h.list.mockResolvedValue({ data: [item()], truncated: false });
