@@ -1,3 +1,4 @@
+import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
 import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
@@ -372,6 +373,7 @@ export const IPC_CHANNELS = {
   chatDownloadArtifact: 'chat:download-artifact',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
+  artifactsCompile: 'artifacts:compile',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -1427,6 +1429,13 @@ export interface DesktopApi {
     input(input: SimulatorPaneInput): Promise<void>;
     onState(listener: (state: SimulatorViewState) => void): () => void;
     onFrame(listener: (frame: SimulatorFrame) => void): () => void;
+  };
+  artifacts: {
+    /**
+     * Compile a React or recharts artifact into the document its sandboxed frame shows. The same
+     * content is compiled once. Never rejects: what stopped it comes back as the failure's kind.
+     */
+    compile(request: ArtifactCompileRequest): Promise<ArtifactCompileResult>;
   };
   browser: {
     /** Draw this conversation's page at these bounds, or nothing. Returns what the bar draws. */
