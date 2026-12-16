@@ -273,8 +273,8 @@ const PublishedArtifactSchema = new Schema(
     viewCount: { type: Number, default: 0, min: 0 },
     /** When a counted view last landed; written with `dailyViews` (recordPublishedArtifactView.ts). */
     lastViewedAt: { type: Date, default: null },
-    /** Counted views per UTC day, oldest first, the last DAILY_VIEWS_KEPT days only. */
-    dailyViews: { type: [DailyViewSubSchema], default: [] },
+    /** Counted views per UTC day, oldest first, the last DAILY_VIEWS_KEPT days only. No default: one would be written back by a save of a page loaded before its first view. */
+    dailyViews: { type: [DailyViewSubSchema], default: undefined },
     /** Authenticated non-owner views for analytics. */
     externalViewCount: { type: Number, default: 0, min: 0 },
     /** Verified non-owner views recorded after page admission; used for gear rewards. */

@@ -107,7 +107,39 @@ describe('recordPublishedArtifactView', () => {
 
     const page = await read();
     expect(page?.viewCount).toBe(0);
-    expect(page?.dailyViews).toEqual([]);
+    expect(page?.dailyViews).toBeUndefined();
     expect(page?.lastViewedAt).toBeNull();
+  });
+
+  it('counts every view when many first views of a day land at once', async () => {
+    await makePage();
+    const now = new Date('2026-12-15T10:00:00Z');
+
+    await Promise.all(
+      Array.from({ length: 25 }, () =>
+        recordPublishedArtifactView({ publicId: 'pub-1' }, { inc: { viewCount: 1 } }, now)
+      )
+    );
+
+    const page = await read();
+    expect(page?.viewCount).toBe(25);
+    expect(page?.dailyViews).toEqual([{ day: '2026-12-15', count: 25 }]);
+  });
+
+  it('keeps a bucket recorded after a page without the field was loaded when that page is saved', async () => {
+    await makePage();
+    await PublishedArtifact.updateOne({ publicId: 'pub-1' }, { $unset: { dailyViews: 1 } });
+    const loaded = await PublishedArtifact.findOne({ publicId: 'pub-1' });
+    expect(loaded?.dailyViews).toBeUndefined();
+
+    await recordPublishedArtifactView(
+      { publicId: 'pub-1' },
+      { inc: { viewCount: 1 } },
+      new Date('2026-12-15T10:00:00Z')
+    );
+    loaded!.title = 'Renamed';
+    await loaded!.save();
+
+    expect((await read())?.dailyViews).toEqual([{ day: '2026-12-15', count: 1 }]);
   });
 });
