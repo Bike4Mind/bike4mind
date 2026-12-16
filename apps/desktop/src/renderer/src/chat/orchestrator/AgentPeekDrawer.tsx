@@ -38,6 +38,7 @@ import { hostForSession, useSessionHost } from '../../host/sessionHost';
 import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons';
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
+import { composerEscapeAction } from '../composerInput';
 import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
@@ -257,6 +258,7 @@ export function ReplyBox({
   onSent,
   renderHistory,
   canSendQueuedNow = false,
+  stopTurn,
 }: {
   agentId: string;
   hostId: string;
@@ -265,6 +267,8 @@ export function ReplyBox({
   onSent(): void;
   renderHistory?: (queuedMessages: ReactNode) => ReactNode;
   canSendQueuedNow?: boolean;
+  /** Opts the input into Escape stopping a running turn; omitted, Escape is left alone. */
+  stopTurn?: { streaming: boolean; stop(): void };
 }) {
   const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
@@ -385,6 +389,13 @@ export function ReplyBox({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && stopTurn) {
+      if (composerEscapeAction({ pickerOpen: false, streaming: stopTurn.streaming }) === 'stop') {
+        event.preventDefault();
+        stopTurn.stop();
+      }
+      return;
+    }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     void send();
