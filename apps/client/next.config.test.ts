@@ -17,3 +17,17 @@ describe('next.config rewrites', () => {
     expect(list).toContainEqual({ source, destination });
   });
 });
+
+describe('next.config transpilePackages', () => {
+  it('keeps the hardcoded overlay packages and lists each package once', () => {
+    const list = nextConfig.transpilePackages ?? [];
+    expect(list).toEqual(
+      expect.arrayContaining([
+        '@bike4mind/premium-libreoncology',
+        '@bike4mind/premium-overwatch',
+        '@bike4mind/premium-interactive-meetings',
+      ])
+    );
+    expect(new Set(list).size).toBe(list.length);
+  });
+});

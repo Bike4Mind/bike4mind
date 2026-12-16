@@ -85,7 +85,7 @@ public/pdfjs-express-viewer
 public/pdf.worker*.mjs
 public/pdfjs-assets-*/
 
-# HiGHS solver wasm (copied from the highs package by scripts/copy-highs-wasm.mjs)
+# Overlay runtime assets (copied into public/ by scripts/copy-premium-runtime-assets.mjs)
 public/highs.wasm
 
 # Serwist
