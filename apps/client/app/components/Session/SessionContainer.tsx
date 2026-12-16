@@ -4,6 +4,7 @@ import { Box, Button, Modal, ModalDialog, Typography, Stack } from '@mui/joy';
 import ReplyStatus from '@client/app/components/common/ReplyStatus';
 import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SessionBottom from './SessionBottom';
+import AboveComposerSlot from './AboveComposerSlot';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
 import NotebookSplash from './NotebookSplash';
@@ -97,6 +98,8 @@ interface SessionLayoutProps {
   customSplash?: React.ReactNode;
   /** Opt-in splash shown inside the chat area when the active session has no messages yet. Forwarded to SessionMiddle. */
   emptySessionSplash?: React.ReactNode;
+  /** Opt-in content rendered directly above the composer once the active session has at least one reply. */
+  aboveComposer?: React.ReactNode;
   /** Extra action buttons rendered in the FloatingChatWindow header (before minimize/close) */
   floatingChatHeaderActions?: React.ReactNode;
   /** Overrides the docked/floating chat header's default "AI Chat" label (e.g. /opti swaps in the Data Lakes toggle). */
@@ -236,6 +239,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   autoHideOnEmpty,
   customSplash,
   emptySessionSplash,
+  aboveComposer,
   floatingChatHeaderActions,
   dockedChatTitle,
   floatingChatCloseToPill,
@@ -471,7 +475,10 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
   const composer = !readOnly ? (
-    <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+    <>
+      <AboveComposerSlot sessionId={currentSessionId ?? null}>{aboveComposer}</AboveComposerSlot>
+      <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+    </>
   ) : showViewOnlyComposer && currentSession ? (
     <ViewOnlyComposer ownerId={String(currentSession.userId)} />
   ) : null;
