@@ -1,9 +1,12 @@
+import { getAvailableModels, getLlmByModel, LlmTimeoutError, SafetyRefusalError } from '@bike4mind/llm-adapters';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildMementoExtractionPrompt, MementoEvaluationService } from './MementoEvaluationService';
 
 const llmMocks = vi.hoisted(() => ({ complete: vi.fn() }));
 const modelInfo = { id: 'test-model', backend: 'openai' };
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters', async () => ({
+  ...(await import('../../../llm-adapters/src/llmTimeoutErrors')),
+  ...(await import('../../../llm-adapters/src/llmRefusalErrors')),
   getAvailableModels: vi.fn(async () => [modelInfo]),
   getLlmByModel: vi.fn(() => ({ complete: llmMocks.complete })),
 }));
@@ -112,5 +115,215 @@ describe('MementoEvaluationService usage reporting', () => {
 
     expect(result).toHaveLength(1);
     expect(logger.warn).toHaveBeenCalledWith('Failed to record memento evaluation usage', expect.any(Error));
+  });
+});
+
+describe('MementoEvaluationService failure-only observation', () => {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), updateMetadata: vi.fn() };
+  const run = (onFailureUsage = vi.fn(), onUsage = vi.fn()) =>
+    new MementoEvaluationService(logger as never).evaluate({
+      apiKeyTable: {} as never,
+      model: 'test-model' as never,
+      prompt: 'private prompt',
+      onFailureUsage,
+      onUsage,
+    });
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('retains last defined snapshots, including zero, and rethrows the identical provider error to the old catch', async () => {
+    const error = new Error('provider failure');
+    const first = { inputTokens: 100, outputTokens: 5, cacheReadInputTokens: 20 };
+    llmMocks.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+      await cb(['private response'], first);
+      await cb([], { inputTokens: 120, outputTokens: 0, cacheReadInputTokens: undefined });
+      await cb([], {});
+      first.inputTokens = 999;
+      throw error;
+    });
+    const onFailureUsage = vi.fn();
+    const onUsage = vi.fn();
+    expect(await run(onFailureUsage, onUsage)).toBeNull();
+    expect(onUsage).not.toHaveBeenCalled();
+    expect(onFailureUsage).toHaveBeenCalledTimes(1);
+    expect(onFailureUsage.mock.calls[0][0]).toMatchObject({
+      completionInfo: { inputTokens: 120, outputTokens: 0, cacheReadInputTokens: 20 },
+      status: 'error',
+    });
+    expect(onFailureUsage.mock.calls[0][0].completionInfo).not.toHaveProperty('thinking');
+    expect(logger.warn).toHaveBeenLastCalledWith('Failed to evaluate memento:', error);
+    expect(llmMocks.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('observes no invented usage when rejection precedes provider usage and swallows observer rejection', async () => {
+    const error = new Error('provider failure');
+    llmMocks.complete.mockRejectedValue(error);
+    const onFailureUsage = vi.fn().mockRejectedValue(new Error('observer failure'));
+    expect(await run(onFailureUsage)).toBeNull();
+    expect(onFailureUsage.mock.calls[0][0].completionInfo).toEqual({});
+    expect(logger.warn).toHaveBeenLastCalledWith('Failed to evaluate memento:', error);
+    expect(llmMocks.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['invalid JSON', '{"isPersonal":false}', '{"isPersonal":true,"mementos":[]}'])(
+    'leaves success observation unchanged for %s',
+    async text => {
+      const finalInfo = {};
+      llmMocks.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+        await cb([], { inputTokens: 100 });
+        await cb([text], finalInfo);
+      });
+      const onUsage = vi.fn().mockRejectedValue(new Error('success observer failure'));
+      const onFailureUsage = vi.fn();
+      expect(await run(onFailureUsage, onUsage)).toBeNull();
+      expect(onFailureUsage).not.toHaveBeenCalled();
+      expect(onUsage).toHaveBeenCalledTimes(1);
+      expect(onUsage.mock.calls[0][0].completionInfo).toBe(finalInfo);
+      expect(onUsage.mock.calls[0][0].modelInfo).toBe(modelInfo);
+    }
+  );
+
+  it.each([
+    new LlmTimeoutError('stream_idle', 30000, 'private timeout', {
+      usage: {
+        inputTokens: 40,
+        cacheReadInputTokens: 10,
+        cacheCreationInputTokens: 5,
+      },
+    }),
+    new SafetyRefusalError('test-model', {
+      inputTokens: 40,
+      cacheReadInputTokens: 10,
+      cacheCreationInputTokens: 5,
+      outputTokens: 2,
+    }),
+  ])('observes reported typed error usage without doubling callback counts', async error => {
+    llmMocks.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+      await cb([], { inputTokens: 20, outputTokens: 1 });
+      throw error;
+    });
+    const onFailureUsage = vi.fn();
+    expect(await run(onFailureUsage)).toBeNull();
+    expect(onFailureUsage).toHaveBeenCalledTimes(1);
+    expect(onFailureUsage.mock.calls[0][0]).toMatchObject({
+      status: error instanceof LlmTimeoutError ? 'timeout' : 'refusal',
+      completionInfo: {
+        inputTokens: 40,
+        cacheReadInputTokens: 10,
+        cacheCreationInputTokens: 5,
+        outputTokens: error instanceof LlmTimeoutError ? 1 : 2,
+      },
+    });
+  });
+
+  it('does not invent output from a typed timeout with no completed output', async () => {
+    llmMocks.complete.mockRejectedValue(
+      new LlmTimeoutError('stream_idle', 30000, 'timeout', {
+        usage: { inputTokens: 40, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+      })
+    );
+    const onFailureUsage = vi.fn();
+    await run(onFailureUsage);
+    expect(onFailureUsage.mock.calls[0][0].completionInfo).not.toHaveProperty('outputTokens');
+  });
+
+  it('isolates snapshot preparation and malformed capture from successful completion', async () => {
+    const clone = vi.spyOn(globalThis, 'structuredClone').mockImplementationOnce(() => {
+      throw new Error('clone');
+    });
+    const finalInfo = { inputTokens: 100, turnUsage: [() => undefined] };
+    llmMocks.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+      await cb(['{"isPersonal":false}'], finalInfo);
+    });
+    const onUsage = vi.fn();
+    const onFailureUsage = vi.fn();
+    expect(await run(onFailureUsage, onUsage)).toBeNull();
+    expect(onFailureUsage).not.toHaveBeenCalled();
+    expect(onUsage.mock.calls[0][0].completionInfo).toBe(finalInfo);
+    expect(Object.isFrozen(finalInfo)).toBe(false);
+    clone.mockRestore();
+  });
+
+  it('freezes an independent pre-dispatch pricing snapshot without freezing the success model', async () => {
+    const pricedModel = { ...modelInfo, pricing: { 1000: { input: 1, output: 2 } } };
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([pricedModel] as never);
+    llmMocks.complete.mockImplementation(async () => {
+      pricedModel.pricing[1000].input = 99;
+      throw new Error('provider failure');
+    });
+    const onFailureUsage = vi.fn();
+    await run(onFailureUsage);
+    const snapshot = onFailureUsage.mock.calls[0][0].modelInfo;
+    expect(snapshot.pricing[1000].input).toBe(1);
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.pricing[1000])).toBe(true);
+    expect(Object.isFrozen(pricedModel)).toBe(false);
+    expect(Object.isFrozen(pricedModel.pricing[1000])).toBe(false);
+  });
+
+  it('merges native observations with bounded deduplication across sparse receipts', async () => {
+    const attempt = {
+      attemptId: 'internal-attempt',
+      api: 'responses',
+      endpoint: 'native_openai',
+      capturedAt: '2026-01-01T00:00:00.000Z',
+      terminalStatus: 'pending',
+      contractStatus: 'unsupported',
+      inclusiveInput: { provenance: 'not_reported' },
+      output: { provenance: 'not_reported' },
+      cachedReads: { provenance: 'not_reported' },
+      cacheWrites: { provenance: 'not_reported' },
+      writes30m: { provenance: 'not_reported' },
+      writes12h: { provenance: 'not_reported' },
+      partitionStatus: 'unknown',
+      issues: [],
+      rateBinding: { status: 'unresolved', reason: 'no_context' },
+    };
+    const observations = {
+      version: 1,
+      coverage: 'app_visible_attempts',
+      truncated: false,
+      invalidCapture: false,
+      attempts: [attempt],
+    };
+    llmMocks.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+      await cb([], { inputTokens: 100, openAiUsageObservations: observations });
+      await cb([], {
+        openAiUsageObservations: { ...observations, attempts: [{ ...attempt, terminalStatus: 'failed' }] },
+      });
+      await cb([], {});
+      throw new Error('provider failure');
+    });
+    const onFailureUsage = vi.fn();
+    await run(onFailureUsage);
+    const info = onFailureUsage.mock.calls[0][0].completionInfo;
+    expect(info.inputTokens).toBe(100);
+    expect(info.openAiUsageObservations.attempts).toHaveLength(1);
+    expect(info.openAiUsageObservations.attempts[0].terminalStatus).toBe('failed');
+    expect(Object.isFrozen(info.openAiUsageObservations.attempts)).toBe(true);
+    expect(Object.isFrozen(observations)).toBe(false);
+    expect(Object.isFrozen(attempt)).toBe(false);
+  });
+
+  it('does not observe backend setup failure', async () => {
+    vi.mocked(getLlmByModel).mockReturnValueOnce(null as never);
+    const onFailureUsage = vi.fn();
+    expect(await run(onFailureUsage)).toBeNull();
+    expect(onFailureUsage).not.toHaveBeenCalled();
+    expect(llmMocks.complete).not.toHaveBeenCalled();
+  });
+
+  it('does not observe unavailable models', async () => {
+    const onFailureUsage = vi.fn();
+    expect(
+      await new MementoEvaluationService(logger as never).evaluate({
+        apiKeyTable: {} as never,
+        model: 'unavailable' as never,
+        prompt: 'private prompt',
+        onFailureUsage,
+      })
+    ).toBeNull();
+    expect(onFailureUsage).not.toHaveBeenCalled();
+    expect(llmMocks.complete).not.toHaveBeenCalled();
   });
 });
