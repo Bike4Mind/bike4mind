@@ -327,10 +327,10 @@ const BlogIntegrationSection = () => {
                   • Say &quot;Publish this to my blog&quot; or &quot;Post this to my blog&quot;
                 </Typography>
                 <Typography level="body-sm" sx={{ color: 'text.primary' }}>
-                  • The AI will automatically publish using the <code>blog_publish</code> tool
+                  {'\u2022'} The AI shows a draft preview; click Publish in the preview to make it live
                 </Typography>
                 <Typography level="body-sm" sx={{ color: 'text.primary' }}>
-                  • You can also specify: &quot;Save as draft&quot; to publish as draft
+                  {'\u2022'} If you give exact text, the AI saves it as a draft that you publish from your blog
                 </Typography>
               </Stack>
             </Box>
