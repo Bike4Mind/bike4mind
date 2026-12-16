@@ -68,9 +68,9 @@ Bike4Mind refreshes the access token when it is within 5 minutes of expiring. If
 
 | Action | What It Does | Example Prompt |
 |---|---|---|
-| Create issue | Create with summary, description, type, priority, assignee, labels | *"Create a bug for the login crash on iOS"* |
+| Create issue | Create with summary, description, type, assignee, labels | *"Create a bug for the login crash on iOS"* |
 | Bulk create | Create 1-50 issues/subtasks in one operation (the tool descriptions tell the agent to use it for 2 or more) | *"Create subtasks for each acceptance criteria"* |
-| Update issue | Modify summary, description, priority, labels | *"Update PROJ-123 priority to High"* |
+| Update issue | Modify summary, description, labels | *"Add the 'backend' label to PROJ-123"* |
 | Bulk update | Add, remove or set labels on 1-1,000 issues at once | *"Add 'sprint-15' label to all open issues"* |
 | Search issues | JQL-powered search with filters and pagination | *"Find all P1 bugs assigned to me"* |
 | Delete issue | Delete an issue. The tool's own warning says it cannot be undone. Jira does not delete an issue that has subtasks, and Bike4Mind does not set the `deleteSubtasks` option. | *"Delete PROJ-999"* |

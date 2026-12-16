@@ -19,7 +19,7 @@ Write tools (create, update, delete, comment, assign, transition, watcher, link,
 | `jira_get_issue` | Retrieve an issue by key (e.g., PROJ-123) with optional expanded fields | `issueKey`, `expand[]` |
 | `jira_create_issue` | Create one issue with summary, description, type, assignee (account ID), labels and parent (for subtasks) | `projectKey`, `summary`, `issueTypeName`, `description`, `assignee`, `labels`, `parentKey` |
 | `jira_bulk_create_issues` | Create 1-50 issues or subtasks in a single call (preferred when creating 2 or more) | `issues[]` (each with `projectKey`, `summary`, `issueTypeName`, etc.) |
-| `jira_update_issue` | Update an existing issue's summary, description or labels (a non-empty `labels` list replaces the existing labels) | `issueKey`, `summary`, `description`, `priority`, `labels[]` |
+| `jira_update_issue` | Update an existing issue's summary, description or labels (a non-empty `labels` list replaces the existing labels) | `issueKey`, `summary`, `description`, `labels[]` |
 | `jira_bulk_update_issues` | Update labels on 1-1,000 issues at once (ADD/REMOVE/SET) | `issueIdsOrKeys[]`, `labels` (`values[]` and `action`) |
 | `jira_search_issues` | Search issues using JQL with pagination and field selection (`maxResults` default 50, max 100) | `jql`, `startAt`, `maxResults`, `fields[]`, `expand[]` |
 | `jira_delete_issue` | Delete an issue | `issueKey` |
