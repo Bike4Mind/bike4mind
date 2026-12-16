@@ -531,7 +531,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     }
     const chatItemMap = new Map<string, Record<string, unknown>>();
     for (const item of chatItems) {
-      chatItemMap.set((item._id as { toString(): string }).toString(), item as Record<string, unknown>);
+      // Spread: the lean document's interface type carries no string index.
+      chatItemMap.set((item._id as { toString(): string }).toString(), { ...item });
     }
 
     await sendProgress(userId, websocketEndpoint, exportJobId, planId, 'assembling', 40, 'Building document...');
