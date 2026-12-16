@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,6 +169,15 @@ describe('hyperframesClipGenerator', () => {
   });
 
   it('fails when the render writes no video', async () => {
+    const deps = fakeDeps();
+    deps.run.mockResolvedValueOnce({ stdout: '', stderr: '' });
+    await expect(createHyperframesClipGenerator(deps).generate(request())).rejects.toThrow(/without writing a video/);
+  });
+
+  it('does not pass off a clip left by an earlier render as a new one', async () => {
+    const projectDir = join(dir, 'work', 'clip-s1');
+    await mkdir(projectDir, { recursive: true });
+    await writeFile(join(projectDir, 'clip.mp4'), 'old');
     const deps = fakeDeps();
     deps.run.mockResolvedValueOnce({ stdout: '', stderr: '' });
     await expect(createHyperframesClipGenerator(deps).generate(request())).rejects.toThrow(/without writing a video/);

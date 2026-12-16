@@ -1,4 +1,4 @@
-import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { findHyperframes, runHyperframes } from './hyperframesCli';
 import type {
@@ -212,6 +212,8 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       await writeFile(join(projectDir, 'index.html'), html, 'utf8');
 
       const output = join(projectDir, 'clip.mp4');
+      // A clip left by an earlier render of this shot must not pass for this one.
+      await rm(output, { force: true });
       await deps.run(['render', projectDir, '--output', output, '--fps', String(FPS)], { cwd: projectDir, signal });
       const rendered = await stat(output).catch(() => null);
       if (!rendered || rendered.size === 0) throw new Error('the render finished without writing a video.');
