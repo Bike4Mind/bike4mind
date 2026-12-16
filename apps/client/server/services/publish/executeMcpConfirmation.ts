@@ -15,6 +15,7 @@ import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAcc
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
+import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
 import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
@@ -164,6 +165,11 @@ const requiredScopes = (doc: McpConfirmation): readonly string[] => {
   return [ApiKeyScope.ARTIFACTS_PUBLISH];
 };
 
+const credentialRevoked = () =>
+  new ConflictError('The API key that asked for this action is no longer valid', {
+    errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
+  });
+
 /**
  * The owner as the key would act: the account gates apiKeyAuth applies, and no admin role unless the key
  * holds the admin scope. Throws when the key or its owner can no longer act.
@@ -175,11 +181,7 @@ async function loadKeyActor(doc: McpConfirmation) {
     { recordUse: false }
   );
   const held = key.scopes;
-  if (!key.isValid || key.userId !== doc.userId || !held || !requiredScopes(doc).some(scope => held.includes(scope))) {
-    throw new ConflictError('The API key that asked for this action is no longer valid', {
-      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
-    });
-  }
+  if (!key.isValid || key.userId !== doc.userId || !held) throw credentialRevoked();
   const user = await User.findById(doc.userId);
   if (!user) throw new NotFoundError('Confirmation not found');
   assertAccountStateUsable(user);
@@ -187,15 +189,14 @@ async function loadKeyActor(doc: McpConfirmation) {
   // The same tier apiKeyAuth applies, so a key it narrows to non-spending scopes replays on that narrowed grant
   // (artifacts:publish survives narrowing) rather than reading as revoked.
   const accessTier = await resolveApiKeyAccessTier(user, key);
-  if (accessTier === 'none') {
-    throw new ConflictError('The API key that asked for this action is no longer valid', {
-      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
-    });
-  }
+  if (accessTier === 'none') throw credentialRevoked();
   const grant =
     accessTier === 'nonSpending'
       ? narrowKeyToNonSpending(held)
       : { scopes: held, exposureCeiling: key.exposureCeiling };
+  // Checked on the narrowed grant, as apiKeyAuth checks the route's scopes, so a key that lost paid standing
+  // cannot replay an action (an agent run) its route would now refuse.
+  if (!requiredScopes(doc).some(scope => grant.scopes.includes(scope))) throw credentialRevoked();
   if (!apiKeyGrantsAdmin(grant.scopes)) withholdAdminRole(user);
   const credential: PublicationCredential = {
     billingOrganizationId: apiKeyBillingOrgId(key),
@@ -203,6 +204,12 @@ async function loadKeyActor(doc: McpConfirmation) {
     exposureCeiling: grant.exposureCeiling,
     confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
   };
+  // The limits apiKeyAuth puts on this key's requests, so a replayed run is admitted as the route's would be.
+  const { ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(user, {
+    rateLimit: key.rateLimit!,
+    billingOwnerType: key.billingOwnerType,
+    oauthExchangeClientId: key.oauthExchangeClientId,
+  });
   return {
     user,
     credential,
@@ -211,6 +218,9 @@ async function loadKeyActor(doc: McpConfirmation) {
       scopes: grant.scopes,
       billingOwnerType: key.billingOwnerType,
       organizationId: key.organizationId,
+      ...(key.explicitScopeOnly && { explicitScopeOnly: true }),
+      ownerUntrusted,
+      ...(unpaidAccountLimits && { unpaidAccountLimits }),
     },
   };
 }

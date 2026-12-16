@@ -37,6 +37,7 @@ const m = vi.hoisted(() => ({
   deleteOwnSession: vi.fn(),
   replayAgentRun: vi.fn(),
   assertAiAccess: vi.fn(),
+  untrustedLimits: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -52,6 +53,7 @@ vi.mock('@bike4mind/server-utils/auth/apiKeyAdminScope', () => ({
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ resolveApiKeyAccessTier: m.accessTier }));
+vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({ resolveUntrustedKeyLimits: m.untrustedLimits }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({ getMetadata: m.headObject, delete: m.deleteObject }),
 }));
@@ -131,6 +133,7 @@ beforeEach(() => {
   m.findUser.mockResolvedValue(ownerUser);
   m.validateById.mockResolvedValue(freshKey);
   m.accessTier.mockResolvedValue('full');
+  m.untrustedLimits.mockResolvedValue({ rateLimit: {}, ownerUntrusted: false });
   m.assertOutbound.mockResolvedValue(undefined);
   m.refund.mockResolvedValue(undefined);
   m.updatePublishedPage.mockResolvedValue(undefined);
@@ -321,7 +324,7 @@ describe('approveMcpConfirmation', () => {
         expect(m.buildResolver).toHaveBeenCalledWith({
           user: ownerUser,
           logger,
-          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes },
+          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes, ownerUntrusted: false },
         }),
     ],
     [
@@ -554,6 +557,7 @@ describe('approveMcpConfirmation for an agent run', () => {
     scopes: ['ai:chat', 'agents:read'],
     billingOwnerType: 'user',
     organizationId: undefined,
+    explicitScopeOnly: true,
   };
 
   it('starts the frozen run as the key, past no publish gate, and records the run', async () => {
@@ -568,7 +572,14 @@ describe('approveMcpConfirmation for an agent run', () => {
     expect(m.replayAgentRun).toHaveBeenCalledWith(
       OWNER,
       params,
-      { keyId: 'key-1', scopes: ['ai:chat', 'agents:read'], billingOwnerType: 'user', organizationId: undefined },
+      {
+        keyId: 'key-1',
+        scopes: ['ai:chat', 'agents:read'],
+        billingOwnerType: 'user',
+        organizationId: undefined,
+        explicitScopeOnly: true,
+        ownerUntrusted: false,
+      },
       logger
     );
     expect(m.assertOutbound).not.toHaveBeenCalled();
@@ -576,6 +587,44 @@ describe('approveMcpConfirmation for an agent run', () => {
       status: 'approved',
       result: { execution_id: 'run-1', session_id: 'sess-1' },
     });
+  });
+
+  it("carries the untrusted owner's limits apiKeyAuth would put on the key", async () => {
+    const limits = { requestsPerMinute: 1, requestsPerDay: 5 };
+    m.untrustedLimits.mockResolvedValue({ rateLimit: {}, ownerUntrusted: true, unpaidAccountLimits: limits });
+    m.validateById.mockResolvedValue({ ...chatKey, rateLimit: { requestsPerMinute: 60 }, oauthExchangeClientId: 'c1' });
+    m.replayAgentRun.mockResolvedValue({ execution_id: 'run-1', session_id: 'sess-1' });
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.untrustedLimits).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }), {
+      rateLimit: { requestsPerMinute: 60 },
+      billingOwnerType: 'user',
+      oauthExchangeClientId: 'c1',
+    });
+    expect(m.replayAgentRun).toHaveBeenCalledWith(
+      OWNER,
+      params,
+      expect.objectContaining({ explicitScopeOnly: true, ownerUntrusted: true, unpaidAccountLimits: limits }),
+      logger
+    );
+  });
+
+  it('fails with credential_revoked when the key was narrowed to non-spending scopes, starting nothing', async () => {
+    m.accessTier.mockResolvedValue('nonSpending');
+    m.validateById.mockResolvedValue(chatKey);
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.replayAgentRun).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
   });
 
   it('fails with credential_revoked when the key lost ai:chat and ai:generate, starting nothing', async () => {

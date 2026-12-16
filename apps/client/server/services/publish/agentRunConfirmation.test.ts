@@ -129,6 +129,7 @@ describe('replayAgentRunConfirmation', () => {
       model: 'model-1',
       enabledTools: ['web_fetch', 'math_evaluate'],
       disableUserIntegrations: true,
+      apiKeyInfo: { keyId: KEY, scopes: ['ai:chat'], explicitScopeOnly: true },
     });
     expect(input.deniedTools).not.toContain('web_fetch');
     expect(input.deniedTools).toEqual(expect.arrayContaining(['web_search', 'delegate_to_agent']));

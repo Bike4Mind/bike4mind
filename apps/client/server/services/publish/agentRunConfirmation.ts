@@ -190,11 +190,13 @@ export async function replayAgentRunConfirmation(
   logger: Logger
 ): Promise<Record<string, unknown>> {
   const { body, model, approvedTools } = frozenParams as FrozenAgentRun;
-  const keyRequest: ScopedRequest = { apiKeyInfo: { ...apiKeyInfo, explicitScopeOnly: true } };
+  // Only an MCP key's run is frozen, so the replay holds it to explicit scopes as apiKeyAuth would.
+  const credential = { ...apiKeyInfo, explicitScopeOnly: true };
+  const keyRequest: ScopedRequest = { apiKeyInfo: credential };
   if (body.file_ids?.length || body.session_file_ids?.length) assertFilesReadScope(keyRequest);
   const policy = mcpAgentRunToolPolicy(keyRequest, body.tools, approvedTools);
   refuseNeverGrantedTools(policy.refused);
-  const result = await startAgentExecution(agentRunStartInput(userId, body, model, apiKeyInfo, policy), logger);
+  const result = await startAgentExecution(agentRunStartInput(userId, body, model, credential, policy), logger);
   assertAgentRunStarted(result);
   return { execution_id: result.executionId, session_id: body.session_id };
 }
