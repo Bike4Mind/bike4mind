@@ -1,3 +1,4 @@
+import { LakeMemoryFencedError } from '../errors';
 import type { InconsistencyKind } from './corpusInconsistency';
 import type { WireLakeMembershipReport } from './lakeMembershipHealth';
 /**
@@ -644,6 +645,9 @@ export type LakeHealthApiResponse = Omit<LakeHealthReport, 'affectedMembers'> & 
  */
 export const LAKE_MEMORY_EXTRACTION_LEASE_MS = 15 * 60_000;
 
+/** How long the lake-memory write fence is honored; the same window as the extraction lease it waits out. */
+export const LAKE_MEMORY_REHOME_LEASE_MS = LAKE_MEMORY_EXTRACTION_LEASE_MS;
+
 /**
  * How long a model-inconsistency run's lease (#3057) is honored. Its own constant rather than a reuse
  * of the lake-memory window: the two passes run on separate queues with separate handler timeouts, so
@@ -767,4 +771,13 @@ function tally(t: PredicateTally, status: PredicateStatus): void {
 /** Treat only a finite, non-negative number as measured; everything else (null, undefined, NaN) is unmeasured. */
 function nonNegOrNull(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Throws the retryable fence error while the lake-memory write fence (`lakeMemoryRehomeAt`) is held.
+ * A stale stamp is a crashed holder's and reads as not held, as it does for the claim. The stamp must
+ * be read fresh from the store; one taken from a lake document read earlier can predate the claim.
+ */
+export function assertLakeMemoryFenceClear(stamp: Date | string | null | undefined, now: Date = new Date()): void {
+  if (isLeaseHeld(stamp, now, LAKE_MEMORY_REHOME_LEASE_MS)) throw new LakeMemoryFencedError();
 }

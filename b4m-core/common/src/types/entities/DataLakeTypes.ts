@@ -699,6 +699,13 @@ export interface IDataLake {
    * read - the same distinction `lakeMemoryExtractionAt` draws against the memory ledger.
    */
   modelInconsistencyRunAt?: Date | null;
+  /**
+   * Write FENCE for the lake's memory ledger - server-managed, never client input. A lease with the
+   * semantics of `lakeMemoryExtractionAt`: held while the lake's memory rows move to a new owner, and
+   * a lease rather than a boolean so a crashed holder frees itself once the stamp ages out. Every
+   * lake-memory writer refuses (retryably) while a fresh stamp is present. Absent/null = not held.
+   */
+  lakeMemoryRehomeAt?: Date | null;
 }
 
 export interface IDataLakeDocument extends IDataLake, IMongoDocument {
@@ -1158,6 +1165,18 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    * equals `claimedAt`), so a late finish cannot clear a lease a stale takeover has since claimed.
    */
   releaseModelInconsistencyRun(id: string, claimedAt: Date): Promise<void>;
+  /**
+   * Claim the lake-memory write fence: stamp `lakeMemoryRehomeAt = at` only if it is unset or older
+   * than `staleBefore`. Same guarded-in-query claim as `claimLakeMemoryExtraction`, on its own field.
+   * Returns whether THIS caller won it.
+   */
+  claimLakeMemoryRehome(id: string, at: Date, staleBefore: Date): Promise<boolean>;
+  /** Release the fence only if the stamp still equals `claimedAt` (a stale takeover keeps its own). */
+  releaseLakeMemoryRehome(id: string, claimedAt: Date): Promise<void>;
+  /** The fence stamp read fresh from the store, or null when not held. */
+  getLakeMemoryRehomeAt(id: string): Promise<Date | null>;
+  /** Same read keyed by the lake's memory principal id, for writers that hold only the tag. */
+  getLakeMemoryRehomeAtByTag(datalakeTag: string): Promise<Date | null>;
   /**
    * Persist (with a doc id) or clear (with null) the bounded-continuation cursor - the id of the last
    * document the current scan attempted. Null marks the scan complete, so the next finalize re-scans the

@@ -1,8 +1,9 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
-import { IMongoDocument, LAKE_MEMORY_PROVENANCE_SOURCE_PREFIXES } from '@bike4mind/common';
+import { assertLakeMemoryFenceClear, IMongoDocument, LAKE_MEMORY_PROVENANCE_SOURCE_PREFIXES } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { LakeMemorySourceCoverage } from './LakeMemorySourceCoverageModel';
+import { dataLakeRepository } from './DataLakeModel';
 
 const ModelName = 'MemoryLedgerEvent';
 
@@ -157,10 +158,29 @@ MemoryLedgerEventSchema.index(
 
 // --- Repository ---
 
+/**
+ * The owner clause of a chain query. A lake chain is keyed by its principal alone: its `ownerUserId`
+ * is a DEK-owner stamp that moves when the lake changes hands, and a caller holding the old owner
+ * would otherwise match nothing - a shred would silently leave the facts readable. Every other
+ * principal kind stays scoped to its owner, which is what keeps a user's chain invisible to others.
+ */
+const ownerScope = (principalKind: MemoryPrincipalKind, ownerUserId: string): { ownerUserId?: string } =>
+  principalKind === 'lake' ? {} : { ownerUserId };
+
 /** Thrown-free: `tryInsert` returns null on a seq collision so the caller can re-seal and retry. */
 class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
   constructor(model: mongoose.Model<IMemoryLedgerEvent>) {
     super(model);
+  }
+
+  /**
+   * Refuse a lake-chain write while the lake's memory is being moved to a new owner. Read fresh per
+   * call, because every writer funnels through here and none may hold a lake document from before
+   * the fence was claimed. A principal with no lake row reads as not fenced.
+   */
+  private async assertLakeWritable(principalKind: MemoryPrincipalKind, principalId: string): Promise<void> {
+    if (principalKind !== 'lake') return;
+    assertLakeMemoryFenceClear(await dataLakeRepository.getLakeMemoryRehomeAtByTag(principalId));
   }
 
   /** The head (highest seq) of a principal's chain, or null when the chain is empty. */
@@ -181,6 +201,7 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
   async tryInsert(
     event: Omit<IMemoryLedgerEvent, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<IMemoryLedgerEvent | null> {
+    await this.assertLakeWritable(event.principalKind, event.principalId);
     try {
       const created = await this.model.create(event);
       return created.toObject();
@@ -210,7 +231,9 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     ownerUserId: string,
     options: { withEmbeddings?: boolean } = {}
   ): Promise<IMemoryLedgerEvent[]> {
-    const query = this.model.find({ principalKind, principalId, ownerUserId }).sort({ seq: 1 });
+    const query = this.model
+      .find({ principalKind, principalId, ...ownerScope(principalKind, ownerUserId) })
+      .sort({ seq: 1 });
     if (options.withEmbeddings === false) {
       query.select('-embeddingCipher -embeddingIv -embeddingTag');
     }
@@ -231,7 +254,13 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
   ): Promise<IMemoryLedgerEvent[]> {
     if (hashes.length === 0) return [];
     const docs = await this.model
-      .find({ principalKind, principalId, ownerUserId, hash: { $in: hashes }, embeddingCipher: { $nin: [null, ''] } })
+      .find({
+        principalKind,
+        principalId,
+        ...ownerScope(principalKind, ownerUserId),
+        hash: { $in: hashes },
+        embeddingCipher: { $nin: [null, ''] },
+      })
       .select('hash embeddingCipher embeddingIv embeddingTag embeddingModel');
     return docs.map(d => d.toObject());
   }
@@ -246,7 +275,7 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
       .find({
         principalKind,
         principalId,
-        ownerUserId,
+        ...ownerScope(principalKind, ownerUserId),
         embeddingCipher: { $nin: [null, ''] },
         embeddingIv: { $nin: [null, ''] },
         embeddingTag: { $nin: [null, ''] },
@@ -274,13 +303,14 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     hash: string,
     embedding: { cipher: string; iv: string; tag: string; model: string }
   ): Promise<number> {
+    await this.assertLakeWritable(principalKind, principalId);
     const res = await this.model.updateOne(
       // Keyed by the event's chain HASH, not its _id: the hash is what uniquely identifies an event in
       // the chain, and it is the field that actually comes back from a lean read. Scoped to the
       // principal as well, so a caller cannot rewrite someone else's vector by guessing a hash.
       // Never onto a shredded event: a per-subject or per-source shred keeps the DEK, so a rewrite that
       // races in after it would put back a readable semantic image of the destroyed fact.
-      { principalKind, principalId, ownerUserId, hash, shredded: { $ne: true } },
+      { principalKind, principalId, ...ownerScope(principalKind, ownerUserId), hash, shredded: { $ne: true } },
       {
         $set: {
           embeddingCipher: embedding.cipher,
@@ -361,8 +391,11 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
    * events affected.
    */
   async markShredded(principalKind: MemoryPrincipalKind, principalId: string, ownerUserId: string): Promise<number> {
-    if (principalKind === 'lake') await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, ownerUserId });
-    const res = await this.model.updateMany({ principalKind, principalId, ownerUserId }, SHRED_UPDATE);
+    if (principalKind === 'lake') await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId });
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ...ownerScope(principalKind, ownerUserId) },
+      SHRED_UPDATE
+    );
     return res.modifiedCount ?? 0;
   }
 
@@ -381,7 +414,10 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     ownerUserId: string,
     subject: string
   ): Promise<number> {
-    const res = await this.model.updateMany({ principalKind, principalId, ownerUserId, subject }, SHRED_UPDATE);
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ...ownerScope(principalKind, ownerUserId), subject },
+      SHRED_UPDATE
+    );
     return res.modifiedCount ?? 0;
   }
 
@@ -409,7 +445,7 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
       factCount: number;
       sourceDocumentCount: number;
     }>([
-      { $match: { principalKind, principalId, ownerUserId, shredded: { $ne: true } } },
+      { $match: { principalKind, principalId, ...ownerScope(principalKind, ownerUserId), shredded: { $ne: true } } },
       { $project: { _id: 0, subject: 1, sources: 1, at: 1 } },
       {
         $group: {
@@ -477,9 +513,36 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     source: string
   ): Promise<number> {
     if (principalKind === 'lake')
-      await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, ownerUserId, fabFileId: source });
-    const res = await this.model.updateMany({ principalKind, principalId, ownerUserId, sources: source }, SHRED_UPDATE);
+      await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, fabFileId: source });
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ...ownerScope(principalKind, ownerUserId), sources: source },
+      SHRED_UPDATE
+    );
     return res.modifiedCount ?? 0;
+  }
+
+  /**
+   * Re-point every event of one principal's chain to `ownerUserId`, whatever owner each row carries
+   * now, so a straggler under any old owner moves too. Idempotent. The chain hash and the cipher
+   * carry no owner, so this breaks neither `verifyChain` nor decryption once every row has moved.
+   */
+  async reassignPrincipalOwner(
+    principalKind: MemoryPrincipalKind,
+    principalId: string,
+    ownerUserId: string
+  ): Promise<number> {
+    if (!principalId) throw new Error('reassignPrincipalOwner requires a principalId');
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ownerUserId: { $ne: ownerUserId } },
+      { $set: { ownerUserId } },
+      { runValidators: true }
+    );
+    return res.modifiedCount ?? 0;
+  }
+
+  /** Events of a principal's chain stamped with `ownerUserId`; equals `head.seq + 1` once a chain is whole. */
+  async countOwnedBy(principalKind: MemoryPrincipalKind, principalId: string, ownerUserId: string): Promise<number> {
+    return this.model.countDocuments({ principalKind, principalId, ownerUserId });
   }
 }
 

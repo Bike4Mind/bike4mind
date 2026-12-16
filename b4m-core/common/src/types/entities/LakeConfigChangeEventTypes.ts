@@ -249,6 +249,7 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   inconsistencyComputedAt: 'excluded',
   // Run bookkeeping, not an operator choice - the same class as lakeMemoryExtractionAt above.
   modelInconsistencyRunAt: 'excluded',
+  lakeMemoryRehomeAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
   ownerKind: 'excluded',
