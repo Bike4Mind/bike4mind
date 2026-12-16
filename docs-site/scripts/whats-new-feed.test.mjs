@@ -1,0 +1,278 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildCliEntries,
+  buildDesktopEntries,
+  buildWebEntries,
+  compareVersions,
+  fetchCli,
+  fetchDesktop,
+  fetchWeb,
+  mergeRefresh,
+  parseCliChangelog,
+  parseDesktopNotes,
+  pruneWindow,
+  windowStart,
+} from '../src/components/WhatsNewFeed/feed.mjs';
+
+const NOW = new Date('2026-12-16T12:00:00Z');
+
+const note = (tag, publishedAt, headline, items) => ({
+  id: tag,
+  release_tag: tag,
+  headline,
+  summary: 's',
+  published_at: publishedAt,
+  items,
+});
+
+test('compareVersions compares numeric segments, not strings', () => {
+  assert.ok(compareVersions('v0.9.0', 'v0.10.0') < 0);
+  assert.ok(compareVersions('v2026.12.14.2', 'v2026.12.14.1') > 0);
+  assert.equal(compareVersions('5.7.0', '5.7.0'), 0);
+});
+
+test('windowStart is 90 days before now and pruneWindow keeps only that window', () => {
+  assert.equal(windowStart(NOW), '2026-09-17');
+  const entries = [{ date: '2026-09-17' }, { date: '2026-09-16' }];
+  assert.deepEqual(pruneWindow(entries, NOW), [{ date: '2026-09-17' }]);
+});
+
+test('web: keeps importance 1-2, merges a day, leads with the lowest importance number', () => {
+  const entries = buildWebEntries([
+    note('v2026.12.14.2', '2026-12-14T18:00:00Z', 'Second', [
+      { category: 'fixed', text: 'A fix.', importance: 2 },
+      { category: 'new', text: 'Hidden minor change.', importance: 3 },
+    ]),
+    note('v2026.12.14.1', '2026-12-14T09:00:00Z', 'First', [
+      { category: 'new', text: 'A feature.', importance: 1 },
+      { category: 'improved', text: 'A tweak.', importance: 2 },
+    ]),
+    note('v2026.12.13.1', '2026-12-13T09:00:00Z', 'Only minor', [{ category: 'new', text: 'x', importance: 3 }]),
+  ]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].date, '2026-12-14');
+  assert.equal(entries[0].headline, 'First');
+  assert.deepEqual(
+    entries[0].items.map((item) => `${item.category}:${item.text}`),
+    ['new:A feature.', 'improved:A tweak.', 'fixed:A fix.']
+  );
+  assert.deepEqual(
+    entries[0].links.map((link) => link.text),
+    ['v2026.12.14.1', 'v2026.12.14.2']
+  );
+  assert.equal(entries[0].links[0].url, 'https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.14.1');
+});
+
+test('web: a tie on importance keeps the newest release as the headline', () => {
+  const [entry] = buildWebEntries([
+    note('v2026.12.14.2', '2026-12-14T18:00:00Z', 'Newer', [{ category: 'new', text: 'a', importance: 1 }]),
+    note('v2026.12.14.1', '2026-12-14T09:00:00Z', 'Older', [{ category: 'new', text: 'b', importance: 1 }]),
+  ]);
+  assert.equal(entry.headline, 'Newer');
+});
+
+test('web: ignores unknown categories and blank text', () => {
+  const entries = buildWebEntries([
+    note('v1', '2026-12-14T09:00:00Z', 'H', [
+      { category: 'other', text: 'x', importance: 1 },
+      { category: 'new', text: '   ', importance: 1 },
+    ]),
+  ]);
+  assert.deepEqual(entries, []);
+});
+
+const DESKTOP_BODY = `# Desktop 0.373.0
+
+Version selection: minor.
+
+## What's new
+
+### Fixed
+
+- Fix one.
+
+### New
+
+- Add one.
+
+<details><summary>Commits</summary>
+
+- feat(desktop): add one (#1) ([\`abc\`](https://example.com))
+
+</details>
+
+## Installation
+
+- not a note
+`;
+
+test('desktop: reads the What\'s new lists only, ignoring commits and other sections', () => {
+  assert.deepEqual(parseDesktopNotes(DESKTOP_BODY), [
+    { category: 'fixed', text: 'Fix one.' },
+    { category: 'new', text: 'Add one.' },
+  ]);
+  assert.deepEqual(parseDesktopNotes('## Installation\n\n- x'), []);
+  assert.deepEqual(parseDesktopNotes(undefined), []);
+});
+
+const release = (version, publishedAt, body, extra = {}) => ({
+  tag_name: `desktop-${version}`,
+  html_url: `https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-${version}`,
+  published_at: publishedAt,
+  draft: false,
+  prerelease: false,
+  body,
+  ...extra,
+});
+
+test('desktop: merges a day into one range headline, newest link first, skipping empty versions', () => {
+  const body = (text) => `## What's new\n\n### New\n\n- ${text}\n`;
+  const entries = buildDesktopEntries([
+    release('v0.370.1', '2026-12-15T20:00:00Z', body('Three.')),
+    release('v0.369.0', '2026-12-15T15:00:00Z', '## What\'s new\n\n'),
+    release('v0.368.0', '2026-12-15T10:00:00Z', body('Two.')),
+    release('v0.364.0', '2026-12-14T10:00:00Z', body('One.')),
+    release('v0.363.0', '2026-12-14T09:00:00Z', body('Draft.'), { draft: true }),
+  ]);
+  assert.deepEqual(
+    entries.map((entry) => entry.headline),
+    ['Desktop v0.368.0 to v0.370.1', 'Desktop v0.364.0']
+  );
+  assert.deepEqual(
+    entries[0].links.map((link) => link.text),
+    ['v0.370.1', 'v0.368.0']
+  );
+  assert.equal(entries[0].items.length, 2);
+});
+
+const CHANGELOG = `# @bike4mind/cli
+
+## 5.8.2
+
+### Patch Changes
+
+- [#1](https://github.com/o/r/pull/1) [\`abc1234\`](https://github.com/o/r/commit/abc1234) Thanks [@dev](https://github.com/dev)! - patch only
+
+## 5.7.0
+
+### Minor Changes
+
+- [#2](https://github.com/o/r/pull/2) [\`def5678\`](https://github.com/o/r/commit/def5678) Thanks [@dev](https://github.com/dev)! - \`b4m mcp serve\` now runs on [the shared package](https://example.com), so both match. New \`--toolsets\` option.
+
+  Renamed tools:
+
+  - \`a\` -> \`b\`
+
+- [#3](https://github.com/o/r/pull/3) [\`1234567\`](https://github.com/o/r/commit/1234567) Thanks [@dev](https://github.com/dev)! - run on the shared package
+
+### Patch Changes
+
+- [#4](https://github.com/o/r/pull/4) Thanks [@dev](https://github.com/dev)! - a patch inside a minor version
+
+## 5.6.0
+
+### Minor Changes
+
+- model servers over SSH verify host keys
+
+## 5.5.1
+
+### Patch Changes
+
+- nothing user visible
+`;
+
+test('cli: takes the first sentence of Minor/Major entries and skips patch-only versions', () => {
+  assert.deepEqual(parseCliChangelog(CHANGELOG), [
+    {
+      version: '5.7.0',
+      items: ['B4m mcp serve now runs on the shared package, so both match.', 'Run on the shared package'],
+    },
+    { version: '5.6.0', items: ['Model servers over SSH verify host keys'] },
+  ]);
+});
+
+test('cli: dates come from publish times, a version without one is skipped, same-day versions stay separate', () => {
+  const versions = parseCliChangelog(CHANGELOG);
+  const entries = buildCliEntries(versions, {
+    '5.7.0': '2026-12-14T14:49:27.260Z',
+    '5.6.0': '2026-12-14T10:00:00.000Z',
+  });
+  assert.deepEqual(
+    entries.map((entry) => [entry.date, entry.headline]),
+    [
+      ['2026-12-14', 'CLI 5.7.0'],
+      ['2026-12-14', 'CLI 5.6.0'],
+    ]
+  );
+  assert.equal(entries[0].links[0].text, 'Changelog');
+  assert.ok(entries[0].items.every((item) => item.category === 'new'));
+  assert.deepEqual(buildCliEntries(versions, { '5.6.0': '2026-12-14T10:00:00Z' }).length, 1);
+});
+
+const jsonResponse = (body, ok = true, status = 200) => ({ ok, status, json: async () => body, text: async () => body });
+
+test('fetchWeb pages until the window ends and reports no floor when it got there', async () => {
+  const calls = [];
+  const pages = {
+    '': { data: [note('v2', '2026-12-10T00:00:00Z', 'H2', [{ category: 'new', text: 'a', importance: 1 }])], next_cursor: 'c1' },
+    c1: { data: [note('v1', '2026-06-01T00:00:00Z', 'H1', [{ category: 'new', text: 'old', importance: 1 }])], next_cursor: 'c2' },
+  };
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    return jsonResponse(pages[new URL(url).searchParams.get('cursor') ?? '']);
+  };
+  const result = await fetchWeb({ fetchImpl, now: NOW, pageSize: 1 });
+  assert.equal(calls.length, 2);
+  assert.equal(result.floorDate, null);
+  assert.deepEqual(
+    result.entries.map((entry) => entry.date),
+    ['2026-12-10']
+  );
+});
+
+test('fetchWeb stops at maxPages and reports the floor day it reached', async () => {
+  const fetchImpl = async () =>
+    jsonResponse({
+      data: [note('v2', '2026-12-10T05:00:00Z', 'H', [{ category: 'new', text: 'a', importance: 1 }])],
+      next_cursor: 'more',
+    });
+  const result = await fetchWeb({ fetchImpl, now: NOW, pageSize: 1, maxPages: 1 });
+  assert.equal(result.floorDate, '2026-12-10');
+});
+
+test('fetchWeb rejects on an HTTP error or an unexpected shape', async () => {
+  await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({}, false, 503), now: NOW }), /503/);
+  await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({ nope: 1 }), now: NOW }), /unexpected shape/);
+});
+
+test('fetchDesktop reports the floor day when a short page leaves older releases unfetched', async () => {
+  const body = "## What's new\n\n### New\n\n- x\n";
+  const fetchImpl = async () => jsonResponse([release('v0.2.0', '2026-12-15T00:00:00Z', body)]);
+  const result = await fetchDesktop({ fetchImpl, now: NOW, pageSize: 1, maxPages: 1 });
+  assert.equal(result.floorDate, '2026-12-15');
+  assert.equal(result.entries.length, 1);
+});
+
+test('fetchCli uses supplied publish times and returns the dates it used', async () => {
+  const fetchImpl = async () => jsonResponse(CHANGELOG);
+  const result = await fetchCli({
+    fetchImpl,
+    now: NOW,
+    publishTimes: { '5.7.0': '2026-12-14T14:49:27.260Z', '5.8.2': '2026-12-15T00:00:00Z' },
+  });
+  assert.deepEqual(result.dates, { '5.7.0': '2026-12-14T14:49:27.260Z' });
+  assert.equal(result.entries.length, 1);
+});
+
+test('mergeRefresh keeps the snapshot from the floor day down and the refresh above it', () => {
+  const day = (date, headline) => ({ date, headline, items: [], links: [] });
+  const snapshot = [day('2026-12-12', 'old-12'), day('2026-12-10', 'old-10'), day('2026-12-09', 'old-09')];
+  const fresh = { entries: [day('2026-12-15', 'new-15'), day('2026-12-12', 'new-12')], floorDate: '2026-12-12' };
+  assert.deepEqual(
+    mergeRefresh(snapshot, fresh).map((entry) => entry.headline),
+    ['new-15', 'old-12', 'old-10', 'old-09']
+  );
+  assert.deepEqual(mergeRefresh(snapshot, { entries: fresh.entries, floorDate: null }), fresh.entries);
+});
