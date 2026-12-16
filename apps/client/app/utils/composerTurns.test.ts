@@ -9,12 +9,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 
 import { AxiosError } from 'axios';
 import type { LLMApiRequestBody } from '@bike4mind/common';
-import {
-  COMPOSER_VIA_TURNS_STORAGE_KEY,
-  buildComposerTurnBody,
-  isComposerViaTurnsEnabled,
-  sendComposerTurn,
-} from './composerTurns';
+import { buildComposerTurnBody, sendComposerTurn } from './composerTurns';
 
 const payload = {
   questId: 'q-1',
@@ -67,18 +62,6 @@ describe('buildComposerTurnBody', () => {
     });
     expect(body.composer).not.toHaveProperty('agentIds');
     expect(body.composer.params).not.toHaveProperty('model');
-  });
-});
-
-describe('isComposerViaTurnsEnabled', () => {
-  afterEach(() => localStorage.clear());
-
-  it('is on by default and only the explicit false switch forces the legacy path', () => {
-    expect(isComposerViaTurnsEnabled()).toBe(true);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'false');
-    expect(isComposerViaTurnsEnabled()).toBe(false);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'true');
-    expect(isComposerViaTurnsEnabled()).toBe(true);
   });
 });
 
