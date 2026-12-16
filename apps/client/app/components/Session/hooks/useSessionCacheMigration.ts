@@ -3,6 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ISessionDocument } from '@bike4mind/common';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
+import { isSettledQuest } from '@client/app/utils/react-query';
+
+type QuestPages = { pages: Array<{ data: Array<{ id: string; status?: string | null }> }> };
 
 /**
  * Single source of truth for migrating React Query cache entries from the
@@ -59,9 +62,26 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
   const migrateQuests = useCallback(
     (tmpId: string, realId: string, options?: { keepTmp?: boolean }) => {
       // Move quests cache so SessionMiddle doesn't flash empty when the URL updates.
-      const tmpQuestsData = queryClient.getQueryData(['quests', 'session', tmpId]);
+      const tmpQuestsData = queryClient.getQueryData<QuestPages>(['quests', 'session', tmpId]);
       if (tmpQuestsData) {
-        queryClient.setQueryData(['quests', 'session', realId], tmpQuestsData);
+        // Frames may already have finished a quest under the real id; the tmp copy of it is older.
+        const finished = new Map(
+          queryClient
+            .getQueryData<QuestPages>(['quests', 'session', realId])
+            ?.pages?.flatMap(page => page.data)
+            .filter(isSettledQuest)
+            .map(quest => [quest.id, quest] as const)
+        );
+        const merged: QuestPages = finished.size
+          ? {
+              ...tmpQuestsData,
+              pages: tmpQuestsData.pages.map(page => ({
+                ...page,
+                data: page.data.map(quest => (!isSettledQuest(quest) && finished.get(quest.id)) || quest),
+              })),
+            }
+          : tmpQuestsData;
+        queryClient.setQueryData(['quests', 'session', realId], merged);
         if (!options?.keepTmp) queryClient.removeQueries({ queryKey: ['quests', 'session', tmpId] });
       }
     },
