@@ -2,9 +2,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { ClaudeImportState, SyncHintId } from '@shared/claudeImport';
+import { webSyncSettings, type ClaudeImportState, type SyncHintId, type WebSyncChoice } from '@shared/claudeImport';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SidebarSyncHints } from './SyncHints';
+import { SidebarSyncHints, showWebOnNotice } from './SyncHints';
+import { LIVE_COUNT_INTERVAL_MS, webSyncLine } from './WebSyncStatus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 window.matchMedia ??= ((media: string) => ({
@@ -24,6 +25,7 @@ function stateWith({
   signedIn = true,
   code = false,
   web = false,
+  choice = (web ? 'on' : 'off') as WebSyncChoice,
   codeSessions = 12 as number | null,
   webNotebooks = 30 as number | null,
   dismissed = [] as SyncHintId[],
@@ -42,11 +44,12 @@ function stateWith({
       projects: [],
     },
     chat: { watchFolder: null, running: false, lastImport: null },
-    web: { settings: { enabled: web }, running: false, lastSyncAt: null, lastSyncMs: null, counts, forked: 0 },
+    web: { settings: webSyncSettings(choice), running: false, lastSyncAt: null, lastSyncMs: null, counts, forked: 0 },
   };
 }
 
 let current: ClaudeImportState;
+let pushState: (state: ClaudeImportState) => void = () => undefined;
 const dismissHint = vi.fn(async (id: SyncHintId) => {
   current = { ...current, hints: { ...current.hints, dismissed: [...current.hints.dismissed, id] } };
   return current;
@@ -56,7 +59,7 @@ const setCodeSettings = vi.fn(async (patch: { enabled?: boolean }) => {
   return current;
 });
 const setWebSettings = vi.fn(async (patch: { enabled?: boolean }) => {
-  current = { ...current, web: { ...current.web, settings: { enabled: patch.enabled === true } } };
+  current = { ...current, web: { ...current.web, settings: webSyncSettings(patch.enabled ? 'on' : 'off') } };
   return current;
 });
 const syncWeb = vi.fn(async () => {
@@ -77,7 +80,10 @@ async function mount(state: ClaudeImportState, empty: boolean, showWebSync = fal
       shell: { openExternal },
       claudeImport: {
         getState: async () => current,
-        onStateChanged: () => () => undefined,
+        onStateChanged: (listener: (state: ClaudeImportState) => void) => {
+          pushState = listener;
+          return () => undefined;
+        },
         dismissHint,
         setCodeSettings,
         setWebSettings,
@@ -247,13 +253,14 @@ describe('web sync status line', () => {
     expect(text()).toBe('Syncing from web...');
   });
 
-  it('shows a failed sync, with a retry', async () => {
+  it('shows a failed sync, with Try again', async () => {
     await mount(
       synced(new Date().toISOString(), { error: 'Could not read your notebooks from Bike4Mind web.' }),
       false,
       true
     );
     expect(text()).toBe('Could not sync from web');
+    expect(query('sidebar-web-sync-now-btn')?.textContent).toBe('Try again');
     await click('sidebar-web-sync-now-btn');
     expect(syncWeb).toHaveBeenCalledOnce();
   });
@@ -294,5 +301,229 @@ describe('web sync status line', () => {
     const card = query('sidebar-empty-sync-card');
     expect(card).not.toBeNull();
     expect(status!.compareDocumentPosition(card!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('webSyncLine precedence', () => {
+  const now = Date.parse('2026-06-01T12:00:00.000Z');
+  const fiveMinutesAgo = new Date(now - 5 * 60_000).toISOString();
+  const on = (extra: Partial<ClaudeImportState['web']> = {}) => {
+    const state = stateWith({ choice: null });
+    return { ...state, web: { ...state.web, ...extra } };
+  };
+  const online = { online: true, offNow: false };
+  const offline = { online: false, offNow: false };
+
+  it('says nothing signed out, even offline or just turned off', () => {
+    expect(webSyncLine(stateWith({ signedIn: false }), now, { online: false, offNow: true })).toBeNull();
+  });
+
+  it('puts off-now ahead of off, and only while sync is off', () => {
+    expect(webSyncLine(stateWith(), now, { online: true, offNow: true })).toEqual({ kind: 'off-now' });
+    expect(webSyncLine(stateWith(), now, { online: false, offNow: true })).toEqual({ kind: 'off-now' });
+    expect(webSyncLine(stateWith(), now, online)).toEqual({ kind: 'off' });
+    expect(webSyncLine(on({ lastSyncAt: fiveMinutesAgo }), now, { online: true, offNow: true })?.kind).toBe('synced');
+  });
+
+  it('puts off ahead of offline', () => {
+    expect(webSyncLine(stateWith(), now, offline)).toEqual({ kind: 'off' });
+  });
+
+  it('puts offline ahead of syncing and failed, with when it last synced', () => {
+    expect(webSyncLine(on({ running: true, lastSyncAt: fiveMinutesAgo }), now, offline)).toEqual({
+      kind: 'offline',
+      ago: '5m ago',
+    });
+    expect(webSyncLine(on({ error: 'boom' }), now, offline)).toEqual({ kind: 'offline', ago: null });
+  });
+
+  it('then syncing, failed with its reason, never and synced', () => {
+    expect(webSyncLine(on({ running: true, error: 'boom' }), now, online)).toEqual({ kind: 'syncing' });
+    expect(webSyncLine(on({ error: 'boom', lastSyncAt: fiveMinutesAgo }), now, online)).toEqual({
+      kind: 'failed',
+      error: 'boom',
+    });
+    expect(webSyncLine(on(), now, online)).toEqual({ kind: 'never' });
+    expect(webSyncLine(on({ lastSyncAt: fiveMinutesAgo }), now, online)).toEqual({ kind: 'synced', ago: '5m ago' });
+  });
+
+  it('treats a never-chosen setting as on', () => {
+    expect(webSyncLine(on({ running: true }), now, online)).toEqual({ kind: 'syncing' });
+  });
+});
+
+describe('web sync offline', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const text = () => query('sidebar-web-sync-text')?.textContent;
+  const goOffline = () => vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+
+  it('says when it last synced, with no action', async () => {
+    goOffline();
+    const state = stateWith({ choice: null });
+    await mount(
+      { ...state, web: { ...state.web, lastSyncAt: new Date(Date.now() - 5 * 60_000).toISOString() } },
+      false,
+      true
+    );
+    expect(text()).toBe('Offline - last synced 5m ago');
+    expect(query('sidebar-web-sync-now-btn')).toBeNull();
+  });
+
+  it('says it has not synced yet', async () => {
+    goOffline();
+    await mount(stateWith({ choice: null }), false, true);
+    expect(text()).toBe('Offline - not synced yet');
+    expect(query('sidebar-web-sync-status')?.dataset.kind).toBe('offline');
+  });
+
+  it('announces changes politely', async () => {
+    await mount(stateWith({ choice: null }), false, true);
+    expect(query('sidebar-web-sync-text')?.getAttribute('aria-live')).toBe('polite');
+  });
+});
+
+describe('web sync live count', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('changes the counting text at most once per interval', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const state = stateWith({ choice: null });
+    const running = (done: number) => ({
+      ...state,
+      web: { ...state.web, running: true, progress: { done, total: 340 } },
+    });
+    await mount(running(1), false, true);
+    await act(async () => vi.runOnlyPendingTimers());
+    const text = () => query('sidebar-web-sync-text')?.textContent;
+    expect(text()).toBe('Syncing from web - 1 of 340');
+    await act(async () => pushState(running(12)));
+    expect(text()).toBe('Syncing from web - 1 of 340');
+    await act(async () => vi.advanceTimersByTime(LIVE_COUNT_INTERVAL_MS));
+    expect(text()).toBe('Syncing from web - 12 of 340');
+  });
+});
+
+describe('web sync on by default', () => {
+  const syncedFound = (found: number, extra: Partial<Parameters<typeof stateWith>[0]> = {}) => {
+    const state = stateWith({ choice: null, ...extra });
+    return {
+      ...state,
+      web: {
+        ...state.web,
+        lastSyncAt: new Date().toISOString(),
+        counts: { ...state.web.counts, found, imported: found },
+      },
+    };
+  };
+
+  describe('first-run notice', () => {
+    it('shows once the first sync found web chats, for a user who never chose', () => {
+      expect(showWebOnNotice(syncedFound(3))).toBe(true);
+    });
+
+    it.each([
+      ['the user turned sync on themselves', syncedFound(3, { choice: 'on' })],
+      ['the user turned sync off', syncedFound(3, { choice: 'off' })],
+      ['the account has no web chats', syncedFound(0)],
+      ['it was closed before', syncedFound(3, { dismissed: ['web-on'] })],
+      ['the user is signed out', syncedFound(3, { signedIn: false })],
+      ['no sync has finished yet', stateWith({ choice: null })],
+    ])('stays hidden when %s', (_, state) => {
+      expect(showWebOnNotice(state)).toBe(false);
+    });
+
+    it('sits below the status line and above the list, with the verbatim copy', async () => {
+      await mount(syncedFound(3), false, true);
+      const notice = query('sidebar-web-on-notice');
+      expect(notice).not.toBeNull();
+      expect(notice?.getAttribute('role')).toBe('region');
+      expect(notice?.textContent).toContain('Your Bike4Mind web chats are here');
+      expect(notice?.textContent).toContain(
+        'Chats from Bike4Mind web now show in this list, marked Web. Messages you send in them sync both ways.'
+      );
+      expect(query('sidebar-web-on-notice-close-btn')?.getAttribute('aria-label')).toBe('Hide this notice');
+      const status = query('sidebar-web-sync-status');
+      expect(status!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('stays out of lists that are not chat lists', async () => {
+      await mount(syncedFound(3), false, false);
+      expect(query('sidebar-web-on-notice')).toBeNull();
+    });
+
+    it.each(['sidebar-web-on-notice-got-it-btn', 'sidebar-web-on-notice-close-btn'])(
+      'is gone for good after %s, and focus moves to the first row',
+      async testId => {
+        const list = document.createElement('div');
+        list.dataset.testid = 'sidebar-session-scroll';
+        list.innerHTML = '<button data-testid="chat-session-item">Q3 pricing</button>';
+        document.body.append(list);
+        await mount(syncedFound(3), false, true);
+        await click(testId);
+        expect(dismissHint).toHaveBeenCalledExactlyOnceWith('web-on');
+        expect(setWebSettings).not.toHaveBeenCalled();
+        expect(query('sidebar-web-on-notice')).toBeNull();
+        expect(document.activeElement).toBe(list.querySelector('button'));
+        list.remove();
+      }
+    );
+
+    it('turns sync off, says what that leaves, and puts focus on the way back', async () => {
+      await mount(syncedFound(3), false, true);
+      await click('sidebar-web-on-notice-turn-off-btn');
+      expect(setWebSettings).toHaveBeenCalledExactlyOnceWith({ enabled: false });
+      expect(dismissHint).toHaveBeenCalledExactlyOnceWith('web-on');
+      expect(query('sidebar-web-on-notice')).toBeNull();
+      expect(query('sidebar-web-sync-status')?.dataset.kind).toBe('off-now');
+      expect(query('sidebar-web-sync-text')?.textContent).toBe('Web chats stay here but stop updating.');
+      expect(document.activeElement).toBe(query('sidebar-web-sync-turn-on-btn'));
+
+      await click('sidebar-web-sync-turn-on-btn');
+      expect(setWebSettings).toHaveBeenLastCalledWith({ enabled: true });
+      expect(query('sidebar-web-sync-status')?.dataset.kind).not.toBe('off-now');
+    });
+
+    it('falls back to the plain off line when the sidebar mounts again', async () => {
+      await mount(syncedFound(3), false, true);
+      await click('sidebar-web-on-notice-turn-off-btn');
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await mount(current, false, true);
+      expect(query('sidebar-web-sync-text')?.textContent).toBe('Web conversations not synced');
+    });
+  });
+
+  describe('first sync with an empty list', () => {
+    const firstSync = () => {
+      const state = stateWith({ choice: null });
+      return { ...state, web: { ...state.web, running: true, progress: { done: 12, total: 340 } } };
+    };
+
+    it('shows skeleton rows instead of the empty line or the empty-sidebar card', async () => {
+      await mount(firstSync(), true, true);
+      expect(query('sidebar-web-sync-text')?.textContent).toBe('Syncing from web - 12 of 340');
+      expect(query('sidebar-web-sync-skeleton')?.children).toHaveLength(3);
+      expect(query('chat-sessions-empty')).toBeNull();
+      expect(query('sidebar-empty-sync-card')).toBeNull();
+    });
+
+    it('leaves rows alone once the list has some', async () => {
+      await mount(firstSync(), false, true);
+      expect(query('sidebar-web-sync-skeleton')).toBeNull();
+    });
+
+    it('shows the empty line once the account turns out to have no web chats', async () => {
+      await mount(syncedFound(0, { dismissed: ['sidebar-empty'] }), true, true);
+      expect(query('sidebar-web-sync-text')?.textContent).toBe('Synced from web - just now');
+      expect(query('chat-sessions-empty')).not.toBeNull();
+      expect(query('sidebar-web-on-notice')).toBeNull();
+    });
+  });
+});
+
+describe('empty sidebar card footer', () => {
+  it('scopes the on-device line to Claude imports', async () => {
+    await mount(stateWith(), true);
+    expect(query('sidebar-empty-sync-card')?.textContent).toContain('Claude imports stay on this device.');
   });
 });
