@@ -31,11 +31,17 @@ import { shredMemoryFromSource } from '../memory/ledgerMemoryStore';
  * whole lookup rather than just the one lake - caught separately, so it can never cost the purging
  * lake its own shred, which needs no lookup at all.
  */
+type LakeMemoryShredTarget = {
+  datalakeTag: string;
+  createdByUserId: string;
+  ownerKind: 'platform' | undefined;
+};
+
 export const shredMemoryForLakeTags = async (
   tagNames: readonly unknown[],
   fabFileId: string,
   ownerUserId: string,
-  purgingLake: { id: string; datalakeTag: string; createdByUserId: string },
+  purgingLake: LakeMemoryShredTarget & { id: string },
   {
     logger,
   }: {
@@ -47,7 +53,7 @@ export const shredMemoryForLakeTags = async (
 ): Promise<void> => {
   const names = tagNames.filter((name): name is string => typeof name === 'string');
 
-  const lakes = new Map<string, { datalakeTag: string; createdByUserId: string }>();
+  const lakes = new Map<string, LakeMemoryShredTarget>();
   lakes.set(purgingLake.id, purgingLake);
   try {
     const memberLakes = await dataLakeService.findMemberLakesForFile(
@@ -67,12 +73,13 @@ export const shredMemoryForLakeTags = async (
   await Promise.all(
     [...lakes.entries()].map(async ([lakeId, lake]) => {
       try {
-        if (!lake.datalakeTag || !lake.createdByUserId) return;
+        const ownerUserId = dataLakeService.lakeMemoryOwnerId(lake);
+        if (!lake.datalakeTag || !ownerUserId) return;
 
         const shredded = await shredMemoryFromSource(
           memoryLedgerRepository,
           { kind: 'lake', id: lake.datalakeTag },
-          lake.createdByUserId,
+          ownerUserId,
           fabFileId
         );
         logger.info('[lakeMemory] shredded the facts extracted from a purged lake document', {

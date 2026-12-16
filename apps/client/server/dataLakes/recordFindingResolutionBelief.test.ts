@@ -20,6 +20,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys },
+  dataLakeService: {
+    lakeMemoryOwnerId: (l: { createdByUserId: string; ownerKind?: string }) =>
+      l.ownerKind === 'platform' ? 'platform-principal' : l.createdByUserId,
+  },
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
 vi.mock('@bike4mind/server-utils/memory/mementoLedgerMirror', () => ({
@@ -92,6 +96,12 @@ describe('recordFindingResolutionBelief (#3049)', () => {
     expect(sessionParams.principal).toEqual({ kind: 'lake', id: 'datalake:acme-research' });
     expect(sessionParams.ownerUserId).toBe('lake-creator');
     expect(sessionParams.startedAt).toBeInstanceOf(Date);
+  });
+
+  it('encrypts a platform lake belief to the platform principal, not the creator', async () => {
+    await expect(run({ lake: { ...lake, ownerKind: 'platform' } })).resolves.toEqual({ recorded: true });
+
+    expect(h.createLedgerAppendSession.mock.calls[0][0].ownerUserId).toBe('platform-principal');
   });
 
   it('stamps the shred fence at the REQUEST instant, not after its own I/O', async () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 
 /**
  * Mirrors recomputeStatsForLakeTags.test.ts: the same per-lake fan-out, the same two properties
@@ -37,7 +38,12 @@ import { shredMemoryForLakeTags } from './shredMemoryForLakeTags';
 const TAGS = ['datalake:alpha', 'datalake:beta', 'datalake:gamma'];
 const FAB_FILE_ID = 'file-1';
 const OWNER_ID = 'file-owner';
-const PURGING_LAKE = { id: 'purging', datalakeTag: 'datalake:purging', createdByUserId: 'purging-owner' };
+const PURGING_LAKE = {
+  id: 'purging',
+  datalakeTag: 'datalake:purging',
+  createdByUserId: 'purging-owner',
+  ownerKind: undefined,
+};
 const logger = { info: vi.fn(), error: vi.fn() };
 
 beforeEach(() => {
@@ -171,5 +177,24 @@ describe('shredMemoryForLakeTags', () => {
       '[lakeMemory] failed to shred a purged document facts on one lake',
       expect.objectContaining({ fabFileId: FAB_FILE_ID })
     );
+  });
+});
+
+describe('shredMemoryForLakeTags on a platform lake', () => {
+  it('shreds under the platform principal for the purging lake and a member lake', async () => {
+    h.findByDatalakeTag.mockImplementation(async (tag: string) => ({
+      id: 'member',
+      datalakeTag: tag,
+      createdByUserId: 'member-creator',
+      ownerKind: 'platform',
+    }));
+    const purging = { ...PURGING_LAKE, ownerKind: 'platform' as const };
+
+    await shredMemoryForLakeTags(['datalake:member'], FAB_FILE_ID, OWNER_ID, purging, { logger });
+
+    expect(h.shredMemoryFromSource.mock.calls.map(c => c[2])).toEqual([
+      PLATFORM_LAKES_SYSTEM_USER_ID,
+      PLATFORM_LAKES_SYSTEM_USER_ID,
+    ]);
   });
 });

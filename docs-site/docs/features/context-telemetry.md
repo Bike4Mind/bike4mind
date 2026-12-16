@@ -2,16 +2,17 @@
 title: Performance Telemetry
 description: How Bike4Mind collects and protects pseudonymized performance telemetry
 sidebar_position: 22
+last_reviewed: 2026-12-16
 tags: [telemetry, privacy, gdpr, settings]
 ---
 
 # Performance Telemetry
 
-Bike4Mind collects pseudonymized performance telemetry to monitor service reliability, detect anomalies, and optimize costs. This page explains what we collect, how we protect your privacy, and how to control your preferences.
+Bike4Mind collects pseudonymized performance telemetry to monitor service reliability and detect anomalies. This page explains what we collect, how we protect your privacy, and how to control your preferences.
 
 ## What We Collect
 
-Telemetry captures operational metadata from AI completions — **never your prompts, responses, or personal information**.
+Telemetry captures operational metadata from AI completions, not your prompts or responses.
 
 | Data | Examples |
 |------|----------|
@@ -24,21 +25,22 @@ Telemetry captures operational metadata from AI completions — **never your pro
 
 - Your prompts or messages
 - AI responses or generated content
-- Your name, email, or any direct identifiers
+- Your name, email, or any direct identifiers in the telemetry data itself
 - Uploaded files or their contents
+
+At **Enhanced**, telemetry includes redacted tool error text (see below). A tool's error message can repeat part of what was sent to the tool, so a short piece of a request can end up in it.
 
 ## Privacy Protection
 
-All telemetry data is **pseudonymized** using cryptographic one-way hashes (HMAC-SHA256) with daily rotating keys. This means:
+The telemetry data itself contains no user ID. It carries a **pseudonymous** hash (HMAC-SHA256) of your user ID, your organization ID and the date, keyed with a salt that changes daily. The telemetry is stored inside the record of the message it describes, and that record also holds your user ID, your organization, your prompt and the reply. This means:
 
-- Your telemetry entries cannot be traced back to you
-- Even Bike4Mind administrators cannot identify which user generated a telemetry entry
-- A different hash is generated each day, preventing long-term tracking
-- No lookup table exists that maps hashes to users
+- A different hash is generated each day for the same user, so the hash alone does not link one day's records to another's
+- There is no separate table that maps hashes to users, but the message record links the telemetry to you until the telemetry is deleted
+- Export and deletion find your records by recomputing your hashes for the retention window
 
 ## Your Consent Choices
 
-You can choose your telemetry level at any time in **Profile > Settings > Help Improve Bike4Mind**:
+You can choose your telemetry level at any time in the **Help Improve Bike4Mind** card under **Profile > Settings > General > Beta Features**. The **Beta Features** section appears only when your administrator has enabled at least one of Mementos, Artifacts, Agents, Private Model Hub, Research Engine or Rapid Reply.
 
 ### None
 - No telemetry is collected
@@ -46,18 +48,17 @@ You can choose your telemetry level at any time in **Profile > Settings > Help I
 - You can re-enable at any time
 
 ### Basic (default)
-- Operational metrics only: model selection, response times, token counts, tool success/failure rates
-- Collected under our legitimate interest in service reliability (GDPR Article 6(1)(f))
-- Excludes fields that could fingerprint your behavior
+- Operational metrics: model selection, response times, token counts, tool success/failure rates, cache use, costs, truncation and anomaly flags
+- Excludes fields that could fingerprint your behavior: system prompt details, feature contributions, request metadata, capture errors and tool error text
 
 ### Enhanced
-- Everything in Basic, plus detailed diagnostics: context composition breakdown, system prompt details, cache efficiency, truncation patterns, and tool error details
-- Requires your explicit opt-in consent
+- Everything in Basic, plus detailed diagnostics: per-layer system prompt details (name, source, token count and whether it was included), what each feature contributed (tokens, time, success), request metadata (query complexity and counts of history messages, attached files and mementos, plus the names of enabled features), capture errors, and tool error text. Tool error text is redacted first (file paths, email addresses, key-like strings, IP addresses, URL paths and queries, IDs, phone numbers) and cut to 200 characters
+- Not the default: you choose it yourself
 - Helps us diagnose complex issues faster
 
 ## Turning Telemetry Off
 
-1. In **Profile > Settings > Help Improve Bike4Mind**, click **None**.
+1. In the **Help Improve Bike4Mind** card under **Profile > Settings > General > Beta Features**, click **None**.
 2. In the **Stop Telemetry Collection** dialog, click **Stop & Delete**. This cannot be undone.
 3. Collection stops and the card reads "Collection is stopped."
 4. Bike4Mind deletes the telemetry it can identify from the last 90 days, then checks that none of it is left.
@@ -69,25 +70,22 @@ The confirmation appears right after the deletion runs. It is not shown again af
 
 ## Your Own Context Breakdown
 
-Every message you send has a **Context** entry in its message menu. It opens a breakdown of that one turn: how many tokens each system-prompt layer, tool definition, attached file and conversation-history entry used, which layers were dropped and why, what retrieval found, how much of the model's context window was left over, and the cache read/write split.
+Each message in a notebook has a **Context** entry in its message menu. It opens a breakdown of that one turn: token counts by category (system prompts, lake content when it was recorded, tool definitions, attached files, conversation history, memory, URL content, your message and free space in the context window), each system-prompt layer with whether it was delivered and why not, the tools offered with their calls, failures and time, what retrieval did, and the cache read/write split.
 
 - **Your own turns only.** People you share a notebook with cannot open it, and neither can Bike4Mind administrators - their inspector reads only the pseudonymized telemetry described above.
-- **Counts and names, never content.** No prompt text, no reply text, no tool output.
+- **Counts and names, not message content.**
 - **Available at Basic and Enhanced.** At None the entry is hidden and the request behind it is refused.
 - **Independent of the administrator's sharing setting.** If your administrator has not enabled telemetry sharing, nothing is sent to us, but your level still decides whether you can open this view.
 - **Computed on demand, never stored.** It is derived from the message in your notebook rather than from your telemetry record, so it lasts exactly as long as that message does and disappears when you delete it. Telemetry records are still deleted at 90 days.
 
 ## Data Retention
 
-All telemetry data is **automatically deleted after 90 days**. There is no way to extend this — the cleanup runs daily.
+Telemetry records are **automatically deleted after 90 days**. The cleanup runs daily.
+
+When you change your telemetry level, export your telemetry or opt out, the change is written to an audit log with your user ID, your IP address shortened (the last part of an IPv4 address is set to 0; an IPv6 address keeps only its first 48 bits) and your browser's user agent. Audit log entries are deleted after 365 days.
 
 ## Your Rights
 
-- **Opt out at any time** - Switch to "None" to stop collection and delete the telemetry we can identify from the last 90 days. The settings card confirms the deletion, or offers a retry if it cannot
-- **Export your data** - Click "Export telemetry data" next to the telemetry level buttons to download a JSON file of all your telemetry records. This does not include your notebooks or files; use **Export All** on the Notebooks and Knowledge Files cards in General settings for those
-- **Right to erasure** - Runs when you opt out. You only need to contact support if the card still cannot confirm the deletion after a retry
-
-## Legal Basis
-
-- **Basic tier**: Legitimate interest in operational reliability and service quality (documented in our Legitimate Interest Assessment per EDPB Guidelines 1/2024)
-- **Enhanced tier**: Your explicit consent, which you can withdraw at any time by switching to Basic or None
+- **Opt out at any time** - Switch to "None" to stop collection and delete the telemetry we can identify from the last 90 days. The settings card confirms the deletion, or offers a retry if it cannot; if a retry still cannot confirm it, contact support
+- **Export your data** - At Basic or Enhanced, click **Export telemetry data** next to the telemetry level buttons to download a JSON file of the telemetry records we can identify as yours. The card shows "No telemetry data yet" if there are none. This does not include your notebooks or files; use **Export All** on the Notebooks and Knowledge Files cards in General settings for those
+- **Right to erasure** - Runs when you opt out

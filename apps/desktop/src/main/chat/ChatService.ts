@@ -10662,7 +10662,10 @@ export class ChatService {
    */
   private async awaitDirectory(
     call: ChatToolCall,
-    context: Pick<ToolContext, 'roots' | 'workingDirectory' | 'protectedPaths' | 'shareableUnderProtected'>,
+    context: Pick<
+      ToolContext,
+      'roots' | 'workingDirectory' | 'protectedPaths' | 'shareableUnderProtected' | 'readOnlyRoots'
+    >,
     sessionId: string,
     messageId: string,
     signal: AbortSignal,
@@ -10682,6 +10685,7 @@ export class ChatService {
       ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
       ...(context.protectedPaths ? { protectedPaths: context.protectedPaths } : {}),
       ...(context.shareableUnderProtected ? { shareableUnderProtected: context.shareableUnderProtected } : {}),
+      ...(context.readOnlyRoots ? { readOnlyRoots: context.readOnlyRoots } : {}),
       declined: turn.declined,
     });
     if (inspection.kind === 'refused') {
@@ -10690,6 +10694,7 @@ export class ChatService {
     }
     const withOutcome = (outcome: DirectoryRequestOutcome) => ({ ...rest, path: inspection.path, outcome });
     if (inspection.kind === 'inside') return { input: withOutcome({ status: 'already' }) };
+    if (inspection.kind === 'readable') return { input: withOutcome({ status: 'readable' }) };
 
     const gate = this.deps.approvals;
     if (!gate) return { input: rest };

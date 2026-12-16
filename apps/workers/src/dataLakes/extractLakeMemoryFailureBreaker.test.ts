@@ -96,7 +96,13 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
-  dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
+  dataLakeService: {
+    lakeMembershipScope: () => 'datalake:test',
+    lakeMembershipSignals: () => ({ inLake: true }),
+    lakeMemoryOwnerId: (lake: { createdByUserId: string; ownerKind?: string }) =>
+      lake.ownerKind === 'platform' ? 'platform-principal' : lake.createdByUserId,
+    isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform',
+  },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
   lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),
@@ -320,6 +326,29 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.lastCall![1]).toBe(docId(0));
     expect(result.hasMore).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
+  });
+
+  it('does not stop a platform lake on an AI-access refusal of the principal', async () => {
+    seedLake(20);
+    findByIdMock.mockResolvedValue({
+      id: 'lake-1',
+      createdByUserId: 'owner-1',
+      datalakeTag: 'datalake:test',
+      ownerKind: 'platform',
+    });
+    seedChunks(() => READABLE);
+    evaluateMock.mockRejectedValue(
+      Object.assign(new Error('This account has been suspended. Please contact support.'), { statusCode: 403 })
+    );
+    const logger = makeLogger();
+
+    await extractLakeMemoryForBatch(
+      { dataLakeId: 'lake-1', getRemainingTimeInMillis: () => 10 * 60_000 },
+      logger as never
+    );
+
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
+    expect(evaluateMock.mock.calls.length).toBeGreaterThan(2);
   });
 
   it('keeps counting an unrelated 403 as a failed document', async () => {

@@ -122,6 +122,7 @@ describe('API_ERROR_CODES', () => {
     // The publish policy codes (public/external sharing blocked, billing organization unavailable) likewise; proven by
     // apps/client/server/services/publish/organizationPolicy.test.ts.
     // EXPOSURE_CEILING_EXCEEDED_ERROR_CODE likewise; proven by apps/client/server/skills/exposureCeiling.test.ts.
+    // 'platform_budget_exhausted' likewise; proven by services/src/dataLakeResearchService/researchBudget.test.ts.
     const emitted = new Set<string>([
       ...NARROWING_TUPLES.flat(),
       UNKNOWN_MODEL_ERROR_CODE,
@@ -159,6 +160,7 @@ describe('API_ERROR_CODES', () => {
       EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
       BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
       EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
+      'platform_budget_exhausted',
     ]);
     expect(API_ERROR_CODES.filter(code => !emitted.has(code))).toEqual([]);
   });

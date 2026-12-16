@@ -13049,6 +13049,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13138,6 +13139,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13282,6 +13284,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13370,6 +13373,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13507,6 +13511,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;

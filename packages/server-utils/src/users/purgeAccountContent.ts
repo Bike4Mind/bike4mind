@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { CreditHolderType } from '@bike4mind/common';
+import { CreditHolderType, DATA_LAKE_PRINCIPAL_TYPES } from '@bike4mind/common';
 import {
   Artifact,
   Organization,
@@ -346,7 +346,7 @@ export async function purgePersonalLakeById(
     const record = await lakes.findOne({ _id: new mongoose.Types.ObjectId(id) }, { session });
     if (!record) return false;
     const grantSchema = z.object({
-      principalType: z.enum(['user', 'organization']),
+      principalType: z.enum(DATA_LAKE_PRINCIPAL_TYPES),
       principalId: z.string(),
       role: z.enum(['owner', 'curator', 'reader']),
     });

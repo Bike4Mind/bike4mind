@@ -5,6 +5,7 @@ import type {
   ILakeAccessEventDocument,
   ILakeAccessEventRepository,
   IOrganizationRepository,
+  ISpaceRepository,
   IUserRepository,
   LakeAccessChannel,
   LakeAccessGrantView,
@@ -206,6 +207,8 @@ export interface AssembleLakeAccessViewAdapters {
     lakeAccessEvents: Pick<ILakeAccessEventRepository, 'listByLake'>;
     users: Pick<IUserRepository, 'findByIds'>;
     organizations: Pick<IOrganizationRepository, 'findById'>;
+    /** Names for Space-principal grants. Absent -> a Space row renders without a name. */
+    spaces?: Pick<ISpaceRepository, 'findById'>;
   };
   /** Cap on audit events read for the aggregation. Defaults to LAKE_ACCESS_VIEW_HISTORY_LIMIT. */
   historyLimit?: number;
@@ -304,6 +307,16 @@ export async function assembleLakeAccessView(
     )
   );
 
+  // A deleted Space keeps its name here; its grants are removed with it, so this only covers a race.
+  const spaceIds = Array.from(new Set(grantRows.filter(g => g.principalType === 'space').map(g => g.principalId)));
+  const spaceNameById = new Map(
+    db.spaces
+      ? await Promise.all(
+          spaceIds.map(async id => [id, (await db.spaces!.findById(id).catch(() => null))?.name] as const)
+        )
+      : []
+  );
+
   if (orgChannel?.value) {
     const org = orgById.get(orgChannel.value);
     if (org) {
@@ -330,7 +343,12 @@ export async function assembleLakeAccessView(
   const grants: LakeAccessGrantView[] = grantRows.map((g: IDataLakeAccessGrantDocument) => ({
     principalType: g.principalType,
     principalId: g.principalId,
-    principalName: g.principalType === 'user' ? userNameById.get(g.principalId) : orgById.get(g.principalId)?.name,
+    principalName:
+      g.principalType === 'user'
+        ? userNameById.get(g.principalId)
+        : g.principalType === 'space'
+          ? spaceNameById.get(g.principalId)
+          : orgById.get(g.principalId)?.name,
     role: g.role,
     grantedByUserId: g.grantedByUserId,
     grantedByName: userNameById.get(g.grantedByUserId),

@@ -11,6 +11,8 @@ import WarningIcon from '@mui/icons-material/Warning';
 interface HtmlArtifactViewerProps {
   artifact: HtmlArtifact;
   onError?: (error: string) => void;
+  /** Drop the Preview/Code strip, for a host that has its own source toggle. */
+  chromeless?: boolean;
 }
 
 // Generate sanitized HTML for safe rendering. Delegates to the shared
@@ -51,7 +53,7 @@ const generateSanitizedHTML = (htmlContent: string) => {
 </html>`;
 };
 
-const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onError }) => {
+const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onError, chromeless = false }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // loadCount drives iframe key - incrementing it remounts the iframe so the
@@ -159,14 +161,16 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onErr
         defaultValue="preview"
         sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, bgcolor: 'transparent' }}
       >
-        <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', px: 2, py: 1, flexShrink: 0 }}>
-          <ArtifactModeTabs
-            previewValue="preview"
-            codeValue="code"
-            previewTestId="html-artifact-preview-tab"
-            codeTestId="html-artifact-code-tab"
-          />
-        </Box>
+        {!chromeless && (
+          <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', px: 2, py: 1, flexShrink: 0 }}>
+            <ArtifactModeTabs
+              previewValue="preview"
+              codeValue="code"
+              previewTestId="html-artifact-preview-tab"
+              codeTestId="html-artifact-code-tab"
+            />
+          </Box>
+        )}
 
         <TabPanel value="preview" sx={{ flex: 1, minHeight: 0, p: 0 }}>
           {/* White for the same reason the inline preview is: the iframe is transparent

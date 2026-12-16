@@ -1,40 +1,37 @@
 ---
 title: Private Model Hub
-description: Access privately hosted cutting-edge AI models not available through mainstream providers
+description: Use the models hosted on your organization's Ollama server from the model selector
 sidebar_position: 14
-tags: [models, ollama, private, experimental]
+last_reviewed: 2026-12-16
+tags: [models, ollama, private, beta]
 ---
 
 # Private Model Hub
 
-*(Experimental Feature — enable in [Profile > Settings > Experimental Features](./profile-settings.md#experimental-features))*
+*(Beta feature - the **Private Model Hub** toggle is under **Profile > Settings > General > Beta Features**, described in [Profile & Settings](./profile-settings.md#beta-features))*
 
-The Private Model Hub gives you access to an exclusive collection of privately hosted cutting-edge AI models, including DeepSeek, Qwen, and other frontier models that may not be available through mainstream providers.
+The Private Model Hub gives you access to models hosted on your organization's Ollama server.
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
+> **Availability:** An administrator turns this feature on. If you do not see the **Private Model Hub** toggle, ask your organization admin to enable it. Administrators see the toggle even when it is off, disabled with the note "Disabled by administrator".
 
 ---
 
 ## What It Does
 
-When enabled, additional models appear in your model selector alongside standard provider models (OpenAI, Anthropic, Google, etc.). These models are hosted on private infrastructure and offer:
+Models installed on the Ollama server your administrator configured appear in your model selector alongside standard provider models (OpenAI, Anthropic, Google, etc.). Which models you see depends on what is installed on that server. A model whose Ollama tag ends in `cloud` (for example `gemma4:cloud`) runs on Ollama's cloud service rather than on your server.
 
-- **Frontier models** — Access models from providers and research labs not yet integrated as mainstream providers
-- **Alternative architectures** — Try models with different strengths and specializations
-- **Privacy-first** — Models run on dedicated infrastructure
+## Where the Toggle Is
 
-## How to Enable
-
-1. Click your **avatar** in the sidebar footer to open your Profile
+1. Click your **avatar** in the sidebar footer, then choose **Profile**
 2. Go to the **Settings** tab
-3. Scroll to **Experimental Features**
-4. Toggle **Private Model Hub** on
+3. In **General**, scroll to **Beta Features**
+4. Find the **Private Model Hub** toggle
 
-Once enabled, the new models will appear in your model selector when creating or configuring a notebook.
+The models themselves come from the Ollama server your administrator configured: they appear once an administrator turns on Ollama and sets its backend address.
 
 ## Selecting Private Models
 
-Open the model selector in any notebook and look for the privately hosted models in the list. They work just like any other model — select one, adjust temperature and other settings as needed, and start chatting.
+Open the model selector in any notebook and look for the models from your Ollama server in the list. Select one and start chatting. For how administrators connect the server, see [AI Models](./ai-models.md#ollama-integration).
 
 ---
 
@@ -42,4 +39,4 @@ Open the model selector in any notebook and look for the privately hosted models
 
 - [AI Models](./ai-models.md) - Full guide to all supported models
 - [Notebooks](./notebooks.md) - Where you select and use models
-- [Profile & Settings](./profile-settings.md) - Where you enable this feature
+- [Profile & Settings](./profile-settings.md) - Where the Beta Features section lives

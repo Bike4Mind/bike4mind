@@ -51,7 +51,11 @@ function installBridge(status: AuthState['status'] = 'signed-in') {
   });
 }
 
-beforeEach(() => installBridge());
+beforeEach(() => {
+  installBridge();
+  // Most suites read the table; the view tests clear this to see the first-time default.
+  window.localStorage.setItem('artifacts-place-view', 'list');
+});
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -116,6 +120,7 @@ function fakeApi(pages: ChatArtifactLibrary[] = [page(['a', 'b'])]): ArtifactsAp
     readArtifactVersion: vi.fn(async (_id: string, version: number) => ({
       version: { version, content: `old body v${version}`, createdAt: '2026-11-01T00:00:00.000Z' },
     })),
+    readArtifactThumbnail: vi.fn(async () => null),
     publishArtifact: vi.fn(),
     readArtifactPublishState: vi.fn(async () => null),
     renameArtifact: vi.fn(async () => ({ ok: true as const })),
@@ -136,6 +141,8 @@ const live = (access: ChatArtifactAccessLevel = 'public', extra: Partial<ChatArt
   gateKind: access === 'passphrase' || access === 'domain' ? access : null,
   access,
   viewCount: 128,
+  viewsLast7Days: [0, 0, 0, 0, 0, 0, 0],
+  lastViewedAt: null,
   liveCount: 1,
   ...extra,
 });
@@ -175,6 +182,11 @@ async function clickCard(index: number, kind: 'click' | 'dblclick' = 'click') {
   await flush();
 }
 
+async function openFilters() {
+  await act(async () => byTestId('artifacts-place-filter-btn')?.click());
+  await wait(50);
+}
+
 async function press(init: KeyboardEventInit) {
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
@@ -209,7 +221,7 @@ describe('ArtifactsMain', () => {
     expect(byTestId('artifacts-place-load-more-btn')).toBeNull();
   });
 
-  it("shows each row's type, versions, views, updated date and where it came from", async () => {
+  it("shows each row's type, views, updated date and where it came from", async () => {
     const api = fakeApi([
       rows(
         summary('a', {
@@ -226,8 +238,7 @@ describe('ArtifactsMain', () => {
     await mount(main(api));
 
     expect(all('artifacts-place-card-type')[0].textContent).toBe('SVG');
-    expect(all('artifacts-place-card-versions')[0].textContent).toBe('3');
-    expect(all('artifacts-place-card-views').map(cell => cell.textContent)).toEqual(['1,280', '\u2013', '\u2013']);
+    expect(all('artifacts-place-card-views').map(cell => cell.textContent)).toEqual(['1,280', '\u2014', '\u2014']);
     expect(all('artifacts-place-card-updated')[0].textContent).toBe('Mar 5, 2020');
     expect(all('artifacts-place-card-source').map(line => line.textContent)).toEqual([
       'From Q3 plan notebook',
@@ -253,19 +264,26 @@ describe('ArtifactsMain', () => {
     expect(all('artifacts-place-card').map(card => card.dataset.artifactId)).toEqual(['b']);
   });
 
-  it('refetches with the type and origin the chips picked', async () => {
-    const api = fakeApi([page(['a']), page(['b']), page(['c'])]);
+  it('refetches with the types and origin the filter popover picked', async () => {
+    const api = fakeApi([page(['a']), page(['b']), page(['c']), page(['d']), page(['e']), page(['f'])]);
     await mount(main(api));
+    await openFilters();
 
     await act(async () => byTestId('artifacts-place-origin-web-btn')?.click());
     await flush();
     expect(api.listArtifacts).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'web', offset: 0 }));
 
+    // Both origins picked is the same as neither.
     await act(async () => byTestId('artifacts-place-origin-desktop-btn')?.click());
+    await flush();
+    expect(api.listArtifacts.mock.calls.at(-1)?.[0]).not.toHaveProperty('origin');
+
+    await act(async () => byTestId('artifacts-place-origin-web-btn')?.click());
     await act(async () => byTestId('artifacts-place-type-html-btn')?.click());
+    await act(async () => byTestId('artifacts-place-type-react-btn')?.click());
     await flush();
     expect(api.listArtifacts).toHaveBeenLastCalledWith(
-      expect.objectContaining({ origin: 'desktop', type: 'html', offset: 0 })
+      expect.objectContaining({ origin: 'desktop', type: ['html', 'react'], offset: 0 })
     );
   });
 
@@ -338,12 +356,12 @@ describe('ArtifactsMain', () => {
     await mount(main(api));
     await clickCard(0);
 
-    await act(async () => byTestId('artifacts-place-open-on-web-btn')?.click());
-    expect(openExternal).toHaveBeenCalledWith('https://app.example.test/artifacts/a');
-    // Install as app moved into the pane's More menu.
+    // Open on web and Install as app live in the pane's More menu.
     await act(async () => byTestId('artifacts-place-detail-more-btn')?.click());
     await flush();
     expect(byTestId('artifacts-place-install-app-btn')?.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => byTestId('artifacts-place-open-on-web-btn')?.click());
+    expect(openExternal).toHaveBeenCalledWith('https://app.example.test/artifacts/a');
   });
 
   it('hands the shown body to Open in chat', async () => {
@@ -396,7 +414,7 @@ describe('ArtifactsMain', () => {
 
   it('offers Load more rather than an empty state when a page filtered to nothing has more behind it', async () => {
     const api = fakeApi([page([], { total: 60, hasMore: true }), page(['w'], { total: 60, hasMore: false })]);
-    await mount(main(api, { filter: { ...ALL, origin: 'web' } }));
+    await mount(main(api, { filter: { ...ALL, origins: ['web'] } }));
 
     expect(byTestId('artifacts-place-no-matches')).toBeNull();
     await act(async () => byTestId('artifacts-place-load-more-btn')?.click());
@@ -431,7 +449,7 @@ describe('the filter row', () => {
     { ...rows(summary('a')), facets: FACETS, ...extra },
   ];
 
-  it('lists Status, Access, Type and Origin chips with counts, in the web order', async () => {
+  it('shows Status as segments and Access, Type and Origin in the popover, with counts, in the web order', async () => {
     const api = fakeApi(withFacets());
     vi.mocked(api.artifactCounts).mockResolvedValue({
       all: 42,
@@ -440,7 +458,9 @@ describe('the filter row', () => {
       types: { html: 21, react: 9 },
     });
     await mount(main(api));
+    await openFilters();
 
+    expect(byTestId('artifacts-place-status-segments')?.textContent).toMatch(/^Live.*All.*Not published/);
     expect(byTestId('artifacts-place-status-all-btn-count')?.textContent).toBe('42');
     expect(byTestId('artifacts-place-status-live-btn-count')?.textContent).toBe('16');
     expect(byTestId('artifacts-place-status-notPublished-btn-count')?.textContent).toBe('26');
@@ -453,12 +473,14 @@ describe('the filter row', () => {
     // Domain and project pages count as Live but get no chip of their own.
     expect(byTestId('artifacts-place-access-domain-btn')).toBeNull();
     expect(byTestId('artifacts-place-access-project-btn')).toBeNull();
-    expect(byTestId('artifacts-place-filters')?.textContent).toMatch(/^Status.*Access.*Type.*Origin/);
+    expect(byTestId('artifacts-place-filter-popover')?.textContent).toMatch(/^Access.*Type.*Origin/);
   });
 
   it('hides Access while nothing is live', async () => {
     await mount(main(fakeApi(withFacets({ facets: { ...FACETS, live: 0, byAccess: { ...FACETS.byAccess } } }))));
+    await openFilters();
 
+    expect(byTestId('artifacts-place-type-html-btn')).not.toBeNull();
     expect(byTestId('artifacts-place-access-public-btn')).toBeNull();
   });
 
@@ -466,15 +488,17 @@ describe('the filter row', () => {
     const api = fakeApi([rows(summary('a'))]);
     vi.mocked(api.artifactCounts).mockResolvedValue({ all: 0, desktop: 0, web: 0, error: 'down' });
     await mount(main(api));
+    await openFilters();
 
     expect(byTestId('artifacts-place-status-live-btn')).not.toBeNull();
     expect(byTestId('artifacts-place-status-live-btn-count')).toBeNull();
     expect(byTestId('artifacts-place-origin-web-btn-count')).toBeNull();
   });
 
-  it('reads status and access from the chips; All and Not published clear an access', async () => {
+  it('reads status from the segments and access from the popover; Not published clears an access', async () => {
     const api = fakeApi([...withFacets(), ...withFacets(), ...withFacets(), ...withFacets()]);
     await mount(main(api));
+    await openFilters();
 
     await act(async () => byTestId('artifacts-place-access-public-btn')?.click());
     await flush();
@@ -514,19 +538,27 @@ describe('the default filter', () => {
 });
 
 describe('the list layout', () => {
-  it('opens as a table with web columns, and the toggle switches to the card grid and is remembered', async () => {
+  it('opens on the gallery the first time, and the toggle switches to the table and is remembered', async () => {
     window.localStorage.removeItem('artifacts-place-view');
     const api = fakeApi([rows(liveRow('a')), rows(liveRow('a'))]);
     await mount(main(api));
 
     expect(byTestId('artifacts-place-title')?.textContent).toBe('Artifacts');
-    expect(byTestId('artifacts-place-table-head')?.textContent).toBe('TitleStatusTypeVersionsViewsUpdated');
-    expect(byTestId('artifacts-place-grid')).toBeNull();
-
-    await act(async () => byTestId('artifacts-place-view-grid-btn')?.click());
     expect(byTestId('artifacts-place-grid')).not.toBeNull();
     expect(byTestId('artifacts-place-table')).toBeNull();
-    expect(window.localStorage.getItem('artifacts-place-view')).toBe('grid');
+
+    await act(async () => byTestId('artifacts-place-view-list-btn')?.click());
+    expect(byTestId('artifacts-place-table-head')?.textContent).toBe('NameStatusTypeViewsUpdated');
+    expect(byTestId('artifacts-place-grid')).toBeNull();
+    expect(window.localStorage.getItem('artifacts-place-view')).toBe('list');
+  });
+
+  it('keeps a stored choice: someone who picked the table opens on the table', async () => {
+    window.localStorage.setItem('artifacts-place-view', 'list');
+    await mount(main(fakeApi([rows(liveRow('a'))])));
+
+    expect(byTestId('artifacts-place-table')).not.toBeNull();
+    expect(byTestId('artifacts-place-grid')).toBeNull();
   });
 
   it('draws the initial, never source text, for a thumbnail that cannot render', async () => {
@@ -549,10 +581,244 @@ describe('the list layout', () => {
   });
 });
 
+describe('live first on All', () => {
+  it('groups live rows first under LIVE and the rest under NOT PUBLISHED, with the library counts', async () => {
+    const api = fakeApi([{ ...rows(summary('d', { live: null }), liveRow('l')), facets: FACETS }]);
+    await mount(main(api));
+
+    const table = byTestId('artifacts-place-table');
+    const order = [...(table?.querySelectorAll<HTMLElement>('[data-testid]') ?? [])]
+      .map(el => (el.dataset.testid === 'artifacts-place-card' ? `card:${el.dataset.artifactId}` : el.dataset.testid))
+      .filter(
+        id =>
+          id === 'artifacts-place-group-live' || id === 'artifacts-place-group-not-published' || id?.startsWith('card:')
+      );
+    expect(order).toEqual(['artifacts-place-group-live', 'card:l', 'artifacts-place-group-not-published', 'card:d']);
+    expect(byTestId('artifacts-place-group-live')?.textContent).toBe('Live \u00b7 16');
+    expect(byTestId('artifacts-place-group-not-published')?.textContent).toBe('Not published \u00b7 26');
+  });
+
+  it('shows no group headings under a single status', async () => {
+    await mount(main(fakeApi([rows(liveRow('l'))]), { filter: { ...ALL, status: 'live' } }));
+    expect(byTestId('artifacts-place-group-live')).toBeNull();
+  });
+});
+
+describe('the gallery', () => {
+  beforeEach(() => window.localStorage.setItem('artifacts-place-view', 'grid'));
+
+  it('shows the Live badge, short URL, views, sparkline and last view on a live card', async () => {
+    const viewed = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    await mount(
+      main(
+        fakeApi([
+          rows(
+            liveRow('a', 'public', { viewCount: 1284, viewsLast7Days: [1, 2, 3, 4, 5, 6, 7], lastViewedAt: viewed }),
+            summary('b', { live: null, updatedAt: '2025-12-09T10:00:00.000Z' })
+          ),
+        ])
+      )
+    );
+
+    const badges = all('artifacts-place-card-badge');
+    expect(badges.map(badge => [badge.dataset.live, badge.textContent])).toEqual([
+      ['true', 'Live'],
+      ['false', 'Not published'],
+    ]);
+    expect(byTestId('artifacts-place-card-url')?.textContent).toBe('app.example.test/p/u/\u2026/a-page');
+    expect(byTestId('artifacts-place-card-views')?.textContent).toBe('1,284');
+    expect(all('artifacts-place-sparkline')).toHaveLength(1);
+    expect(all('artifacts-place-card-age').map(age => age.textContent)).toEqual([
+      'Viewed 2h ago',
+      'Updated Dec 9, 2025',
+    ]);
+    expect(all('artifacts-place-card-source').map(line => line.textContent)).toEqual(['From API']);
+  });
+
+  it('draws the stored thumbnail when there is one, without reading the body, and falls back when it fails', async () => {
+    const api = fakeApi([
+      rows(
+        liveRow('a', 'public', { hasThumbnail: true }),
+        summary('b', { type: 'svg', live: live('public', { hasThumbnail: true }) })
+      ),
+    ]);
+    vi.mocked(api.readArtifactThumbnail).mockImplementation(async id =>
+      id === 'a' ? 'data:image/webp;base64,AA' : null
+    );
+    await mount(main(api));
+    await flush();
+
+    expect(all('artifacts-place-preview')[0].dataset.source).toBe('thumbnail');
+    expect(all('artifacts-place-preview')[0].querySelector('img')?.getAttribute('src')).toBe(
+      'data:image/webp;base64,AA'
+    );
+    expect(vi.mocked(api.readArtifact).mock.calls.map(([id]) => id)).toEqual(['b']);
+  });
+
+  it('never shows one account the thumbnail cached for another', async () => {
+    const page = rows(liveRow('a', 'public', { hasThumbnail: true }));
+    const api = fakeApi([page, page]);
+    vi.mocked(api.readArtifactThumbnail)
+      .mockResolvedValueOnce('data:image/webp;base64,AA')
+      .mockResolvedValue('data:image/webp;base64,BB');
+    await mount(main(api));
+    await flush();
+
+    await rerender(main(api, { accountKey: 'other' }));
+    await flush();
+
+    expect(all('artifacts-place-preview')[0].querySelector('img')?.getAttribute('src')).toBe(
+      'data:image/webp;base64,BB'
+    );
+  });
+
+  it('draws skeleton cards while the first page loads', async () => {
+    const api = fakeApi();
+    api.listArtifacts.mockImplementation(() => new Promise(() => {}));
+    await mount(main(api));
+    expect(all('artifacts-place-skeleton-card')).toHaveLength(6);
+  });
+});
+
+describe('the thumbnail peek', () => {
+  const thumbOf = (index: number) => all('artifacts-place-card-thumb')[index];
+  const rowOf = (index: number) => all('artifacts-place-card')[index];
+  const peekCard = () => byTestId('artifacts-place-peek');
+
+  async function hover(index: number) {
+    await act(async () => {
+      thumbOf(index).dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+    });
+  }
+  async function leave(index: number) {
+    await act(async () => {
+      thumbOf(index).dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    });
+  }
+  async function keyOnRow(index: number, key: string) {
+    await act(async () => {
+      rowOf(index).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    await flush();
+  }
+
+  it('opens after a 250ms hover, beside the thumbnail, hidden from assistive tech; leaving closes it', async () => {
+    await mount(main(fakeApi([rows(liveRow('a'), summary('b', { live: null }))])));
+
+    await hover(0);
+    await wait(150);
+    expect(peekCard()).toBeNull();
+    await wait(150);
+    expect(peekCard()?.dataset.artifactId).toBe('a');
+    expect(peekCard()?.getAttribute('aria-hidden')).toBe('true');
+    expect(peekCard()?.querySelector('[tabindex]:not([tabindex="-1"]), button, a, input')).toBeNull();
+    expect(byTestId('artifacts-place-peek-badge')?.textContent).toBe('Live');
+    expect(peekCard()?.textContent).toContain('to pin');
+    expect(thumbOf(0).dataset.peeking).toBe('true');
+
+    await leave(0);
+    expect(peekCard()).toBeNull();
+  });
+
+  it('keeps only one card open at a time', async () => {
+    await mount(main(fakeApi([rows(liveRow('a'), summary('b', { live: null }))])));
+    await hover(0);
+    await wait(300);
+    await leave(0);
+    await hover(1);
+    await wait(300);
+    expect(all('artifacts-place-peek').map(card => card.dataset.artifactId)).toEqual(['b']);
+    expect(byTestId('artifacts-place-peek-badge')?.textContent).toBe('Not published');
+  });
+
+  it('pins on Space, survives the mouse leaving, follows the arrows, and closes on Space or Escape', async () => {
+    await mount(main(fakeApi([rows(liveRow('a'), summary('b', { live: null }), summary('c'))])));
+    rowOf(0).focus();
+
+    await keyOnRow(0, ' ');
+    expect(peekCard()?.dataset.artifactId).toBe('a');
+    await leave(0);
+    expect(peekCard()?.dataset.artifactId).toBe('a');
+
+    await keyOnRow(0, 'ArrowDown');
+    expect(document.activeElement).toBe(rowOf(1));
+    expect(peekCard()?.dataset.artifactId).toBe('b');
+    await keyOnRow(1, 'ArrowUp');
+    expect(document.activeElement).toBe(rowOf(0));
+    expect(peekCard()?.dataset.artifactId).toBe('a');
+
+    await keyOnRow(0, ' ');
+    expect(peekCard()).toBeNull();
+
+    await keyOnRow(0, ' ');
+    expect(peekCard()).not.toBeNull();
+    await press({ key: 'Escape' });
+    expect(peekCard()).toBeNull();
+  });
+
+  it('takes the first Escape from the open pane', async () => {
+    await mount(main(fakeApi([rows(liveRow('a'), summary('b'))])));
+    await clickCard(1);
+    expect(byTestId('artifacts-place-detail')).not.toBeNull();
+
+    await keyOnRow(0, ' ');
+    await press({ key: 'Escape' });
+    expect(peekCard()).toBeNull();
+    expect(byTestId('artifacts-place-detail')).not.toBeNull();
+
+    await press({ key: 'Escape' });
+    expect(byTestId('artifacts-place-detail')).toBeNull();
+  });
+
+  it('zooms from the thumbnail normally, and only fades under reduced motion', async () => {
+    await mount(main(fakeApi([rows(liveRow('a'))])));
+    await keyOnRow(0, ' ');
+    expect(peekCard()?.dataset.motion).toBe('zoom');
+    await keyOnRow(0, ' ');
+
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      ...original(query),
+      matches: query.includes('prefers-reduced-motion'),
+    })) as typeof window.matchMedia;
+    try {
+      await keyOnRow(0, ' ');
+      expect(peekCard()?.dataset.motion).toBe('fade');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
+
+describe('row shortcuts', () => {
+  it('copies the live link on C and opens rename on R from a focused row', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    await mount(main(fakeApi([rows(liveRow('a'))])));
+
+    await act(async () => {
+      all('artifacts-place-card')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    });
+    expect(writeText).toHaveBeenCalledWith('https://app.example.test/p/u/user1/a-page');
+
+    await act(async () => {
+      all('artifacts-place-card')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    });
+    await flush();
+    expect(byTestId('artifacts-place-rename-dialog')).not.toBeNull();
+  });
+
+  it('focuses the search on /', async () => {
+    await mount(main(fakeApi()));
+    await press({ key: '/' });
+    expect(document.activeElement).toBe(byTestId('artifacts-place-search-input'));
+  });
+});
+
 describe('live status in the place', () => {
   it('asks for the status and access filters and for facets on the first page only', async () => {
     const api = fakeApi([page(['a'], { total: 80, hasMore: true }), page(['b'])]);
-    await mount(main(api, { filter: { ...ALL, status: 'live', access: 'public' } }));
+    await mount(main(api, { filter: { ...ALL, status: 'live', access: ['public'] } }));
 
     expect(api.listArtifacts).toHaveBeenLastCalledWith(
       expect.objectContaining({ liveStatus: 'live', access: 'public', facets: true, offset: 0 })
@@ -581,23 +847,26 @@ describe('live status in the place', () => {
     ]);
   });
 
-  it('puts the status badge first in the detail meta line, and the live bar only when live', async () => {
+  it('shows the access in the header, and the live URL bar and 7-day stats only when live', async () => {
     const api = fakeApi([rows(liveRow('a', 'passphrase', { viewCount: 41 }), summary('b', { live: null }))]);
     await mount(main(api));
 
     await clickCard(0);
     expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Passphrase');
     expect(byTestId('artifacts-place-live-bar')).not.toBeNull();
-    expect(byTestId('artifacts-place-live-url')?.textContent).toBe('https://app.example.test/p/u/user1/a-page');
-    expect(byTestId('artifacts-place-live-help')?.textContent).toBe(
-      'Anyone with the passphrase can open this page \u00b7 41 views'
+    expect(byTestId('artifacts-place-live-url')?.textContent).toBe('app.example.test/p/u/\u2026/a-page');
+    expect(byTestId('artifacts-place-live-url')?.getAttribute('title')).toBe(
+      'https://app.example.test/p/u/user1/a-page'
     );
-    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Manage access...');
+    expect(byTestId('artifacts-place-live-help')?.textContent).toBe('Anyone with the passphrase can open this page');
+    expect(byTestId('artifacts-place-detail-views')?.textContent).toBe('41');
+    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Share');
 
     await clickCard(1);
     expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Not published');
     expect(byTestId('artifacts-place-live-bar')).toBeNull();
-    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Publish...');
+    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Publish');
+    expect(byTestId('artifacts-place-detail-stats')).toBeNull();
   });
 
   it('copies and opens the live link from the live bar', async () => {
@@ -625,16 +894,18 @@ describe('card menu', () => {
       item.dataset.testid?.replace('artifacts-place-menu-', '')
     );
 
-  it('offers the live items, Manage access and Unpublish only for a live artifact, in the web order', async () => {
+  it('offers the live items, Share, Page settings and Unpublish only for a live artifact, in the web order', async () => {
     await mount(main(fakeApi([rows(liveRow('a'))])));
     await openCardMenu(0);
 
     expect(menuItems()).toEqual([
+      'open',
       'open-in-chat',
       'copy-link',
       'open-live',
-      'manage-access',
       'rename',
+      'share',
+      'page-settings',
       'download',
       'unpublish',
       'delete',
@@ -645,7 +916,7 @@ describe('card menu', () => {
     await mount(main(fakeApi([rows(summary('a', { live: null }))])));
     await openCardMenu(0);
 
-    expect(menuItems()).toEqual(['open-in-chat', 'publish', 'rename', 'download', 'delete']);
+    expect(menuItems()).toEqual(['open', 'open-in-chat', 'rename', 'publish', 'download', 'delete']);
   });
 
   it('is reachable by the keyboard: the button is a tab stop with a named label, and the context menu key opens it', async () => {
@@ -956,7 +1227,7 @@ describe('Manage access', () => {
     await act(async () => (publishGroup?.querySelector('input[value="public"]') as HTMLInputElement).click());
     await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
     await flush();
-    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Manage access...');
+    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Share');
 
     // The first click closes the publish form; the second opens Manage access.
     await act(async () => byTestId('artifacts-place-publish-btn')?.click());
