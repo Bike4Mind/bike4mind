@@ -239,6 +239,21 @@ describe('resolving a mirrored message when it is drawn', () => {
     expect((resolveWebParts.mock.calls[1] as unknown[])[2]).toBe(false);
   });
 
+  it('asks main again when a new item arrives while one is still loading', async () => {
+    const { resolveWebParts } = stubBridge({ web: reply.web!, failed: [], offline: false });
+    const first: ChatMessage = {
+      ...reply,
+      web: { questId: 'q1', media: [{ key: 'a.png', kind: 'image', mimeType: 'image/png' }] },
+    };
+    await render(<WebMediaList sessionId="s1" message={first} caption="Hero image" />);
+    const second: ChatMessage = {
+      ...first,
+      web: { questId: 'q1', media: [...first.web!.media!, { key: 'b.png', kind: 'image', mimeType: 'image/png' }] },
+    };
+    await render(<WebMediaList sessionId="s1" message={second} caption="Hero image" />);
+    expect(resolveWebParts).toHaveBeenCalledTimes(2);
+  });
+
   it('does not ask main again for an image already downloaded', async () => {
     const { resolveWebParts } = stubBridge({ web: null, failed: [], offline: false });
     const downloaded: ChatMessage = {

@@ -48,6 +48,15 @@ export function webPartsNeedResolve(web: ChatWebParts | undefined): boolean {
   return !!web && ((web.files ?? []).some(fileNeedsResolve) || (web.media ?? []).some(mediaNeedsResolve));
 }
 
+/** The items still to fetch, as one string: a new one arriving mid-stream re-runs the resolve. */
+function pendingKeys(web: ChatWebParts | undefined): string {
+  if (!web) return '';
+  return [
+    ...(web.files ?? []).filter(fileNeedsResolve).map(file => file.id),
+    ...(web.media ?? []).filter(mediaNeedsResolve).map(entry => entry.key),
+  ].join('\n');
+}
+
 function isOnline(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false;
 }
@@ -71,7 +80,8 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
     setState(current => ({ ...current, web: message.web }));
   }, [message.web]);
 
-  const needs = webPartsNeedResolve(message.web);
+  const pending = pendingKeys(message.web);
+  const needs = pending !== '';
   useEffect(() => {
     const resolve = window.b4m?.claudeImport?.resolveWebParts;
     if (!sessionId || !needs || !resolve) {
@@ -102,8 +112,8 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
     return () => {
       live = false;
     };
-    // `attempt` re-runs it for Try again; message.web is read through `needs`.
-  }, [sessionId, message.id, needs, attempt]);
+    // `attempt` re-runs it for Try again; message.web is read through `pending`.
+  }, [sessionId, message.id, pending, attempt]);
 
   const retry = useCallback(() => {
     forceNext.current = true;
