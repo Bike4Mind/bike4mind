@@ -266,8 +266,8 @@ describe('ArtifactLibrary', () => {
     describe('readThumbnail errors', () => {
       const url = 'https://bucket.example.test/t.webp?sig=secret';
       const MAX = 5 * 1024 * 1024;
-      let fetchMock: ReturnType<typeof vi.fn>;
-      let debug: ReturnType<typeof vi.fn>;
+      let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+      let debug: ReturnType<typeof vi.fn<(message: string) => void>>;
 
       beforeEach(async () => {
         debug = vi.fn();
@@ -278,7 +278,7 @@ describe('ArtifactLibrary', () => {
           { writeFile }
         );
         get.mockResolvedValue({ data: { artifacts: [row({ id: 'a', live: { ...live, thumbnailUrl: url } })] } });
-        fetchMock = vi.fn();
+        fetchMock = vi.fn<typeof fetch>();
         vi.stubGlobal('fetch', fetchMock);
         await library.list();
       });
