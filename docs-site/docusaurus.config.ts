@@ -84,6 +84,9 @@ const config: Config = {
       '@easyops-cn/docusaurus-search-local',
       {
         hashed: true,
+        // Docs are served at the root. The plugin's default of /docs matches no page, so no index is built.
+        docsRouteBasePath: '/',
+        indexBlog: false,
         language: ['en'],
         highlightSearchTermsOnTargetPage: true,
         explicitSearchResultPath: true,
