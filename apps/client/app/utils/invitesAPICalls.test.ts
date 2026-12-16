@@ -30,6 +30,13 @@ describe('fetchInvite', () => {
     await expect(fetchInvite('x')).resolves.toBe('revoked');
   });
 
+  it("returns 'used' on a 410 that flags an exhausted invite", async () => {
+    vi.mocked(api.get).mockRejectedValue(
+      new AxiosError('fail', 'ERR', undefined, undefined, { status: 410, data: { exhausted: true } } as never)
+    );
+    await expect(fetchInvite('x')).resolves.toBe('used');
+  });
+
   it('rethrows any other error', async () => {
     vi.mocked(api.get).mockRejectedValue(httpError(500));
     await expect(fetchInvite('x')).rejects.toThrow('fail');

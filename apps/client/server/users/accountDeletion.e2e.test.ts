@@ -612,6 +612,28 @@ describe('support-scheduled deletion', () => {
     });
   });
 
+  it('refuses an admin erasure of the platform lakes system user, in any id spelling, and stamps nothing', async () => {
+    h.cancelSubscriptions.mockClear();
+    await User.updateOne(
+      { _id: PLATFORM_LAKES_SYSTEM_USER_ID },
+      {
+        $setOnInsert: {
+          name: 'Platform Lakes System',
+          username: 'platform-lakes-system',
+          email: 'platform-lakes@example.test',
+          isSystem: true,
+        },
+      },
+      { upsert: true }
+    );
+    for (const id of [PLATFORM_LAKES_SYSTEM_USER_ID, PLATFORM_LAKES_SYSTEM_USER_ID.toUpperCase()]) {
+      await expect(requestAdminErasure(requestFor('admin-1'), id)).rejects.toMatchObject({ statusCode: 403 });
+    }
+    const principal = await User.findById(PLATFORM_LAKES_SYSTEM_USER_ID).lean<{ deletion?: unknown }>();
+    expect(principal!.deletion ?? null).toBeNull();
+    expect(h.cancelSubscriptions).not.toHaveBeenCalled();
+  });
+
   it('refuses to schedule the platform lakes system user, even for support', async () => {
     await expect(
       scheduleAccountDeletion(requestFor('admin-1'), {

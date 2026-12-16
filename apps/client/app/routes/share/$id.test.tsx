@@ -289,6 +289,15 @@ describe('SharePage', () => {
       } as never)
     );
 
+  it('shows the used-up screen, never Accept, when the link has no uses left', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue('used');
+    renderPage();
+
+    expect(await screen.findByTestId('share-accept-used-modal')).toBeTruthy();
+    expect(screen.queryByTestId('share-error-modal')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
+  });
+
   it('shows a revoked modal, never Accept, when the link was revoked before opening', async () => {
     vi.mocked(fetchInvite).mockResolvedValue('revoked');
     renderPage();

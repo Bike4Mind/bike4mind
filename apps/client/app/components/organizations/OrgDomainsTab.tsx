@@ -33,6 +33,7 @@ import {
   addSpaceDomainClaim,
   deleteSpaceDomainClaim,
   fetchSpaceDomainClaims,
+  fetchSpaceDomainInheritedFrom,
   updateSpaceDomainClaimPolicy,
   verifySpaceDomainClaim,
 } from '@client/app/utils/spaceDomainAPICalls';
@@ -262,6 +263,11 @@ const OrgDomainsTab: React.FC<OrgDomainsTabProps> = ({ organizationId, owner }) 
     queryKey,
     queryFn: () => config.calls.fetch(ownerId),
   });
+  const { data: inheritedFrom } = useQuery({
+    queryKey: [...queryKey, 'inherited'],
+    queryFn: () => fetchSpaceDomainInheritedFrom(ownerId),
+    enabled: resolved.kind === 'space',
+  });
   const refresh = () => queryClient.invalidateQueries({ queryKey });
 
   const add = useMutation({
@@ -319,6 +325,12 @@ const OrgDomainsTab: React.FC<OrgDomainsTabProps> = ({ organizationId, owner }) 
         <Alert size="sm" color="danger" data-testid={`${config.prefix}-domains-add-error`}>
           {getErrorMessage(add.error)}
         </Alert>
+      )}
+
+      {inheritedFrom && (
+        <Typography level="body-sm" textColor="text.secondary" data-testid="space-domains-inherited-note">
+          Domain join also comes from {inheritedFrom.organizationName}.
+        </Typography>
       )}
 
       {loadError && (
