@@ -119,6 +119,13 @@ export type StartAgentExecutionInput = {
   agentId?: string;
   enabledTools?: string[];
   /**
+   * Tools the run may never call, whatever `enabledTools` approves: a call to one fails the run naming it. The MCP-key
+   * outbound set (services/publish/agentRunConfirmation.ts) on the public REST route; nothing elsewhere.
+   */
+  deniedTools?: string[];
+  /** No user MCP servers, connectors or agent delegation on this run (`IAgentExecution.disableUserIntegrations`). */
+  disableUserIntegrations?: boolean;
+  /**
    * Marks `enabledTools` as the caller's AMBIENT picks, to be unioned onto the resolved
    * orchestration profile rather than replacing it (`pickEffectiveEnabledTools`). Forwarded to
    * the executor only - it deliberately does NOT feed `approvedTools` below, which stays keyed
@@ -388,7 +395,11 @@ export async function startAgentExecution(
       : (remembered?.approvedTools ?? []),
     // A headless caller's explicit tool list is the approval; it must not be second-guessed by a
     // stale interactive-session denial (deny is checked first in classifyToolPermission).
-    deniedTools: isHeadlessConnection(input.connectionId) ? [] : (remembered?.deniedTools ?? []),
+    deniedTools: [
+      ...(input.deniedTools ?? []),
+      ...(isHeadlessConnection(input.connectionId) ? [] : (remembered?.deniedTools ?? [])),
+    ],
+    ...(input.disableUserIntegrations && { disableUserIntegrations: true }),
     ...credentialExecutionFields(input.apiKeyInfo),
     iterationBilling: [],
     totalCreditsUsed: 0,

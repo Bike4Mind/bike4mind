@@ -10,6 +10,7 @@ import type { Logger } from '@bike4mind/observability';
 import { userApiKeyService } from '@bike4mind/services';
 import ability from '@bike4mind/server-utils/auth/ability';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
@@ -156,9 +157,12 @@ export async function denyMcpConfirmation(id: string, approverId: string): Promi
   return declined;
 }
 
-/** The scope the key must still hold for its action to replay: the one its original route required. */
-const requiredScope = (doc: McpConfirmation) =>
-  doc.operation === 'deleteSession' ? ApiKeyScope.WRITE_NOTEBOOKS : ApiKeyScope.ARTIFACTS_PUBLISH;
+/** The scopes the key must still hold one of for its action to replay: those its original route required. */
+const requiredScopes = (doc: McpConfirmation): readonly string[] => {
+  if (doc.operation === 'deleteSession') return [ApiKeyScope.WRITE_NOTEBOOKS];
+  if (doc.operation === 'startAgentExecution') return [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+  return [ApiKeyScope.ARTIFACTS_PUBLISH];
+};
 
 /**
  * The owner as the key would act: the account gates apiKeyAuth applies, and no admin role unless the key
@@ -170,7 +174,8 @@ async function loadKeyActor(doc: McpConfirmation) {
     { db: { userApiKeys: userApiKeyRepository } },
     { recordUse: false }
   );
-  if (!key.isValid || key.userId !== doc.userId || !key.scopes?.includes(requiredScope(doc))) {
+  const held = key.scopes;
+  if (!key.isValid || key.userId !== doc.userId || !held || !requiredScopes(doc).some(scope => held.includes(scope))) {
     throw new ConflictError('The API key that asked for this action is no longer valid', {
       errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
     });
@@ -189,8 +194,8 @@ async function loadKeyActor(doc: McpConfirmation) {
   }
   const grant =
     accessTier === 'nonSpending'
-      ? narrowKeyToNonSpending(key.scopes)
-      : { scopes: key.scopes, exposureCeiling: key.exposureCeiling };
+      ? narrowKeyToNonSpending(held)
+      : { scopes: held, exposureCeiling: key.exposureCeiling };
   if (!apiKeyGrantsAdmin(grant.scopes)) withholdAdminRole(user);
   const credential: PublicationCredential = {
     billingOrganizationId: apiKeyBillingOrgId(key),
@@ -198,7 +203,16 @@ async function loadKeyActor(doc: McpConfirmation) {
     exposureCeiling: grant.exposureCeiling,
     confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
   };
-  return { user, credential, apiKeyInfo: { keyId: key.keyId!, scopes: grant.scopes } };
+  return {
+    user,
+    credential,
+    apiKeyInfo: {
+      keyId: key.keyId!,
+      scopes: grant.scopes,
+      billingOwnerType: key.billingOwnerType,
+      organizationId: key.organizationId,
+    },
+  };
 }
 
 /** Replays the frozen operation through its service and returns what the key's poll reports. */
@@ -213,6 +227,11 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
       ability: ability(user),
     });
     return { session_id: sessionId, new_last_notebook_id: newLastNotebookId };
+  }
+  if (doc.operation === 'startAgentExecution') {
+    assertAiAccessAllowed(user);
+    const { replayAgentRunConfirmation } = await import('./agentRunConfirmation');
+    return replayAgentRunConfirmation(String(user.id), (doc.frozen as { params?: unknown }).params, apiKeyInfo, logger);
   }
   await assertOutboundActionAllowed(user);
   const params = (doc.frozen.params ?? {}) as Params;

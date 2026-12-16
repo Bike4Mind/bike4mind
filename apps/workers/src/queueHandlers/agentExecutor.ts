@@ -842,6 +842,17 @@ async function loadMcpToolsSafe(userId: string, logger: Logger): Promise<AgentMc
 }
 
 /**
+ * The session as this run sees it: a run started with `disableUserIntegrations` (an MCP-key run, see
+ * startAgentExecution) is isolated even in a notebook that is not, so every session-keyed guard below holds.
+ */
+function withRunIsolation<TSession extends { disableUserIntegrations?: boolean | null }>(
+  session: TSession,
+  execution: { disableUserIntegrations?: boolean | null }
+): TSession {
+  return execution.disableUserIntegrations ? { ...session, disableUserIntegrations: true } : session;
+}
+
+/**
  * `loadMcpToolsSafe` gated on the session's integration-isolation contract.
  *
  * A session with `disableUserIntegrations` promises "no user MCP servers, no agent delegation";
@@ -1301,10 +1312,9 @@ async function runExecution(
       await sendWs('failed', { executionId, reason: 'workspace_answers_turns' });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      execution
     );
 
     // Load organization if applicable
@@ -1915,6 +1925,7 @@ async function runExecution(
           linkedQuestId: execution.linkedQuestId,
           ...executionTurnAuth(execution),
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
+          ...(execution.disableUserIntegrations && { disableUserIntegrations: true }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
           ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
@@ -2202,6 +2213,7 @@ async function runExecution(
         linkedQuestId: execution.linkedQuestId,
         ...executionTurnAuth(execution),
         scopeDeniedTools: execution.scopeDeniedTools,
+        disableUserIntegrations: execution.disableUserIntegrations,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
         publicLakeScope: execution.publicLakeScope,
@@ -4735,10 +4747,9 @@ async function processSubagentDispatch(
       });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      child
     );
     const organization = child.organizationId ? await organizationRepository.findById(child.organizationId) : null;
     const orgModelPolicy = readOrgModelPolicy(organization?.modelPolicy);

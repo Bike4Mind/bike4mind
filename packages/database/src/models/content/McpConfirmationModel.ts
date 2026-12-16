@@ -27,6 +27,8 @@ export const MCP_CONFIRMATION_OPERATIONS = [
   'updateComment',
   // Not a publish action: an MCP key's notebook delete, which always asks (sessionDeleteConfirmation.ts).
   'deleteSession',
+  // An MCP key's agent run that names outbound tools, which the owner approves (agentRunConfirmation.ts).
+  'startAgentExecution',
 ] as const;
 export type McpConfirmationOperation = (typeof MCP_CONFIRMATION_OPERATIONS)[number];
 

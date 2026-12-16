@@ -1270,52 +1270,85 @@
         }
       },
       "startAgentExecutionResponse202": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending"
-            ]
-          },
-          "session_id": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "timestamp": {
-            "type": "string"
-          },
-          "tracking_info": {
+        "anyOf": [
+          {
             "type": "object",
             "properties": {
-              "execution_id": {
+              "id": {
                 "type": "string"
               },
-              "quest_id": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending"
+                ]
+              },
+              "session_id": {
                 "type": "string"
               },
-              "poll_url": {
+              "model": {
                 "type": "string"
+              },
+              "timestamp": {
+                "type": "string"
+              },
+              "tracking_info": {
+                "type": "object",
+                "properties": {
+                  "execution_id": {
+                    "type": "string"
+                  },
+                  "quest_id": {
+                    "type": "string"
+                  },
+                  "poll_url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "execution_id",
+                  "poll_url"
+                ]
               }
             },
             "required": [
-              "execution_id",
-              "poll_url"
+              "id",
+              "status",
+              "session_id",
+              "model",
+              "timestamp",
+              "tracking_info"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "needs_confirmation"
+                ]
+              },
+              "confirmation_id": {
+                "type": "string",
+                "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+              },
+              "confirm_url": {
+                "type": "string",
+                "description": "Where the key owner approves or denies the action, signed in."
+              },
+              "expires_at": {
+                "type": "string",
+                "description": "When the action lapses unanswered (ISO 8601)."
+              }
+            },
+            "required": [
+              "status",
+              "confirmation_id",
+              "confirm_url",
+              "expires_at"
             ]
           }
-        },
-        "required": [
-          "id",
-          "status",
-          "session_id",
-          "model",
-          "timestamp",
-          "tracking_info"
         ]
       },
       "startAgentExecutionResponse403": {
@@ -9956,7 +9989,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
           },
           "public_id": {
             "type": [
@@ -10040,7 +10073,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
           },
           "public_id": {
             "type": [
@@ -10146,7 +10179,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
           },
           "public_id": {
             "type": [
@@ -10252,7 +10285,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
           },
           "public_id": {
             "type": [
@@ -54744,7 +54777,7 @@
       "post": {
         "operationId": "startAgentExecution",
         "summary": "Start an agent execution",
-        "description": "Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. Authenticate with an API key (`b4m_live_`) or a JWT.",
+        "description": "Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key (`b4m_live_`) or a JWT.",
         "tags": [
           "AI"
         ],
@@ -54768,7 +54801,7 @@
         },
         "responses": {
           "202": {
-            "description": "Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer.",
+            "description": "Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -54894,7 +54927,7 @@
             }
           },
           "403": {
-            "description": "The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`).",
+            "description": "The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool.",
             "content": {
               "application/json": {
                 "schema": {

@@ -256,6 +256,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/agents',
     'GET /api/agents/:id',
     'GET /api/agents/:id/missions',
+    'POST /api/mcp',
     'GET /api/v1/agents',
     'GET /api/v1/agents/:id',
   ],

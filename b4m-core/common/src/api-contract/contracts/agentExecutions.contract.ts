@@ -8,6 +8,7 @@ import {
 } from '../../schemas/agentExecution';
 import { BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION } from '../../schemas/billingOrganization';
 import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema } from '../../schemas/chat';
+import { NeedsConfirmationResponseSchema } from '../../schemas/mcpConfirmations';
 import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, ORG_TOOL_NOT_ALLOWED_ERROR_CODE } from '../../apiErrorCodes';
 
 /**
@@ -40,7 +41,9 @@ export const startAgentExecutionContract = defineEndpoint({
     'reply is also written to the session as a normal chat message, so it appears in history. ' +
     'Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to ' +
     'answer a permission prompt, so a run that calls an approval-gated tool you did not name fails ' +
-    'with that tool named in `error` rather than hanging. Authenticate with an API key ' +
+    'with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they ' +
+    'are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, ' +
+    'and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key ' +
     '(`b4m_live_`) or a JWT.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
@@ -52,8 +55,12 @@ export const startAgentExecutionContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     202: {
-      description: 'Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer.',
-      schema: AgentExecutionAckSchema,
+      description:
+        'Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key ' +
+        'that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: ' +
+        'needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves ' +
+        'it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run.',
+      schema: AgentExecutionAckSchema.or(NeedsConfirmationResponseSchema),
     },
     400: {
       description: `No usable default chat model is configured and none was supplied. ${BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION}`,
@@ -65,7 +72,8 @@ export const startAgentExecutionContract = defineEndpoint({
         '`session_file_ids` without the `files:read` scope, or an organization-billed API key ' +
         `names any organization but its own (\`errorCode: ${BILLING_ORGANIZATION_MISMATCH_ERROR_CODE}\`), ` +
         'or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed ' +
-        `organization does not allow (\`errorCode: ${ORG_TOOL_NOT_ALLOWED_ERROR_CODE}\`).`,
+        `organization does not allow (\`errorCode: ${ORG_TOOL_NOT_ALLOWED_ERROR_CODE}\`), or an MCP key named ` +
+        '`delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool.',
       schema: BillingOrganizationForbiddenErrorSchema,
     },
     404: {

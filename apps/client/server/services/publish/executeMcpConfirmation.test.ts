@@ -35,6 +35,8 @@ const m = vi.hoisted(() => ({
   headObject: vi.fn(),
   deleteObject: vi.fn(),
   deleteOwnSession: vi.fn(),
+  replayAgentRun: vi.fn(),
+  assertAiAccess: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -59,6 +61,8 @@ vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactF
 vi.mock('@server/publish/v1PublishedPageRoute', () => ({ toBundlePublisher: (u: unknown) => u }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: (user: unknown) => ({ abilityFor: user }) }));
 vi.mock('@server/sessions/deleteOwnSession', () => ({ deleteOwnSession: m.deleteOwnSession }));
+vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: m.assertAiAccess }));
+vi.mock('./agentRunConfirmation', () => ({ replayAgentRunConfirmation: m.replayAgentRun }));
 vi.mock('./annotations', () => ({ createAnnotation: m.createAnnotation, updateAnnotation: m.updateAnnotation }));
 vi.mock('./managePublishedPages', () => ({
   updatePublishedPage: m.updatePublishedPage,
@@ -425,8 +429,10 @@ describe('approveMcpConfirmation', () => {
   );
 
   it('has a replay case for every operation', () => {
-    // deleteSession is not a publish action; its replay is covered in its own describe below.
-    expect([...OPS.map(([op]) => op), 'deleteSession'].sort()).toEqual([...MCP_CONFIRMATION_OPERATIONS].sort());
+    // deleteSession and startAgentExecution are not publish actions; their replays are covered in their own describes.
+    expect([...OPS.map(([op]) => op), 'deleteSession', 'startAgentExecution'].sort()).toEqual(
+      [...MCP_CONFIRMATION_OPERATIONS].sort()
+    );
   });
 
   it.each([
@@ -532,6 +538,69 @@ describe('approveMcpConfirmation for a notebook delete', () => {
 
     expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', errorCode: null, error: 'Session not found' });
     expect(m.refund).not.toHaveBeenCalled();
+  });
+});
+
+describe('approveMcpConfirmation for an agent run', () => {
+  const params = {
+    body: { session_id: 'sess-1', message: 'go', tools: ['web_fetch'] },
+    model: 'm',
+    approvedTools: ['web_fetch'],
+  };
+  const runRow = (over: Row = {}) =>
+    row({ operation: 'startAgentExecution', publicId: null, frozen: { params }, allowanceActionId: null, ...over });
+  const chatKey = {
+    ...freshKey,
+    scopes: ['ai:chat', 'agents:read'],
+    billingOwnerType: 'user',
+    organizationId: undefined,
+  };
+
+  it('starts the frozen run as the key, past no publish gate, and records the run', async () => {
+    m.validateById.mockResolvedValue(chatKey);
+    m.replayAgentRun.mockResolvedValue({ execution_id: 'run-1', session_id: 'sess-1' });
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.assertAiAccess).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }));
+    expect(m.replayAgentRun).toHaveBeenCalledWith(
+      OWNER,
+      params,
+      { keyId: 'key-1', scopes: ['ai:chat', 'agents:read'], billingOwnerType: 'user', organizationId: undefined },
+      logger
+    );
+    expect(m.assertOutbound).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, {
+      status: 'approved',
+      result: { execution_id: 'run-1', session_id: 'sess-1' },
+    });
+  });
+
+  it('fails with credential_revoked when the key lost ai:chat and ai:generate, starting nothing', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['agents:read', 'artifacts:publish'] });
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.replayAgentRun).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
+  });
+
+  it('records the refusal of a run the owner can no longer start', async () => {
+    m.validateById.mockResolvedValue(chatKey);
+    m.replayAgentRun.mockRejectedValue(new HTTPError(409, 'Too many agent runs'));
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', errorCode: null, error: 'Too many agent runs' });
   });
 });
 
