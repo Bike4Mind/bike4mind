@@ -166,7 +166,7 @@ describe('filterKnownTools', () => {
   });
 });
 
-// Mirrors the `wait: true` res.json({...}) in apps/client/pages/api/chat.ts.
+// Mirrors the `wait: true` res.json({...}) in apps/client/server/chatCompletion/turns/chatTurnRoute.ts.
 const waitBody = {
   ...baseAck,
   sessionId: 'session-1',

@@ -22,7 +22,7 @@ describe('OPERATION_HANDLERS', () => {
     expect(pending.sort()).toEqual(Object.keys(PENDING_ROUTES).sort());
   });
 
-  it.each(entries.filter(([, load]) => load !== null))(
+  it.each(entries.filter(([name, load]) => load !== null && name !== 'sendChatMessage'))(
     '%s loads the route file its OPERATIONS path names',
     async (name, load) => {
       const file = routeFile(OPERATIONS[name as keyof typeof OPERATIONS].path);
@@ -35,6 +35,18 @@ describe('OPERATION_HANDLERS', () => {
     },
     60_000
   );
+});
+
+describe('sendChatMessage', () => {
+  it('loads the hosted chat turn route, not the deprecated pages route, with the same body limit', async () => {
+    const loaded = await OPERATION_HANDLERS.sendChatMessage();
+    const hosted = await import('./sendChatMessageRoute');
+    const pages = await import('@pages/api/chat');
+    expect(typeof loaded.default).toBe('function');
+    expect(loaded.default).toBe(hosted.default);
+    expect(loaded.default).not.toBe(pages.default);
+    expect(routeBodyLimit(loaded)).toBe(routeBodyLimit(pages));
+  }, 60_000);
 });
 
 describe('routeBodyLimit', () => {
