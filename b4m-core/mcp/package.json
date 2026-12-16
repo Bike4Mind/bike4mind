@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/mcp",
-  "version": "2.3.15",
+  "version": "2.3.16",
   "publishConfig": {
     "access": "restricted"
   },
