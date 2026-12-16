@@ -206,7 +206,7 @@ export async function getRequestEntitlements(req: EntitlementRequest): Promise<E
 
 const completeEntitlementsByRequest = new WeakMap<EntitlementRequest, Promise<EntitlementKey[]>>();
 
-/** Audit-only resolution: never reuse a memo that may contain ordinary under-granting fallbacks. */
+/** Strict resolution for audits and gates that must not under-grant: never reuses a memo that may hold fallbacks. */
 export async function getCompleteRequestEntitlements(req: EntitlementRequest): Promise<EntitlementKey[]> {
   if (!req.user) return [];
   const cached = completeEntitlementsByRequest.get(req);

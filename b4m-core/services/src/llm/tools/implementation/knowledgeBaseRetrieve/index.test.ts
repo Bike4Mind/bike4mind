@@ -2231,3 +2231,31 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     ).not.toHaveBeenCalled();
   });
 });
+
+describe('retrieve_knowledge_content per-completion cap', () => {
+  async function callsUntilStopped(overrides: Partial<ToolContext>) {
+    const tool = knowledgeBaseRetrieveTool.implementation(makeContext(overrides), undefined);
+    for (let calls = 1; calls <= 12; calls++) {
+      const out = (await tool.toolFn({ file_id: FILE_ID })) as string;
+      if (out.includes('STOP retrieving')) return { calls, out };
+    }
+    throw new Error('never capped');
+  }
+
+  it('keeps the default of 2 retrieves', async () => {
+    const { calls, out } = await callsUntilStopped({});
+    expect(calls).toBe(3);
+    expect(out).toContain('already retrieved 2 documents');
+  });
+
+  it('honours the session override and reports it in the stop reply', async () => {
+    const { calls, out } = await callsUntilStopped({ sessionKbMaxRetrieves: 4 });
+    expect(calls).toBe(5);
+    expect(out).toContain('already retrieved 4 documents');
+  });
+
+  it('falls back to the default for an out-of-bounds override', async () => {
+    expect((await callsUntilStopped({ sessionKbMaxRetrieves: 11 })).calls).toBe(3);
+    expect((await callsUntilStopped({ sessionKbMaxRetrieves: 1.5 })).calls).toBe(3);
+  });
+});

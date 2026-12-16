@@ -179,23 +179,29 @@ export function useBatchUpload() {
       }
       let createdBatchId: string | undefined;
       try {
-        const result = await runBatchUpload({
-          updateUploadProgress,
-          setStep,
-          setRecoverableLake,
-          onBatchCreated: batchId => {
-            createdBatchId = batchId;
-            pendingFileReadiness.set(batchId, { startedAt });
-            queryClient.invalidateQueries({ queryKey: dataLakeKeys.activeBatches });
-          },
-          onUploadComplete: () => {
-            queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
-            // First lake unlocks the 'datalakes' gear; first file unlocks 'files'.
-            // Show their rewards without waiting out the gears/status staleTime.
-            invalidateGearsStatusWhileLocked(queryClient, ['datalakes', 'files']);
-          },
-          refreshUser: () => useUser.getState().refreshUser(),
-        });
+        // Read at mutation time to avoid a stale closure.
+        const { config, allFiles, targetLake, optionalSteps, pendingDriveFolder, recoverableLake, createSource } =
+          useDataLakeWizardStore.getState();
+        const result = await runBatchUpload(
+          { config, allFiles, targetLake, optionalSteps, pendingDriveFolder, recoverableLake, createSource },
+          {
+            updateUploadProgress,
+            setStep,
+            setRecoverableLake,
+            onBatchCreated: batchId => {
+              createdBatchId = batchId;
+              pendingFileReadiness.set(batchId, { startedAt });
+              queryClient.invalidateQueries({ queryKey: dataLakeKeys.activeBatches });
+            },
+            onUploadComplete: () => {
+              queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+              // First lake unlocks the 'datalakes' gear; first file unlocks 'files'.
+              // Show their rewards without waiting out the gears/status staleTime.
+              invalidateGearsStatusWhileLocked(queryClient, ['datalakes', 'files']);
+            },
+            refreshUser: () => useUser.getState().refreshUser(),
+          }
+        );
         if (result.batchId) {
           const pending = pendingFileReadiness.get(result.batchId);
           if (pending) pending.uploadedFiles = result.uploadedCount;
@@ -282,7 +288,8 @@ export function useCreateLakeFromDrive() {
       }
 
       // Read at mutation time to avoid a stale closure, as everywhere else in this module.
-      const { config, pendingDriveFolder, targetLake, recoverableLake } = useDataLakeWizardStore.getState();
+      const { config, pendingDriveFolder, targetLake, recoverableLake, createSource } =
+        useDataLakeWizardStore.getState();
       if (!pendingDriveFolder) throw new Error('No Google Drive folder selected');
       // Append mode never reaches here - it has a lake, so DriveConnectAction connects directly.
       if (targetLake) throw new Error('This data lake already exists - connect Drive from its header instead');
@@ -295,7 +302,7 @@ export function useCreateLakeFromDrive() {
         id: dataLakeId,
         status: lakeStatus,
         slug,
-      } = await resolveCreateModeLake(config, tagPrefix, recoverableLake, setRecoverableLake);
+      } = await resolveCreateModeLake(config, tagPrefix, createSource, recoverableLake, setRecoverableLake);
 
       setStep('upload');
       updateUploadProgress({

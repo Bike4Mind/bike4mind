@@ -8354,8 +8354,8 @@ export const settingsMap = {
     defaultValue: false,
     description:
       'When on, creating a data lake and connecting Google Drive or GitHub to one need paid standing: an active ' +
-      'paid subscription (an org seat included) or a credit purchase, or an organization on a paid plan for an ' +
-      'org lake. Admins and developers are exempt. Off by default.',
+      'paid subscription (an org seat included), a credit purchase, or a subscriber entitlement granted without ' +
+      'a subscription, or an organization on a paid plan for an org lake. Admins and developers are exempt. Off by default.',
     category: 'AI',
     group: API_SERVICE_GROUPS.DATA_LAKE_LIMITS.id,
     order: 2,
