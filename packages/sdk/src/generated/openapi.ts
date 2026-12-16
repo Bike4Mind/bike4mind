@@ -4644,6 +4644,13 @@ export interface components {
       /** Format: date-time */
       trustedAfter?: string;
     };
+    startAgentExecutionResponse502: {
+      error: string;
+      request_id?: string;
+      /** @enum {boolean} */
+      dispatch_unconfirmed?: true;
+      execution_id?: string;
+    };
     /**
      * @example {
      *       "session_id": "<sessionId>",
@@ -22702,7 +22709,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The executor could not be dispatched. The run did not start, so a retry is safe. */
+      /** @description The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before starting another run. */
       502: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22722,7 +22729,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['startAgentExecutionResponse502'];
         };
       };
     };

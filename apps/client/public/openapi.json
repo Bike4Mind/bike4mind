@@ -1428,6 +1428,29 @@
           "error"
         ]
       },
+      "startAgentExecutionResponse502": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "dispatch_unconfirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "execution_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "startAgentExecutionRequest": {
         "type": "object",
         "properties": {
@@ -55288,11 +55311,11 @@
             }
           },
           "502": {
-            "description": "The executor could not be dispatched. The run did not start, so a retry is safe.",
+            "description": "The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before starting another run.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/startAgentExecutionResponse502"
                 }
               }
             },

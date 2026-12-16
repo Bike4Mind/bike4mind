@@ -22,6 +22,7 @@ import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import {
   CONFIDENCE_OVERRIDES_FORBIDDEN,
   resolveRunOrg,
@@ -144,7 +145,12 @@ export function assertAgentRunStarted(
     case 'concurrent_limit':
       throw new ConflictError(result.message);
     case 'dispatch_failed':
-      throw new BadGatewayError(result.message);
+      throw new BadGatewayError(
+        result.message,
+        result.dispatchUnconfirmed && result.executionId
+          ? { dispatch_unconfirmed: true, execution_id: result.executionId }
+          : undefined
+      );
   }
 }
 
@@ -160,7 +166,8 @@ interface FrozenAgentRun {
  * UserApiKey can be replayed, so a connector (whose keyId is a grant id) is refused here, as a notebook delete is.
  */
 export async function requestAgentRunConfirmation(input: {
-  userId: string;
+  user: NonNullable<Parameters<typeof assertOutboundActionAllowed>[0]>;
+  request?: Parameters<typeof assertOutboundActionAllowed>[1];
   apiKeyInfo: StartAgentExecutionInput['apiKeyInfo'];
   body: AgentExecutionStartRequest;
   model: string;
@@ -171,8 +178,9 @@ export async function requestAgentRunConfirmation(input: {
   if (!isValidObjectId(credentialKeyId) || !(await UserApiKey.exists({ _id: credentialKeyId }))) {
     throw new ForbiddenError(CONNECTOR_AGENT_RUN_REFUSED);
   }
+  const userId = input.user.id;
   // The same 404 the run would give, so a key cannot park a confirmation on someone else's notebook.
-  if (!(await sessionRepository.findByIdAndUserId(input.body.session_id, input.userId))) {
+  if (!(await sessionRepository.findByIdAndUserId(input.body.session_id, userId))) {
     throw new NotFoundError('Session not found');
   }
   // The refusals the start would give, so the owner is never asked to approve a run that cannot start.
@@ -181,7 +189,7 @@ export async function requestAgentRunConfirmation(input: {
   }
   const org = await resolveRunOrg(
     {
-      userId: input.userId,
+      userId,
       apiKeyInfo: input.apiKeyInfo,
       organizationId: input.body.organization_id,
       enabledTools: input.body.tools,
@@ -189,9 +197,10 @@ export async function requestAgentRunConfirmation(input: {
     input.logger
   );
   if (!org.ok) assertAgentRunStarted(org);
+  await assertOutboundActionAllowed(input.user, input.request);
   const frozen: FrozenAgentRun = { body: input.body, model: input.model, approvedTools: input.outboundTools };
   const pending = await mcpConfirmationRepository.create({
-    userId: input.userId,
+    userId,
     credentialKeyId,
     operation: 'startAgentExecution',
     publicId: null,

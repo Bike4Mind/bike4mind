@@ -166,6 +166,16 @@ describe('agents toolset', () => {
     }
   });
 
+  it('run_agent gives callers the pollable execution ID when dispatch is unconfirmed', async () => {
+    const transport = routed({
+      startAgentExecution: () => json(502, { dispatch_unconfirmed: true, execution_id: RUN }),
+    });
+    const res = await call(transport, 'run_agent', { message: 'go', notebook_id: NOTEBOOK });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toContain(`Check agent_run:${RUN} with wait_for_job`);
+    expect(transport.call).toHaveBeenCalledTimes(1);
+  });
+
   it('run_agent names no notebook it did not create', async () => {
     const given = routed({ startAgentExecution: () => json(409, { error: 'too many' }) });
     expect(resultText(await call(given, 'run_agent', { message: 'go', notebook_id: NOTEBOOK }))).not.toMatch(

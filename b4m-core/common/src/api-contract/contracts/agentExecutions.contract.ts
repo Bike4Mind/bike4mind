@@ -109,8 +109,13 @@ export const startAgentExecutionContract = defineEndpoint({
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
     502: {
-      description: 'The executor could not be dispatched. The run did not start, so a retry is safe.',
-      schema: ApiErrorSchema,
+      description:
+        'The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before ' +
+        'starting another run.',
+      schema: ApiErrorSchema.extend({
+        dispatch_unconfirmed: z.literal(true).optional(),
+        execution_id: z.string().optional(),
+      }),
     },
   },
   codeSample: {

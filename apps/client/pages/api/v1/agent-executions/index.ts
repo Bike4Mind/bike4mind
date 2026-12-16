@@ -24,7 +24,6 @@ import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { startAgentExecution } from '@server/utils/startAgentExecution';
 import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import { isMcpKey } from '@server/mcp/hosted/credential';
-import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import {
   agentRunStartInput,
   assertAgentRunStarted,
@@ -84,9 +83,9 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
     mcpPolicy = mcpAgentRunToolPolicy(req, body.tools);
     refuseNeverGrantedTools(mcpPolicy.refused);
     if (mcpPolicy.needsApproval.length > 0) {
-      await assertOutboundActionAllowed(req.user, req);
       await requestAgentRunConfirmation({
-        userId: req.user.id,
+        user: req.user,
+        request: req,
         apiKeyInfo: req.apiKeyInfo,
         body,
         model,

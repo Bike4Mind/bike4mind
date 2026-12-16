@@ -139,6 +139,8 @@ export const runAgent = defineTool({
       id?: unknown;
       confirmation_id?: unknown;
       confirm_url?: unknown;
+      dispatch_unconfirmed?: unknown;
+      execution_id?: unknown;
     };
     if (res.status === 202 && body.status === 'needs_confirmation') {
       if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
@@ -152,6 +154,12 @@ export const runAgent = defineTool({
     if (res.status === 409) {
       return withCreatedNotebook(
         fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
+      );
+    }
+    if (res.status === 502 && body.dispatch_unconfirmed === true && isObjectId(body.execution_id)) {
+      return fail(
+        `The agent run may have started in notebook ${sessionId}. Check agent_run:${body.execution_id} with ` +
+          'wait_for_job before starting another run.'
       );
     }
     if (res.status !== 202) {
