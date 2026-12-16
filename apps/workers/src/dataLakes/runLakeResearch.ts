@@ -39,6 +39,7 @@ import type {
 } from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { admitProposedSource } from '@bike4mind/server-utils/dataLakes/proposalAdmissionDeps';
 import { serializeLakeClaim } from '@bike4mind/server-utils/dataLakes/serializeLakeClaim';
@@ -408,6 +409,8 @@ export async function runLakeResearch(
         // makes the settlement agree with the pre-flight in startResearchRun, which refuses to start
         // a run the owner cannot cover.
         forceCreditBilling: true,
+        // The key or grant that started the run gets the settled credits on its meter; the owner still pays.
+        apiKeyId: claimed.apiKeyId ?? undefined,
       },
       {
         db: {
@@ -416,6 +419,7 @@ export async function runLakeResearch(
           creditTransactions: creditTransactionRepository,
           users: userRepository,
           organizations: organizationRepository,
+          keySpend: keySpendMeterDb,
         },
         logger,
       }

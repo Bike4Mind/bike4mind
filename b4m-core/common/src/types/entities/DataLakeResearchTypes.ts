@@ -649,6 +649,8 @@ export interface IDataLakeResearchRun {
   trigger: ResearchRunTrigger;
   /** Who started it. Absent for a scheduled run, which has no human behind it. */
   startedByUserId?: string | null;
+  /** The API key or connector grant that started it, for its spend meter. Never public. */
+  apiKeyId?: string | null;
   status: ResearchRunStatus;
   startedAt?: Date | null;
   completedAt?: Date | null;
