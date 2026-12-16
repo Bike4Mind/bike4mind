@@ -146,7 +146,7 @@ Manage automatic execution with slash commands:
 
 - `/trusted` shows the folder-trust status for the project and lists every trusted tool.
 - `/trust <tool-name>` trusts a tool and asks where to save that choice: this project only, the whole team, or globally. The two project choices need a trusted folder. A tool that cannot be trusted, or that your configuration denies, is refused. See [Trusting tools](./tools.md#trusting-tools) for how each choice is saved.
-- `/untrust <tool-name>` removes a tool from the trusted list for this session and from `~/.bike4mind/config.json`, and prints `Tool '<tool-name>' removed from trusted list`. A trust saved in the project's `.bike4mind/local.json` or `.bike4mind/config.json` stays in that file.
+- `/untrust <tool-name>` removes a tool from the trusted list for this session, from `~/.bike4mind/config.json` and from the project's `.bike4mind/local.json`, then names the lists it changed, or says the tool was trusted in neither.
 
 See [Commands](./commands.md#tool-permission-commands) for the full behavior.
 
