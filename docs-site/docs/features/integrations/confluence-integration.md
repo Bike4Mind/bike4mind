@@ -68,7 +68,7 @@ Page content is stored in Confluence Storage Format (XHTML-based). The create an
 
 ### Search (CQL)
 
-Search Confluence with CQL (Confluence Query Language). A query that does not look like CQL is turned into a page title search:
+Search Confluence with CQL (Confluence Query Language). The search tool treats a query as CQL only when it contains one of the lowercase words `type`, `space`, `text`, `title`, `created` or `modified` followed by `=` or `~` (spaces in between are allowed); any other query, such as `label = "architecture"` on its own, is turned into a page title search. A CQL query without a `type =` clause is limited to pages:
 
 - *"Search for pages about authentication"*
 - *"Find recently updated pages in the Engineering space"*
@@ -102,8 +102,8 @@ The update and delete comment tools are limited to comments you authored.
 
 | Action | What It Does |
 |---|---|
-| List attachments | Show all files attached to a page |
-| Upload attachment | Upload a file (supports Slack files and base64 content). Images are embedded in the page body; other file types are linked with a file-viewer macro |
+| List attachments | List the files attached to a page (50 by default, up to 100 per call) |
+| Upload attachment | Upload a file (supports Slack files and base64 content). Images are embedded in the page body; other file types are added with a `view-file` macro |
 | Download attachment | Download a file by ID (returns base64-encoded content) |
 | Delete attachment | Remove a file from a page |
 
@@ -111,7 +111,7 @@ The update and delete comment tools are limited to comments you authored.
 
 | Action | What It Does |
 |---|---|
-| List spaces | Browse all available Confluence spaces |
+| List spaces | List available Confluence spaces (20 by default, up to 50 per call) |
 | Get space | View space details by key |
 | Personal space | Access your personal Confluence space |
 
@@ -134,7 +134,7 @@ It also requests these granular scopes: `read:page:confluence`, `write:page:conf
 Atlassian can rate limit Confluence API requests with a `429` status.
 
 :::info Rate Limit Behavior
-When a request gets a `429`, Bike4Mind retries it once after the `Retry-After` delay (5 seconds if none is given, plus up to 1 second of jitter, capped at 10 seconds). If the retry is also limited, the error is returned to the conversation.
+When a request gets a `429`, Bike4Mind retries it once after the `Retry-After` delay (5 seconds if none is given, plus up to 1 second of jitter, capped at 10 seconds). If the retry is also limited, the error is returned to the conversation. Attachment uploads and downloads are not retried.
 :::
 
 ## Known Limitations
@@ -151,6 +151,8 @@ When Atlassian rejects a request, the tool returns the error to the conversation
 
 - A `401` or `403` response produces "Confluence API returned 401" (or 403) followed by Atlassian's message and a note that the OAuth token may have expired and that you should confirm you have permission to view the page or space. If the token expired, reconnect Atlassian in your profile **Integrations** tab.
 - Any other error status produces "Confluence API Error", the status code, and Atlassian's message.
+- Attachment uploads and downloads report their own errors: "Confluence attachment upload error" or "Failed to download attachment", with the status code.
+- A `403` while creating a comment produces "Permission Denied (403). Check 'write:comment:confluence' scope."
 - A `429` response is retried once, as described under Rate Limits.
 
 ## Troubleshooting

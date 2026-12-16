@@ -20,7 +20,7 @@ A Data Lake groups files under a common tag prefix and makes them available to A
 
 ## Access Control
 
-A lake can declare a required user tag, a required entitlement key, or both. The two are independent: a user who satisfies either requirement is granted access. A lake that is scoped to an organization also requires the user to belong to that organization, so a tag holder outside the organization is refused. A lake that declares neither a requirement nor an organization is private to its owner unless it is public. A public lake still honors any requirement it declares.
+A lake can declare a required user tag, a required entitlement key, or both. The two are independent: a user who satisfies either requirement is granted access. A lake that is scoped to an organization also requires the user to belong to that organization, so a tag holder outside the organization is refused. A lake that declares neither a requirement nor an organization, and is not public, is private: only the people who manage it and the people it is shared with can read it. A public lake still honors any requirement it declares.
 
 When an AI tool performs a knowledge base search, it automatically resolves which Data Lakes the current user can access.
 
@@ -54,7 +54,7 @@ This holds for a lake the assistant creates from chat with the **Save to Data La
 
 ## Lake page
 
-Each lake has its own page at `/lakes/<lake-id>`. You open it with **Open page** on a lake's details in the Data Lakes manager, in the lake settings dialog, or on a lake card in Discover. A followed or public lake in the manager's list also opens its page directly.
+Each lake has its own page at `/lakes/<lake-id>`. You open it with **Open page** on a lake's details in the Data Lakes manager, in the lake settings dialog, or on a lake card in Discover. A followed or public lake in the manager's list, other than a built-in lake, also opens its page directly.
 
 The header shows the lake's name, description, status and visibility. **Start chat** starts a conversation grounded on the lake. You see **Follow** on a public lake you do not manage, when lake following is enabled. You see **Settings** on a lake you manage, and it opens the lake settings in a side sheet.
 
@@ -70,15 +70,9 @@ You can link to a tab with `?tab=decisions`, `?tab=new` or `?tab=knows`. If you 
 
 The daily digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. On a day when none of your lakes has anything new, you get no email.
 
-To turn it on, open the lake's page, open the **More** menu in the header and choose **Email me a daily digest**. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
+To turn it on, open the lake's page, open the more options menu (the three-dot button) in the header and choose **Email me a daily digest**. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
 
 Subscribing is separate from following. Unfollowing a lake does not turn its digest off. If you lose access to a lake, its section stops appearing, and you can still remove the subscription.
-
-## Use Cases
-
-- **Domain-specific knowledge** -- upload medical literature, legal documents, or technical manuals and scope retrieval to authorized users
-- **Organization knowledge bases** -- each org can maintain its own curated content
-- **Product documentation** -- give AI access to internal docs for support workflows
 
 ## FAQ
 
@@ -95,10 +89,10 @@ Choose **Add files** on the lake to upload them, or **Add existing files** in it
 Only if the key was *bound* to that lake when it was minted. Creating a session can name
 `preauthorizedLakeIds` to admit a lake the creator manages but is not a member of; for an API-key
 caller that admission additionally requires the key itself to carry the lake in its binding list.
-Bindings are set at mint time by an administrator (Admin -> Users -> Generate API Key), can only
+Bindings are set at mint time by an administrator (**Generate API Key** on a user under **Admin > Users**), can only
 name lakes the key's owner already manages, and cannot be added to an existing key -- which is what
 stops a leaked key from reaching every lake its owner manages. A caller whose key lacks the binding
-gets `403 This API key is not bound to data lake <id>`; the fix is a newly minted key, not a
+gets a 403 that starts `This API key is not bound to data lake <id>`; the fix is a newly minted key, not a
 permission change.
 
 **Why does a reply say "Searched part of your library, so this answer may be incomplete."?**
@@ -109,11 +103,11 @@ note, and **Details** lists the specific reasons. The important consequence is w
 on a partial scan is not evidence that the library holds nothing relevant. Narrow the question, or
 wait if the banner says documents are still being indexed.
 
-**I got "this data lake moved to '...' while it was being archived/deleted/restored". What happened?**
-Two lifecycle actions ran on the same lake at once -- for example Archive and Delete were both
-started from the lake's panel before the first finished. Only one of them can complete, and the
-other reports this instead of overwriting it. The message names the status that won; the lake is in
-that state and is safe to act on from there. Re-run the action you wanted if it is still available.
+**I got "This data lake moved to '...' while it was being archived" (or deleted, restored, promoted or demoted). What happened?**
+Two lifecycle actions ran on the same lake at once, for example an archive and a delete started
+before the first one finished. Only one of them completes, and the other reports this instead of
+overwriting it. The message names the status the lake moved to. Re-run the action you wanted if it
+is still available.
 
 **I saved a research configuration and nothing new appeared in the lake's History tab. Why?**
 History records a research-configuration edit only when a setting meaningfully changes. Saving the same values again, or reordering the same list entries, adds no row. See [History and Undo](./data-lake-research.md#history-and-undo).
@@ -134,7 +128,7 @@ Often, from the lake's **History** tab. See [History and Undo](./data-lake-resea
 On an organization Data Lake, an organization owner or manager (or a platform admin). On a
 personal Data Lake, only the person who created it: the folder syncs using their own linked Google
 Drive, so unlinking Google Drive from their profile stops that sync until they link it again and
-reconnect the folder. Either way the Data Lake must be connector-fed and not archived. A curated
+reconnect the folder. Either way the Data Lake must be connector-fed and in the Draft or Live status. A curated
 Data Lake must be switched to connector-fed in its settings first. A Drive folder can feed only one
 Data Lake, personal or organization. To move a Drive-fed Data Lake into or out of an organization,
 disconnect its folder first and reconnect it afterwards.
@@ -142,7 +136,7 @@ disconnect its folder first and reconnect it afterwards.
 **Who can connect a GitHub repository to a Data Lake, and what if the lake is curated?**
 On an organization Data Lake, an organization owner or manager (or a platform admin). On a personal
 Data Lake, only the person who created it, who is also the only one who can re-sync or disconnect it.
-The Data Lake must be connector-fed and not archived. A repository can feed only one Data Lake,
+The Data Lake must be connector-fed and in the Draft or Live status. A repository can feed only one Data Lake,
 personal or organization. To move a GitHub-fed Data Lake into or out of an organization, disconnect
 its repository first and reconnect it afterwards.
 On a curated Data Lake, **Connect GitHub** offers to switch it to connector-fed for you. The switch
@@ -169,7 +163,7 @@ be undone. The confirmation dialog shows how many files will be deleted before y
 you uploaded by hand are kept.
 
 **Why does my Drive connection say "Disconnecting"?**
-The files are removed in the background, so a large folder can take a few minutes. Until that
+The files are removed in the background. Until that
 finishes the connection shows **Disconnecting** and cannot be synced. If it stops making progress,
 a **Retry disconnect** button appears.
 
@@ -182,8 +176,8 @@ Sync skips files it cannot ingest, for example a file over the size limit, a fil
 be imported, or a GitHub file that is not text. When files were skipped,
 the Data Lake manager shows a chip such as **3 files not ingested** to anyone who can manage the
 lake. Click it to see each file by name with the reason it was skipped. A file leaves the list once
-it ingests or is removed from the folder or repository. Files skipped because they could not be
-downloaded, or because the lake owner's storage was full, are retried on a later sync.
+it ingests or is removed from the folder or repository. Files skipped because the lake owner's
+storage was full are retried on a later sync.
 
 ## Related
 

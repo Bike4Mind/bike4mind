@@ -26,7 +26,7 @@ In the **AI Settings** dialog, open **Advanced Settings** and choose **Reasoning
 
 On adaptive Claude models, an explicit effort overrides the separate **Thinking** setting. **None** turns reasoning off even when Thinking is on; another level enables reasoning even when Thinking is off. **Auto** follows Thinking and the model's defaults.
 
-Your preference is shared across models. Web chat adjusts it for each attempt, including a fallback: an unsupported **None** is raised to the model's lowest effort, and **Extra High (Best)** becomes **High (Best)** on OpenAI models where the app does not offer Extra High. GPT-5.2 keeps Extra High. Opening settings on a model that does not offer your saved level resets the preference to **Auto**; previewing a different model leaves it alone.
+Your preference is shared across models. Web chat adjusts it for each attempt, including a fallback: an unsupported **None** is raised to the model's lowest effort, and **Extra High (Best)** becomes **High (Best)** on OpenAI models where the app does not offer **Extra High (Best)**. GPT-5.2 keeps **Extra High (Best)**. Opening settings on a model that does not offer your saved level resets the preference to **Auto**; previewing a different model leaves it alone.
 
 If the selector is missing on an older Claude model, use its separate **Thinking** control instead. A model that does not support thinking has no reasoning-effort selector.
 
@@ -78,12 +78,12 @@ Anthropic models are listed from both the Anthropic API and AWS Bedrock, except 
 
 ### Local Models (Ollama)
 
-If your administrator has configured an Ollama server, the models installed on it appear in your model picker. Requests go to that server. A model whose Ollama tag ends in `cloud` (for example `gemma4:cloud`) runs on Ollama's cloud service, so it leaves your server.
+If your administrator has configured an Ollama server, the models installed on it appear in your model picker. Requests go to that server. Ollama can also serve cloud models through the same server; inference for those runs on Ollama's cloud service, so the request leaves your server.
 
 #### Desktop: turn local thinking on or off
 
 In Desktop, select an Ollama model that can think. The conversation's reasoning picker shows
-**Thinking: On** or **Thinking: Off** instead of effort levels. Open it and choose **On** to
+**Thinking: On** or **Thinking: Off** instead of effort levels. In the compact composer row it is hidden while thinking is on. Open it and choose **On** to
 think before answering, or **Off** to answer straight away. A model that always thinks shows
 "This model always thinks." for **Off** and cannot be switched off.
 
@@ -132,7 +132,7 @@ FLUX 3 Video generates text-to-video clips from 5 to 20 whole seconds at 16:9, 9
 
 Resolution names represent BFL output classes. At 16:9, HD delivers 1280 x 704 and FHD delivers 1920 x 1088. See [BFL video specifications](https://docs.bfl.ai/flux_3/flux3_video) and [provider pricing](https://bfl.ai/pricing).
 
-If FLUX 3 Video is missing from your available models, check that your BFL API key is configured and that the model is enabled by your administrator. A rejected request needs a valid key and supported duration, resolution, and aspect ratio; do not repeatedly resubmit a job whose outcome is unknown.
+If FLUX 3 Video is missing from your available models, check that your BFL API key is configured and that the model is enabled by your administrator.
 
 Veo 3.1 Fast was retired on 2026-10-22 and no longer accepts new jobs; use Gemini Omni Flash instead.
 

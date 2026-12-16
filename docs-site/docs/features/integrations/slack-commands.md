@@ -76,7 +76,7 @@ Agents take natural language, not fixed syntax. Examples:
 @analyst analyze this week's discussions
 @researcher find all conversations about [topic]
 @agent list files
-@agent share latest file
+@agent share my latest file
 @agent generate an image of a sunset
 ```
 

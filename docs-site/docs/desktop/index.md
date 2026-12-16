@@ -37,7 +37,7 @@ The account menu also holds **Customize**, **Models** (the model catalog), **Bil
 
 - **The web app** at [app.bike4mind.com](https://app.bike4mind.com) runs in your browser. Desktop signs in to the same account (or to a server you choose) and uses its hosted models, and **Open Bike4Mind web** in the account menu takes you there.
 - **Desktop** also runs tools on your computer: it reads and edits files in folders you share, runs shell commands, and works in Git repositories, behind the approvals you choose. See [Approvals and the sandbox](./approvals-and-sandbox.md).
-- **Desktop works without an account** for local models: choose **Use local models** on the sign-in screen to chat with Ollama models on your computer. See [Local models](./local-models.md).
+- **Desktop works without an account** for local models: choose **Use local models** on the sign-in screen to chat without signing in. See [Local models](./local-models.md).
 - **The [CLI](../cli/index.md)** runs in your terminal. It reads the model servers you add in Desktop, so the two share that list.
 
 ## In this section
