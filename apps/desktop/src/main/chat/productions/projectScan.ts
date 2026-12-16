@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
  * Reads a linked project folder for a Studio production with plain code and no model call: a short fixed list of
  * files (package.json, README, index.html, the theme stylesheets, the Tailwind config) and the logo's path. Nothing
  * outside that list is opened, so build output, lock files, tests, `.env` and key material are never read. The
- * result feeds the Brief's pre-fill (registerProductions.ts) and Direct's project kit (projectKit.ts).
+ * result feeds Direct's project kit (projectKit.ts) and is shaped for the Brief's pre-fill.
  */
 
 export interface ProjectScan {
@@ -249,6 +249,7 @@ export function firstFontFamily(value: string): string | undefined {
       .replace(/^['"]|['"]$/g, '')
       .trim();
     if (!family || family.includes('(') || GENERIC_FONTS.has(family.toLowerCase())) continue;
+    if (/^[\d.]/.test(family)) return undefined;
     return /^[\w .-]{1,100}$/.test(family) ? family : undefined;
   }
   return undefined;
@@ -280,6 +281,8 @@ function rankColors(entries: Array<{ name: string; color: string }>): string[] {
   return [...new Set(ordered.map(entry => entry.color))].slice(0, COLORS_MAX);
 }
 
+const FONT_FAMILY_VARIABLE = /^(?!.*(size|weight|height|spacing|style|feature|variation|mono|code))(.*-)?font(-|$)/i;
+
 /** Colours and the font from a stylesheet's `:root` / `@theme` variables and its body font. */
 export function parseCssTheme(css: string): { colors: string[]; fontFamily?: string } {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -288,7 +291,7 @@ export function parseCssTheme(css: string): { colors: string[]; fontFamily?: str
   for (const block of text.matchAll(/(?::root|@theme)\b[^{]*\{([^}]*)\}/g)) {
     for (const declaration of block[1]!.matchAll(/--([\w-]+)\s*:\s*([^;]+);?/g)) {
       const [name, value] = [declaration[1]!, declaration[2]!];
-      if (/font/i.test(name)) fontFamily ??= firstFontFamily(value);
+      if (FONT_FAMILY_VARIABLE.test(name)) fontFamily ??= firstFontFamily(value);
       const color = hexColor(value);
       if (color) colors.push({ name, color });
     }

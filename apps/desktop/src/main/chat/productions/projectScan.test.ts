@@ -130,6 +130,11 @@ describe('parsers', () => {
         ':root { --bg: #fff; --text: rgb(17, 17, 17); --color-accent: #FF6600; --font-sans: var(--x), "Geist", sans-serif; }'
       )
     ).toEqual({ colors: ['#ff6600', '#111111', '#ffffff'], fontFamily: 'Geist' });
+    expect(
+      parseCssTheme(
+        ':root { --font-size-base: 16px; --font-weight-bold: 700; --font-mono: "Fira Code"; --font-body: "Inter"; }'
+      )
+    ).toEqual({ colors: [], fontFamily: 'Inter' });
     expect(parseCssTheme('body { font-family: -apple-system, "Lato", serif; }')).toEqual({
       colors: [],
       fontFamily: 'Lato',
