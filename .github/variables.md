@@ -136,7 +136,7 @@ Set all variables per environment for complete separation:
 # Staging
 STAGING_SERVER_DOMAIN: staging.<your-domain>
 STAGING_VPC_ID: vpc-87654321
-STAGING_HOSTED_ZONE: bike4mind.com
+STAGING_HOSTED_ZONE: <your-domain>
 STAGING_ECR_CACHE_REPO: 123456789012.dkr.ecr.us-east-2.amazonaws.com/staging-cache
 
 # Production
@@ -160,7 +160,7 @@ PROD_ECR_CACHE_REPO: 987654321098.dkr.ecr.us-east-2.amazonaws.com/prod-cache
 | `STAGING_VPC_ID` | `vpc-87654321` | Staging-specific VPC ID |
 | `PROD_VPC_ID` | `vpc-11223344` | Production-specific VPC ID |
 | `HOSTED_ZONE` | `bike4mind.com` | Common hosted zone (fallback) |
-| `STAGING_HOSTED_ZONE` | `bike4mind.com` | Staging-specific hosted zone |
+| `STAGING_HOSTED_ZONE` | `<your-domain>` | Staging-specific hosted zone |
 | `PROD_HOSTED_ZONE` | `bike4mind.com` | Production-specific hosted zone |
 | `ECR_CACHE_REPO` | `123456789012.dkr.ecr.us-east-2.amazonaws.com/cache` | Common ECR repo (fallback) |
 | `STAGING_ECR_CACHE_REPO` | `123456789012.dkr.ecr.us-east-2.amazonaws.com/staging-cache` | Staging-specific ECR repo |
