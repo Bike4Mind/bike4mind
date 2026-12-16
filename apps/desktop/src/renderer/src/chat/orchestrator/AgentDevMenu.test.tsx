@@ -110,6 +110,18 @@ describe('AgentDevMenu', () => {
     expect(el('session-copy-toast').textContent).toContain('Debug info copied');
   });
 
+  it('copies the session engine and the model that ran instead of the model provider', async () => {
+    const other = agentFixture('6751c0ffee1234567890abcd', 'working', {
+      model: 'claude-sonnet-5-5',
+      debug: { ...fullDebug, engine: 'codex', ranModel: 'gpt-5.5' },
+    });
+    await themed.render(<Harness agent={other} />);
+    await choose('orchestrator-peek-copy-debug-btn');
+    const text = String(writeText.mock.calls[0]?.[0]);
+    expect(text).toContain('Engine: codex');
+    expect(text).toContain('Model: gpt-5.5 (selected: claude-sonnet-5-5)');
+  });
+
   it('leaves the title out of the debug block in Presenter mode', async () => {
     await themed.render(<Harness agent={full} presenting />);
     await choose('orchestrator-peek-copy-debug-btn');
