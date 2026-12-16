@@ -1155,9 +1155,12 @@ export async function shellApproval(
   })) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
   }
-  // Outbound writes still need a classification for the saved rule and the approval card.
+  // Report metadata edits for the standing rule without changing how the scan groups those commands.
   for (const [code, sentence] of shellEffectReasons(scan.commands)) {
-    reasonList.push(shellReason(code, sentence, { auto: code !== 'outbound-write' }));
+    const auto =
+      code !== 'outbound-write' ||
+      shellEffectReasons(scan.commands, { includeThreadMetadata: false }).some(([reason]) => reason === code);
+    reasonList.push(shellReason(code, sentence, { auto }));
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);

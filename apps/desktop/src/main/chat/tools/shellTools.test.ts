@@ -430,9 +430,9 @@ describe('bash_execute', () => {
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');
   });
 
-  it('reports an outbound write without stopping auto mode', async () => {
+  it('reports a request that sends a change to another service for per-command checks', async () => {
     const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
-    expect(prompt?.askInAuto).toBeUndefined();
+    expect(prompt?.askInAuto).toBe(true);
     expect(prompt?.askInFull).toBeUndefined();
     expect(prompt?.reasonCodes).toContain('outbound-write');
   });

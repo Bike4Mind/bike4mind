@@ -17,7 +17,8 @@ import {
  * module's) and shellTools.ts (which assigns effects and mode stops).
  */
 export function shellEffectReasons(
-  commands: readonly { words: string; nestedWords?: readonly string[] }[]
+  commands: readonly { words: string; nestedWords?: readonly string[] }[],
+  { includeThreadMetadata = true } = {}
 ): CodedReason[] {
   const reasons: CodedReason[] = [];
   const add = (code: ApprovalReasonCode, sentence: string): void => {
@@ -25,7 +26,7 @@ export function shellEffectReasons(
   };
   for (const text of commands.flatMap(command => [command.words, ...(command.nestedWords ?? [])])) {
     const { words, invoked } = commandWords(text);
-    if (writesRemotely(words)) {
+    if (writesRemotely(words, includeThreadMetadata)) {
       add('outbound-write', 'Sends a change to another service, such as a request with a body or a comment.');
     }
     if (prunesBroadly(words)) add('broad-cleanup', 'Removes every unused container image, build cache or container.');
@@ -37,7 +38,7 @@ export function shellEffectReasons(
   return reasons;
 }
 
-function writesRemotely(words: readonly string[]): boolean {
+function writesRemotely(words: readonly string[], includeThreadMetadata: boolean): boolean {
   switch (words[0]) {
     case 'curl':
       return curlWrites(words);
@@ -48,7 +49,7 @@ function writesRemotely(words: readonly string[]): boolean {
     case 'xh':
       return httpieWrites(words);
     case 'gh':
-      return ghWrites(words);
+      return ghWrites(words, includeThreadMetadata);
     default:
       return false;
   }
@@ -109,7 +110,6 @@ function httpieWrites(words: readonly string[]): boolean {
  */
 const GH_THREAD_WRITES: ReadonlySet<string> = new Set([
   'comment',
-  'edit',
   'review',
   'close',
   'reopen',
@@ -139,14 +139,24 @@ const GH_API_VALUED: ReadonlySet<string> = new Set([
 ]);
 const GH_API_FIELDS = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]\S/;
 
-function ghWrites(words: readonly string[]): boolean {
+function ghWrites(words: readonly string[], includeThreadMetadata: boolean): boolean {
   const [group, verb] = operands(words, VALUED_GH_OPTIONS);
-  if (group === 'issue' || group === 'pr') return GH_THREAD_WRITES.has(verb ?? '');
+  if (group === 'issue' || group === 'pr') {
+    return verb === 'edit' ? includeThreadMetadata : GH_THREAD_WRITES.has(verb ?? '');
+  }
   if (group !== 'api') return false;
-  if (operands(words, GH_API_VALUED)[1] === 'graphql') return words.some(word => /\bmutation\b/.test(word));
+  const endpoint = operands(words, GH_API_VALUED)[1] ?? '';
+  if (endpoint === 'graphql') return words.some(word => /\bmutation\b/.test(word));
   const method = ghApiMethod(words);
   // Fields make `gh api` send a POST unless a method says otherwise.
-  return method !== null ? !READ_METHODS.has(method) : words.some(word => GH_API_FIELDS.test(word));
+  const writes = method !== null ? !READ_METHODS.has(method) : words.some(word => GH_API_FIELDS.test(word));
+  return writes && (includeThreadMetadata || !editsThreadMetadata(method ?? 'POST', endpoint));
+}
+
+function editsThreadMetadata(method: string, endpoint: string): boolean {
+  const path = endpoint.replace(/^\//, '').replace(/[?#].*$/, '');
+  if (method === 'PATCH') return /^repos\/[^/]+\/[^/]+\/(pulls|issues)\/[^/]+$/.test(path);
+  return (method === 'POST' || method === 'PUT') && /^repos\/[^/]+\/[^/]+\/issues\/[^/]+\/labels$/.test(path);
 }
 
 /** Whether every URL the words name is on this computer; false when none is named. */
