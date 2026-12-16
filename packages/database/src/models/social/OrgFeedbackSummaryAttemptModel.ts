@@ -5,6 +5,7 @@ import { CreditHolderType, type IAttributedUsageEventInput, type OrgFeedbackSumm
 import { User } from '../auth/UserModel';
 import { Organization } from '../infra/admin/OrganizationModel';
 import { UsageEvent } from '../billing/UsageEventModel';
+import { OperationDeadlineError, withinDeadline } from '../../utils/operationDeadline';
 import { OrgFeedbackSummaryJob } from './OrgFeedbackSummaryJobModel';
 
 export type OrgFeedbackSummaryUsageFact = Omit<
@@ -87,7 +88,9 @@ export const OrgFeedbackSummaryResult: Model<SummaryResult> =
 
 const idFor = (kind: string, id: string) =>
   createHash('sha256').update(`org-feedback-summary:${kind}:${id}`).digest('hex');
-const timeoutMS = 20_000;
+// Server-side limit on each operation and commit, and how long a caller waits for one operation or transaction.
+const maxTimeMS = 20_000;
+const bounded = <T>(operation: () => Promise<T>) => withinDeadline(maxTimeMS, operation);
 // The consuming Lambda's timeout (infra/queues.ts, questExportQueue subscriber); no worker can own an older dispatch.
 export const ORG_FEEDBACK_SUMMARY_STALE_DISPATCH_MS = 10 * 60 * 1000;
 
@@ -118,9 +121,13 @@ export class OrgFeedbackSummaryAttemptStore {
   }
 
   async get(summaryJobId: string): Promise<OrgFeedbackSummaryAttemptRecord | null> {
-    const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { timeoutMS });
+    const attempt = await bounded(() =>
+      this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { maxTimeMS })
+    );
     if (attempt?.state !== 'outcome_known') return attempt;
-    const result = await this.results().findOne({ _id: attempt._id, expiresAt: { $gt: new Date() } }, { timeoutMS });
+    const result = await bounded(() =>
+      this.results().findOne({ _id: attempt._id, expiresAt: { $gt: new Date() } }, { maxTimeMS })
+    );
     return {
       ...attempt,
       outcome: {
@@ -133,18 +140,24 @@ export class OrgFeedbackSummaryAttemptStore {
     };
   }
 
-  private async transaction<T>(work: (session: mongoose.mongo.ClientSession) => Promise<T>): Promise<T> {
-    const session = await mongoose.connection.startSession();
-    try {
-      return await session.withTransaction(() => work(session), {
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' },
-        maxCommitTimeMS: timeoutMS,
-        timeoutMS,
-      });
-    } finally {
-      await session.endSession();
-    }
+  private transaction<T>(work: (session: mongoose.mongo.ClientSession) => Promise<T>): Promise<T> {
+    return withinDeadline(maxTimeMS, async expired => {
+      const session = await mongoose.connection.startSession();
+      try {
+        return await session.withTransaction(
+          async () => {
+            // Once the caller has stopped waiting, neither retry nor commit.
+            if (expired()) throw new OperationDeadlineError(maxTimeMS);
+            const result = await work(session);
+            if (expired()) throw new OperationDeadlineError(maxTimeMS);
+            return result;
+          },
+          { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, maxCommitTimeMS: maxTimeMS }
+        );
+      } finally {
+        await session.endSession();
+      }
+    });
   }
 
   private async guardOwner(
@@ -158,7 +171,7 @@ export class OrgFeedbackSummaryAttemptStore {
       // update-validators-off: Native driver operations do not support Mongoose validators.
       { _id: idFor('subject', userId), erased: false },
       { $inc: { revision: 1 } },
-      { session }
+      { session, maxTimeMS }
     );
     if (fence.matchedCount !== 1) throw new OrgFeedbackSummaryRecoveryError('Organization feedback subject is erased');
     // These writes serialize against account purge markers and organization deletion.
@@ -173,7 +186,7 @@ export class OrgFeedbackSummaryAttemptStore {
           'accountFilePurge.startedAt': null,
         },
         { $inc: { __v: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     const organization = await database()
       .collection(Organization.collection.name)
@@ -181,7 +194,7 @@ export class OrgFeedbackSummaryAttemptStore {
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: new mongoose.Types.ObjectId(owner.organizationId), deletedAt: null },
         { $inc: { __v: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     if (user.matchedCount !== 1 || organization.matchedCount !== 1)
       throw new OrgFeedbackSummaryRecoveryError('Organization feedback summary owner is unavailable');
@@ -191,7 +204,7 @@ export class OrgFeedbackSummaryAttemptStore {
     // DocumentDB cannot create a collection inside the first attempt's transaction.
     for (const model of [OrgFeedbackSummaryAttempt, OrgFeedbackSummarySubjectFence, OrgFeedbackSummaryResult]) {
       try {
-        await database().createCollection(model.collection.name, { timeoutMS });
+        await bounded(() => database().createCollection(model.collection.name, { maxTimeMS }));
       } catch (error) {
         if ((error as { code?: number }).code !== 48) throw error;
       }
@@ -223,7 +236,7 @@ export class OrgFeedbackSummaryAttemptStore {
           // update-validators-off: Native driver operations do not support Mongoose validators.
           { _id: idFor('subject', input.requestedBy) },
           { $setOnInsert: { erased: false, revision: 0 } },
-          { upsert: true, session }
+          { upsert: true, session, maxTimeMS }
         );
         await this.guardOwner(input, session);
         const job = await database()
@@ -237,10 +250,10 @@ export class OrgFeedbackSummaryAttemptStore {
               status: 'pending',
             },
             { $inc: { __v: 1 } },
-            { session }
+            { session, maxTimeMS }
           );
         if (job.matchedCount !== 1) throw new OrgFeedbackSummaryRecoveryError('Summary job is no longer pending');
-        await this.attempts().insertOne(record, { session });
+        await this.attempts().insertOne(record, { session, maxTimeMS });
       });
       return record;
     } catch (error) {
@@ -271,7 +284,7 @@ export class OrgFeedbackSummaryAttemptStore {
             },
             $inc: { revision: 1 },
           },
-          { session }
+          { session, maxTimeMS }
         );
         if (result.modifiedCount !== 1) return null;
         const job = await database()
@@ -285,7 +298,7 @@ export class OrgFeedbackSummaryAttemptStore {
               status: { $ne: 'completed' },
             },
             { $set: { status: 'processing' }, $inc: { __v: 1 } },
-            { session }
+            { session, maxTimeMS }
           );
         if (job.matchedCount !== 1) throw new OrgFeedbackSummaryRecoveryError('Summary job is unavailable');
         return dispatchToken;
@@ -311,7 +324,7 @@ export class OrgFeedbackSummaryAttemptStore {
           },
           $inc: { revision: 1 },
         },
-        { session }
+        { session, maxTimeMS }
       );
       if (result.modifiedCount !== 1) throw new OrgFeedbackSummaryRecoveryError();
       await this.results().insertOne(
@@ -320,14 +333,14 @@ export class OrgFeedbackSummaryAttemptStore {
           outcome: { artifact: outcome.artifact, failure: outcome.failure },
           expiresAt: new Date(attempt.createdAt.getTime() + 14 * 24 * 60 * 60 * 1000),
         },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
 
   async flushUsage(summaryJobId: string): Promise<OrgFeedbackSummaryAttemptRecord> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session });
+      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session, maxTimeMS });
       if (!attempt || attempt.state === 'erased') throw new OrgFeedbackSummaryRecoveryError();
       if (attempt.state === 'completed') return;
       if (attempt.state !== 'outcome_known')
@@ -350,15 +363,15 @@ export class OrgFeedbackSummaryAttemptStore {
       const validationError = document.validateSync();
       if (validationError) throw validationError;
       const events = database().collection(UsageEvent.collection.name);
-      const existing = await events.findOne({ _id: document._id }, { session });
-      if (!existing) await events.insertOne(document.toObject({ virtuals: false }), { session });
+      const existing = await events.findOne({ _id: document._id }, { session, maxTimeMS });
+      if (!existing) await events.insertOne(document.toObject({ virtuals: false }), { session, maxTimeMS });
       else if (existing.requestId !== attempt.requestId || existing.costUsd !== fact.costUsd)
         throw new OrgFeedbackSummaryRecoveryError('Summary usage identity conflict');
       const result = await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, state: 'outcome_known', revision: attempt.revision },
         { $set: { accounting: 'recorded' }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
       if (result.modifiedCount !== 1) throw new OrgFeedbackSummaryRecoveryError();
     });
@@ -369,26 +382,26 @@ export class OrgFeedbackSummaryAttemptStore {
 
   async markArtifactStored(summaryJobId: string): Promise<void> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session });
+      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session, maxTimeMS });
       if (!attempt || attempt.state !== 'outcome_known') throw new OrgFeedbackSummaryRecoveryError();
       await this.guardOwner(attempt, session);
       await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, state: 'outcome_known', revision: attempt.revision },
         { $set: { artifactStored: true }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
 
   async retire(summaryJobId: string): Promise<void> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session });
+      const attempt = await this.attempts().findOne({ _id: idFor('attempt', summaryJobId) }, { session, maxTimeMS });
       if (!attempt || attempt.state === 'completed' || attempt.state === 'erased') return;
       if (attempt.state !== 'outcome_known' || attempt.accounting === 'pending')
         throw new OrgFeedbackSummaryRecoveryError();
       await this.guardOwner(attempt, session);
-      await this.results().deleteOne({ _id: attempt._id }, { session });
+      await this.results().deleteOne({ _id: attempt._id }, { session, maxTimeMS });
       await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, state: 'outcome_known', revision: attempt.revision },
@@ -405,7 +418,7 @@ export class OrgFeedbackSummaryAttemptStore {
           },
           $inc: { revision: 1 },
         },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
@@ -417,7 +430,10 @@ export class OrgFeedbackSummaryAttemptStore {
     observedOutcome = false
   ): Promise<boolean> {
     return this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: idFor('attempt', owner.summaryJobId) }, { session });
+      const attempt = await this.attempts().findOne(
+        { _id: idFor('attempt', owner.summaryJobId) },
+        { session, maxTimeMS }
+      );
       if (attempt?.state === 'completed' || attempt?.state === 'erased') return false;
       // An abandoned dispatch keeps its attempt unresolved (no repeated inference) but must not pin the job window.
       const abandonedDispatch =
@@ -447,7 +463,7 @@ export class OrgFeedbackSummaryAttemptStore {
               : {}),
             $inc: { revision: 1 },
           },
-          { session }
+          { session, maxTimeMS }
         );
       }
       const job = await database()
@@ -461,42 +477,50 @@ export class OrgFeedbackSummaryAttemptStore {
             status: { $ne: 'completed' },
           },
           { $set: { status: 'failed', errorMessage, activeKey: owner.summaryJobId }, $inc: { __v: 1 } },
-          { session }
+          { session, maxTimeMS }
         );
       return job.matchedCount === 1;
     });
   }
 
   async eraseSubject(userId: string): Promise<void> {
-    await this.fences().updateOne(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { _id: idFor('subject', userId) },
-      { $set: { erased: true }, $inc: { revision: 1 } },
-      { upsert: true, timeoutMS }
+    await bounded(() =>
+      this.fences().updateOne(
+        // update-validators-off: Native driver operations do not support Mongoose validators.
+        { _id: idFor('subject', userId) },
+        { $set: { erased: true }, $inc: { revision: 1 } },
+        { upsert: true, maxTimeMS }
+      )
     );
-    const attempts = await this.attempts()
-      .find({ requestedBy: userId }, { projection: { _id: 1 }, timeoutMS })
-      .toArray();
+    const attempts = await bounded(() =>
+      this.attempts()
+        .find({ requestedBy: userId }, { projection: { _id: 1 }, maxTimeMS })
+        .toArray()
+    );
     if (attempts.length)
       // Results are keyed by the attempt id as a string; normalise in case a row was written with an ObjectId.
-      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { timeoutMS });
-    await this.attempts().updateMany(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { requestedBy: userId },
-      {
-        $set: { state: 'erased', accounting: 'unresolved' },
-        $unset: {
-          requestedBy: '',
-          organizationId: '',
-          summaryJobId: '',
-          requestId: '',
-          outcome: '',
-          dispatchToken: '',
-          usageEventId: '',
+      await bounded(() =>
+        this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { maxTimeMS })
+      );
+    await bounded(() =>
+      this.attempts().updateMany(
+        // update-validators-off: Native driver operations do not support Mongoose validators.
+        { requestedBy: userId },
+        {
+          $set: { state: 'erased', accounting: 'unresolved' },
+          $unset: {
+            requestedBy: '',
+            organizationId: '',
+            summaryJobId: '',
+            requestId: '',
+            outcome: '',
+            dispatchToken: '',
+            usageEventId: '',
+          },
+          $inc: { revision: 1 },
         },
-        $inc: { revision: 1 },
-      },
-      { timeoutMS }
+        { maxTimeMS }
+      )
     );
   }
 }

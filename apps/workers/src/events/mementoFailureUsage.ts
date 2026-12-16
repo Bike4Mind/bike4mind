@@ -13,7 +13,9 @@ import { Organization, UsageEvent, User } from '@bike4mind/database';
 const TRANSACTION_MS = 500;
 const CLEANUP_MS = 100;
 const SAFETY_MS = 400;
-const REQUIRED_MS = 2 * TRANSACTION_MS + CLEANUP_MS + SAFETY_MS;
+// The caller waits for the transaction, an abort after it fails and session cleanup, never longer.
+const DEADLINE_MS = 2 * TRANSACTION_MS + CLEANUP_MS;
+const REQUIRED_MS = DEADLINE_MS + SAFETY_MS;
 const finiteCount = z.number().finite().nonnegative().safe();
 const identifier = z
   .string()
@@ -114,8 +116,9 @@ export async function recordMementoFailureUsage(args: MementoFailureUsageArgs): 
   const users = connection.db.collection(User.collection.name);
   const organizations = connection.db.collection(Organization.collection.name);
   const events = connection.db.collection(UsageEvent.collection.name);
+  let expired = false;
   const assertHeadroom = () => {
-    if (remainingTime(args.remainingTimeInMillis) < TRANSACTION_MS + CLEANUP_MS + SAFETY_MS)
+    if (expired || remainingTime(args.remainingTimeInMillis) < TRANSACTION_MS + CLEANUP_MS + SAFETY_MS)
       throw new RecorderStopped('insufficient_time');
   };
   if (remainingTime(args.remainingTimeInMillis) < REQUIRED_MS)
@@ -127,84 +130,99 @@ export async function recordMementoFailureUsage(args: MementoFailureUsageArgs): 
   } catch {
     return { status: 'skipped', reason: 'database_unavailable' };
   }
-  let result: MementoFailureUsageResult = { status: 'unknown', reason: 'persistence_failed' };
-  try {
-    await session.withTransaction(
-      async () => {
-        try {
-          assertHeadroom();
-          const owner = await users.findOneAndUpdate(
-            // update-validators-off: Native driver guards do not accept Mongoose validators.
-            {
-              _id: userId,
-              deletedAt: null,
-              'deletion.purgeStartedAt': null,
-              'accountFilePurge.startedAt': null,
-            },
-            { $inc: { __v: 1 } },
-            { projection: { _id: 1, organizationId: 1 }, returnDocument: 'after', session }
-          );
-          if (!owner) throw new RecorderStopped('owner_unavailable');
-          let ownerId = userId.toHexString();
-          let ownerType = CreditHolderType.User;
-          if (owner.organizationId !== undefined && owner.organizationId !== null) {
-            const organizationId = String(owner.organizationId);
-            if (!/^[a-f\d]{24}$/i.test(organizationId)) throw new RecorderStopped('owner_unavailable');
-            assertHeadroom();
-            const activeOrganization = await organizations.updateOne(
-              // update-validators-off: Native driver guards do not accept Mongoose validators.
-              { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
-              { $inc: { __v: 1 } },
-              { session }
-            );
-            if (activeOrganization.matchedCount !== 1) throw new RecorderStopped('owner_unavailable');
-            ownerId = organizationId;
-            ownerType = CreditHolderType.Organization;
-          }
-          const event = AttributedUsageEvent.parse({
-            ...usage,
-            requestId,
-            userId: userId.toHexString(),
-            ownerId,
-            ownerType,
-            feature: 'operations',
-            source: 'system',
-            settledBasis: 'provider',
-            creditsCharged: 0,
-            requestMeta: { operation: 'memento' },
-            createdAt: occurredAt,
-            updatedAt: occurredAt,
-          });
-          const document = new UsageEvent({ ...event, _id: eventId, __v: 0 });
-          const validationError = document.validateSync();
-          if (validationError) throw validationError;
-          assertHeadroom();
-          await events.insertOne(document.toObject({ virtuals: false }), { session });
-          assertHeadroom();
-          // Manual commit keeps withTransaction from replaying the insert after an ambiguous acknowledgement.
-          await session.commitTransaction();
-        } catch (error) {
-          if (error instanceof RecorderStopped) throw error;
-          throw new RecorderWriteFailed();
-        }
-      },
-      {
-        timeoutMS: TRANSACTION_MS,
-        maxCommitTimeMS: TRANSACTION_MS,
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' },
-      }
-    );
-    result = { status: 'recorded' };
-  } catch (error) {
-    if (error instanceof RecorderStopped) result = { status: 'skipped', reason: error.reason };
-  } finally {
+  const recording = (async (): Promise<MementoFailureUsageResult> => {
+    let result: MementoFailureUsageResult = { status: 'unknown', reason: 'persistence_failed' };
     try {
-      // Driver abort refreshes the transaction timeout; entry reserves both windows plus cleanup headroom.
-      await session.endSession({ timeoutMS: CLEANUP_MS });
-    } catch {
-      result = { status: 'unknown', reason: 'persistence_failed' };
+      await session.withTransaction(
+        async () => {
+          try {
+            assertHeadroom();
+            const owner = await users.findOneAndUpdate(
+              // update-validators-off: Native driver guards do not accept Mongoose validators.
+              {
+                _id: userId,
+                deletedAt: null,
+                'deletion.purgeStartedAt': null,
+                'accountFilePurge.startedAt': null,
+              },
+              { $inc: { __v: 1 } },
+              { projection: { _id: 1, organizationId: 1 }, returnDocument: 'after', session, maxTimeMS: TRANSACTION_MS }
+            );
+            if (!owner) throw new RecorderStopped('owner_unavailable');
+            let ownerId = userId.toHexString();
+            let ownerType = CreditHolderType.User;
+            if (owner.organizationId !== undefined && owner.organizationId !== null) {
+              const organizationId = String(owner.organizationId);
+              if (!/^[a-f\d]{24}$/i.test(organizationId)) throw new RecorderStopped('owner_unavailable');
+              assertHeadroom();
+              const activeOrganization = await organizations.updateOne(
+                // update-validators-off: Native driver guards do not accept Mongoose validators.
+                { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
+                { $inc: { __v: 1 } },
+                { session, maxTimeMS: TRANSACTION_MS }
+              );
+              if (activeOrganization.matchedCount !== 1) throw new RecorderStopped('owner_unavailable');
+              ownerId = organizationId;
+              ownerType = CreditHolderType.Organization;
+            }
+            const event = AttributedUsageEvent.parse({
+              ...usage,
+              requestId,
+              userId: userId.toHexString(),
+              ownerId,
+              ownerType,
+              feature: 'operations',
+              source: 'system',
+              settledBasis: 'provider',
+              creditsCharged: 0,
+              requestMeta: { operation: 'memento' },
+              createdAt: occurredAt,
+              updatedAt: occurredAt,
+            });
+            const document = new UsageEvent({ ...event, _id: eventId, __v: 0 });
+            const validationError = document.validateSync();
+            if (validationError) throw validationError;
+            assertHeadroom();
+            await events.insertOne(document.toObject({ virtuals: false }), { session, maxTimeMS: TRANSACTION_MS });
+            assertHeadroom();
+            // Manual commit keeps withTransaction from replaying the insert after an ambiguous acknowledgement.
+            await session.commitTransaction();
+          } catch (error) {
+            if (error instanceof RecorderStopped) throw error;
+            throw new RecorderWriteFailed();
+          }
+        },
+        {
+          maxCommitTimeMS: TRANSACTION_MS,
+          readConcern: { level: 'snapshot' },
+          writeConcern: { w: 'majority' },
+        }
+      );
+      result = { status: 'recorded' };
+    } catch (error) {
+      if (error instanceof RecorderStopped) result = { status: 'skipped', reason: error.reason };
+    } finally {
+      try {
+        await session.endSession();
+      } catch {
+        result = { status: 'unknown', reason: 'persistence_failed' };
+      }
     }
+    return result;
+  })();
+  // Past the deadline the recording runs on to its own server limits, abort and cleanup, but starts no new write.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      recording,
+      new Promise<MementoFailureUsageResult>(resolve => {
+        timer = setTimeout(() => {
+          expired = true;
+          resolve({ status: 'unknown', reason: 'persistence_failed' });
+        }, DEADLINE_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
-  return result;
 }
