@@ -29,7 +29,7 @@ With the Jira integration, you can:
 
 Jira and Confluence share a single Atlassian OAuth connection:
 
-1. Open the **Integrations** page and click **Connect** on the **Jira and Confluence** row. You can also open your profile, go to the **Integrations** tab, and click **Link** next to **Atlassian (Jira, Confluence)**.
+1. Open the **Connections** page, go to its **Integrations** tab, and click **Connect** on the **Jira and Confluence** row. You can also open your profile, go to the **Integrations** tab, and click **Link** next to **Atlassian (Jira, Confluence)**.
 2. You'll be redirected to Atlassian to authorize access
 3. Review and approve the requested permissions
 4. **Select your Atlassian site** (if you have access to multiple sites; a single site is selected for you)
@@ -72,7 +72,7 @@ Bike4Mind refreshes the access token when it is within 5 minutes of expiring. If
 | Bulk create | Create 1-50 issues/subtasks in one operation (the tool descriptions tell the agent to use it for 2 or more) | *"Create subtasks for each acceptance criteria"* |
 | Update issue | Modify summary, description, labels | *"Add the 'backend' label to PROJ-123"* |
 | Bulk update | Add, remove or set labels on 1-1,000 issues at once | *"Add 'sprint-15' label to all open issues"* |
-| Search issues | JQL-powered search with filters and pagination | *"Find all P1 bugs assigned to me"* |
+| Search issues | JQL-powered search, up to 100 results per call | *"Find all P1 bugs assigned to me"* |
 | Delete issue | Delete an issue. The tool's own warning says it cannot be undone. Jira does not delete an issue that has subtasks, and Bike4Mind does not set the `deleteSubtasks` option. | *"Delete PROJ-999"* |
 
 ### Sprint and Board Management
@@ -84,7 +84,7 @@ Bike4Mind refreshes the access token when it is within 5 minutes of expiring. If
 | Create sprint | Create a new sprint with goals and dates | *"Create a sprint called 'Sprint 16' for next iteration"* |
 | Sprint issues | View all issues in a sprint with JQL filtering | *"Show me bugs in the current sprint"* |
 | Move to sprint | Move up to 50 issues to a sprint | *"Move these 5 issues to Sprint 16"* |
-| Board config | View columns, WIP limits, swimlanes | *"What's the board configuration?"* |
+| Board config | View columns with their WIP limits, the board filter and estimation settings | *"What's the board configuration?"* |
 
 ### Workflow Transitions
 
@@ -112,6 +112,8 @@ Jira webhooks deliver real-time notifications when events happen in your Jira pr
 
 ### Supported Events
 
+Bike4Mind formats these events into a Slack message. Any other event Jira sends is posted with a generic format.
+
 | Event | Description |
 |---|---|
 | `jira:issue_created` | New issue created |
@@ -128,7 +130,7 @@ Jira webhooks deliver real-time notifications when events happen in your Jira pr
 
 ### Webhook Configuration
 
-You create a webhook configuration for your Atlassian site (one per site), then register the URL and secret it returns as a webhook in Jira. Only the config's creator or an admin can update or delete it:
+You create a webhook configuration for your Atlassian site (one per site), then register the URL and secret it returns as a webhook in Jira. Only the config's creator or a Bike4Mind admin can update or delete it:
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -165,16 +167,16 @@ Rotate the webhook secret without downtime:
 
 | Threshold | Behavior |
 |---|---|
-| **10 consecutive failures** | Subscription auto-disabled |
+| **10 consecutive failed Slack deliveries** | Subscription auto-disabled |
 | **Re-enable** | Update the subscription with `enabled: true` after investigating |
 
 ### Webhook Rate Limits
 
 | Limit | Value |
 |---|---|
-| Incoming webhooks | 120 requests/minute per config, counted in memory by each server instance |
+| Incoming webhooks | 120 requests/minute per config |
 | Window | 60-second sliding window |
-| Payload size | 1 MB maximum |
+| Payload size | 1 MB maximum (larger requests are rejected with `413`) |
 
 :::warning Rate Limit Exceeded
 When the rate limit is exceeded, webhooks are rejected with `429 Too Many Requests`.
@@ -208,11 +210,11 @@ Bike4Mind retries a `429` once after the `Retry-After` delay (5 seconds if none 
 - **Single site connection** - you can connect to one Atlassian site at a time. If your account has several sites, you pick one on the site selection page when you connect.
 - **Bulk operations** - create supports 1-50 items, label update supports 1-1,000, transition supports 1-1,000
 - **Attachment size** - the upload tool rejects files larger than 20 MB
-- **Webhook payloads** - only a trimmed copy of each payload is stored; issue descriptions and comment bodies are not kept
+- **Webhook payloads** - when a delivery fails, Bike4Mind stores a trimmed copy of the payload; issue descriptions and comment bodies are not kept
 
 ## Error Handling
 
-When Atlassian rejects a request, the tool returns "Jira API error (status)" followed by Atlassian's response body, for example a `401`, `403`, `404` or `400` status. A `429` is retried once, as described under Rate Limits.
+When Atlassian rejects a request, the tool returns `Error: Jira API error (<status>): <response body>`, with the status Atlassian sent (for example `400`, `401`, `403` or `404`) and its response body. A `429` is retried once, as described under Rate Limits.
 
 ## Troubleshooting
 

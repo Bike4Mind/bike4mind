@@ -14,7 +14,7 @@ These read-only examples use fictional data. They illustrate the information in 
 
 ## Members and monthly limits
 
-In a Team, open **View Details > Members** to see members, pending invitations and credit usage. For example, a four-seat Team with two members and one pending invitation has one seat available.
+Open a Team from the Teams page, then **Members**, to see members, pending invitations and credit usage. For example, a four-seat Team with two members and one pending invitation has one seat available.
 
 **Monthly credit limit per member**
 
@@ -56,10 +56,10 @@ The **Ledger** subtab shows credit transactions, and **Storage** shows the Team 
 | View the Usage tab | Team owner, Team managers, billing managers and platform admins |
 | Billing tab, seat changes and Billing Portal | Team owner, billing managers and platform admins (a Team manager sees a read-only summary) |
 
-A Team manager is not a Bike4Mind platform admin. The **Admin** role label on a member does not make them a Team manager. See [Teams](./organizations-teams.md) for the full membership and billing workflow.
+A Team manager is not a Bike4Mind platform admin. The **Admin** access level on an invite does not make someone a Team manager. See [Teams](./organizations-teams.md) for the full membership and billing workflow.
 
 ## Audit, export and security
 
-The Team owner and Team managers see an **Audit** tab. It lists Team activity, filters it by actor, event type and UTC date range, and exports a date range as CSV. Platform admins read the Team audit trail from the admin console instead of this tab.
+The Team owner and Team managers see an **Audit** tab. It lists Team activity, filters it by actor, event type and UTC date range, and exports a date range as CSV. Platform admins do not see this tab.
 
 Only the Team owner sees **Export organization data** on the **Settings** tab. People who manage Team policies see a **Member MFA** card on the Members tab, with **Require MFA**. Your personal two-factor authentication and signed-in devices are on the **Security** tab of your profile, and **Download your data** is in your profile settings; see [Profile & Settings](./profile-settings.md).

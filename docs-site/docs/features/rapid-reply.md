@@ -12,15 +12,15 @@ tags: [chat, performance, experimental]
 
 Rapid Reply shows a short acknowledgment while the full AI response is still being generated.
 
-> **Availability:** An administrator controls whether Rapid Reply is available. If the toggle shows "Disabled by administrator," contact your administrator.
+> **Availability:** An administrator controls whether Rapid Reply is available. If the toggle shows "Disabled by administrator", contact your administrator.
 
 ---
 
 ## How It Works
 
-Rapid Reply is requested for a message in either of two cases:
+In a standard notebook, Rapid Reply is requested for a message in these cases:
 
-- The app classifies the message as complex. That happens when the message is sent with Deep Research, image generation, charts or the chess engine, when Research Mode is enabled, or when it matches at least three of these signals: an @ mention or an agent attached to the notebook, more than 150 characters, session files, attached files, one of the words compare, analyze, evaluate, critique or summarize, one of the words why, because or reason, or a date. Before the signals are counted, a message that mentions Jira, GitHub, Confluence, a board, sprint, backlog or epic, or contains an issue key such as ABC-123, is classified contextual instead. Otherwise, when no agent is involved, a message that matches a simple pattern is classified as simple without counting signals.
+- The app classifies the message as complex. That happens when the message is sent with Deep Research, image generation, charts or the chess engine, when Research Mode is enabled, or when it matches at least three of these signals: an @ sign or an agent attached to the notebook, more than 150 characters, session files, attached files, one of the words compare, analyze, evaluate, critique or summarize, one of the words why, because or reason, or a date. Before the signals are counted, a message that mentions Jira, GitHub, Confluence, a board, sprint, backlog or epic, or contains an issue key such as ABC-123, is classified contextual instead. Otherwise, when no agent is involved, a message that matches a simple pattern is classified as simple without counting signals.
 - The notebook has files attached.
 
 It is not requested for programmatic launches that direct specific tools or carry hidden system context.
@@ -37,9 +37,9 @@ The fast model comes from a mapping that your administrator manages in **Admin >
 
 1. Open the account menu at the bottom of the sidebar (your avatar and name) and select **Profile**
 2. Go to the **Settings** tab
-3. In the **General** section, find **Beta Features**
+3. On the **General** sub-tab, find the **Beta Features** section
 
-The **Rapid Reply** toggle is listed there. The section only appears when your administrator has enabled at least one of these features: Mementos, Artifacts, Agents, Private Model Hub, Research Engine or Rapid Reply. Whether acknowledgments are generated is decided by the administrator setting `Enable Rapid Reply` (the **Rapid reply** switch in **Admin > AI > Rapid reply**), which is on by default, and not by your toggle.
+The **Rapid Reply** toggle is listed there. The section only appears when your administrator has enabled at least one of these features: Mementos, Artifacts, Agents, Private Model Hub, Research Engine or Rapid Reply. Whether acknowledgments are generated in a standard notebook is decided by the administrator setting `Enable Rapid Reply` (the **Rapid reply** switch in **Admin > AI > Rapid reply**), which is on by default, and not by your toggle.
 
 ## Troubleshooting
 

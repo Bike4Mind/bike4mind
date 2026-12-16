@@ -33,17 +33,17 @@ Want to continue a thought in Claude, ChatGPT, or Gemini? In the Share dialog, c
 
 1. On an `html` or `svg` artifact card in a chat, select **Share**. Or open the **Artifacts** library and choose **Publish...** from the artifact's actions menu.
 2. Choose who can see it, then select **Create share link**.
-3. You get a hosted page at `.../p/u/{you}/{slug}`. For an **Anyone with the link** page, anyone can open it.
+3. You get a hosted page at `.../p/u/{you}/{slug}`. An **Anyone with the link** page with no passphrase or email-domain gate opens for anyone.
 
 Great for: one-page reports, landing snippets, dashboards built in pure HTML/CSS, diagrams, generated SVG art.
 
 :::tip Interactive React apps
-React artifacts also publish as interactive pages on an isolated origin. For an app split across React files, emit the entry and all imported siblings in the same reply, then open **Share** on the entry card or its side panel. The files publish together as one page. Use static imports, supported packages and inline CSS; see [multi-file React publishing](./publish-and-share.md#publish-a-multi-file-react-app).
+React artifacts also publish as interactive pages on an isolated origin. For an app split across React files, emit the entry and all imported siblings in the same reply, then open **Share** on the entry card or its side panel. The files publish together as one page. Use static imports and supported packages; see [multi-file React publishing](./publish-and-share.md#publish-a-multi-file-react-app).
 :::
 
 ### 4. Share a file
 
-Files publish through the API only: `POST /api/publish/fabfile` with `{"fabFileId":"<id>"}` returns a `/p/f/{id}` viewer path. The file must be a text type, or already have extracted text; otherwise the route answers `415`.
+Files publish through the API only: `POST /api/publish/fabfile` with `{"fabFileId":"<id>"}` returns a `/p/f/{id}` viewer path. A file that is not a text type and has no extracted text answers `415`; a text file with no readable content answers `422`.
 
 ### 5. Choose the right audience
 
@@ -56,11 +56,11 @@ When publishing, pick the visibility that fits:
 | Something only a project team sees    | **project** (API only: publish with `tier` set to `project`) |
 | A private draft only you can open     | **private** (the default for your user space, except on the v1 publish route, which defaults to public) |
 
-Change your mind later from your **Live Artifacts** tab - bump a private draft to public when it's ready, or pull a public page back to private.
+Change your mind later from the **Live** filter on the **Artifacts** page - bump a private draft to public when it's ready, or pull a public page back to private.
 
 ### 6. Update or take something down
 
-From your **Live Artifacts** tab (in your profile) you can edit the title/description, flip visibility, or **delete** to unpublish. Deleting stops the page from serving (an ungated public page can keep serving from the edge cache until the purge completes) and frees the slug to reuse.
+From the **Live** filter on the **Artifacts** page you can change visibility, or select **Delete** to unpublish. To change the title or description, use the `PATCH` call in recipe 10. Deleting stops the page from serving (an ungated public page can keep serving from the edge cache until the purge completes) and frees the slug to reuse.
 
 ---
 
@@ -175,7 +175,7 @@ Handle these answers in a script:
 
 | Status | What to do                                                                                                                  |
 | ------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `403`  | Add `artifacts:publish` to the key. Keys created before this scope existed do not have it, including older Full-access keys: add the scope or create a new key. The same status is returned when your organization does not allow public links. |
+| `403`  | The key lacks the `artifacts:publish` scope: add it to the key or create a new key with it (keys created earlier with **Full access** do not have it). The same status is returned when your organization does not allow public links. |
 | `404`  | The artifact is not yours, or it has no page to refresh. Check the id.                                                      |
 | `409`  | On publish, the artifact already has a page or the slug is taken: republish, or pick another slug. On republish, reload and retry. |
 | `422`  | Read `violations` for what the page failed on, or fix the body (for example a gate without `visibility: "public"`).         |

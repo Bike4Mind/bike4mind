@@ -21,7 +21,7 @@ Notebooks are the core of your Bike4Mind experience. Each notebook is a conversa
 ### Navigating Your Notebooks
 
 - **Favorites** - Favorite notebooks are listed in a Favorites section of the sidebar
-- **Projects** - Select notebooks in the sidebar and use the **Add to Project** bulk action
+- **Projects** - Select notebooks in the sidebar and use the **Add to project** bulk action
 
 ### Temporary Chat
 
@@ -29,9 +29,10 @@ Turn on **Temporary chat** with the button in the header of a new notebook (the 
 
 - Works as usual while it is open
 - Is left out of notebook lists and searches
-- Cannot be shared, copied or moved to a project
+- Cannot be shared, copied, added to a project or moved to another workspace
+- Cannot have its artifacts published or be turned into an agent
 - Is not used for memory extraction
-- Is erased about an hour after you close it, or after 24 hours without activity if it was never closed
+- Is erased after you close it, once a one-hour grace period has passed (the cleanup runs every hour). A chat that was never closed is erased after 24 hours without activity. A temporary chat under a legal hold, or with a message or file under one, is not erased while the hold is in place
 
 ---
 
@@ -48,11 +49,11 @@ Attach files to provide context for your conversation:
 - Select the **+** button (**Add files and more**), then **Upload from Computer**
 - Drag and drop files into the chat
 - Paste an image into the message box
-- Use **Upload from Google Drive** in the same menu after you link Google Drive under **Integrations**
+- Use **Upload from Google Drive** in the same menu. Until Google Drive is linked, the item reads **Connect Google Drive** and links it first
 
 ### Voice Input
 
-Start a **Voice call** from the composer. Choose the voice under **Voice Preferences** in your profile Settings. The call view has **Mute microphone** and **Mute voice replies** controls.
+When your administrator has turned on realtime voice calls, a **Voice call** button shows in the composer while the message box is empty, you are not dictating a prompt, and Temporary chat is off. The call view has **Mute microphone** and **Mute voice replies** controls.
 
 ---
 
@@ -60,22 +61,21 @@ Start a **Voice call** from the composer. Choose the voice under **Voice Prefere
 
 ### Message Actions
 
-Every message has a menu with useful actions:
+Each message has a **More options** menu. Depending on the message and your access, it includes:
 
 | Action | Description |
 |--------|-------------|
 | **Edit** | Edit the prompt or the reply |
 | **Pin** / **Unpin** | Mark important messages |
 | **Delete** | Remove the message (asks "Delete Message?" first) |
-| **Fork Notebook** | Fork a new notebook from this message (in a menu that offers **Fork into**, when more than one target is available) |
+| **Fork Notebook** | Fork a new notebook from this message. When more than one workspace is available, the item is **Fork into** and you pick the destination |
 | **Quickstart** | Start a new notebook from this message |
-| **Download** | Save the reply as Markdown, DOCX or HTML |
 
-Each reply also has a copy button.
+Each reply also has a copy button and a **Download** button. **Download** saves the reply as Markdown, DOCX or HTML, and also offers code files or tables it finds in the reply.
 
 ### Code Blocks
 
-Code blocks have a copy button (tooltip **Copy code**).
+Code blocks have a copy button (tooltip **Copy code to clipboard**).
 
 ### Rich Content
 
@@ -103,17 +103,17 @@ Open the advanced AI settings and set **Temperature** between 0 and 2. Some mode
 
 ### Layout Options
 
-The layout control offers these options:
+When a file or artifact is open beside the chat, the viewer's layout buttons offer these options:
 
-- **Hide Knowledge**
-- **Horizontal**
 - **Vertical**
+- **Horizontal**
 - **Picture in Picture**
+- **Floating Chat**
 - **Hide AI**
 
 ### Smart Tools
 
-In Fast mode the AI uses no tools. Smart mode allows them. See [Smart Tools](./smart-tools.md) for the tools.
+In Fast mode the AI uses no tools. Smart mode allows them. See [Smart Tools](./smart-tools.md) for more about tools.
 
 ---
 
@@ -125,7 +125,7 @@ See [Keyboard Shortcuts](./keyboard-shortcuts.md).
 
 ## Related Features
 
-- [Smart Tools](./smart-tools.md) - All available AI tools
+- [Smart Tools](./smart-tools.md) - More about AI tools
 - [AI Models](./ai-models.md) - Model selection guide
 - [Projects](./projects.md) - Organize notebooks
 - [Agents](./agents.md) - Create custom AI assistants
