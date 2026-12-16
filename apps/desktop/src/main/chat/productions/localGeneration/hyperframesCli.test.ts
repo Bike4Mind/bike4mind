@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Callback = (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void;
+
+const execFile = vi.fn();
+const findOnPath = vi.fn();
+
+vi.mock('node:child_process', () => ({ execFile: (...args: unknown[]) => execFile(...args) }));
+vi.mock('../../tools/userPath', () => ({
+  resolveUserPath: async () => '/usr/bin',
+  findOnPath: (name: string) => findOnPath(name),
+}));
+
+const { findHyperframes, runHyperframes, resetHyperframesLookupForTests } = await import('./hyperframesCli');
+
+function answer(error: Parameters<Callback>[0], stdout = '', stderr = '') {
+  execFile.mockImplementationOnce((_file: string, _args: string[], _opts: unknown, callback: Callback) =>
+    callback(error, stdout, stderr)
+  );
+}
+
+beforeEach(() => {
+  execFile.mockReset();
+  findOnPath.mockReset();
+  resetHyperframesLookupForTests();
+});
+
+describe('findHyperframes', () => {
+  it('prefers a hyperframes binary on PATH', async () => {
+    findOnPath.mockImplementation(async (name: string) => (name === 'hyperframes' ? '/bin/hyperframes' : '/bin/npx'));
+    expect(await findHyperframes()).toEqual({ command: '/bin/hyperframes', args: [] });
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it('falls back to a copy npx resolves without installing', async () => {
+    findOnPath.mockImplementation(async (name: string) => (name === 'npx' ? '/bin/npx' : null));
+    answer(null, '0.10.46');
+    expect(await findHyperframes()).toEqual({ command: '/bin/npx', args: ['--no-install', 'hyperframes'] });
+    expect(execFile.mock.calls[0][0]).toBe('/bin/npx');
+    expect(execFile.mock.calls[0][1]).toEqual(['--no-install', 'hyperframes', '--version']);
+  });
+
+  it('returns null when neither is there, and remembers it for a while', async () => {
+    findOnPath.mockImplementation(async (name: string) => (name === 'npx' ? '/bin/npx' : null));
+    answer(new Error('npx canceled due to missing packages'));
+    expect(await findHyperframes()).toBeNull();
+    expect(await findHyperframes()).toBeNull();
+    expect(findOnPath).toHaveBeenCalledTimes(2);
+  });
+
+  it('caches a found CLI and shares one lookup between concurrent callers', async () => {
+    findOnPath.mockImplementation(async (name: string) => (name === 'hyperframes' ? '/bin/hyperframes' : null));
+    await Promise.all([findHyperframes(), findHyperframes()]);
+    const copy = await findHyperframes();
+    copy?.args.push('mutated');
+    expect(await findHyperframes()).toEqual({ command: '/bin/hyperframes', args: [] });
+    expect(findOnPath).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runHyperframes', () => {
+  beforeEach(() => {
+    findOnPath.mockImplementation(async (name: string) => (name === 'npx' ? '/bin/npx' : null));
+    answer(null, '0.10.46');
+  });
+
+  it('runs the CLI with an argument array, the cwd, the signal and a timeout', async () => {
+    answer(null, 'done', 'warn');
+    const signal = new AbortController().signal;
+    const args = ['render', '/tmp/a b; rm -rf x', '--output', '/tmp/o.mp4'];
+    expect(await runHyperframes(args, { cwd: '/tmp', signal, timeoutMs: 5_000 })).toEqual({
+      stdout: 'done',
+      stderr: 'warn',
+    });
+    const [file, passed, opts] = execFile.mock.calls[1];
+    expect(file).toBe('/bin/npx');
+    expect(passed).toEqual(['--no-install', 'hyperframes', ...args]);
+    expect(opts).toMatchObject({ cwd: '/tmp', signal, timeout: 5_000 });
+    expect(opts).not.toHaveProperty('shell');
+  });
+
+  it('rejects with the tail of stderr when the CLI fails', async () => {
+    answer(Object.assign(new Error('Command failed'), { code: 1 }), '', 'Chrome not found\n');
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow(
+      'hyperframes render exited with code 1: Chrome not found'
+    );
+  });
+
+  it('says when the CLI timed out', async () => {
+    answer(Object.assign(new Error('killed'), { killed: true }));
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow(
+      /render timed out/
+    );
+  });
+
+  it('rejects with the abort reason once the signal aborts', async () => {
+    const controller = new AbortController();
+    execFile.mockImplementationOnce((_f: string, _a: string[], _o: unknown, callback: Callback) => {
+      controller.abort();
+      callback(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }), '', '');
+    });
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+
+  it('does not start when the signal has already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: controller.signal })).rejects.toThrow();
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it('rejects when there is no CLI', async () => {
+    resetHyperframesLookupForTests();
+    findOnPath.mockReset();
+    findOnPath.mockResolvedValue(null);
+    await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow(
+      /not installed/
+    );
+  });
+});
