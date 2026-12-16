@@ -319,6 +319,18 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     expect(await bashExecute.run({ command }, context)).toContain('proxied-run');
   });
 
+  it('keeps npm pack in the sandbox when the proxy preference is off', async () => {
+    network.setEnabled(false);
+    const context = contextFor();
+    const command = 'npm pack left-pad@1.3.0';
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.sandboxRoute).toBeUndefined();
+    await bashExecute.run({ command }, context);
+    expect(network.opened).not.toHaveBeenCalled();
+    expect(launches()).toEqual([expect.objectContaining({ sandboxed: true })]);
+  });
+
   describe('a proxied run', () => {
     it('runs inside with the proxy environment and keeps a successful result', async () => {
       network.setConnections([{ host: 'api.example.com', decision: 'allowed' }]);

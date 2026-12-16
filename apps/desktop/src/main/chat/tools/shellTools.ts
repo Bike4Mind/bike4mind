@@ -751,7 +751,9 @@ export async function shellApproval(
   // runs outside the sandbox, decided as it always was: signing already asks every time.
   const nesting = nestingReason(scan);
   const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
-  const routedOut = needsNetwork || nesting !== null;
+  const npmPack = needsNetwork && hasNpmPack(scan);
+  const packOnlyNetwork = npmPack && !signingRisk && networkReason(scan, false) === null;
+  const routedOut = (needsNetwork && !packOnlyNetwork) || nesting !== null;
   const escape =
     (offered || guardable) &&
     !routedOut &&
@@ -773,7 +775,6 @@ export async function shellApproval(
     needsNetwork && !signingRisk && nesting === null && scan.commands.some(entry => entry.gitFolder !== undefined)
       ? await remoteUrlsForCall(scan, context)
       : undefined;
-  const npmPack = needsNetwork && hasNpmPack(scan);
   const networkProxyable =
     needsNetwork && !signingRisk && nesting === null && networkNeed(scan, remoteConfig, npmPack) === 'proxyable';
   const planned = {
@@ -887,8 +888,11 @@ export async function shellApproval(
   const proxied = routable && proxyDeferred === null;
   const sandboxOnly = proxied && (pipTarget || npmPack);
   // An approval based on containment must keep the full profile even if its proxy route is lost.
-  const launchPlan = sandboxOnly ? 'full' : sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
-  if (leavesForProtected || sandboxOnly) rememberSandboxPlan(planKey, launchPlan);
+  const stayInSandbox = sandboxOnly || (packOnlyNetwork && sandboxed && !leavesForProtected);
+  const launchPlan = stayInSandbox
+    ? 'full'
+    : sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
+  if (leavesForProtected || stayInSandbox) rememberSandboxPlan(planKey, launchPlan);
   if (proxied) {
     rememberProxyRoute(planKey, {
       github: githubLogin,
@@ -1239,7 +1243,7 @@ export async function shellApproval(
     // Leaving the sandbox cannot use a chat allowance. It has a separate Desktop rule.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed: sandboxed || sandboxOnly } : {}),
-    ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
+    ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute && !stayInSandbox ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(proxyDeferred ? { proxyDeferred } : {}),
     ...(proxied && githubRead ? { githubGrant: 'read' as const } : {}),

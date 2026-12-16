@@ -188,13 +188,13 @@ function sendsOverNetwork(reason: string): boolean {
 }
 
 /** Why `scan` needs the network, or null when nothing in it plainly does. */
-export function networkReason(scan: ShellScan): string | null {
-  const sending = scan.outbound.find(sendsOverNetwork);
+export function networkReason(scan: ShellScan, includeNpmPack = true): string | null {
+  const sending = scan.outbound.find(reason => sendsOverNetwork(reason) && (includeNpmPack || reason !== 'npm pack'));
   if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
   for (const entry of scan.commands) {
     const reason = commandNetworkReason(entry.text);
-    if (reason) return reason;
+    if (reason && (includeNpmPack || reason !== 'npm pack')) return reason;
   }
   return null;
 }
