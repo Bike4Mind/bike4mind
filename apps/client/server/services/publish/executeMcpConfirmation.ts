@@ -232,6 +232,8 @@ async function loadKeyActor(doc: McpConfirmation) {
       billingOwnerType: key.billingOwnerType,
       organizationId: key.organizationId,
       ...(key.explicitScopeOnly && { explicitScopeOnly: true }),
+      // Carried so a replayed agent run is denied the lake-write tools, as the key's own request is.
+      ...(grant.exposureCeiling && { exposureCeiling: grant.exposureCeiling }),
       ownerUntrusted,
       ...(unpaidAccountLimits && { unpaidAccountLimits }),
     },

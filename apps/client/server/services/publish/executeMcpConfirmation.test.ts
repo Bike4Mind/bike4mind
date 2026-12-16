@@ -356,7 +356,7 @@ describe('approveMcpConfirmation', () => {
         expect(m.buildResolver).toHaveBeenCalledWith({
           user: ownerUser,
           logger,
-          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes, ownerUntrusted: false },
+          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes, exposureCeiling: 'private', ownerUntrusted: false },
         }),
     ],
     [
@@ -591,7 +591,7 @@ describe('approveMcpConfirmation for an agent run', () => {
     explicitScopeOnly: true,
   };
 
-  it('checks current outbound trust and starts the frozen run as the key', async () => {
+  it('checks current outbound trust and starts the frozen run as the key, ceiling included', async () => {
     m.validateById.mockResolvedValue(chatKey);
     m.replayAgentRun.mockResolvedValue({ execution_id: 'run-1', session_id: 'sess-1' });
     rows(runRow());
@@ -610,6 +610,7 @@ describe('approveMcpConfirmation for an agent run', () => {
         billingOwnerType: 'user',
         organizationId: undefined,
         explicitScopeOnly: true,
+        exposureCeiling: 'private',
         ownerUntrusted: false,
       },
       logger
