@@ -246,8 +246,22 @@ export class SubjectMatcher {
     if (candidates.length === 0) return new Set();
     return findOrganizationFileIds(
       candidates.map(document => FabFile.hydrate(document)),
-      userId
+      userId,
+      await this.createdLakes()
     );
+  }
+
+  /**
+   * The person's own lakes as this matcher first read them (`findOrganizationFileIds`). Each instance
+   * snapshots on its first call, so a caller that must see them before an erasure clears their
+   * creator reads this ahead of any write.
+   */
+  async createdLakes(): Promise<Parameters<typeof findOrganizationFileIds>[2]> {
+    const { userId } = this.subject;
+    const { documents } = await this.personalLakes();
+    return documents
+      .filter(document => String(document.createdByUserId) === userId)
+      .map(document => ({ ...document, id: String(document._id) }) as never);
   }
 
   /**
