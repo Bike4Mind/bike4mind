@@ -151,6 +151,17 @@ describe('artifact list - database sort and paging', () => {
     expect(paged).toEqual(expected);
   });
 
+  it('sorts a text search by title case-insensitively', async () => {
+    await seedArtifacts([
+      seedArtifact('s', { title: 'Sales chart' }),
+      seedArtifact('w', { title: 'weather chart' }),
+      seedArtifact('a', { title: 'Alpha chart' }),
+      seedArtifact('n', { title: 'Meeting notes' }),
+    ]);
+
+    expect(ids(await list({ search: 'chart', sortBy: 'title', sortOrder: 'asc' }))).toEqual(['a', 's', 'w']);
+  });
+
   it('returns an empty page past the end', async () => {
     await seedArtifacts([seedArtifact('a'), seedArtifact('b')]);
 
