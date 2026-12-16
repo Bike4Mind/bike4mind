@@ -130,7 +130,7 @@ export const OPERATIONS = {
     path: '/api/v1/skills/market/listings/{id}/versions',
     sdkOperationId: 'submitSkillMarketListingVersion',
   },
-  // The opt-in toolsets (toolsets.ts): create, artifacts_write, notebook_admin, files, projects, functions, research.
+  // The opt-in toolsets (OPT_IN_TOOLSETS in toolsets.ts).
   synthesizeSpeech: { method: 'POST', path: '/api/ai/tts', sdkOperationId: 'synthesizeSpeech' },
   generateSoundEffect: { method: 'POST', path: '/api/ai/sound-effects', sdkOperationId: 'generateSoundEffect' },
   createArtifact: { method: 'POST', path: '/api/v1/artifacts', sdkOperationId: 'createArtifact' },

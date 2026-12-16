@@ -180,21 +180,94 @@ describe('functions_author toolset', () => {
     });
   });
 
-  it('a hosted transport abort on a long run is a pending note, not an error; stdio rethrows', async () => {
-    const aborting = () =>
+  it('a hosted abort during a long run is a pending note, not an error; stdio rethrows', async () => {
+    const aborting = (controller: AbortController) =>
       routed({
         promoteFunction: () => {
+          controller.abort();
           throw new Error('The dispatched request was aborted');
         },
       });
-    const hosted = await call(aborting(), 'promote_function', { function_id: FN }, { kind: 'http' });
+    const hostedAbort = new AbortController();
+    const hosted = await call(
+      aborting(hostedAbort),
+      'promote_function',
+      { function_id: FN },
+      {
+        kind: 'http',
+        signal: hostedAbort.signal,
+      }
+    );
     expect(hosted.isError).toBeFalsy();
     expect(hosted.structuredContent).toMatchObject({
       status: 'pending',
       note: expect.stringMatching(/passes are kept/),
     });
-    const stdio = await call(aborting(), 'promote_function', { function_id: FN }, { kind: 'stdio' });
+    const stdioAbort = new AbortController();
+    const stdio = await call(
+      aborting(stdioAbort),
+      'promote_function',
+      { function_id: FN },
+      {
+        kind: 'stdio',
+        signal: stdioAbort.signal,
+      }
+    );
     expect(stdio.isError).toBe(true);
+  });
+
+  it('a hosted long run that never went out, or failed without an abort, is an error', async () => {
+    const before = new AbortController();
+    before.abort();
+    const transport = routed({ promoteFunction: () => json(200, { data: { function: upstream } }) });
+    const notSent = await call(
+      transport,
+      'promote_function',
+      { function_id: FN },
+      {
+        kind: 'http',
+        signal: before.signal,
+      }
+    );
+    expect(notSent.isError).toBe(true);
+    expect(transport.call).not.toHaveBeenCalled();
+    const broken = await call(
+      routed({
+        promoteFunction: () => {
+          throw new Error('boom');
+        },
+      }),
+      'promote_function',
+      { function_id: FN },
+      { kind: 'http', signal: new AbortController().signal }
+    );
+    expect(broken.isError).toBe(true);
+  });
+
+  it('sends each authoring call to its operation with the exact params and body', async () => {
+    const transport = routed({
+      getAuthoredFunction: () => json(200, { data: upstream }),
+      setFunctionExamples: () => json(200, { data: upstream }),
+      setFunctionSources: () => json(200, { data: upstream }),
+      promoteFunction: () => json(200, { data: { function: upstream, run: null } }),
+      getFunctionShare: () => json(200, { data: { share: null, people: [] } }),
+      deleteFunction: () => ({ status: 204, headers: {} }),
+    });
+    const sources = [{ name: 'feed.json', url: 'https://data.example.com/feed.json', mode: 'live' }];
+    await call(transport, 'get_function_source', { function_id: FN });
+    await call(transport, 'set_function_examples', { function_id: FN, examples: [] });
+    await call(transport, 'set_function_sources', { function_id: FN, sources });
+    await call(transport, 'promote_function', { function_id: FN });
+    await call(transport, 'get_function_share', { function_id: FN });
+    await call(transport, 'delete_function', { function_id: FN });
+    expect(transport.call.mock.calls).toEqual([
+      ['getAuthoredFunction', { params: { id: FN } }],
+      ['setFunctionExamples', { params: { id: FN }, body: { examples: [] } }],
+      ['setFunctionSources', { params: { id: FN }, body: { sources } }],
+      ['promoteFunction', { params: { id: FN }, body: {} }],
+      ['getFunctionShare', { params: { id: FN } }],
+      ['deleteFunction', { params: { id: FN } }],
+    ]);
   });
 
   it('promote_function names the fix for cases_left', async () => {
@@ -232,13 +305,19 @@ describe('functions_author toolset', () => {
     await call(transport, 'share_function', { function_id: FN, ...grant });
     expect(transport.call).toHaveBeenCalledWith('shareFunction', { params: { id: FN }, body: grant });
     const share = await call(transport, 'get_function_share', { function_id: FN });
-    expect(share.structuredContent).toEqual({ status: 'done', result: { share: { people: ['u2'] }, people } });
+    expect(share.structuredContent).toEqual({
+      status: 'done',
+      result: { share: { people: ['u2'] }, people: [{ id: 'u2', untrusted_name: 'Ann' }] },
+    });
     const found = await call(transport, 'find_function_recipient', { function_id: FN, email: 'a@example.com' });
     expect(transport.call).toHaveBeenCalledWith('findFunctionRecipient', {
       params: { id: FN },
       query: { email: 'a@example.com' },
     });
-    expect(found.structuredContent).toEqual({ status: 'done', result: { person: people[0] } });
+    expect(found.structuredContent).toEqual({
+      status: 'done',
+      result: { person: { id: 'u2', untrusted_name: 'Ann' } },
+    });
     await call(transport, 'unshare_function', { function_id: FN });
     expect(transport.call).toHaveBeenCalledWith('unshareFunction', { params: { id: FN } });
   });

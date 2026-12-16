@@ -60,6 +60,8 @@ const PURGE_AFTER_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface McpConfirmationSummary {
   title?: string;
+  /** The item the action acts on inside `title`, such as the file a lake add adds. */
+  subject?: string;
   from?: string;
   to: string;
 }

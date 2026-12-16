@@ -52,7 +52,12 @@ export const McpConfirmationResourceSchema = z.object({
     ),
   public_id: z.string().nullable(),
   summary: z
-    .object({ title: z.string().optional(), from: z.string().optional(), to: z.string() })
+    .object({
+      title: z.string().optional(),
+      subject: z.string().optional().describe('With `addDataLakeFile`: the name of the file the action adds.'),
+      from: z.string().optional(),
+      to: z.string(),
+    })
     .describe(
       'The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete.'
     ),

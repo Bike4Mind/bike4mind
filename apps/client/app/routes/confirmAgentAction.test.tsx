@@ -171,18 +171,19 @@ describe('ConfirmAgentActionPage', () => {
     expect(screen.getByText(/Deleting a function always needs your approval, and it cannot be undone/)).toBeTruthy();
   });
 
-  it('shows who reads the lake a file would be added to', () => {
+  it('names the file and who reads the lake it would be added to', () => {
     m.query = {
       isPending: false,
       isError: false,
       data: action({
         operation: 'addDataLakeFile',
         public_id: null,
-        summary: { title: 'Research', to: 'organization' },
+        summary: { title: 'Research', subject: 'contract.pdf', to: 'organization' },
       }),
     };
     renderPage();
     expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('Research');
+    expect(screen.getByTestId('confirm-agent-action-subject').textContent).toBe('contract.pdf');
     expect(screen.getByText('Data lake')).toBeTruthy();
     expect(screen.getByTestId('confirm-agent-action-audience').textContent).toBe('Your organization');
     expect(screen.getByText(/add a file to a data lake other people can read/)).toBeTruthy();

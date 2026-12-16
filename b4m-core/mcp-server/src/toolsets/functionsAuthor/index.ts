@@ -46,12 +46,16 @@ const timedOut = (): CallToolResult => {
   return { structuredContent: body, content: [{ type: 'text', text: JSON.stringify(body) }] };
 };
 
-/** Runs a 45 s route; on the hosted transport an abort from the shorter wait budget becomes `timedOut`. */
+/**
+ * Runs a 45 s route; on the hosted transport an abort from the shorter wait budget becomes `timedOut`. An abort that
+ * came before the call (the request never went out) and any other throw stay errors.
+ */
 async function longCall(ctx: ToolContext, run: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  if (ctx.signal?.aborted) throw ctx.signal.reason ?? new Error('Aborted');
   try {
     return await run();
   } catch (error) {
-    if (ctx.kind === 'http') return timedOut();
+    if (ctx.kind === 'http' && ctx.signal?.aborted) return timedOut();
     throw error;
   }
 }
@@ -304,13 +308,16 @@ export const promoteFunction = defineTool({
 });
 
 const shareOut = envelope(
-  z.object({ share: z.unknown().nullable(), people: z.array(z.object({ id: z.string(), name: z.string() })) })
+  z.object({
+    share: z.unknown().nullable(),
+    people: z.array(z.object({ id: z.string(), untrusted_name: z.string() })),
+  })
 );
 
 export const getFunctionShare = defineTool({
   name: 'get_function_share',
   title: 'Read the share of your function',
-  description: 'Returns who your function is shared with, and the display names of the people named.',
+  description: `Returns who your function is shared with, and the display names of the people named. ${UNTRUSTED_NOTE}`,
   toolset: 'functions_author',
   scope: SCOPE,
   annotations: READ,
@@ -321,7 +328,9 @@ export const getFunctionShare = defineTool({
     if ('error' in out) return out.error;
     return ok({
       share: out.data.share ?? null,
-      people: Array.isArray(out.data.people) ? (out.data.people as { id: string; name: string }[]) : [],
+      people: Array.isArray(out.data.people)
+        ? (out.data.people as { id: string; name: string }[]).map(p => ({ id: p.id, untrusted_name: p.name }))
+        : [],
     });
   },
 });
@@ -359,17 +368,17 @@ export const findFunctionRecipient = defineTool({
   title: 'Find a person to share with',
   description:
     'Returns the id and display name of the account holding exactly this email, for share_function; null when ' +
-    'none does. Limited to 20 lookups a minute.',
+    `none does. Limited to 20 lookups a minute. ${UNTRUSTED_NOTE}`,
   toolset: 'functions_author',
   scope: SCOPE,
   annotations: READ,
   inputSchema: { function_id: functionIdInput, email: z.string().min(1).max(320) },
-  outputSchema: envelope(z.object({ person: z.object({ id: z.string(), name: z.string() }).nullable() })),
+  outputSchema: envelope(z.object({ person: z.object({ id: z.string(), untrusted_name: z.string() }).nullable() })),
   async handler({ function_id, email }, ctx) {
     const res = await ctx.transport.call('findFunctionRecipient', { params: { id: function_id }, query: { email } });
     if (res.status !== 200) return fail(authorFailure(res, 'Looking up the person'));
-    const person = ((res.json ?? {}) as { data?: { id: string; name: string } | null }).data ?? null;
-    return ok({ person });
+    const found = ((res.json ?? {}) as { data?: { id: string; name: string } | null }).data ?? null;
+    return ok({ person: found && { id: found.id, untrusted_name: found.name } });
   },
 });
 

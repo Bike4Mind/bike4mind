@@ -9,7 +9,10 @@ const h = vi.hoisted(() => ({
   removeFileFromDataLake: vi.fn(),
   addFileToDataLake: vi.fn(),
   toAccessContext: vi.fn(async () => ({ userId: 'u1', isAdmin: false })),
+  gate: vi.fn(),
 }));
+
+vi.mock('@server/services/publish/lakeFileConfirmation', () => ({ gateMcpKeyLakeAdd: h.gate }));
 
 // baseApi mock: callable chain routed by req.method (same shape as the lifecycle test).
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -103,8 +106,12 @@ const makeRes = () => {
   const json = vi.fn();
   return { res: { json, status: vi.fn(() => ({ json })) } as never, json };
 };
-const req = (method: string, query: Record<string, string>, body: unknown = undefined) =>
-  ({ method, query, body }) as never;
+const req = (
+  method: string,
+  query: Record<string, string>,
+  body: unknown = undefined,
+  apiKeyInfo?: { keyId: string; exposureCeiling?: string }
+) => ({ method, query, body, user: { id: 'u1' }, apiKeyInfo, logger: {} }) as never;
 const call = (r: unknown, res: unknown) => (handler as (req: unknown, res: unknown) => Promise<void>)(r, res);
 
 describe('DELETE /api/data-lakes/[id]/files/[fabFileId]', () => {
@@ -276,6 +283,36 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
     expect(adapters.db.lakeMembershipRemovals).toBeDefined();
     expect(adapters.db.adminSettings).toBeDefined();
     expect(adapters.db.scopedSettings).toBeDefined();
+  });
+
+  it('runs the MCP-key lake gate for an MCP credential before adding', async () => {
+    h.assertLakeAccessById.mockResolvedValue({ id: 'lake-oid-1', slug: 'my-lake' });
+    const mcpKey = { keyId: 'key-1', exposureCeiling: 'private' };
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, mcpKey), makeRes().res);
+    expect(h.gate).toHaveBeenCalledWith(
+      expect.objectContaining({ lakeIdOrSlug: 'my-lake', rawFileId: 'f1', userId: 'u1', credentialKeyId: 'key-1' })
+    );
+    expect(h.addFileToDataLake).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['refuses a lake the key owner does not own (403)', Object.assign(new Error('not yours'), { statusCode: 403 })],
+    ['holds a shared lake for approval (202)', Object.assign(new Error('needs confirmation'), { statusCode: 202 })],
+  ])('adds nothing when the MCP-key gate %s', async (_label, err) => {
+    h.gate.mockRejectedValueOnce(err);
+    const mcpKey = { keyId: 'key-1', exposureCeiling: 'private' };
+    await expect(call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, mcpKey), makeRes().res)).rejects.toBe(
+      err
+    );
+    expect(h.addFileToDataLake).not.toHaveBeenCalled();
+  });
+
+  it('skips the MCP-key lake gate for a session or a plain API key', async () => {
+    h.assertLakeAccessById.mockResolvedValue({ id: 'lake-oid-1', slug: 'my-lake' });
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }), makeRes().res);
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, { keyId: 'key-1' }), makeRes().res);
+    expect(h.gate).not.toHaveBeenCalled();
+    expect(h.addFileToDataLake).toHaveBeenCalledTimes(2);
   });
 
   it('does not add anything when the access gate denies the lake', async () => {

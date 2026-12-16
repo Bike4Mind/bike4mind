@@ -34,6 +34,13 @@ describe('lake_file', () => {
     });
   });
 
+  it('notes that a paused file needs reprocessing to move on', () => {
+    expect(lakeFileStatus({ ingestion_status: 'paused' }).result).toMatchObject({
+      note: expect.stringMatching(/does not resume on its own. Reprocess the file/),
+    });
+    expect(lakeFileStatus({ ingestion_status: 'indexing' }).result).not.toHaveProperty('note');
+  });
+
   it('polls the member under its lake, and a 404 is missing', async () => {
     const ctx = answering(200, { lake_id: LAKE, file_id: FILE, ingestion_status: 'ready', chunk_count: 2 });
     expect(await lakeFileJob.poll(ID, ctx, signal)).toMatchObject({ state: 'done', result: { chunk_count: 2 } });

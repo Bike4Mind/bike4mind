@@ -90,4 +90,12 @@ describe('POST /api/v1/files source tag', () => {
     );
     expect(m.presign.mock.calls[0][1]).not.toHaveProperty('tags');
   });
+
+  it('uploads untagged when the lake check fails', async () => {
+    m.candidates.mockRejectedValue(new Error('db down'));
+    const res = await post({ keyId: 'k1', exposureCeiling: 'private' });
+    expect(res._getStatusCode()).toBe(201);
+    expect(m.presign.mock.calls[0][1]).not.toHaveProperty('tags');
+    expect(logger.warn).toHaveBeenCalled();
+  });
 });

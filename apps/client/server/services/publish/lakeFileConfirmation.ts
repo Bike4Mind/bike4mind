@@ -1,8 +1,10 @@
 import type { AccessContext } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
 import { mcpConfirmationRepository } from '@bike4mind/database/models/content/McpConfirmationModel';
+import { fabFileRepository, lakeMembershipRemovalRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
-import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { lakeAudience } from '@server/dataLakes/lakeAudience';
 import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
@@ -27,7 +29,30 @@ async function assertOwnedLake(lakeIdOrSlug: string, ctx: AccessContext, userId:
 }
 
 /**
- * The MCP-key gate on adding a file to a lake (POST /api/v1/data-lakes/{id}/files/{file_id}). A lake the caller
+ * The file a parked add would join, loaded before parking so the owner is shown its name and a missing or foreign
+ * id answers the direct add's 404 now rather than at replay. Mirrors addFileToDataLake's reach: a restore (live
+ * removal record) or a cold add of a file the caller or a co-owner of the lake owns.
+ */
+async function loadAddableFile(
+  lake: Parameters<typeof dataLakeService.resolveEffectiveOwnerIds>[0],
+  grants: Parameters<typeof dataLakeService.resolveEffectiveOwnerIds>[1],
+  fileId: string,
+  userId: string
+) {
+  const file = await fabFileRepository.findById(fileId);
+  if (!file || file.deletedAt) throw new NotFoundError('File not found');
+  const owner = file.userId ? String(file.userId) : undefined;
+  const coldAddable =
+    !!owner && (owner === userId || dataLakeService.resolveEffectiveOwnerIds(lake, grants).includes(owner));
+  if (!coldAddable && !(await lakeMembershipRemovalRepository.findLive(String(lake.id), fileId))) {
+    throw new NotFoundError('File not found');
+  }
+  return file;
+}
+
+/**
+ * The MCP-key gate on adding a file to a lake, on both doors: POST /api/v1/data-lakes/{id}/files/{file_id} and its
+ * SPA twin POST /api/data-lakes/[id]/files/[fabFileId]. A lake the caller
  * does not own is a 403, even one they manage. A lake others can read (lakeAudience) freezes the add for its owner
  * to approve and throws the 202 needs_confirmation; executeMcpConfirmation.ts replays it through
  * addFileToWritableLake. Returns for an owned lake nobody else reads, which the route then adds to directly.
@@ -44,6 +69,7 @@ export async function gateMcpKeyLakeAdd(input: {
   const audience = lakeAudience(lake, grants, input.userId);
   if (!audience) return;
   const fileId = fileIdOrNotFound(input.rawFileId);
+  const file = await loadAddableFile(lake, grants, fileId, input.userId);
   if (!(await isReplayableKey(input.credentialKeyId))) throw new ForbiddenError(CONNECTOR_SHARED_LAKE_ADD_REFUSED);
   const pending = await mcpConfirmationRepository.create({
     userId: input.userId,
@@ -51,7 +77,7 @@ export async function gateMcpKeyLakeAdd(input: {
     operation: 'addDataLakeFile',
     publicId: null,
     frozen: { params: { lakeId: lake.id, fileId } },
-    summary: { title: lake.name || undefined, to: audience },
+    summary: { title: lake.name || undefined, subject: file.fileName || fileId, to: audience },
   });
   throw new ConfirmationRequiredError(pending);
 }
@@ -66,6 +92,7 @@ export async function replayLakeFileConfirmation(
   apiKeyInfo: { keyId: string },
   logger: Logger
 ): Promise<Record<string, unknown>> {
+  if (!(await isFeatureEnabled('EnableDataLakes'))) throw new NotFoundError('Data lake not found');
   const lakeId = String(params?.lakeId);
   const ctx = await toMemberAccessContext({ user } as Parameters<typeof toMemberAccessContext>[0]);
   await assertOwnedLake(lakeId, ctx, String(user.id), logger);

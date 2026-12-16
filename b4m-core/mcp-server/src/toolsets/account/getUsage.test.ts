@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { connectClient, json, makeCtx, mockTransport, resultText } from '../../testUtils';
 import { USAGE_MAX_PAGES } from './getUsage';
 
-const call = async (transport: ReturnType<typeof mockTransport>, args: Record<string, unknown> = {}) =>
-  (await connectClient(makeCtx({ transport }))).callTool({ name: 'get_usage', arguments: args });
+const call = async (
+  transport: ReturnType<typeof mockTransport>,
+  args: Record<string, unknown> = {},
+  signal?: AbortSignal
+) => (await connectClient(makeCtx({ transport, signal }))).callTool({ name: 'get_usage', arguments: args });
+const resultOf = (res: Awaited<ReturnType<typeof call>>) =>
+  (res.structuredContent as { result: Record<string, unknown> }).result;
 const row = (credits: number, source: string | undefined, createdAt: string) => ({
   id: 'x',
   type: 'text_generation_usage',
@@ -28,6 +33,7 @@ describe('get_usage', () => {
       signal: undefined,
     });
     expect(transport.call).toHaveBeenCalledTimes(2);
+    expect(transport.call.mock.calls[1][1]).toMatchObject({ query: { cursor: 'c2' } });
     const result = (res.structuredContent as { result: Record<string, unknown> }).result;
     expect(result).toMatchObject({
       window_days: 7,
@@ -49,6 +55,47 @@ describe('get_usage', () => {
     const result = ((await call(transport)).structuredContent as { result: Record<string, unknown> }).result;
     expect(transport.call).toHaveBeenCalledTimes(USAGE_MAX_PAGES);
     expect(result).toMatchObject({ truncated: true, transactions_counted: USAGE_MAX_PAGES });
+    expect(result.note).toMatch(/fewer days/);
+  });
+
+  it(`is not truncated when page ${USAGE_MAX_PAGES} is the last`, async () => {
+    let page = 0;
+    const transport = mockTransport(async () =>
+      json(200, {
+        data: [row(-1, 'api', '2026-12-15T00:00:00.000Z')],
+        next_cursor: ++page < USAGE_MAX_PAGES ? `c${page}` : null,
+      })
+    );
+    const result = resultOf(await call(transport));
+    expect(transport.call).toHaveBeenCalledTimes(USAGE_MAX_PAGES);
+    expect(result).toMatchObject({ truncated: false, transactions_counted: USAGE_MAX_PAGES });
+    expect(result).not.toHaveProperty('note');
+  });
+
+  it('keeps the pages already counted when a later page is refused', async () => {
+    const transport = mockTransport(async (_op, req) =>
+      req?.query?.cursor
+        ? json(429, { error: 'Too many requests' })
+        : json(200, { data: [row(-4, 'mcp', '2026-12-15T00:00:00.000Z')], next_cursor: 'c2' })
+    );
+    const res = await call(transport);
+    expect(res.isError).toBeFalsy();
+    expect(resultOf(res)).toMatchObject({
+      total_credits: 4,
+      truncated: true,
+      note: expect.stringMatching(/later page was refused/),
+    });
+  });
+
+  it('reports a cancel between pages as a stopped read, not as more data', async () => {
+    const controller = new AbortController();
+    const transport = mockTransport(async () => {
+      controller.abort();
+      return json(200, { data: [row(-3, 'web', '2026-12-15T00:00:00.000Z')], next_cursor: 'c2' });
+    });
+    const result = resultOf(await call(transport, {}, controller.signal));
+    expect(transport.call).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ total_credits: 3, truncated: true, note: expect.stringMatching(/cancelled/) });
   });
 
   it('names the scope on a refusal', async () => {

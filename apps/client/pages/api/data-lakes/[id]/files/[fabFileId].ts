@@ -79,6 +79,18 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .post(async (req: Request<{}, unknown, unknown, { id: string; fabFileId: string }>, res) => {
     const { id, fabFileId } = req.query;
     const ctx = await toAccessContext(req);
+    // Same MCP-key gate as the public twin (lakeFileConfirmation.ts): owned lakes only, a shared one held for approval.
+    if (req.apiKeyInfo?.exposureCeiling) {
+      const { gateMcpKeyLakeAdd } = await import('@server/services/publish/lakeFileConfirmation');
+      await gateMcpKeyLakeAdd({
+        lakeIdOrSlug: id,
+        rawFileId: fabFileId,
+        ctx,
+        userId: String(req.user!.id),
+        credentialKeyId: req.apiKeyInfo.keyId,
+        logger: req.logger,
+      });
+    }
 
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo) };
 

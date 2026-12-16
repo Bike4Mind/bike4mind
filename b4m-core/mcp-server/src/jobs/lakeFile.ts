@@ -10,6 +10,13 @@ const LAKE_FILE_TASK_TTL_MS = 6 * 60 * 60 * 1000;
 
 const NOT_INGESTED_NOTE =
   'not_ingested: the file has no passages yet. A file with no extractable text stays here; search will not find it.';
+const PAUSED_NOTE =
+  'paused: ingest of this file is on hold and does not resume on its own. Reprocess the file in Bike4Mind, or ' +
+  'resume the lake work there, then wait again.';
+const PENDING_NOTES = new Map([
+  ['not_ingested', NOT_INGESTED_NOTE],
+  ['paused', PAUSED_NOTE],
+]);
 
 /** Maps DataLakeFileResponseSchema (@bike4mind/common). `not_ingested`, `indexing` and `paused` stay pending. */
 export function lakeFileStatus(body: unknown): JobStatus {
@@ -27,7 +34,8 @@ export function lakeFileStatus(body: unknown): JobStatus {
     const error = typeof file.error === 'string' && file.error ? file.error : 'Ingesting the file failed.';
     return { state: 'failed', error: `${error} Reprocess the file in Bike4Mind, then add it again.` };
   }
-  return { state: 'pending', result: status === 'not_ingested' ? { ...result, note: NOT_INGESTED_NOTE } : result };
+  const note = PENDING_NOTES.get(status);
+  return { state: 'pending', result: note ? { ...result, note } : result };
 }
 
 export const lakeFileJob: JobKind = {

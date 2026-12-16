@@ -27,6 +27,7 @@ async function uploadContent(
 ): Promise<{ fileId: string } | { error: string }> {
   const res = await ctx.transport.call('createFileUpload', {
     body: { file_name: input.file_name, mime_type: input.mime_type, file_size: input.bytes.byteLength },
+    signal: ctx.signal,
   });
   if (res.status !== 201 && res.status !== 200)
     return { error: httpFailure(res, 'Reserving the upload', ApiKeyScope.WRITE_FILES) };
@@ -88,7 +89,10 @@ export const addToLake = defineTool({
     }
     const id = fileId!;
 
-    const res = await ctx.transport.call('addDataLakeFile', { params: { id: lake_id, file_id: id } });
+    const res = await ctx.transport.call('addDataLakeFile', {
+      params: { id: lake_id, file_id: id },
+      signal: ctx.signal,
+    });
     if (res.status === 202) {
       const body = (res.json ?? {}) as { confirmation_id?: unknown; confirm_url?: unknown };
       if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string')

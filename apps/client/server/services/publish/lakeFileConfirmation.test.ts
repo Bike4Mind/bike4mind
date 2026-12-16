@@ -7,7 +7,17 @@ const m = vi.hoisted(() => ({
   isOwner: vi.fn(),
   addFile: vi.fn(),
   memberCtx: vi.fn(),
+  findFile: vi.fn(),
+  findRemoval: vi.fn(),
+  ownerIds: vi.fn(),
+  featureOn: vi.fn(),
 }));
+
+vi.mock('@bike4mind/database', () => ({
+  fabFileRepository: { findById: m.findFile },
+  lakeMembershipRemovalRepository: { findLive: m.findRemoval },
+}));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: m.featureOn }));
 
 vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
   mcpConfirmationRepository: { create: m.createConfirmation },
@@ -15,7 +25,11 @@ vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
 vi.mock('./publishedPageUrl', () => ({ absolutePublishUrl: (path: string) => `https://app.test${path}` }));
 vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ UserApiKey: { exists: m.keyExists } }));
 vi.mock('@bike4mind/services', () => ({
-  dataLakeService: { assertLakeAccessWithGrants: m.assertAccess, isEffectiveOwner: m.isOwner },
+  dataLakeService: {
+    assertLakeAccessWithGrants: m.assertAccess,
+    isEffectiveOwner: m.isOwner,
+    resolveEffectiveOwnerIds: m.ownerIds,
+  },
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toMemberAccessContext: m.memberCtx }));
 vi.mock('@server/dataLakes/lakeMembershipWrite', () => ({ addFileToWritableLake: m.addFile, lakeAccessDb: {} }));
@@ -47,6 +61,10 @@ beforeEach(() => {
   m.assertAccess.mockResolvedValue({ lake: lake(), grants: [] });
   m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-16T01:00:00Z') });
   m.memberCtx.mockResolvedValue(ctx);
+  m.findFile.mockResolvedValue({ id: FILE, userId: OWNER, fileName: 'contract.pdf' });
+  m.findRemoval.mockResolvedValue(null);
+  m.ownerIds.mockReturnValue([OWNER]);
+  m.featureOn.mockResolvedValue(true);
   m.addFile.mockResolvedValue({ lake: { id: LAKE }, fileId: FILE, result: { fileCount: 2, totalSizeBytes: 9 } });
 });
 
@@ -75,8 +93,31 @@ describe('gateMcpKeyLakeAdd', () => {
       operation: 'addDataLakeFile',
       publicId: null,
       frozen: { params: { lakeId: LAKE, fileId: FILE } },
-      summary: { title: 'Research', to: 'public' },
+      summary: { title: 'Research', subject: 'contract.pdf', to: 'public' },
     });
+  });
+
+  it.each([
+    ['missing', null],
+    ['deleted', { id: FILE, userId: OWNER, fileName: 'a.pdf', deletedAt: new Date() }],
+    ['foreign', { id: FILE, userId: 'stranger', fileName: 'a.pdf' }],
+  ])('a %s file on a shared lake is a 404, parking nothing', async (_label, file) => {
+    m.assertAccess.mockResolvedValue({ lake: lake({ isPublic: true }), grants: [] });
+    m.findFile.mockResolvedValue(file);
+    await expect(gate()).rejects.toMatchObject({ statusCode: 404 });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("parks a co-owner's file, and a foreign file this lake held minutes ago (a restore)", async () => {
+    m.assertAccess.mockResolvedValue({ lake: lake({ isPublic: true }), grants: [] });
+    m.ownerIds.mockReturnValue([OWNER, 'co-owner']);
+    m.findFile.mockResolvedValue({ id: FILE, userId: 'co-owner', fileName: 'b.pdf' });
+    await expect(gate()).rejects.toMatchObject({ statusCode: 202 });
+    m.findFile.mockResolvedValue({ id: FILE, userId: 'stranger', fileName: 'c.pdf' });
+    m.findRemoval.mockResolvedValue({ _id: 'removal-1' });
+    await expect(gate()).rejects.toMatchObject({ statusCode: 202 });
+    expect(m.findRemoval).toHaveBeenCalledWith(LAKE, FILE);
+    expect(m.createConfirmation).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a connector on a shared lake, freezing nothing', async () => {
@@ -107,6 +148,14 @@ describe('replayLakeFileConfirmation', () => {
       })
     );
     expect(result).toEqual({ lake_id: LAKE, file_id: FILE, file_count: 2, total_size_bytes: 9 });
+  });
+
+  it('adds nothing when data lakes were turned off since the key asked', async () => {
+    m.featureOn.mockResolvedValue(false);
+    await expect(
+      replayLakeFileConfirmation({ id: OWNER }, { lakeId: LAKE, fileId: FILE }, { keyId: KEY }, logger)
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(m.addFile).not.toHaveBeenCalled();
   });
 
   it('adds nothing when the lake changed hands since the key asked', async () => {

@@ -189,6 +189,16 @@ export default function ConfirmAgentActionPage() {
       {isLakeAdd && (
         <Box>
           <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+            File
+          </Typography>
+          <Typography level="title-sm" data-testid="confirm-agent-action-subject">
+            {action.summary.subject || 'Unnamed file'}
+          </Typography>
+        </Box>
+      )}
+      {isLakeAdd && (
+        <Box>
+          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
             Who can read it
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center" data-testid="confirm-agent-action-audience">
