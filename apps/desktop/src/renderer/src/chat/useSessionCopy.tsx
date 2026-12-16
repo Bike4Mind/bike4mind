@@ -5,7 +5,7 @@ import { formatSessionDebugInfo } from './sessionDebugInfo';
 
 export type SessionCopyKind = 'id' | 'debug';
 
-export type CopyableSession = { id: string; model: string };
+export type CopyableSession = { id: string; model: string; engine?: string; lastModel?: string };
 
 type CopyNotice = { kind: 'copied' | 'failed'; text: string };
 
@@ -26,7 +26,7 @@ export async function readAppInfo() {
 /**
  * Copies a session's ID or its debug-info block, for the sidebar row menu, the chat header menu and the
  * Agent View's details menu alike, and owns the one "Copied" toast they all show. `models` is the catalog,
- * read for the session model's provider.
+ * read for the model's provider when the session names no engine.
  */
 export function useSessionCopy(models: readonly ChatModelOption[]) {
   const [notice, setNotice] = useState<CopyNotice | null>(null);
@@ -53,7 +53,8 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
               formatSessionDebugInfo({
                 sessionId: session.id,
                 model: session.model,
-                engine: engineOf(session.model),
+                ranModel: session.lastModel,
+                engine: session.engine ?? engineOf(session.model),
                 appInfo: await readAppInfo(),
               }),
         COPIED_TEXT[kind]
