@@ -3,6 +3,15 @@ import { isTransientStatus, type JobKind, type JobStatus } from './types';
 
 /** The last steps of a finished run's trace that come back; the whole trace is in the app. */
 export const AGENT_RUN_STEPS_KEPT = 20;
+/** Per step, so an observation holding a fetched page cannot swell the result. */
+export const AGENT_RUN_STEP_MAX_CHARS = 2_000;
+
+function capStep(step: unknown): unknown {
+  const content = (step as { content?: unknown } | null)?.content;
+  if (typeof content !== 'string' || content.length <= AGENT_RUN_STEP_MAX_CHARS) return step;
+  const cut = content.length - AGENT_RUN_STEP_MAX_CHARS;
+  return { ...(step as object), content: `${content.slice(0, AGENT_RUN_STEP_MAX_CHARS)}... [${cut} chars truncated]` };
+}
 
 const TERMINAL = new Set(['completed', 'failed', 'aborted']);
 
@@ -32,7 +41,7 @@ export function agentRunStatus(body: unknown, baseUrl: string): JobStatus {
         notebook_id: sessionId,
         untrusted_answer: typeof run.answer === 'string' ? run.answer : '',
         detail: {
-          untrusted_steps: steps.slice(-AGENT_RUN_STEPS_KEPT),
+          untrusted_steps: steps.slice(-AGENT_RUN_STEPS_KEPT).map(capStep),
           steps_omitted: Math.max(0, steps.length - AGENT_RUN_STEPS_KEPT),
           total_iterations: typeof run.total_iterations === 'number' ? run.total_iterations : null,
         },

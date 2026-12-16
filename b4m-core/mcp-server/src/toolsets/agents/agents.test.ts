@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_RUN_STEPS_KEPT, agentRunJob, agentRunStatus } from '../../jobs/agentRun';
+import { AGENT_RUN_STEP_MAX_CHARS, AGENT_RUN_STEPS_KEPT, agentRunJob, agentRunStatus } from '../../jobs/agentRun';
 import { confirmationJob } from '../../jobs/confirmation';
 import { parseJob } from '../../jobs/registry';
 import { connectClient, json, makeCtx, mockTransport, resultText } from '../../testUtils';
@@ -115,6 +115,35 @@ describe('agents toolset', () => {
     expect(refused.call).not.toHaveBeenCalledWith('startAgentExecution', expect.anything());
   });
 
+  it('run_agent passes on a notebook refusal that is not about scopes', async () => {
+    const refused = routed({ createSession: () => json(403, { error: 'Account suspended' }) });
+    const text = resultText(await call(refused, 'run_agent', { message: 'go' }));
+    expect(text).toMatch(/Account suspended/);
+    expect(text).not.toMatch(/notebooks:write/);
+  });
+
+  it('run_agent names the notebook it created when the start then fails, so a retry reuses it', async () => {
+    const busy = routed({
+      createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }),
+      startAgentExecution: () => json(409, { error: 'too many' }),
+    });
+    expect(resultText(await call(busy, 'run_agent', { message: 'go' }))).toMatch(
+      new RegExp(`stop one \\(stop_job\\)[\\s\\S]*notebook ${NOTEBOOK} was created[\\s\\S]*notebook_id`)
+    );
+    const failed = routed({
+      createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }),
+      startAgentExecution: accepted,
+      getAgentExecution: () => json(200, run({ status: 'failed', error: 'boom' })),
+    });
+    expect(resultText(await call(failed, 'run_agent', { message: 'go' }))).toMatch(
+      new RegExp(`boom[\\s\\S]*notebook ${NOTEBOOK} was created`)
+    );
+    const given = routed({ startAgentExecution: () => json(409, { error: 'too many' }) });
+    expect(resultText(await call(given, 'run_agent', { message: 'go', notebook_id: NOTEBOOK }))).not.toMatch(
+      /was created/
+    );
+  });
+
   it('run_agent returns a confirmation job when the route holds the run for the owner', async () => {
     const transport = routed({
       startAgentExecution: () =>
@@ -196,6 +225,16 @@ describe('agent_run job', () => {
     expect(kept).toHaveLength(AGENT_RUN_STEPS_KEPT);
     expect(kept[0]).toEqual({ type: 'thought', content: '3' });
 
+    const page = 'x'.repeat(AGENT_RUN_STEP_MAX_CHARS + 500);
+    const big = agentRunStatus(
+      run({ status: 'completed', steps: [{ type: 'observation', content: page, iteration: 1 }] }),
+      BASE
+    );
+    const [capped] = (big.result as { detail: { untrusted_steps: { content: string; iteration: number }[] } }).detail
+      .untrusted_steps;
+    expect(capped.content).toBe(`${'x'.repeat(AGENT_RUN_STEP_MAX_CHARS)}... [500 chars truncated]`);
+    expect(capped.iteration).toBe(1);
+
     expect(agentRunStatus(run({ status: 'failed', error: 'tool "x" is not permitted' }), BASE)).toEqual({
       state: 'failed',
       error: 'tool "x" is not permitted',
@@ -265,9 +304,13 @@ describe('agent_run job', () => {
       state: 'done',
       result: { next_job: `agent_run:${RUN}` },
     });
-    const other = answering({
-      getMcpConfirmation: () => json(200, { id: CONFIRMATION, status: 'approved', operation: 'deleteSession' }),
-    });
-    expect((await confirmationJob.poll(CONFIRMATION, other.ctx, signal)).result).not.toHaveProperty('next_job');
+    const deleted = {
+      id: CONFIRMATION,
+      status: 'approved',
+      operation: 'deleteSession',
+      result: { execution_id: RUN, session_id: NOTEBOOK },
+    };
+    const other = answering({ getMcpConfirmation: () => json(200, deleted) });
+    expect((await confirmationJob.poll(CONFIRMATION, other.ctx, signal)).result).toEqual(deleted);
   });
 });

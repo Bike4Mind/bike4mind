@@ -1,4 +1,5 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { WAIT_BUDGET_SECONDS } from '../../context';
 import { isObjectId, objectIdSchema } from '../../ids';
@@ -7,7 +8,7 @@ import { budgetSeconds, pollJobs } from '../../jobs/tools';
 import { inlineBudgetMs, settleInline, startRefusal } from '../../refusal';
 import { CURSOR_HINT, envelope, fail, needsConfirmation, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
-import { httpFailure, nextCursor, str, strings, strOrNull } from '../http';
+import { httpFailure, isScopeRefusal, nextCursor, str, strings, strOrNull } from '../http';
 
 const agentSchema = z.object({
   id: z.string(),
@@ -91,7 +92,7 @@ export const runAgent = defineTool({
     let sessionId = notebook_id;
     if (!sessionId) {
       const created = await ctx.transport.call('createSession', { body: { name: 'Agent run' } });
-      if (created.status === 403) return fail(NOTEBOOK_REFUSED);
+      if (isScopeRefusal(created)) return fail(NOTEBOOK_REFUSED);
       if (created.status !== 200 && created.status !== 201) {
         return fail(httpFailure(created, 'Starting a notebook for the run', ApiKeyScope.WRITE_NOTEBOOKS));
       }
@@ -99,6 +100,15 @@ export const runAgent = defineTool({
       sessionId = str(s.id) || str(s._id);
       if (!isObjectId(sessionId)) return fail('The notebook was created but its id was not returned. Try again.');
     }
+    // A retry without notebook_id would leave another empty notebook behind, so every failure names this one.
+    const createdNotebook = notebook_id ? null : sessionId;
+    const failRun = (result: CallToolResult): CallToolResult => {
+      const [first] = result.content;
+      if (!createdNotebook || !result.isError || first?.type !== 'text') return result;
+      return fail(
+        `${first.text} The notebook ${createdNotebook} was created for this run: pass it as notebook_id to retry.`
+      );
+    };
 
     const res = await ctx.transport.call('startAgentExecution', {
       body: {
@@ -118,16 +128,22 @@ export const runAgent = defineTool({
     };
     if (res.status === 202 && body.status === 'needs_confirmation') {
       if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
-        return fail('The server asked for confirmation but sent no confirmation id. Try again.');
+        return failRun(fail('The server asked for confirmation but sent no confirmation id. Try again.'));
       }
       return needsConfirmation(`confirmation:${body.confirmation_id}`, body.confirm_url, { notebook_id: sessionId });
     }
-    if (res.status === 404) return fail('No notebook or organization with that id that you own. Check notebook_id.');
-    if (res.status === 409) {
-      return fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.');
+    if (res.status === 404) {
+      return failRun(fail('No notebook or organization with that id that you own. Check notebook_id.'));
     }
-    if (res.status !== 202) return startRefusal(res, ctx, 'run the agent');
-    if (!isObjectId(body.id)) return fail('The run was started but its id was not returned. Try again shortly.');
+    if (res.status === 409) {
+      return failRun(
+        fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
+      );
+    }
+    if (res.status !== 202) return failRun(startRefusal(res, ctx, 'run the agent'));
+    if (!isObjectId(body.id)) {
+      return failRun(fail('The run was started but its id was not returned. Try again shortly.'));
+    }
     const id = body.id;
 
     const [status] = await pollJobs(
@@ -136,7 +152,7 @@ export const runAgent = defineTool({
       ctx
     );
     const waiting = (status.state === 'pending' && status.result) || {};
-    return settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting });
+    return failRun(settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting }));
   },
 });
 
