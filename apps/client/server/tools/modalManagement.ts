@@ -196,7 +196,7 @@ async function updateModal(modalId: string, params: ModalManagementParams) {
     if (params.startDate !== undefined) updates.startDate = params.startDate;
     if (params.endDate !== undefined) updates.endDate = params.endDate;
 
-    const modal = await ModalModel.findByIdAndUpdate(modalId, updates, { new: true });
+    const modal = await ModalModel.findByIdAndUpdate(modalId, updates, { returnDocument: 'after' });
 
     if (!modal) {
       return { success: false, error: 'Modal not found' };

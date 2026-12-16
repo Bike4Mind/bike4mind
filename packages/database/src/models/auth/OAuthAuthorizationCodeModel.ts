@@ -74,7 +74,11 @@ class OAuthAuthorizationCodeRepository
    */
   consumeValidCode(code: string) {
     return this.model
-      .findOneAndUpdate({ code, used: false, expiresAt: { $gt: new Date() } }, { $set: { used: true } }, { new: true })
+      .findOneAndUpdate(
+        { code, used: false, expiresAt: { $gt: new Date() } },
+        { $set: { used: true } },
+        { returnDocument: 'after' }
+      )
       .exec();
   }
 }

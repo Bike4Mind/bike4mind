@@ -46,12 +46,16 @@ export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
   briefing: StudioDirectorBriefing | undefined,
+  linkedFolder?: string | null,
   projectKit?: string
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const folderLine = linkedFolder
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
+    : '';
   const kit = projectKit ? `\n\n${projectKit}` : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${kit}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${kit}`,
   };
 }

@@ -108,7 +108,7 @@ class McpOAuthClientRegistrationRepository
       .findOneAndUpdate(
         { issuer, redirectUri },
         { $set: rest, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) },
-        { new: true, upsert: true }
+        { returnDocument: 'after', upsert: true }
       )
       .select(WITH_CREDENTIALS);
     return result.toJSON();

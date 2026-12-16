@@ -6,7 +6,7 @@ import {
   type RealtimeConnectionFilter,
   type UserModerationStatus,
 } from '@bike4mind/common';
-import { isValidObjectId, type FilterQuery } from 'mongoose';
+import { isValidObjectId, type QueryFilter } from 'mongoose';
 import { AuthSessionModel } from '../auth/AuthSessionModel';
 import { UserApiKey } from '../auth/UserApiKeyModel';
 import User from '../auth/UserModel';
@@ -79,7 +79,7 @@ function assertNonEmptyString(name: string, value: unknown): asserts value is st
  * empty value would otherwise be dropped by Mongoose's query casting and widen the match to a much
  * larger set of connections.
  */
-function toConnectionQuery(filter: RealtimeConnectionFilter): FilterQuery<unknown> {
+function toConnectionQuery(filter: RealtimeConnectionFilter): QueryFilter<unknown> {
   if ('connectionIds' in filter) {
     if (!Array.isArray(filter.connectionIds) || filter.connectionIds.length === 0) {
       throw new TypeError('realtimeConnectionRepository: connectionIds must be a non-empty array');
@@ -372,7 +372,7 @@ export interface RealtimeSweepPage {
  * 'ended' phase opts out with the includeEnded query option.
  */
 async function readSweepPage(cursor: RealtimeSweepCursor, batchSize = ID_CHUNK_SIZE): Promise<RealtimeSweepPage> {
-  const filter: FilterQuery<unknown> = {
+  const filter: QueryFilter<unknown> = {
     ...(cursor.phase === 'ended' && { endedAt: { $exists: true } }),
     ...(cursor.afterId ? { _id: { $gt: cursor.afterId } } : {}),
   };

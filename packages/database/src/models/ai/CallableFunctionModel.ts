@@ -251,9 +251,9 @@ export const CallableFunction: ICallableFunctionModel =
 
 type FunctionDoc = ICallableFunctionDocument & IMongoDocument;
 
-const SUMMARY_PROJECTION = { contract: 0, 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 };
-const OFFERABLE_PROJECTION = { 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 };
-const SHARED_PROJECTION = { 'pin.source': 0, 'promoted.pin.source': 0, lastServerRun: 0, caseResults: 0 };
+const SUMMARY_PROJECTION = { contract: 0, 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 } as const;
+const OFFERABLE_PROJECTION = { 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 } as const;
+const SHARED_PROJECTION = { 'pin.source': 0, 'promoted.pin.source': 0, lastServerRun: 0, caseResults: 0 } as const;
 
 const newPin = (pin: CallableFunctionNewPin): CallableFunctionNewPin => ({
   artifactId: pin.artifactId,
@@ -396,7 +396,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
     const result = await this.model.findOneAndUpdate(
       { _id: id, ...ownerFilter(owner) },
       { $set: { enabled } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -410,7 +410,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
     const result = await this.model.findOneAndUpdate(
       { _id: id, ...ownerFilter(owner) },
       { $set: { approval } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -459,7 +459,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
         },
         $unset: { 'pin.seq': 1, 'pin.runtime': 1, trustLabel: 1, platform: 1, lastServerRun: 1, caseResults: 1 },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -478,7 +478,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
         $set: { examples, ...(options.unverify ? { trustLabel: 'unverified' } : {}) },
         ...(options.unverify ? { $unset: { platform: 1 } } : {}),
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -533,7 +533,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
         // The mark holds only while promotion keeps the function verified.
         ...(update.trustLabel === 'unverified' ? { $unset: { platform: 1 } } : {}),
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -544,7 +544,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
       { _id: id, state: 'live', trustLabel: 'verified' },
       // Field by field, so marking again keeps the audience.
       { $set: { 'platform.setBy': mark.setBy, 'platform.setAt': mark.setAt } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -558,12 +558,12 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
       ? await this.model.findOneAndUpdate(
           { _id: id, state: 'live', trustLabel: 'verified', platform: { $exists: true } },
           { $set: { 'platform.audience': audience } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         )
       : await this.model.findOneAndUpdate(
           { _id: id, 'platform.audience': { $exists: true } },
           { $unset: { 'platform.audience': 1 } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         );
     return result?.toJSON() ?? null;
   }
@@ -573,7 +573,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
     const result = await this.model.findOneAndUpdate(
       { _id: id, platform: { $exists: true } },
       { $unset: { platform: 1 } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -589,12 +589,12 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
       ? await this.model.findOneAndUpdate(
           { _id: id, ...ownerFilter(owner), state: 'live' },
           { $set: { grants } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         )
       : await this.model.findOneAndUpdate(
           { _id: id, ...ownerFilter(owner) },
           { $unset: { grants: 1 } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         );
     return result?.toJSON() ?? null;
   }
@@ -646,7 +646,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
         $set: { 'pin.dataPins': dataPins, state: 'draft' },
         $unset: { 'pin.seq': 1, 'pin.runtime': 1, trustLabel: 1, platform: 1, lastServerRun: 1, caseResults: 1 },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -672,7 +672,7 @@ class CallableFunctionRepository extends BaseRepository<FunctionDoc> implements 
           caseResults: 1,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }

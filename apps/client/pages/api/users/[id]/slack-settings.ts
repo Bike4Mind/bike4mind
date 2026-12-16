@@ -271,7 +271,11 @@ const handler = baseApi()
         }
         for (const path of Object.keys($unset)) delete $set[path];
 
-        const updatedUser = await User.findByIdAndUpdate(userId, { $set, $unset }, { new: true, runValidators: true });
+        const updatedUser = await User.findByIdAndUpdate(
+          userId,
+          { $set, $unset },
+          { returnDocument: 'after', runValidators: true }
+        );
 
         if (!updatedUser) {
           return res.status(404).json({ error: 'User not found' });

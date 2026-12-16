@@ -25,7 +25,7 @@ export class LakeDigestSubscriptionRepository
       .findOneAndUpdate(
         { userId, dataLakeId },
         { $setOnInsert: { cadence: 'daily', coveredThrough: now, lastProcessedAt: null } },
-        { upsert: true, new: true, runValidators: true }
+        { upsert: true, returnDocument: 'after', runValidators: true }
       )
       .lean({ virtuals: true });
     return row as ILakeDigestSubscription;

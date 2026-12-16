@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import mongoose, { type FilterQuery } from 'mongoose';
+import mongoose, { type QueryFilter } from 'mongoose';
 import { FeedbackStatus, FeedbackType } from '@bike4mind/common';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import {
@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 const TestFeedback = vi.hoisted(() => ({ model: undefined as unknown as mongoose.Model<Record<string, unknown>> }));
 vi.mock('@bike4mind/database', () => ({
   FeedbackModel: {
-    countDocuments: (filter: FilterQuery<unknown>) => TestFeedback.model.countDocuments(filter),
+    countDocuments: (filter: QueryFilter<unknown>) => TestFeedback.model.countDocuments(filter),
     aggregate: (pipeline: mongoose.PipelineStage[]) => TestFeedback.model.aggregate(pipeline),
   },
 }));

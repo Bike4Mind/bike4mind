@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import type { MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 import {
   isStoredToggleOn,
   signupGrantScheduleFromValues,
@@ -25,7 +26,8 @@ const migration: MigrationFile = {
   id: 20260921237400,
   name: 'seed-signup-grant-schedule',
   up: async () => {
-    const raw = async (settingName: string) => (await AdminSettings.findOne({ settingName }))?.settingValue as unknown;
+    const raw = async (settingName: string) =>
+      (await AdminSettings.findOne(settingNameFilter(settingName)))?.settingValue as unknown;
     const legacy = new Map<SignupGrantCreditKey, number | undefined>();
     for (const key of LEGACY_KEYS) legacy.set(key, storedGrantCredits(key, await raw(key)));
     const schedule = signupGrantScheduleFromValues(key => legacy.get(key), {
@@ -50,7 +52,11 @@ const migration: MigrationFile = {
     for (const [settingName, value] of Object.entries(values)) {
       if (value === undefined) continue;
       const settingValue = String(value);
-      await AdminSettings.updateOne({ settingName }, { $setOnInsert: { settingName, settingValue } }, { upsert: true });
+      await AdminSettings.updateOne(
+        settingNameFilter(settingName),
+        { $setOnInsert: { settingName, settingValue } },
+        { upsert: true }
+      );
     }
   },
   // Preserve settings changed by an operator after migration.

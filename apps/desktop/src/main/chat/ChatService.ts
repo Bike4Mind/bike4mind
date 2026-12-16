@@ -263,6 +263,7 @@ import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTimin
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { loadProjectKit } from './productions/projectKit';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -6309,6 +6310,7 @@ export class ChatService {
           ),
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
           projectKit
         );
       wire.unshift(
@@ -6317,6 +6319,7 @@ export class ChatService {
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
               directorBriefing,
+              production ? getLinkedFolder(production.compositionId) : null,
               projectKit
             )
           : systemMessage()

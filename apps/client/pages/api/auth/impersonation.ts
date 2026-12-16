@@ -26,7 +26,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           impersonationWriteEnabled: { $ne: true },
         },
         { $set: { impersonationWriteEnabled: true } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!session) throw new UnauthorizedError('Support session expired or changes already allowed');
       const row = await SupportAccess.findOneAndUpdate(

@@ -36,7 +36,7 @@ export const claimStorageCharge = async (
     },
     { $set: { storageChargedAt: uploadedAt, fileSize: size } },
     {
-      new: false,
+      returnDocument: 'before',
       projection: { userId: 1, organizationId: 1, fileSize: 1, storageChargedAt: 1, createdAt: 1 },
       ...(session ? { session } : {}),
     }
