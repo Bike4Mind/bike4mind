@@ -1115,7 +1115,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
+| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `bob:read`, `bob:run`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |

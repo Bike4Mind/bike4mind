@@ -1066,6 +1066,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // Retry: nothing about the config changed, only the upload itself now succeeds.
@@ -1123,6 +1124,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // The user picked a different tag prefix on Configure before retrying - nothing claims
@@ -1158,6 +1160,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
   });
 
@@ -1220,6 +1223,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
       restored: true,
     });
 
@@ -1247,6 +1251,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // The remembered lake was permanently deleted from the Archived section and fully purged
@@ -1299,6 +1304,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     apiPost.mockReset();
@@ -1325,6 +1331,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
   });
 });

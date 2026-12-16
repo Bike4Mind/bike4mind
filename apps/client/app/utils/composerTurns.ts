@@ -1,5 +1,6 @@
 import { api } from '@client/app/contexts/ApiContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
+import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type {
   IChatHistoryItemDocument,
   ISessionDocument,
@@ -10,18 +11,17 @@ import type {
 import { AxiosError, AxiosHeaders } from 'axios';
 
 /**
- * Set to 'true' to send composer turns through POST /api/v1/turns; anything else keeps the legacy
- * POST /api/ai/llm path. Opt-in because on the turns path the quest can finish before the send
- * resolves, and the late quest read / tmp-id migration can then overwrite the finished quest
- * with a stale running copy (no credits chip, stuck processing state).
+ * Composer turns go through POST /api/v1/turns by default. Set to 'false' to fall back to the legacy
+ * POST /api/ai/llm path in this browser.
  */
 export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
 
 export const isComposerViaTurnsEnabled = (): boolean => {
+  if (typeof window === 'undefined') return false;
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) === 'true';
+    return window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 };
 
@@ -165,13 +165,18 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
   }
 }
 
-export type ComposerTurnResult = { session: ISessionDocument; quest: IChatHistoryItemDocument };
+/** `streamingStarted`: the session was already marked streaming before the POST, so the caller must not restart it. */
+export type ComposerTurnResult = {
+  session: ISessionDocument;
+  quest: IChatHistoryItemDocument;
+  streamingStarted: true;
+};
 
 /**
  * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
  * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
- * budget for the whole sequence.
+ * budget for the whole sequence. The quest is the read document, or a running stub when that read fails.
  */
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
@@ -197,10 +202,16 @@ export async function sendComposerTurn(
     createdSessionId = session.id;
   }
 
+  // The answer can finish before this call resolves, so the real session is marked streaming before
+  // the POST rather than after the response, where a finished turn would leave it streaming for good.
+  const streaming = useStreamingState.getState();
+  streaming.startStreaming(session.id);
+
   let started: TurnStarted;
   try {
     started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
   } catch (error) {
+    streaming.resetStreaming(session.id);
     // A 4xx is a refusal from before the turn was created, and /api/ai/llm creates the session only
     // after its gates pass, so drop the empty one rather than leave it in the sidebar. A 5xx, timeout or
     // network error may follow a quest that already exists, so those keep the session.
@@ -210,8 +221,12 @@ export async function sendComposerTurn(
     }
     throw error;
   }
-  const { data: quest } = await api.get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, {
-    timeout: remainingMs(),
-  });
-  return { session, quest };
+  // The read can return a running snapshot taken before the stream finished; the cache guards tolerate that.
+  // It still lets an already-ended turn reach a new notebook, whose frames are dropped while it is on its
+  // optimistic id. A failed read must not fail a turn that started, so it falls back to a running stub.
+  const stub = { id: started.questId, sessionId: started.sessionId, status: 'running' } as IChatHistoryItemDocument;
+  const { data: quest } = await api
+    .get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, { timeout: remainingMs() })
+    .catch(() => ({ data: stub }));
+  return { session, quest, streamingStarted: true };
 }

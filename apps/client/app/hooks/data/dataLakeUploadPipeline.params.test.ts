@@ -73,6 +73,15 @@ describe('lake upload pipeline takes its inputs as parameters', () => {
     expect(postCall('/api/data-lakes')?.[1]).not.toHaveProperty('origin');
   });
 
+  it('createWizardLake sends ownerKind only when the platform option is on', async () => {
+    await createWizardLake({ ...config, platformLake: true }, 'param:', null);
+    expect(postCall('/api/data-lakes')?.[1]).toMatchObject({ ownerKind: 'platform' });
+
+    apiPost.mockClear();
+    await createWizardLake({ ...config, platformLake: false }, 'param:', null);
+    expect(postCall('/api/data-lakes')?.[1]).not.toHaveProperty('ownerKind');
+  });
+
   it('runBatchUpload creates the lake and uploads the files it was handed with an empty wizard store', async () => {
     const result = await runBatchUpload(
       {
