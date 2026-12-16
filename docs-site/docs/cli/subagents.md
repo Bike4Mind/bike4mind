@@ -224,7 +224,7 @@ An agent can still start another agent by running a skill that runs in an agent.
 
 An agent's tool calls go through the same permission checks as the main agent's: the same prompts, trusted tools, denied tools and sandbox. An agent never runs in a more permissive mode than the session that started it. If you change the mode while it runs, it follows the change, up to the mode it started in.
 
-In auto-accept mode its routine calls run without prompts, except these, which still ask: a shell command the CLI rates high-risk, an edit placed by fuzzy matching, retrying a command outside the sandbox after the sandbox denied it, and granting access to a directory outside the workspace. In plan mode its tools that are not read-only are refused, except a write to the plan file.
+In auto-accept mode its calls follow the same rules as the main agent's (see [Auto-accept mode](./tools.md#auto-accept-mode)): file edits and prompt-by-default tools run without prompts, while shell commands, skills and MCP tools still ask. An edit placed by fuzzy matching, retrying a command outside the sandbox after the sandbox denied it, and granting access to a directory outside the workspace also ask. In plan mode its tools that are not read-only are refused, except a write to the plan file.
 
 ## Tips
 

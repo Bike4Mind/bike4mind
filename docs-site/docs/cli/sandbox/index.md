@@ -71,7 +71,7 @@ Container engine sockets are blocked on both platforms unless you set [`allowCon
 | Mode | Behavior |
 |------|----------|
 | `disabled` | No sandboxing. The default. |
-| `auto-allow` | Sandboxed commands run without a permission prompt, except commands the CLI classifies as high risk and tools a trusted project's config lists in `tools.denied`, which still prompt. |
+| `auto-allow` | Sandboxed commands run without a permission prompt, except commands the CLI classifies as high risk, which still prompt. A tool your configuration denies or disables is refused instead. |
 | `permissions` | Commands are sandboxed and still go through the normal permission prompt. |
 
 `/sandbox:enable` always sets `auto-allow`. Use `/sandbox:mode permissions` to switch.
