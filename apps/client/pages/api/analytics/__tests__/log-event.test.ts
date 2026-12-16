@@ -21,10 +21,19 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: (...args: unknown[]) => mockLogEvent(...args),
 }));
 
-const { mockEmitProductEvent } = vi.hoisted(() => ({ mockEmitProductEvent: vi.fn() }));
+const { mockEmitProductEvent, mockRequestHasEntitlement } = vi.hoisted(() => ({
+  mockEmitProductEvent: vi.fn(),
+  mockRequestHasEntitlement: vi.fn(),
+}));
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/analytics/emitActiveEvent')>()),
   emitProductEvent: mockEmitProductEvent,
+}));
+// The Rounds gate asks the resolver for the staff grant; its rules are tested through the real
+// resolver in questFeature.test.ts, so here it only answers.
+vi.mock('@bike4mind/server-utils/entitlements/index', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/entitlements/index')>()),
+  requestHasEntitlement: mockRequestHasEntitlement,
 }));
 
 import handler from '../log-event';
@@ -47,6 +56,7 @@ describe('POST /api/analytics/log-event', () => {
     vi.clearAllMocks();
     mockLogEvent.mockResolvedValue(undefined);
     mockEmitProductEvent.mockResolvedValue(undefined);
+    mockRequestHasEntitlement.mockResolvedValue(false);
     __resetQuestFeatureThrottle();
   });
   afterEach(() => vi.restoreAllMocks());
@@ -141,11 +151,31 @@ describe('POST /api/analytics/log-event', () => {
       expect(res.statusCode).toBe(204);
     });
 
+    it('forwards the action of a staff member who plays through the staff grant alone', async () => {
+      mockRequestHasEntitlement.mockResolvedValue(true);
+      const staff = { id: 'staff_1', isAdmin: false, tags: [], email: 'pat@staff.example', emailVerified: true };
+      const { res, run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} }, { user: staff });
+
+      await run();
+
+      expect(mockRequestHasEntitlement).toHaveBeenCalledWith(expect.objectContaining({ user: staff }), 'rounds:play');
+      expect(mockEmitProductEvent).toHaveBeenCalledTimes(1);
+      expect(mockEmitProductEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'quest_feature_used',
+          userId: 'staff_1',
+          metadata: { feature: 'ai_image_generated', internal: true },
+        })
+      );
+      expect(res.statusCode).toBe(204);
+    });
+
     it('forwards nothing for a user without Rounds access', async () => {
       const { res, run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} });
 
       await run();
 
+      expect(mockRequestHasEntitlement).toHaveBeenCalledWith(expect.anything(), 'rounds:play');
       expect(mockLogEvent).toHaveBeenCalledTimes(1);
       expect(mockEmitProductEvent).not.toHaveBeenCalled();
       expect(res.statusCode).toBe(204);

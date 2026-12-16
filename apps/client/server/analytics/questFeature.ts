@@ -4,6 +4,7 @@ import { hasDeveloperUserTag, OVERWATCH_UNKNOWN_SESSION_ID } from '@bike4mind/co
 import { Logger } from '@bike4mind/observability';
 import { emitProductEvent, HOST_PRODUCT_ID } from '@bike4mind/server-utils/analytics/emitActiveEvent';
 import { INTERNAL_MARK, laneMetadata } from '@bike4mind/server-utils/analytics/lane';
+import { requestHasEntitlement, type EntitlementRequest } from '@bike4mind/server-utils/entitlements/index';
 import { readVisitId } from './visitSession';
 
 // The log-event route's bridge to Overwatch's Rounds, a quest game for the team: a quest card names
@@ -16,6 +17,12 @@ export const QUEST_FEATURE_EVENT = 'quest_feature_used';
 
 /** The user tag that opens Rounds. */
 const ROUNDS_USER_TAG = 'rounds';
+
+/**
+ * The staff grant: the entitlement every staff member plays Rounds with. Overwatch declares it as a
+ * staff entitlement, so the registry gives it to each user whose verified email is on a staff domain.
+ */
+const ROUNDS_ENTITLEMENT = 'rounds:play';
 
 /** One event per user and feature per this long (ms), per server instance: a card needs only one. */
 const QUEST_FEATURE_THROTTLE_MS = 10 * 60 * 1000;
@@ -63,21 +70,29 @@ function claimThrottleSlot(key: string, now: number): boolean {
 
 /**
  * Whether the request's user plays Rounds. Must stay in step with Overwatch's own Rounds gate,
- * `requestHasRoundsAccess`, which the `/rounds` page's `requireFeatureTag` also matches: a human
- * session only (an API key is refused whoever owns it), whose user is an admin, carries a developer
- * tag (`hasDeveloperUserTag`, case-sensitive), or carries the `rounds` tag compared lowercased and
- * never trimmed. Nobody else's UI actions are forwarded.
+ * `requestHasRoundsAccess`, which the `/rounds` page's `requireFeatureTag` and `requireEntitlement`
+ * also match: a human session only (an API key is refused whoever owns it), whose user is an admin,
+ * carries a developer tag (`hasDeveloperUserTag`, case-sensitive), carries the `rounds` tag compared
+ * lowercased and never trimmed, or holds the staff grant (`rounds:play`). Nobody else's UI actions
+ * are forwarded.
+ *
+ * The grant is asked last, of the entitlement resolver (`requestHasEntitlement`, memoized on the
+ * request), as Overwatch's gate asks it: the checks before it read nothing, and the resolver reads
+ * the user's subscriptions. It asks for that key alone, so `overwatch:pro` doesn't open Rounds, and
+ * a staff email that isn't verified holds nothing from the staff grant (the resolver's rule).
+ *
+ * Every caller must `await` it: a Promise left in an `if` is always truthy, and tsc does not flag
+ * the negated form (`!hasRoundsAccess(req)`), which would forward every user's actions.
  */
-export function hasRoundsAccess<R extends Pick<Request, 'user' | 'apiKeyInfo'>>(
-  req: R
-): req is R & { user: NonNullable<R['user']> } {
+export async function hasRoundsAccess(req: EntitlementRequest & { apiKeyInfo?: unknown }): Promise<boolean> {
   if (req.apiKeyInfo) return false;
   const user = req.user;
   if (!user) return false;
   return (
     !!user.isAdmin ||
     hasDeveloperUserTag(user.tags) ||
-    (user.tags ?? []).some(tag => tag.toLowerCase() === ROUNDS_USER_TAG)
+    (user.tags ?? []).some(tag => tag.toLowerCase() === ROUNDS_USER_TAG) ||
+    (await requestHasEntitlement(req, ROUNDS_ENTITLEMENT))
   );
 }
 
@@ -106,8 +121,9 @@ export function questFeatureName(type: string): string {
  * At most once per user and feature per QUEST_FEATURE_THROTTLE_MS on this instance, so a busy
  * player cannot use up the ingest rate limit the host key's other events share.
  *
- * Never throws: a failure is logged and dropped. Awaited by the route, as the funnel's emits are, so
- * nothing runs on after the response; the emitter's own timeout bounds the wait.
+ * Never throws: a failure, the gate's read included, is logged and dropped. Awaited by the route, as
+ * the funnel's emits are, so nothing runs on after the response; the emitter's own timeout bounds the
+ * wait.
  */
 export async function forwardQuestFeature(
   req: Pick<Request, 'user' | 'apiKeyInfo' | 'headers'>,
@@ -115,18 +131,19 @@ export async function forwardQuestFeature(
   now: number = Date.now()
 ): Promise<void> {
   try {
-    if (!hasRoundsAccess(req)) return;
+    const user = req.user;
+    if (!user || !(await hasRoundsAccess(req))) return;
     const feature = questFeatureName(type);
     if (!QUEST_FEATURE_PATTERN.test(feature)) return;
-    if (!claimThrottleSlot(`${req.user.id}:${feature}`, now)) return;
+    if (!claimThrottleSlot(`${user.id}:${feature}`, now)) return;
     // Built apart from the call so `metadataFields` passes type checks against an emitter that does
     // not declare it yet.
     const options = {
       productId: HOST_PRODUCT_ID,
       event: QUEST_FEATURE_EVENT,
-      userId: req.user.id,
+      userId: user.id,
       sessionId: readVisitId(req.headers.cookie) ?? OVERWATCH_UNKNOWN_SESSION_ID,
-      metadata: { feature, ...laneMetadata(req.user), [INTERNAL_MARK]: true },
+      metadata: { feature, ...laneMetadata(user), [INTERNAL_MARK]: true },
       metadataFields: QUEST_FEATURE_METADATA_FIELDS,
     };
     await emitProductEvent(options);
