@@ -40,7 +40,7 @@ export interface IArtifactVersionDocument {
 export interface IArtifactRepository extends IBaseRepository<IArtifactDocument> {
   shareable: IShareableStaticMethods<IArtifactDocument>;
 
-  /** `options` carries a field projection plus skip/limit/sort, as BaseRepository.find reads it. */
+  /** `options` carries a field projection plus skip/limit/sort/collation, as BaseRepository.find reads it. */
   find(filter: Record<string, unknown>, options?: Record<string, unknown>): Promise<IArtifactDocument[]>;
 
   /**
