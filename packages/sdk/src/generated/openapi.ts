@@ -33,7 +33,7 @@ export interface paths {
     put?: never;
     /**
      * Start an agent execution
-     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. Authenticate with an API key (`b4m_live_`) or a JWT.
+     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key (`b4m_live_`) or a JWT.
      */
     post: operations['startAgentExecution'];
     delete?: never;
@@ -4589,19 +4589,30 @@ export interface components {
        */
       public_lakes?: 'all' | 'followed';
     };
-    startAgentExecutionResponse202: {
-      id: string;
-      /** @enum {string} */
-      status: 'pending';
-      session_id: string;
-      model: string;
-      timestamp: string;
-      tracking_info: {
-        execution_id: string;
-        quest_id?: string;
-        poll_url: string;
-      };
-    };
+    startAgentExecutionResponse202:
+      | {
+          id: string;
+          /** @enum {string} */
+          status: 'pending';
+          session_id: string;
+          model: string;
+          timestamp: string;
+          tracking_info: {
+            execution_id: string;
+            quest_id?: string;
+            poll_url: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          status: 'needs_confirmation';
+          /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+          confirmation_id: string;
+          /** @description Where the key owner approves or denies the action, signed in. */
+          confirm_url: string;
+          /** @description When the action lapses unanswered (ISO 8601). */
+          expires_at: string;
+        };
     startAgentExecutionResponse403: {
       error: string;
       request_id?: string;
@@ -7699,7 +7710,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7722,7 +7733,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7756,7 +7767,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -7790,7 +7801,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
       /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
@@ -22475,7 +22486,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer. */
+      /** @description Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run. */
       202: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22532,7 +22543,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`). */
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
