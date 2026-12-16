@@ -69,7 +69,7 @@ export const PAGE_ENTRIES = {
   connections: ['connections'],
   permissions: ['shell-sandbox', 'sandbox-network', 'permissions'],
   privacy: ['local-history', 'local-data-export', 'claude-import'],
-  advanced: ['server', 'worktrees', 'dollar-costs'],
+  advanced: ['server', 'worktrees', 'dollar-costs', 'local-image-endpoint'],
   about: ['updates'],
 } as const satisfies Record<SettingsSection, readonly string[]>;
 
@@ -119,6 +119,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   server: 'environment staging url remote backend',
   worktrees: 'worktree branch cleanup disk folder git',
   'dollar-costs': 'price money cost usage dollars',
+  'local-image-endpoint': 'image server diffusion sd.next automatic1111 key frames direct studio local gpu',
   updates: 'version upgrade restart install release notes about',
 };
 
