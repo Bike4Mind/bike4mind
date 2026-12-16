@@ -15,7 +15,15 @@ describe('MailHeadersSchema', () => {
   });
 
   it('rejects a value that could inject a header line or is not a bracketed target', () => {
-    for (const value of [`${url}\r\nBcc: x@example.test`, 'https://no-brackets.test', '<a b>', '']) {
+    const values = [
+      `${url}\r\nBcc: x@example.test`,
+      '<https://a\r\nBcc: x@example.test>',
+      '<https://a\nb>',
+      'https://no-brackets.test',
+      '<a b>',
+      '',
+    ];
+    for (const value of values) {
       expect(MailHeadersSchema.safeParse({ 'List-Unsubscribe': value }).success).toBe(false);
     }
     expect(MailHeadersSchema.safeParse({ 'List-Unsubscribe': url, 'List-Unsubscribe-Post': 'other' }).success).toBe(

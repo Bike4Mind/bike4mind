@@ -832,7 +832,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/email/cancel-change` | POST | jwt+key | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
 | `/api/email/change` | POST | jwt | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
-| `/api/email/lake-digest/one-click` | POST | handler | - | - | no | - | 0 |
+| `/api/email/lake-digest/one-click` | GET, POST | handler | - | - | no | - | 0 |
 | `/api/email/lake-digest/preferences` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
 | `/api/email/lake-digest/unsubscribe` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
 | `/api/email/resend-verification` | POST | jwt+key | - | - | no | - | 4: `components/EmailVerificationBanner.tsx`, `components/Session/ZeroCreditWarning.tsx`, `components/profile/ChangeEmailCard.tsx` +1 more |

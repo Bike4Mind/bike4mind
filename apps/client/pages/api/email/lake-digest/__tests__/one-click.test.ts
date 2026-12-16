@@ -25,6 +25,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
       {
         use: () => chain,
         post: (fn: (req: unknown, res: unknown) => unknown) => ((h.POST = fn), chain),
+        get: (fn: (req: unknown, res: unknown) => unknown) => ((h.GET = fn), chain),
       }
     );
     return chain;
@@ -70,8 +71,17 @@ describe('/api/email/lake-digest/one-click', () => {
     expect(mocks.deleteAllForUser).not.toHaveBeenCalled();
   });
 
-  it('a GET changes nothing', async () => {
-    await run('GET', signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'all' }));
+  it('a GET changes nothing and redirects to the confirm page with the token in the fragment', async () => {
+    const token = signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'all' });
+    const res = await run('GET', token);
+    expect(res._getStatusCode()).toBe(303);
+    expect(res._getRedirectUrl()).toBe(`/email/lake-digest/unsubscribe#token=${encodeURIComponent(token)}`);
     expect(mocks.deleteAllForUser).not.toHaveBeenCalled();
+  });
+
+  it('a GET with no token redirects to the confirm page without one', async () => {
+    const res = await run('GET');
+    expect(res._getStatusCode()).toBe(303);
+    expect(res._getRedirectUrl()).toBe('/email/lake-digest/unsubscribe');
   });
 });
