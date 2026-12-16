@@ -48,7 +48,7 @@ import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
-import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
+import { closingText, lastRanModelOf, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
@@ -2788,7 +2788,15 @@ export function ChatShell({
                           : undefined
                       }
                       onCopy={kind =>
-                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                        void sessionCopy.copy(
+                          {
+                            id: persistedId,
+                            model: conversation.session?.model ?? '',
+                            engine: conversation.session?.engine,
+                            lastModel: lastRanModelOf(conversation.messages),
+                          },
+                          kind
+                        )
                       }
                     />
                   )}
