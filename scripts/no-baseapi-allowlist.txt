@@ -91,3 +91,4 @@ apps/client/pages/api/v1/[...unmatchedV1Path].ts        # Re-exports the catch-a
 apps/client/pages/api/partners/__tests__/bedrocknews-claims.test.ts # Test file for the claims routes, which use baseApi(); the script greps by path, not export
 apps/client/pages/api/tools/__tests__/billing.test.ts # Test file for the web-search/web-fetch handlers (script greps by path, not export)
 apps/client/pages/api/data-lakes/__tests__/lakeReadAuditCases.ts # Shared test cases for lake read audit tests; no HTTP route, no baseApi
+apps/client/pages/api/chat.ts   # Built by createChatTurnRoute (server/chatCompletion/turns/chatTurnRoute.ts), which wraps nextRouteForContract

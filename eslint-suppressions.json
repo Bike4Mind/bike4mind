@@ -2046,7 +2046,7 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/chat.ts": {
+  "apps/client/server/chatCompletion/turns/chatTurnRoute.ts": {
     "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
