@@ -12,7 +12,7 @@ Common problems with the [CLI sandbox](./index.md), with their causes and fixes.
 
 ## "Sandbox runtime not available"
 
-**Symptoms:** `/sandbox:enable` or `/sandbox:mode` prints "Sandbox runtime not available on this platform". Or, when your config already enables the sandbox, startup prints "Sandbox: enabled but runtime not available on this platform".
+**Symptoms:** `/sandbox:enable` or `/sandbox:mode` prints "Sandbox runtime not available on this platform". Or, when your config already enables the sandbox, startup prints "Sandbox: enabled but runtime not available on this platform". With `allowUnsandboxedCommands: false`, every command the agent runs is blocked with "no sandbox runtime is available on this platform".
 
 **Cause:** The platform is not macOS or Linux, or the runtime binary is not on your `PATH`. The CLI looks for `sandbox-exec` on macOS and `bwrap` on Linux.
 
