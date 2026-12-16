@@ -14039,7 +14039,11 @@ export interface components {
                 | 'start-research-run'
                 | 'complete-research-run'
                 | 'create'
-                | 'upload-files';
+                | 'upload-files'
+                | 'platform-access'
+                | 'release'
+                | 'pull-back'
+                | 'platform-budget';
               changes: {
                 field: string;
                 /** @enum {string} */
@@ -14160,7 +14164,11 @@ export interface components {
               | 'start-research-run'
               | 'complete-research-run'
               | 'create'
-              | 'upload-files';
+              | 'upload-files'
+              | 'platform-access'
+              | 'release'
+              | 'pull-back'
+              | 'platform-budget';
             changes: {
               field: string;
               /** @enum {string} */

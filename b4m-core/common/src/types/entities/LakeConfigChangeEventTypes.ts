@@ -177,6 +177,14 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
    * delete cascade (the archive/delete row covers those).
    */
   'upload-files',
+  /** A platform admin changed who may read a platform lake (isPublic, required tag, required entitlement). */
+  'platform-access',
+  /** A platform admin released a platform lake, making its access settings take effect. */
+  'release',
+  /** A platform admin pulled a released platform lake back to Private. */
+  'pull-back',
+  /** A platform admin set or cleared a platform lake's monthly research budget. */
+  'platform-budget',
 ] as const;
 export type LakeConfigChangeAction = (typeof LAKE_CONFIG_CHANGE_ACTIONS)[number];
 
@@ -246,9 +254,9 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   lakeMemoryRehomeAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
-  // Platform-owner bookkeeping; `ownerKind` and the budget are operator choices, so they are audited.
+  // Platform-owner bookkeeping and admin levers; ownerKind, the release switch and the budget are operator choices.
   ownerKind: 'audited',
-  releasedAt: 'excluded',
+  releasedAt: 'audited',
   researchBudgetMonthlyUsd: 'audited',
 } as const satisfies Record<keyof IDataLake, 'audited' | 'excluded'>;
 

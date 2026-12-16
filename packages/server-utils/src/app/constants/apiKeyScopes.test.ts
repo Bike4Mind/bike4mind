@@ -70,6 +70,8 @@ describe('apiKeyScopes catalog', () => {
       ApiKeyScope.READ_PROJECTS,
       ApiKeyScope.WRITE_PROJECTS,
       ApiKeyScope.DATALAKE_WRITE,
+      ApiKeyScope.BOB_READ,
+      ApiKeyScope.BOB_RUN,
     ];
     for (const scope of mcpScopes) {
       const row = USER_API_KEY_SCOPES.find(s => s.value === scope);

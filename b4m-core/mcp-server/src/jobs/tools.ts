@@ -172,7 +172,7 @@ export const stopJob = defineTool({
     'Cancels a running job: withdraws a confirmation, stops a chat reply or a function call. For an image job a ' +
     'cancel is requested: on an asynchronous model (such as FLUX) while it renders, else only before it renders; ' +
     'a render already finishing can still complete and be charged, and the result carries a note saying so. A ' +
-    'research run cannot be stopped. An agent run mid-iteration stops at the end of it. Stopping a finished, already stopped or unknown job changes nothing and ' +
+    'research run or a Bob read cannot be stopped. An agent run mid-iteration stops at the end of it. Stopping a finished, already stopped or unknown job changes nothing and ' +
     'reports not_found.',
   toolset: 'jobs',
   scope: null,

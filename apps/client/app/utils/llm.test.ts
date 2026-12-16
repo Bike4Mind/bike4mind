@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import type { IChatHistoryItemDocument } from '@bike4mind/common';
 import {
@@ -12,6 +12,7 @@ import {
   updateOptimisticQuest,
 } from './llm';
 import { updateSingleQueryDataFast } from './react-query';
+import { useStreamingState } from '../hooks/useStreamingState';
 
 const sessionId = 'sess_abc';
 const queryKey = ['quests', 'session', sessionId];
@@ -282,6 +283,25 @@ describe('updateOptimisticQuest (same-id re-run)', () => {
     expect(readQuests(qc)[0].status).toBe('running');
   });
 
+  it('keeps a quest a frame already finished when the send response is a stale running copy', async () => {
+    const qc = seedQueryClient([makeQuest({ id: 'rerun', status: 'done', replies: ['old answer'] })]);
+
+    await updateOptimisticQuest(qc, 'rerun', sessionId, { replies: [], status: undefined }, async () => {
+      updateSingleQueryDataFast(
+        qc,
+        queryKey,
+        'write',
+        makeQuest({ id: 'rerun', status: 'done', replies: ['new answer'], updatedAt: new Date('2100-01-01') }),
+        { keysAllowedToCreate: [] }
+      );
+      // The turns path resolves with a timestamp-less stub, which the timestamp ordering cannot reject.
+      const stub = { id: 'rerun', sessionId, status: 'running' } as IChatHistoryItemDocument;
+      return { quest: stub, session: { id: sessionId } as never };
+    });
+
+    expect(readQuests(qc)[0]).toMatchObject({ status: 'done', replies: ['new answer'] });
+  });
+
   it('still writes the error state when the request fails', async () => {
     const qc = seedQueryClient([makeQuest({ id: 'rerun', status: 'done' })]);
 
@@ -337,6 +357,103 @@ describe('updateOptimisticQuest (same-id re-run)', () => {
     );
 
     expect(readQuests(qc)[0]).toMatchObject({ status: 'done', replies: ['server result'] });
+  });
+});
+
+describe('createOptimisticQuest when the answer finishes before the send resolves', () => {
+  const realId = 'sess_real';
+  const sentQuest = () => makeQuest({ id: 'q-1', sessionId: realId, status: 'running', replies: [] });
+
+  beforeEach(() => {
+    useStreamingState.getState().resetStreaming(sessionId);
+    useStreamingState.getState().resetStreaming(realId);
+  });
+
+  it('does not restart streaming the caller already started and the turn already ended', async () => {
+    const qc = new QueryClient();
+    useStreamingState.getState().startStreaming(realId);
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => {
+      useStreamingState.getState().completeStreaming(realId);
+      return { quest: sentQuest(), session: { id: realId } as never, streamingStarted: true };
+    });
+
+    expect(useStreamingState.getState().isStreamingSession(realId)).toBe(false);
+  });
+
+  it('keeps the finished quest when the stale running response arrives late', async () => {
+    const qc = new QueryClient();
+    const realKey = ['quests', 'session', realId];
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => {
+      qc.setQueryData(realKey, {
+        pages: [
+          {
+            data: [
+              makeQuest({ id: 'optimistic-quest-' + sessionId, status: 'running', _optimistic: true } as never),
+              makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
+            ],
+            hasMore: false,
+          },
+        ],
+        pageParams: [{ page: 1 }],
+      });
+      return { quest: sentQuest(), session: { id: realId } as never, streamingStarted: true };
+    });
+
+    const real = qc.getQueryData(realKey) as { pages: Array<{ data: IChatHistoryItemDocument[] }> };
+    expect(real.pages[0].data).toEqual([expect.objectContaining({ id: 'q-1', status: 'done', replies: ['ok'] })]);
+  });
+
+  it('refetches the real session quests when the sent quest already finished, so credits arrive', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
+      session: { id: realId } as never,
+      streamingStarted: true,
+    }));
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
+  });
+
+  it('marks an already existing real session list stale when the sent quest already finished', async () => {
+    const qc = new QueryClient();
+    const realKey = ['quests', 'session', realId];
+    qc.setQueryData(realKey, { pages: [{ data: [], hasMore: false }], pageParams: [{ page: 1 }] });
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
+      session: { id: realId } as never,
+      streamingStarted: true,
+    }));
+
+    expect(qc.getQueryState(realKey)?.isInvalidated).toBe(true);
+  });
+
+  it('does not refetch the real session quests while the sent quest is still running', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: sentQuest(),
+      session: { id: realId } as never,
+      streamingStarted: true,
+    }));
+
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('still marks the real session streaming for a send that does not start it itself', async () => {
+    const qc = new QueryClient();
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: sentQuest(),
+      session: { id: realId } as never,
+    }));
+
+    expect(useStreamingState.getState().isStreamingSession(realId)).toBe(true);
   });
 });
 

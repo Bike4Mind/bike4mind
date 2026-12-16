@@ -544,6 +544,9 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.simulatorFrame, handler);
     },
   },
+  artifacts: {
+    compile: request => ipcRenderer.invoke(IPC_CHANNELS.artifactsCompile, request),
+  },
   browser: {
     setPane: (request: BrowserPaneRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserSetPane, request),
     freezeFrame: (request: BrowserFreezeFrameRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserFreezeFrame, request),
