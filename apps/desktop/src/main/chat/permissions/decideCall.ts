@@ -74,7 +74,9 @@ export function isOutsideSandboxShell(name: string, prompt: ApprovalPrompt | und
   return (
     CLAUDE_CODE_TOOLS.Bash.tools.includes(name) &&
     prompt?.sandboxed !== true &&
-    (prompt?.effects?.some(effect => effect === 'escape' || effect === 'session-code-outside') ?? false)
+    (prompt?.effects?.includes('escape') ?? false) &&
+    // A failed script check can only ever be allowed once (see COVER in decide.ts).
+    !(prompt?.reasonCodes?.includes('script-unchecked') ?? false)
   );
 }
 

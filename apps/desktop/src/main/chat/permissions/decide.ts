@@ -193,7 +193,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
   }
   if (asksByRule) return { verdict: 'ask', step: 'ask-rule', effect, rule: part.rule?.text };
-  if (input.sandboxEscapeRule && (effect === 'escape' || effect === 'session-code-outside')) {
+  if (input.sandboxEscapeRule && effect === 'escape') {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sandboxEscapeRule };
   }
   if (input.outboundWriteRule && effect === 'remote-write') {

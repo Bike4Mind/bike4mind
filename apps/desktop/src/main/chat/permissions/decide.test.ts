@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import type { ApprovalPrompt } from '../tools/types';
 import {
   askedParts,
   COVER,
@@ -11,6 +12,7 @@ import {
   EFFECTS,
   MODE_TABLE,
 } from './decide';
+import { isOutsideSandboxShell } from './decideCall';
 
 const MODES: readonly ChatApprovalMode[] = ['ask', 'auto', 'full'];
 
@@ -68,6 +70,22 @@ describe('the decider order', () => {
       'ask'
     );
   });
+  it('lets the sandbox rule settle a sandbox escape only, never code written in this session', () => {
+    const permission = { sandboxEscapeRule: SANDBOX_ESCAPE_RULE };
+    for (const mode of MODES) {
+      expect(run([part(['escape'])], { ...permission, mode }).verdict).toBe('allow');
+    }
+    expect(run([part(['session-code-outside'])], permission).verdict).toBe('ask');
+    expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
+  });
+
+  it('offers the sandbox rule only on an escape whose script check did not fail', () => {
+    const prompt = (effects: Effect[], reasonCodes: string[] = []) => ({ effects, reasonCodes }) as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(false);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
+  });
+
   it('lets a deny rule beat everything, an ungated call included', () => {
     const deny = { list: 'deny', text: 'Bash(rm:*)' } as const;
     for (const effects of [[], ['read'], ['protected'], ['refused']] as Effect[][]) {
