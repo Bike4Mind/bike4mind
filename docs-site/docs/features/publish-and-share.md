@@ -252,7 +252,7 @@ Use `/api/publish/artifact/upload-url` and `/api/publish/artifact/finalize` when
   about 4 MB. Larger files, and files played by a plain `<video>`/`<audio>` element, come
   from file storage.
 - An HTML export, and a protected page on a deployment without file storage links,
-  include media files directly in the page while they fit (3 MB per file, 4.5 MB in all, counted after base64 encoding).
+  include media files directly in the page while they fit (up to 3 MB per file, and 4.5 MB in all counted after base64 encoding).
   Files that do not fit are left out, and the response names them in its
   `X-Publish-Dropped-Asset-Names` header.
 - Do not put a `%` in a bundle file or folder name. Such a file cannot be opened from a link

@@ -86,7 +86,7 @@ The app's **Share** button uses this same flow. Host any folder of static files 
 ```bash
 KEY=$YOUR_API_KEY              # add the artifacts:publish scope to this key
 BASE=https://app.bike4mind.com
-USER_ID=<your-user-id>        # GET /api/v1/me (the key needs the me:read scope)
+USER_ID='<your-user-id>'     # GET /api/v1/me (the key needs the me:read scope)
 SLUG=my-dashboard
 
 # Step 1 - request a presigned upload for each file
@@ -132,7 +132,7 @@ Common causes: an `iframe`, a non-allowlisted external `script`/`stylesheet` hos
 ### 10. List, change visibility, and unpublish
 
 ```bash
-# Everything you can see
+# The first 200 you can see (page with limit and skip)
 curl -s -H "x-api-key: $KEY" "$BASE/api/publish/artifacts" | jq '.artifacts[] | {publicId, slug, tier, scopeId, visibility}'
 
 # Make one public
@@ -150,7 +150,7 @@ Publish an artifact by its id, with a passphrase, in one request. The API key ne
 ```bash
 KEY=$YOUR_API_KEY
 BASE=https://app.bike4mind.com
-ID=<artifactId>
+ID='<artifactId>'
 
 curl -s -H "x-api-key: $KEY" -H "Content-Type: application/json" \
   -X POST "$BASE/api/v1/artifacts/$ID/publish" \
