@@ -174,7 +174,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     const { __v: _ignoredVersion, ...writable } = data as { __v?: unknown } & Record<string, unknown>;
     const { setData, unsetOperand, queryOptions } = splitUnsetOption(writable, options);
     const query = this.model.findOneAndUpdate(
-      idFilter as mongoose.FilterQuery<T>,
+      idFilter as mongoose.QueryFilter<T>,
       (unsetOperand
         ? { ...extraOps, $set: setData, $unset: unsetOperand }
         : { ...extraOps, $set: setData }) as mongoose.UpdateQuery<T>,
@@ -205,7 +205,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     const versioned = typeof __v === 'number';
     const { setData, unsetOperand, queryOptions } = splitUnsetOption(writable, options);
 
-    const filter = (versioned ? { ...idFilter, __v } : { ...idFilter }) as mongoose.FilterQuery<T>;
+    const filter = (versioned ? { ...idFilter, __v } : { ...idFilter }) as mongoose.QueryFilter<T>;
     const update = {
       $set: setData,
       ...(unsetOperand ? { $unset: unsetOperand } : {}),
@@ -225,7 +225,7 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     // A versioned miss is ambiguous: either the row is gone, or a concurrent writer advanced `__v`
     // past ours. Only the race is worth surfacing; a genuine not-found keeps `update`'s null contract.
     if (versioned) {
-      const existsQuery = this.model.exists(idFilter as mongoose.FilterQuery<T>);
+      const existsQuery = this.model.exists(idFilter as mongoose.QueryFilter<T>);
       // A write that may reach a tombstone must also see one here, or a race on it reads as not-found.
       if (queryOptions.includeDeleted) existsQuery.setOptions({ includeDeleted: true });
       if (this._txn) existsQuery.session(this._txn);
