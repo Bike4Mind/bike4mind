@@ -29,7 +29,7 @@ import {
 import { parseAlarmThreshold } from './signupAlarmThreshold';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 /** Must stay in sync with PROVIDERS in apps/workers/src/cron/providerUsagePoll.ts. */
