@@ -6,7 +6,7 @@ import {
   GoneException,
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi';
-import { type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
+import { type ConnectionSource, type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
 import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
 import { Logger } from '@bike4mind/observability';
 import { Context } from 'aws-lambda';
@@ -109,7 +109,7 @@ export async function sendToClient(
   action: IMessageDataToClient,
   options?: SendToClientOptions
 ) {
-  const query: { userId: string; source?: string } = { userId };
+  const query: { userId: string; source?: ConnectionSource } = { userId };
   if (options?.sourceFilter) {
     query.source = options.sourceFilter;
   }

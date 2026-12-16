@@ -202,9 +202,9 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     expect(res.body?.scopes).toEqual(['me:read']);
   });
 
-  it('refuses a grant that holds no MCP scope, since it could never reach /mcp', async () => {
+  it('admits a grant holding only a Bob scope, which the MCP route names', async () => {
     const res = await call(request({ scope: 'bob:read' }));
-    expect(res.body?.error).toBe('invalid_scope');
+    expect(res.body?.error).not.toBe('invalid_scope');
   });
 
   it('refuses a missing or mismatched resource', async () => {

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { ApiKeyStatus, CreditHolderType } from '@bike4mind/common';
+import { ApiKeyStatus, CreditHolderType, Permission } from '@bike4mind/common';
 import {
   AbuseAssessmentModel,
   AnalyticsUserDay,
@@ -434,7 +434,7 @@ describe('plan from live subscriptions', () => {
       name: 'Team',
       userId: seatOwner,
       users: [
-        { userId: seatMember, permissions: ['read'] },
+        { userId: seatMember, permissions: [Permission.read] },
         { userId: noAccess, permissions: [] },
       ],
       adminUserIds: [seatManager],
@@ -445,7 +445,7 @@ describe('plan from live subscriptions', () => {
     const compedTeam = await Organization.create({
       name: 'Comped team',
       userId: 'f'.repeat(24),
-      users: [{ userId: compedTeamMember, permissions: ['read'] }],
+      users: [{ userId: compedTeamMember, permissions: [Permission.read] }],
     });
     await seedSubscription('Organization', String(compedTeam._id), {
       source: 'admin_grant',
@@ -456,7 +456,7 @@ describe('plan from live subscriptions', () => {
     const lapsedTeam = await Organization.create({
       name: 'Lapsed team',
       userId: 'e'.repeat(24),
-      users: [{ userId: lapsedTeamMember, permissions: ['read'] }],
+      users: [{ userId: lapsedTeamMember, permissions: [Permission.read] }],
     });
     await seedSubscription('Organization', String(lapsedTeam._id), { status: 'canceled' });
   });

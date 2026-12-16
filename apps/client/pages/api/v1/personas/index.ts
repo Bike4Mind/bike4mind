@@ -42,6 +42,9 @@ import {
 const isDuplicateKeyError = (error: unknown) =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000;
 
+// The stored value is a boolean, which IAdminSettings (a string settingValue) cannot type.
+const MINT_ENABLED_FILTER: Record<string, unknown> = { settingName: 'PersonaMintEnabled', settingValue: true };
+
 const route = nextRouteForContract(mintPersonaContract, {
   rateLimit: perUserRateLimit('POST /api/v1/personas'),
 }).post(async (req, res) => {
@@ -92,10 +95,7 @@ const route = nextRouteForContract(mintPersonaContract, {
   for (let cleanupAttempt = 0; cleanupAttempt < 3; cleanupAttempt++) {
     try {
       const outcome = await withTransaction(async () => {
-        const guard = await AdminSettings.updateOne(
-          { settingName: 'PersonaMintEnabled', settingValue: true },
-          { $inc: { __v: 1 } }
-        );
+        const guard = await AdminSettings.updateOne(MINT_ENABLED_FILTER, { $inc: { __v: 1 } });
         if (guard.matchedCount !== 1) return { kind: 'off' as const };
         const attemptNow = new Date();
         const existing = await findPersonaByName(name);

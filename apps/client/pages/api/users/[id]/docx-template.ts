@@ -71,7 +71,7 @@ const handler = baseApi()
           {
             $set: { 'preferences.docxTemplateFileId': fileId },
           },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         ).select('preferences');
 
         if (!updatedUser) {
@@ -123,7 +123,7 @@ const handler = baseApi()
           {
             $unset: { 'preferences.docxTemplateFileId': '' },
           },
-          { new: true }
+          { returnDocument: 'after' }
         );
 
         if (!updatedUser) {

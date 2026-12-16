@@ -205,6 +205,23 @@ describe('PATCH /api/user-api-keys/[id] - embed-key configure', () => {
     );
   });
 
+  it('forwards identifiedOnly alone (false counts as a change) and logs it', async () => {
+    const { req, res } = patch('key-1', { identifiedOnly: false });
+    await mockRefs.patchHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(updateEmbedKey).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ keyId: 'key-1', identifiedOnly: false }),
+      expect.anything()
+    );
+    expect(logEventSafe).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ updatedFields: ['identifiedOnly'] }) }),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
   it('rejects an empty body with 400 (nothing to update) and never calls the service', async () => {
     const { req, res } = patch('key-1', {});
     await expect(mockRefs.patchHandler!(req, res)).rejects.toThrow(/Nothing to update/i);

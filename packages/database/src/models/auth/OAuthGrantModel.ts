@@ -8,7 +8,7 @@ import {
   type MonthlySpendMeter,
   type OAuthGrantSpendState,
 } from '@bike4mind/common';
-import mongoose, { Schema, model, Model } from 'mongoose';
+import mongoose, { Schema, model, Model, type QueryFilter } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -143,7 +143,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
                 ...consentDetails,
               },
             },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
           )
           .exec();
         if (reactivated) return reactivated;
@@ -155,7 +155,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
               $addToSet: { scopes: { $each: params.scopes } },
               $set: { source: params.source, revokedAt: null, ...consentDetails },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
           )
           .exec();
       } catch (error: unknown) {
@@ -185,7 +185,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     await this.incrementMonthlySpendWhere({ _id: grantId, revokedAt: null }, credits, period);
   }
 
-  private async findSpendStateWhere(filter: mongoose.FilterQuery<IOAuthGrantDocument>) {
+  private async findSpendStateWhere(filter: QueryFilter<IOAuthGrantDocument>) {
     const grant = await this.model
       .findOne(filter)
       .select('monthlySpendCap monthSpend')
@@ -200,11 +200,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     };
   }
 
-  private async incrementMonthlySpendWhere(
-    active: mongoose.FilterQuery<IOAuthGrantDocument>,
-    credits: number,
-    period: string
-  ) {
+  private async incrementMonthlySpendWhere(active: QueryFilter<IOAuthGrantDocument>, credits: number, period: string) {
     if (!Number.isFinite(credits) || credits <= 0) return;
     // Same two guarded writes as UserApiKeyRepository.incrementSpend. timestamps: false because
     // updatedAt is the grant's approval time (listActiveByUser, the approvedAt field), not a write clock.
@@ -248,7 +244,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
       .findOneAndUpdate(
         { userId, clientId, revokedAt: null },
         { $set: { revokedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .exec();
   }

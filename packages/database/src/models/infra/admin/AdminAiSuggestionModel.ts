@@ -238,7 +238,7 @@ export class AdminAiSuggestionRepository {
     const doc = await AdminAiSuggestionModel.findOneAndUpdate(
       { _id: new Types.ObjectId(id), status: { $in: [...from] } },
       { $set: set },
-      { new: true, runValidators: true, lean: true }
+      { returnDocument: 'after', runValidators: true, lean: true }
     );
     return doc ? toItem(doc as unknown as LeanAdminAiSuggestion) : null;
   }

@@ -1,5 +1,5 @@
 import '../../registerMongoosePlugins';
-import mongoose, { Schema, Model, model, FilterQuery } from 'mongoose';
+import mongoose, { Schema, Model, model, QueryFilter } from 'mongoose';
 import { IMementoDocument, IMementoRepository, MementoTier, MementoType } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -91,7 +91,7 @@ class MementoRepository extends BaseRepository<IMementoDocument> implements IMem
     if (limit !== undefined && limit <= 0) {
       throw new Error(`findByUserId: limit must be positive, got ${limit}; Mongo reads limit(0) as unbounded`);
     }
-    const filter: FilterQuery<IMementoDocument> = { userId };
+    const filter: QueryFilter<IMementoDocument> = { userId };
     if (tier) {
       filter.tier = tier;
     }

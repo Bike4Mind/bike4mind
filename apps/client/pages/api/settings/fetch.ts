@@ -35,8 +35,10 @@ const handler = baseApi({
     (!req.apiKeyInfo || req.apiKeyInfo.scopes.includes(ApiKeyScope.ADMIN));
   const permittedKeys = canReadFullCatalog ? allSettingDefinitions().map(s => s.key) : userReadableSettingKeys();
 
-  // Only fetch the specific settings that users are allowed to see
-  const settings = await AdminSettings.find({ settingName: { $in: permittedKeys } }).lean();
+  // Only fetch the specific settings that users are allowed to see. Contributed settings have keys outside
+  // the SettingKey registry, so IAdminSettings cannot type this filter.
+  const permittedFilter: Record<string, unknown> = { settingName: { $in: permittedKeys } };
+  const settings = await AdminSettings.find(permittedFilter).lean();
 
   // WHO may fetch a setting is decided above; this is the separate question of what the
   // value looks like on the way out. Redact regardless, so a sensitive value never reaches

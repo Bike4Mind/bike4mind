@@ -62,7 +62,7 @@ const handler = baseApi()
         ? await HelpEventModel.findOneAndUpdate(
             recentQuery,
             { $set: updateFields },
-            { sort: { createdAt: -1 }, new: true }
+            { sort: { createdAt: -1 }, returnDocument: 'after' }
           )
         : await HelpEventModel.findOne(recentQuery).sort({ createdAt: -1 });
 

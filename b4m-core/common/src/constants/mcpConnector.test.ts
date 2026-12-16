@@ -14,8 +14,11 @@ describe('MCP connector scopes', () => {
     for (const scope of MCP_CONNECTOR_FORBIDDEN_SCOPES) expect(isMcpConnectorRequestableScope(scope)).toBe(false);
   });
 
-  it('covers the MCP key preset', () => {
+  it('covers the MCP key preset, the Bob scopes included', () => {
     for (const scope of MCP_API_KEY_SCOPES) expect(isMcpConnectorRequestableScope(scope)).toBe(true);
+    expect(isMcpConnectorRequestableScope('bob:read')).toBe(true);
+    expect(isMcpConnectorRequestableScope('bob:run')).toBe(true);
+    expect(new Set(MCP_CONNECTOR_REQUESTABLE_SCOPES).size).toBe(MCP_CONNECTOR_REQUESTABLE_SCOPES.length);
   });
 
   it('uses a token prefix the API-key matcher (b4m_) does not match', () => {

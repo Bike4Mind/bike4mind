@@ -161,7 +161,7 @@ export class ArtifactContentRepository extends BaseRepository<IArtifactContentDo
     const result = await this.model.findOneAndUpdate(
       { artifactId: data.artifactId, version: data.version },
       { $set: data },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return result.toJSON() as unknown as IArtifactContentDocument;
   }

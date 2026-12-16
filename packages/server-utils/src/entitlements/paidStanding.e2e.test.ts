@@ -3,7 +3,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, { get: (_, key) => ({ value: `test-${String(key)}` }) }),
 }));
-import { CreditHolderType, PAID_PLAN_ENTITLEMENT_KEY, type IUserDocument } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  PAID_PLAN_ENTITLEMENT_KEY,
+  Permission,
+  type IUsageEventDocument,
+  type IUserDocument,
+} from '@bike4mind/common';
 import { AdminSettings, Organization, UsageEvent, mongoose, usageEventRepository } from '@bike4mind/database';
 import { Subscription } from '../models/Subscription';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
@@ -43,7 +49,7 @@ beforeAll(async () => {
   mongoServer = await createMongoServer();
   await mongoose.connect(mongoServer.getUri());
   // Seeded before the first settings read, since the settings map is cached per process.
-  await AdminSettings.create([
+  await AdminSettings.insertMany([
     { settingName: 'enforceCredits', settingValue: true },
     { settingName: 'freeTierDailySpendCapCredits', settingValue: 0 },
     { settingName: 'freeTierDailySystemCostCapUsd', settingValue: 0.1 },
@@ -53,7 +59,7 @@ beforeAll(async () => {
     name: 'Paying team',
     userId: 'team-owner',
     seats: 5,
-    users: [{ userId: ACCOUNTS.seatHolder.id, permissions: ['read'] }],
+    users: [{ userId: ACCOUNTS.seatHolder.id, permissions: [Permission.read] }],
     adminUserIds: [ACCOUNTS.orgManager.id],
   });
   ACCOUNTS.orgPointerOnly.organizationId = String(org._id);
@@ -70,7 +76,7 @@ beforeAll(async () => {
   });
   // Every account is over the free system-cost cap, so only paid standing lets a turn through.
   await UsageEvent.create(
-    Object.values(ACCOUNTS).map((user, index) => ({
+    Object.values(ACCOUNTS).map((user, index): Partial<IUsageEventDocument> => ({
       requestId: `paid-standing-e2e-${index}`,
       userId: user.id,
       ownerId: user.id,
