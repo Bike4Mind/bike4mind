@@ -263,7 +263,7 @@ class DataLakeResearchRunRepository
     return run?.trigger ?? null;
   }
 
-  private activeFilter(dataLakeId: string) {
+  private activeFilter(dataLakeId: string): mongoose.QueryFilter<IDataLakeResearchRunDocument> {
     const activeSince = new Date(Date.now() - RESEARCH_RUN_STALE_AFTER_MS);
     return {
       dataLakeId,

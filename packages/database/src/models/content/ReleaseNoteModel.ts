@@ -101,7 +101,7 @@ const afterKeyset = (after: ReleaseNoteKeyset) => ({
 });
 
 // What readers may see at `now`: scheduled and past its embargo.
-const publishedAt = (now: Date) => ({ status: 'scheduled', publishAt: { $lte: now } });
+const publishedAt = (now: Date) => ({ status: 'scheduled' as const, publishAt: { $lte: now } });
 
 const isDuplicateKeyError = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
@@ -220,7 +220,7 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
   /** Edits copy. Emptying `items` is refused unless the note is hidden, so nothing empty goes live. */
   async edit(id: string, edit: ReleaseNoteEdit): Promise<ReleaseNoteMutationResult> {
     const emptiesItems = edit.items !== undefined && edit.items.length === 0;
-    const filter = emptiesItems ? { _id: id, status: 'hidden' } : { _id: id };
+    const filter = emptiesItems ? { _id: id, status: 'hidden' as const } : { _id: id };
     const note = await this.model.findOneAndUpdate(
       filter,
       { $set: { ...edit, editedAt: new Date() } },

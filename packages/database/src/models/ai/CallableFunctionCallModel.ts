@@ -117,7 +117,7 @@ class CallableFunctionCallRepository extends BaseRepository<ICallableFunctionCal
     const match = {
       functionId,
       ownerUserId,
-      op: 'call',
+      op: 'call' as const,
       reason: { $ne: 'not_caller' },
       startedAt: { $gte: since },
     };

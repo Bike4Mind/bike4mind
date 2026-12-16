@@ -44,7 +44,7 @@ export const DRIVE_KEYS: (keyof IDriveVector)[] = [
 ];
 
 /** A single bounded [0,1] scalar field used for every drive. */
-const driveField: SchemaDefinitionProperty<number, IDriveVector> = {
+const driveField: SchemaDefinitionProperty<number> = {
   type: Number,
   required: true,
   min: 0,
@@ -54,9 +54,9 @@ const driveField: SchemaDefinitionProperty<number, IDriveVector> = {
 /**
  * Mongoose schema-definition fragment for an embedded drive vector. Use as
  * `drives: { type: driveVectorSchemaDef, _id: false, required: true }` or
- * embed the object directly as a nested path.
+ * embed the object directly as a nested path. Untyped by document so any schema can embed it.
  */
-export const driveVectorSchemaDef: Record<keyof IDriveVector, SchemaDefinitionProperty<number, IDriveVector>> = {
+export const driveVectorSchemaDef: Record<keyof IDriveVector, SchemaDefinitionProperty<number>> = {
   curiosity: driveField,
   progress: driveField,
   social: driveField,

@@ -294,7 +294,7 @@ export interface IMcpConnectionModel extends Model<IMcpConnectionDocument & IMon
 export const McpConnection: IMcpConnectionModel =
   mongoose.models.McpConnection ?? model<IMcpConnectionDocument>('McpConnection', McpConnectionSchema);
 
-const SUMMARY_PROJECTION = { 'tools.inputSchema': 0 };
+const SUMMARY_PROJECTION = { 'tools.inputSchema': 0 } as const;
 
 const WITH_CREDENTIALS = MCP_CONNECTION_SECRET_PATHS.map(path => `+${path}`).join(' ');
 
@@ -382,7 +382,9 @@ const OAUTH_CONFIG_FIELDS = [
 ] as const satisfies readonly (keyof McpOAuthConfigUpdate)[];
 
 // A probe or refresh that finishes after a disconnect must not re-offer an OAuth connection with no token.
-const CONNECTABLE_FILTER = { $or: [{ 'auth.kind': { $ne: 'oauth' } }, { 'auth.oauth.hasAccessToken': true }] };
+const CONNECTABLE_FILTER: mongoose.QueryFilter<ConnectionDoc> = {
+  $or: [{ 'auth.kind': { $ne: 'oauth' } }, { 'auth.oauth.hasAccessToken': true }],
+};
 
 const TOOL_APPROVAL_MODES: ReadonlySet<string> = new Set(MCP_TOOL_APPROVAL_MODES);
 const TOOL_STATES: ReadonlySet<string> = new Set(MCP_TOOL_STATES);
@@ -834,7 +836,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
                 : {}),
             },
           };
-    const filter = {
+    const filter: mongoose.QueryFilter<ConnectionDoc> = {
       _id: id,
       ...(status === 'connected' ? CONNECTABLE_FILTER : {}),
       ...(expectedApiKeyValueEnc !== undefined
@@ -927,7 +929,7 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
   ): Promise<McpRefreshLeaseResult> {
     // Owner-scoped like findByIdWithCredentials: a won lease returns the connection's ciphertext.
     if (!mongoose.isObjectIdOrHexString(id) || owner.ownerType !== 'user') return { outcome: 'not_found' };
-    const ownerFilter = { _id: id, ownerType: 'user', ownerKey: owner.ownerKey };
+    const ownerFilter = { _id: id, ownerType: 'user' as const, ownerKey: owner.ownerKey };
     const now = new Date();
     const result = await this.model
       .findOneAndUpdate(

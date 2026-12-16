@@ -1311,7 +1311,7 @@ describe('AgentExecutionRepository', () => {
       // guarded write - the only place this race can happen.
       const realUpdateMany = AgentExecutionModel.updateMany.bind(AgentExecutionModel);
       const spy = vi.spyOn(AgentExecutionModel, 'updateMany').mockImplementation((async (
-        filter: mongoose.FilterQuery<unknown>,
+        filter: mongoose.QueryFilter<unknown>,
         update: mongoose.UpdateQuery<unknown>
       ) => {
         await AgentExecutionModel.collection.updateOne(

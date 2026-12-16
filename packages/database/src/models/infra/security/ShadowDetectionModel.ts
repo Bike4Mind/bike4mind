@@ -858,7 +858,7 @@ class ShadowDetectionRepository {
    * is graded confirmed_abuse, including one an earlier reinstatement set to legitimate_human. Returns the records it graded.
    */
   async gradeForSuspension(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'confirmed_abuse' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'confirmed_abuse' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();
@@ -872,7 +872,7 @@ class ShadowDetectionRepository {
    * is still suspended (one reinstated member does not clear a burst). Returns the records it graded.
    */
   async gradeForReinstatement(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'legitimate_human' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'legitimate_human' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();

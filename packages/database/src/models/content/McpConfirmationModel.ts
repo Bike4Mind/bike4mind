@@ -117,7 +117,7 @@ export type NewMcpConfirmation = Pick<
 /** Who may withdraw: the key that asked, or the owner's session. */
 export type McpConfirmationWithdrawer = { credentialKeyId: string } | { userId: string };
 
-const live = (now: Date) => ({ status: 'pending', expiresAt: { $gt: now } });
+const live = (now: Date) => ({ status: 'pending' as const, expiresAt: { $gt: now } });
 
 export const mcpConfirmationRepository = {
   async create(input: NewMcpConfirmation, now: Date = new Date()): Promise<McpConfirmation> {

@@ -1,5 +1,5 @@
 import '../../registerMongoosePlugins';
-import mongoose, { ClientSession, FilterQuery, Model, Schema, Types, model } from 'mongoose';
+import mongoose, { ClientSession, QueryFilter, Model, Schema, Types, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {
   IMongoDocument,
@@ -53,7 +53,7 @@ SpendFreezeSchema.index({ scopeType: 1, scopeId: 1, frozenAt: -1 });
 
 export type ISpendFreezeModel = Model<ISpendFreezeDocument>;
 
-const ACTIVE: FilterQuery<ISpendFreezeDocument> = { active: true };
+const ACTIVE: QueryFilter<ISpendFreezeDocument> = { active: true };
 
 const toObjectId = (id: string): Types.ObjectId => {
   if (!Types.ObjectId.isValid(id)) throw new Error(`Invalid spend freeze scope id: ${id}`);
@@ -134,7 +134,7 @@ export class SpendFreezeRepository extends BaseRepository<ISpendFreezeDocument> 
     limit: number;
     cursor?: string;
   }): Promise<{ items: ISpendFreeze[]; nextCursor: string | null }> {
-    const filter: FilterQuery<ISpendFreezeDocument> = { ...ACTIVE };
+    const filter: QueryFilter<ISpendFreezeDocument> = { ...ACTIVE };
     if (q.scopeType) filter.scopeType = q.scopeType;
     if (q.cursor) {
       const { frozenAt, id } = decodeCursor(q.cursor);
@@ -145,7 +145,7 @@ export class SpendFreezeRepository extends BaseRepository<ISpendFreezeDocument> 
   }
 
   private async page(
-    filter: FilterQuery<ISpendFreezeDocument>,
+    filter: QueryFilter<ISpendFreezeDocument>,
     limit: number
   ): Promise<{ items: ISpendFreeze[]; nextCursor: string | null }> {
     const docs = await this.model
@@ -163,7 +163,7 @@ export class SpendFreezeRepository extends BaseRepository<ISpendFreezeDocument> 
     limit: number,
     cursor?: string
   ): Promise<{ items: ISpendFreeze[]; nextCursor: string | null }> {
-    const filter: FilterQuery<ISpendFreezeDocument> = {
+    const filter: QueryFilter<ISpendFreezeDocument> = {
       scopeType: scope.scopeType,
       scopeId: toObjectId(scope.scopeId),
     };

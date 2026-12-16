@@ -1,5 +1,5 @@
 import '../../../registerMongoosePlugins';
-import mongoose, { Model, model, Schema, Types, type FilterQuery } from 'mongoose';
+import mongoose, { Model, model, Schema, Types, type QueryFilter } from 'mongoose';
 import {
   ADMIN_APPROVAL_ACTIONS,
   ADMIN_APPROVAL_STATUSES,
@@ -96,7 +96,7 @@ export const toAdminApproval = (document: AdminApprovalDocumentShape): AdminAppr
 const effectiveStatusFilter = (
   status: AdminApprovalStatus | undefined,
   now: Date
-): FilterQuery<AdminApprovalDocumentShape> => {
+): QueryFilter<AdminApprovalDocumentShape> => {
   if (!status) return {};
   if (status === 'expired') {
     return { $or: [{ status: 'expired' }, { status: { $in: ['pending', 'approved'] }, expiresAt: { $lte: now } }] };
@@ -108,7 +108,7 @@ const effectiveStatusFilter = (
 const approvalCursorFilter = (
   before: Date | undefined,
   beforeId: string | undefined
-): FilterQuery<AdminApprovalDocumentShape> => {
+): QueryFilter<AdminApprovalDocumentShape> => {
   if (!before) return {};
   if (!beforeId) return { createdAt: { $lt: before } };
   return { $or: [{ createdAt: { $lt: before } }, { createdAt: before, _id: { $lt: new Types.ObjectId(beforeId) } }] };
@@ -167,7 +167,7 @@ class AdminApprovalRepository implements IAdminApprovalRepository {
     set: AdminApprovalUpdate = {}
   ): Promise<AdminApproval | null> {
     if (!Types.ObjectId.isValid(id)) return null;
-    const filter: FilterQuery<AdminApprovalDocumentShape> = {
+    const filter: QueryFilter<AdminApprovalDocumentShape> = {
       _id: new Types.ObjectId(id),
       status: from,
       expiresAt: { $gt: guard.now },
@@ -188,7 +188,7 @@ class AdminApprovalRepository implements IAdminApprovalRepository {
   }
 
   private async transition(
-    filter: FilterQuery<AdminApprovalDocumentShape>,
+    filter: QueryFilter<AdminApprovalDocumentShape>,
     to: AdminApprovalStatus,
     set: AdminApprovalUpdate
   ): Promise<AdminApproval | null> {

@@ -47,7 +47,7 @@ const STORAGE_SNAPSHOT_FIELDS = ['storageLimitOverride', 'planStorageLimit', 'st
 const STORAGE_SNAPSHOT_PROJECTION = { storageLimitOverride: 1, planStorageLimit: 1, storageLimit: 1, __v: 1 };
 const STORAGE_LIMIT_UPDATE_ATTEMPTS = 3;
 
-function storageSnapshotFilter(snapshot: StorageSnapshot): mongoose.FilterQuery<IOrganizationDocument> {
+function storageSnapshotFilter(snapshot: StorageSnapshot): mongoose.QueryFilter<IOrganizationDocument> {
   return {
     $and: STORAGE_SNAPSHOT_FIELDS.map(field =>
       Object.hasOwn(snapshot, field)

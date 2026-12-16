@@ -81,7 +81,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
 
   async getByProductAndPlatform(
     productId: string,
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument) | null> {
     const result = await this.model.findOne({ productId, platform });
     return result?.toJSON() ?? null;
@@ -90,7 +90,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
   /** Like getByProductAndPlatform but includes the encrypted accessToken field. */
   async getByProductAndPlatformWithAccessToken(
     productId: string,
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument) | null> {
     const result = await this.model.findOne({ productId, platform }).select('+accessToken');
     return result?.toJSON() ?? null;
@@ -103,7 +103,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
    */
   async listByProductsAndPlatform(
     productIds: string[],
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument)[]> {
     if (!productIds.length) return [];
     const results = await this.model.find({ productId: { $in: productIds }, platform });

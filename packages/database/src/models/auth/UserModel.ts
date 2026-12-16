@@ -23,6 +23,8 @@ import {
   IAuthProviders,
   ISecurityQuestion,
   IUserDocument,
+  PendingRiskReviewUser,
+  RiskAutoApprovalUser,
   IUserRepository,
   type LakeDigestRecipient,
   IUserNote,
@@ -450,7 +452,7 @@ export type UserLinkState = {
 
 // A held review tranche is paid only by the admin approve path, so automatic approval skips it.
 // Keep in sync with userService.isSignupGrantHeldForReview.
-const heldReviewTrancheFilter = {
+const heldReviewTrancheFilter: mongoose.QueryFilter<IUserDocument> = {
   'signupGrantAssessment.band': 'review',
   'signupGrantAssessment.status': 'evaluated',
   'signupGrant.stage': 'signup',
@@ -1794,7 +1796,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return rows.map(row => row._id.toString());
   }
 
-  async findPendingRiskReviews(limit: number): Promise<IUserDocument[]> {
+  async findPendingRiskReviews(limit: number): Promise<PendingRiskReviewUser[]> {
     return this.model
       .find(
         { 'riskScore.reviewState': 'pending', isBanned: { $ne: true } },
@@ -1893,7 +1895,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return result.modifiedCount === 1;
   }
 
-  async findRiskAutoApprovals(options: { since: Date; limit: number }): Promise<IUserDocument[]> {
+  async findRiskAutoApprovals(options: { since: Date; limit: number }): Promise<RiskAutoApprovalUser[]> {
     return this.model
       .find(
         {

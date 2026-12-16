@@ -530,7 +530,7 @@ export class ImageModerationIncidentRepository extends BaseRepository<IImageMode
       update.falsePositiveAt = new Date();
       if (actorId) update.falsePositiveBy = actorId;
     }
-    const excluded =
+    const excluded: IncidentReviewStatus[] =
       status === 'false_positive' ? ['reported', 'confirmed_csam', 'no_action'] : ['reported', 'no_action'];
     return this.model.findOneAndUpdate({ _id: id, reviewStatus: { $nin: excluded } }, { $set: update }, { new: true });
   }

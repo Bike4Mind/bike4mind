@@ -213,7 +213,7 @@ export type ICreditTransactionModel = Model<ICreditTransactionDocument>;
  * `admin_adjustment` against a User holder. Shared by the admin ledger page and the per-user credit
  * chart so the two can never disagree about what counts as an adjustment.
  */
-const ADMIN_ADJUSTMENT_FILTER = {
+const ADMIN_ADJUSTMENT_FILTER: mongoose.QueryFilter<ICreditTransactionDocument> = {
   ownerType: CreditHolderType.User,
   type: { $in: ['generic_add', 'generic_deduct'] },
   reason: 'admin_adjustment',

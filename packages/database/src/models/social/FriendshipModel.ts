@@ -65,7 +65,7 @@ class FriendshipRepository extends BaseRepository<IFriendshipDocument> implement
   }
 
   async findAllForUser(userId: string, options: { status?: FriendshipStatus | FriendshipStatus[] } = {}) {
-    const query: mongoose.FilterQuery<IFriendshipDocument> = {
+    const query: mongoose.QueryFilter<IFriendshipDocument> = {
       $or: [{ requester: userId }, { recipient: userId }],
     };
 

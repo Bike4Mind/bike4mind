@@ -92,6 +92,11 @@ function toCompletionRun(record: CompletionRunRecord): ICompletionRun {
   };
 }
 
+// CreateOptions types only a top-level `w`, which driver 7 ignores; mongoose still forwards `writeConcern`.
+const MAJORITY_CREATE: mongoose.CreateOptions & { writeConcern: { w: 'majority' } } = {
+  writeConcern: { w: 'majority' },
+};
+
 export class CompletionRunRepository {
   async create(input: CreateCompletionRunInput): Promise<ICompletionRun> {
     if (input.evaluation && !input.rootSessionId)
@@ -119,7 +124,7 @@ export class CompletionRunRepository {
             ...(input.budgetCredits !== undefined && { budgetCredits: input.budgetCredits, committedCredits: 0 }),
           },
         ],
-        { writeConcern: { w: 'majority' } }
+        MAJORITY_CREATE
       );
       return toCompletionRun(created[0].toObject());
     } catch (error) {

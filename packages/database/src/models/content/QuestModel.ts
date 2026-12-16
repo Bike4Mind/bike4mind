@@ -968,7 +968,7 @@ function staleCallbackDispatchFilter({
   dispatchedBefore,
   dispatchedAfter,
   maxRedispatches,
-}: StaleCallbackDispatchCriteria) {
+}: StaleCallbackDispatchCriteria): mongoose.QueryFilter<IChatHistoryItemDocument> {
   return {
     'callback.state': 'dispatched',
     'callback.dispatchedAt': { $lt: dispatchedBefore, $gte: dispatchedAfter },

@@ -66,7 +66,7 @@ export interface BlockOptions {
 }
 
 /** Rows that apply on this surface: a login route honours every block, any other only `all` blocks. */
-const scopeFilter = (surface: IpBlockSurface) => (surface === 'login' ? {} : { scope: 'all' });
+const scopeFilter = (surface: IpBlockSurface) => (surface === 'login' ? {} : { scope: 'all' as const });
 
 /** The stored `ip` values a caller's address or range may have: its canonical form and, for rows written before canonicalization, the raw text. */
 const ipValues = (target: string) => {

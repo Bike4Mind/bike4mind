@@ -251,9 +251,9 @@ export const CallableFunction: ICallableFunctionModel =
 
 type FunctionDoc = ICallableFunctionDocument & IMongoDocument;
 
-const SUMMARY_PROJECTION = { contract: 0, 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 };
-const OFFERABLE_PROJECTION = { 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 };
-const SHARED_PROJECTION = { 'pin.source': 0, 'promoted.pin.source': 0, lastServerRun: 0, caseResults: 0 };
+const SUMMARY_PROJECTION = { contract: 0, 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 } as const;
+const OFFERABLE_PROJECTION = { 'pin.source': 0, lastServerRun: 0, promoted: 0, caseResults: 0 } as const;
+const SHARED_PROJECTION = { 'pin.source': 0, 'promoted.pin.source': 0, lastServerRun: 0, caseResults: 0 } as const;
 
 const newPin = (pin: CallableFunctionNewPin): CallableFunctionNewPin => ({
   artifactId: pin.artifactId,

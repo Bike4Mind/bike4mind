@@ -237,7 +237,10 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
     afterProviderCallId?: string;
   }): Promise<PlatformAttemptDiagnostics> {
     this.validateLimit(limit);
-    const filter = { state: { $ne: 'recorded' }, ...(executionId ? { 'attribution.executionId': executionId } : {}) };
+    const filter = {
+      state: { $ne: 'recorded' as const },
+      ...(executionId ? { 'attribution.executionId': executionId } : {}),
+    };
     const [rows, counts] = await Promise.all([
       this.model
         .find({ ...filter, ...(afterProviderCallId ? { providerCallId: { $gt: afterProviderCallId } } : {}) })

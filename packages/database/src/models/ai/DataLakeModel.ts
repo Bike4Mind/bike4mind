@@ -1920,8 +1920,8 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
       alsoIncrement?: Partial<Record<Exclude<BatchCounterField, 'failedFiles' | 'processingFailedFiles'>, number>>;
     }
   ): Promise<IDataLakeBatchDocument | null> {
-    const entry = { fabFileId, status: 'failed', error: { $regex: `^${escapeRegex(opts.errorPrefix)}` } };
-    const match = { _id: batchId, status: { $nin: ['cancelled', 'failed'] } };
+    const entry = { fabFileId, status: 'failed' as const, error: { $regex: `^${escapeRegex(opts.errorPrefix)}` } };
+    const match = { _id: batchId, status: { $nin: ['cancelled', 'failed'] satisfies BatchStatus[] } };
     const set = {
       $set: { 'files.$.status': to },
       $unset: { 'files.$.error': 1, 'files.$.failureCounted': 1 },

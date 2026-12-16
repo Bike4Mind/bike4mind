@@ -2247,7 +2247,10 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /** Shared by a connector's finder and count so the disconnect dialog and the purge agree. */
-  private connectorInDataLakeFilter(connectorFilter: Record<string, string>, datalakeTag: string) {
+  private connectorInDataLakeFilter(
+    connectorFilter: Record<string, string>,
+    datalakeTag: string
+  ): mongoose.QueryFilter<IFabFileDocument> {
     return {
       ...connectorFilter,
       tags: { $elemMatch: { name: datalakeTag } },
@@ -3703,14 +3706,14 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return this.hardDeleteByIds(docs.map(d => d._id.toString()));
+    return this.hardDeleteByIds(docs.map(d => d.id));
   }
 
   async findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]> {
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
   }
 
   async findTeardownIdsByDataLakeTag(
@@ -3720,7 +3723,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find({ ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: { $ne: null } }, { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
   }
 
   async findLiveMembersByDataLakeTag(scope: DataLakeMembershipScope): Promise<DataLakeLiveMember[]> {

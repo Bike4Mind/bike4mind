@@ -215,7 +215,9 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         this.isModified(key)
       )
     ) {
-      const previous = this.isNew ? undefined : await this.$model().findById(this._id).lean<BoundContent>();
+      const previous: BoundContent | null | undefined = this.isNew
+        ? undefined
+        : await this.$model().findById(this._id).lean();
       await assertContentSharing(content, previous ?? {});
     }
     if (this.isNew && (content.sessionIds?.length || content.fileIds?.length)) {

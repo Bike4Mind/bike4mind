@@ -108,7 +108,7 @@ export const AutoContainmentDecisionSchema: Schema<IAutoContainmentDecisionDocum
   );
 
 /** Graduated decisions whose holds may be on accounts: a failed one can have applied some before it failed. */
-const HOLDING_FILTER = {
+const HOLDING_FILTER: mongoose.QueryFilter<IAutoContainmentDecisionDocument> = {
   tier: { $in: INTERVENTION_TIERS.filter(tier => tier !== 'contain') },
   outcome: { $in: ['intervened', 'failed'] },
 };

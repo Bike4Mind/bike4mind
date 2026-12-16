@@ -823,7 +823,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       .lean();
     if (untagged.length === 0) return 0;
 
-    const Quest = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
+    const Quest: Model<unknown> = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
     // `distinct` collapses a notebook's many quests to one entry, so the length IS the notebook
     // count - no second pass needed.
     const taggable = await Quest.distinct('sessionId', {

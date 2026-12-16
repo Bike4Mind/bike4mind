@@ -150,7 +150,7 @@ const toItem = (doc: LeanStripeDispute): StripeDisputeItem => ({
 const insertOnly = ({ stripeStatus: _stripeStatus, ...facts }: StripeDisputeFacts) => facts;
 
 /** isStripeDisputeAdminResolvable as a query: what resolveByAdmin may close and the admin queue counts. */
-const ADMIN_RESOLVABLE_FILTER = {
+const ADMIN_RESOLVABLE_FILTER: mongoose.QueryFilter<IStripeDisputeDocument> = {
   state: 'open',
   $or: [
     { subject: { $in: STRIPE_DISPUTE_ADMIN_RESOLVABLE } },

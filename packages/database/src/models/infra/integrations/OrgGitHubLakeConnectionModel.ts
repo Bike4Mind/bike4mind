@@ -45,7 +45,7 @@ function noLiveSyncClaimFilter(id: string, owner: LakeConnectionOwner) {
   return {
     _id: id,
     ...lakeConnectionOwnerFilter(owner),
-    $or: [{ status: { $ne: 'syncing' } }, { syncClaimedAt: { $in: [null] } }, ...staleSyncClaimClauses()],
+    $or: [{ status: { $ne: 'syncing' as const } }, { syncClaimedAt: { $in: [null] } }, ...staleSyncClaimClauses()],
   };
 }
 
@@ -164,7 +164,7 @@ class OrgGitHubLakeConnectionRepository
           // null matches a binding written before status existed; 'error' and 'access_lost' let a manual
           // re-sync retry once the user has restored access on GitHub.
           { status: { $in: ['connected', 'error', 'access_lost', null] } },
-          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing', ...clause })),
+          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing' as const, ...clause })),
         ],
       },
       {
@@ -324,7 +324,7 @@ class OrgGitHubLakeConnectionRepository
         disconnectRequestedAt: { $in: [null] },
         $or: [
           { status: { $in: ['connected', null] } },
-          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing', ...clause })),
+          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing' as const, ...clause })),
         ],
       })
       .sort({ reconcileCheckedAt: 1, _id: 1 })

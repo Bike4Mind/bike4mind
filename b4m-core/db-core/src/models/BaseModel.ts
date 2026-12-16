@@ -80,7 +80,8 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
     return (result?.toJSON() ?? null) as T | null;
   }
   async create(data: Omit<T, 'id' | 'updatedAt' | 'createdAt'>) {
-    const result = await this.model.create(data);
+    // Sound for every T, but TS cannot prove a generic Omit<T> is the Partial<T> mongoose 9 takes.
+    const result = await this.model.create(data as Partial<T>);
     return result.toObject();
   }
   /**
