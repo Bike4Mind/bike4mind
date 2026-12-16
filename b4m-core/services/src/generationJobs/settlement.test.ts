@@ -156,7 +156,9 @@ describe('settleJobHold per-key spend metering', () => {
     },
     oauthGrants: {
       findSpendState: vi.fn(async () => null),
+      findSpendStateById: vi.fn(async () => null),
       incrementMonthlySpend: vi.fn(async () => undefined),
+      incrementMonthlySpendById: vi.fn(async () => undefined),
     },
   });
 

@@ -19,7 +19,8 @@ const formatDate = (value: string): string =>
 /**
  * Lists every third-party OAuth client the user has approved and lets them revoke
  * individual grants. MCP connectors come first, under Connected apps, with their host, last use
- * and publish ceiling; the spend cap applies only to other apps' exchange keys. Always rendered
+ * and publish ceiling. Every app shows its spend this month and a monthly spend cap: a connector's caps its own
+ * calls, another app's caps its exchange keys (billing/keyMonthlySpendCap.ts). Always rendered
  * (not gated on MFA) so the user can reach it regardless of MFA state.
  */
 const ApprovedAppsSection: React.FC = () => {
@@ -150,7 +151,7 @@ const ApprovedAppsSection: React.FC = () => {
                             </Chip>
                           ))}
                         </Box>
-                        {connector ? (
+                        {connector && (
                           <Typography
                             level="body-xs"
                             sx={{ mt: 0.5 }}
@@ -158,30 +159,27 @@ const ApprovedAppsSection: React.FC = () => {
                           >
                             Publish ceiling: {exposureCeilingLabel(grant.exposureCeiling ?? 'private')}
                           </Typography>
-                        ) : (
-                          <Typography
-                            level="body-xs"
-                            sx={{ mt: 0.5 }}
-                            data-testid={`approved-app-spend-${grant.clientId}`}
-                          >
-                            {formatMonthlySpend(grant.monthSpentCredits ?? 0, grant.monthlySpendCap)}
-                            {grant.monthlySpendCap === null && ' \u00b7 no monthly cap'}
-                          </Typography>
                         )}
+                        <Typography
+                          level="body-xs"
+                          sx={{ mt: 0.5 }}
+                          data-testid={`approved-app-spend-${grant.clientId}`}
+                        >
+                          {formatMonthlySpend(grant.monthSpentCredits ?? 0, grant.monthlySpendCap)}
+                          {grant.monthlySpendCap === null && ' \u00b7 no monthly cap'}
+                        </Typography>
                       </Box>
                       {!impersonating && (
                         <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-                          {!connector && (
-                            <Button
-                              size="sm"
-                              color="neutral"
-                              variant="outlined"
-                              data-testid={`approved-app-spend-cap-btn-${grant.clientId}`}
-                              onClick={() => setGrantEditingCap(grant)}
-                            >
-                              Spend cap
-                            </Button>
-                          )}
+                          <Button
+                            size="sm"
+                            color="neutral"
+                            variant="outlined"
+                            data-testid={`approved-app-spend-cap-btn-${grant.clientId}`}
+                            onClick={() => setGrantEditingCap(grant)}
+                          >
+                            Spend cap
+                          </Button>
                           <Button
                             size="sm"
                             color="danger"
