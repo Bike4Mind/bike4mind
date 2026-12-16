@@ -36,7 +36,7 @@ export const StatusBar = React.memo(function StatusBar({
         ) : null}
         {interactionMode === 'auto-accept' && (
           <Text color="green" bold>
-            AUTO ACCEPT: Edits
+            AUTO ACCEPT: file edits
           </Text>
         )}
         {interactionMode === 'plan' && (

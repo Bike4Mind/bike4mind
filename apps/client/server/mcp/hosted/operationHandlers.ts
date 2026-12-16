@@ -112,4 +112,8 @@ export const OPERATION_HANDLERS = {
   decideDataLakeProposal: () => import('@pages/api/v1/data-lakes/[id]/proposals/[proposal_id]'),
   getDataLakeConfigHistory: () => import('@pages/api/v1/data-lakes/[id]/config-history'),
   undoDataLakeConfigChange: () => import('@pages/api/v1/data-lakes/[id]/config-history/[event_id]/undo'),
+  listAgents: () => import('@pages/api/v1/agents/index'),
+  startAgentExecution: () => import('@pages/api/v1/agent-executions/index'),
+  getAgentExecution: () => import('@pages/api/v1/agent-executions/[id]/index'),
+  cancelAgentExecution: () => import('@pages/api/v1/agent-executions/[id]/cancel'),
 } as const satisfies Record<OperationName, RouteLoader | null>;

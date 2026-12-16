@@ -4597,6 +4597,7 @@ export class ChatService {
         sessionId,
         messageId,
         content: slots.text,
+        model: session.model,
         ...(localResults.length ? { toolCalls: localResults } : {}),
         ...(stopReason ? { stopReason } : {}),
       });
@@ -6399,6 +6400,7 @@ export class ChatService {
           sessionId,
           messageId: replyId,
           content: finalContent,
+          model: message.model,
           stopReason,
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),

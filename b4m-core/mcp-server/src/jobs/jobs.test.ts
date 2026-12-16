@@ -136,6 +136,17 @@ describe('wait_for_job', () => {
     expect(res.structuredContent).toMatchObject({ status: 'done', result: { jobs: [{ state: 'failed' }] } });
   });
 
+  it('omits internal missing-job metadata from both representations', async () => {
+    const transport = mockTransport(async () => json(404, {}));
+    const res = await run(waitForJob, { jobs: [JOB] }, makeCtx({ transport }));
+    const expected = {
+      status: 'done',
+      result: { jobs: [{ job: JOB, state: 'failed', error: 'Confirmation not found or already expired.' }] },
+    };
+    expect(res.structuredContent).toEqual(expected);
+    expect(res.content).toEqual([{ type: 'text', text: JSON.stringify(expected) }]);
+  });
+
   it.each([
     ['failed', 'failed'],
     ['declined', 'failed'],

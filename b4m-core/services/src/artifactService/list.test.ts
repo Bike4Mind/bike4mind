@@ -179,7 +179,6 @@ describe('artifactService - list sort and paging', () => {
   it.each([
     ['updatedAt', 'desc', { updatedAt: -1, _id: -1 }],
     ['createdAt', 'asc', { createdAt: 1, _id: 1 }],
-    ['title', 'asc', { title: 1, _id: 1 }],
     ['type', 'desc', { type: -1, _id: -1 }],
   ])('sorts by %s %s in the query, with an _id tiebreak', async (sortBy, sortOrder, sort) => {
     const { adapters, find } = makeAdapters();
@@ -187,6 +186,19 @@ describe('artifactService - list sort and paging', () => {
     await list('user-1', params({ sortBy, sortOrder }), adapters);
 
     expect(pageOptions(find)).toEqual({ sort, skip: 0, limit: 20 });
+  });
+
+  it('sorts by title with a case-insensitive collation', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ sortBy: 'title', sortOrder: 'asc' }), adapters);
+
+    expect(pageOptions(find)).toEqual({
+      sort: { title: 1, _id: 1 },
+      skip: 0,
+      limit: 20,
+      collation: { locale: 'en', strength: 2 },
+    });
   });
 
   it('defaults to newest edit first', async () => {

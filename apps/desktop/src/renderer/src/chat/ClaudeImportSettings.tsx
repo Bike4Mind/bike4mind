@@ -544,8 +544,8 @@ export function ClaudeImportSettings({
           />
         </Stack>
         <Typography level="body-xs" textColor="text.secondary" data-testid="claude-import-web-explainer">
-          Mirrors your Bike4Mind web notebooks here. Messages you send here are added to the same Bike4Mind web chat and
-          sync both ways.
+          On by default when you sign in. Mirrors your Bike4Mind web chats here. Messages you send here are added to the
+          same Bike4Mind web chat and sync both ways.
         </Typography>
         <HowItWorks>
           <Typography level="body-xs" textColor="text.tertiary">

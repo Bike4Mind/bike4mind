@@ -119,6 +119,13 @@ export type StartAgentExecutionInput = {
   agentId?: string;
   enabledTools?: string[];
   /**
+   * Tools the run may never call, whatever `enabledTools` approves: a call to one fails the run naming it. The MCP-key
+   * outbound set (services/publish/agentRunConfirmation.ts) on the public REST route; nothing elsewhere.
+   */
+  deniedTools?: string[];
+  /** No user MCP servers, connectors or agent delegation on this run (`IAgentExecution.disableUserIntegrations`). */
+  disableUserIntegrations?: boolean;
+  /**
    * Marks `enabledTools` as the caller's AMBIENT picks, to be unioned onto the resolved
    * orchestration profile rather than replacing it (`pickEffectiveEnabledTools`). Forwarded to
    * the executor only - it deliberately does NOT feed `approvedTools` below, which stays keyed
@@ -209,6 +216,13 @@ export type StartAgentExecutionResult =
       dispatchUnconfirmed?: true;
     };
 
+/** Refuses confidence overrides from a non-admin, and from any key without the admin scope. */
+export const CONFIDENCE_OVERRIDES_FORBIDDEN = {
+  ok: false,
+  reason: 'confidence_overrides_forbidden',
+  message: 'Only an admin can set confidence overrides',
+} as const satisfies StartAgentExecutionResult;
+
 export async function startAgentExecution(
   input: StartAgentExecutionInput,
   logger: Logger
@@ -218,11 +232,7 @@ export async function startAgentExecution(
   // A key without the admin scope does not carry its owner's admin role (see withholdAdminRole).
   if (input.confidenceOverrides && (adminRoleWithheldFor(input.apiKeyInfo) || !(await isAdminUser(userId)))) {
     logger.warn('[Start] Non-admin caller sent confidenceOverrides', { userId });
-    return {
-      ok: false,
-      reason: 'confidence_overrides_forbidden',
-      message: 'Only an admin can set confidence overrides',
-    };
+    return CONFIDENCE_OVERRIDES_FORBIDDEN;
   }
 
   // Validate session ownership before creating anything.
@@ -232,27 +242,9 @@ export async function startAgentExecution(
     return { ok: false, reason: 'session_not_found', message: 'Session not found or unauthorized' };
   }
 
-  const billing = await resolveRunBillingOrg(input, logger);
+  const billing = await resolveRunOrg(input, logger);
   if (!billing.ok) return billing;
   const { organizationId } = billing;
-
-  // Same rule as /api/chat: an API-key caller chose these tools, so it is told which ones the org
-  // disallows. Session callers have them stripped silently by the executor.
-  if (input.apiKeyInfo && organizationId && input.enabledTools?.length) {
-    const org = await organizationRepository.findById(organizationId);
-    const disallowed = orgDisallowedTools(
-      input.enabledTools,
-      readOrgModelPolicy(org?.modelPolicy),
-      premiumLlmToolNames
-    );
-    if (disallowed.length > 0) {
-      return {
-        ok: false,
-        reason: 'org_tool_not_allowed',
-        message: `Tools not allowed by your organization: ${disallowed.join(', ')}`,
-      };
-    }
-  }
 
   // Queued work does not occupy a synchronous completion slot. Both transports must
   // still refuse starts while the verified personal-key owner's token window is full.
@@ -388,7 +380,11 @@ export async function startAgentExecution(
       : (remembered?.approvedTools ?? []),
     // A headless caller's explicit tool list is the approval; it must not be second-guessed by a
     // stale interactive-session denial (deny is checked first in classifyToolPermission).
-    deniedTools: isHeadlessConnection(input.connectionId) ? [] : (remembered?.deniedTools ?? []),
+    deniedTools: [
+      ...(input.deniedTools ?? []),
+      ...(isHeadlessConnection(input.connectionId) ? [] : (remembered?.deniedTools ?? [])),
+    ],
+    ...(input.disableUserIntegrations && { disableUserIntegrations: true }),
     ...credentialExecutionFields(input.apiKeyInfo),
     iterationBilling: [],
     totalCreditsUsed: 0,
@@ -597,6 +593,37 @@ type RunBillingOrg =
   { ok: true; organizationId: string | undefined } | Extract<StartAgentExecutionResult, { ok: false }>;
 
 /**
+ * The org the run bills and the org's tool allowlist, the refusals a start gives before it writes anything.
+ * Exported so the MCP-key route can refuse these before it parks a run for its owner's approval.
+ */
+export async function resolveRunOrg(
+  input: Pick<StartAgentExecutionInput, 'userId' | 'apiKeyInfo' | 'organizationId' | 'enabledTools'>,
+  logger: Logger
+): Promise<RunBillingOrg> {
+  const billing = await resolveRunBillingOrg(input, logger);
+  if (!billing.ok || !billing.organizationId) return billing;
+
+  // Same rule as /api/chat: an API-key caller chose these tools, so it is told which ones the org
+  // disallows. Session callers have them stripped silently by the executor.
+  if (input.apiKeyInfo && input.enabledTools?.length) {
+    const org = await organizationRepository.findById(billing.organizationId);
+    const disallowed = orgDisallowedTools(
+      input.enabledTools,
+      readOrgModelPolicy(org?.modelPolicy),
+      premiumLlmToolNames
+    );
+    if (disallowed.length > 0) {
+      return {
+        ok: false,
+        reason: 'org_tool_not_allowed',
+        message: `Tools not allowed by your organization: ${disallowed.join(', ')}`,
+      };
+    }
+  }
+  return billing;
+}
+
+/**
  * The org a run bills, or undefined for the caller personally.
  *
  * An org-billed API key bills its own org on every transport, whether or not the start names one, by
@@ -604,7 +631,10 @@ type RunBillingOrg =
  * name, which must be one they belong to: without this, a caller could pass another tenant's
  * organizationId and bill that org's credit pool.
  */
-async function resolveRunBillingOrg(input: StartAgentExecutionInput, logger: Logger): Promise<RunBillingOrg> {
+async function resolveRunBillingOrg(
+  input: Pick<StartAgentExecutionInput, 'userId' | 'apiKeyInfo' | 'organizationId'>,
+  logger: Logger
+): Promise<RunBillingOrg> {
   const { userId } = input;
 
   // Also decides whether the user read below is needed: only an org-billed key can fail on billing

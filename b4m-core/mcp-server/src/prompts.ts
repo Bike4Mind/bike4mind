@@ -1,12 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import {
-  ErrorCode,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  McpError,
-  type GetPromptResult,
-  type Prompt,
-} from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { ProtocolError, ProtocolErrorCode, type GetPromptResult, type Prompt } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from './context';
 import { ALL_PROMPTS, selectGated, selectTools } from './register';
@@ -80,7 +73,7 @@ export function registerBike4MindPrompts(
   const { upstream } = options;
 
   server.server.registerCapabilities({ prompts: {} });
-  server.server.setRequestHandler(ListPromptsRequestSchema, async () => {
+  server.server.setRequestHandler('prompts/list', async () => {
     const first = (await upstream?.list()) ?? [];
     const names = new Set(first.map(p => p.name));
     const mine = [
@@ -98,16 +91,19 @@ export function registerBike4MindPrompts(
     ];
     return { prompts: [...first, ...mine.filter(p => !names.has(p.name))] };
   });
-  server.server.setRequestHandler(GetPromptRequestSchema, async request => {
+  server.server.setRequestHandler('prompts/get', async request => {
     const { name, arguments: args } = request.params;
     if (upstream && (await upstream.list()).some(p => p.name === name)) return upstream.get(name, args);
     const mine = own.find(p => p.prompt.name === name);
     if (mine) return mine.get(args);
     const found = declared.find(p => p.name === name);
-    if (!found) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${name}`);
+    if (!found) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown prompt: ${name}`);
     const parsed = z.object(found.argsSchema).safeParse(args ?? {});
     if (!parsed.success)
-      throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for ${name}: ${parsed.error.message}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Invalid arguments for ${name}: ${parsed.error.message}`
+      );
     return found.build(parsed.data, ctx);
   });
 }

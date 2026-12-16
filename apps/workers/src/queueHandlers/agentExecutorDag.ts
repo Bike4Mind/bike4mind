@@ -62,6 +62,8 @@ export function makeDagDispatcher(args: {
     apiKeyId?: string;
     /** The parent's credential-scope tool denials, inherited so a node cannot regain a tool the key was denied. */
     scopeDeniedTools?: string[];
+    /** The parent's run-level integration isolation, inherited so a node cannot regain user MCP servers. */
+    disableUserIntegrations?: boolean;
     /** The parent's withheld admin role, inherited so a node cannot regain admin access the key lacks. */
     adminRoleWithheld?: boolean;
     /** The parent's connected app, inherited so a node's run is counted under the same app. */
@@ -115,6 +117,7 @@ export function makeDagDispatcher(args: {
         authOrigin: nodeDefaults.authOrigin,
         ...(nodeDefaults.apiKeyId && { apiKeyId: nodeDefaults.apiKeyId }),
         ...(nodeDefaults.scopeDeniedTools?.length && { scopeDeniedTools: nodeDefaults.scopeDeniedTools }),
+        ...(nodeDefaults.disableUserIntegrations && { disableUserIntegrations: true }),
         ...(nodeDefaults.adminRoleWithheld && { adminRoleWithheld: true }),
         ...(nodeDefaults.oauthClientId && { oauthClientId: nodeDefaults.oauthClientId }),
         ...(nodeDefaults.publicLakeScope && { publicLakeScope: nodeDefaults.publicLakeScope }),

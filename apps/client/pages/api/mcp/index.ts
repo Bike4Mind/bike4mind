@@ -3,8 +3,9 @@
  * @bike4mind/mcp-server tools over streamable HTTP with JSON responses. Stateless: each request builds its own
  * server and transport. Takes only an MCP key as a Bearer token (server/mcp/hosted/credential.ts); each tool call
  * runs its route in-process with that key (server/mcp/hosted/inProcessTransport.ts). A request with no credential
- * can initialize, list tools and call the `about` tools (keylessHandler); any other keyless tool call gets key
- * guidance as a tool error.
+ * can initialize (or, on 2026-07-28, discover), list tools and call the `about` tools (keylessHandler); any other
+ * keyless tool call gets key guidance as a tool error. On 2026-07-28 a client declaring the MCP Tasks extension gets
+ * a task for a job-starting tool call, polled with tasks/get under its key.
  */
 import type { Request, Response } from 'express';
 import {
@@ -16,6 +17,7 @@ import {
 import { z } from 'zod';
 import {
   ALL_TOOLS,
+  createJobTasksExtension,
   hiddenTools,
   parseToolsets,
   registerBike4MindPrompts,
@@ -25,8 +27,12 @@ import {
   WAIT_BUDGET_SECONDS,
   type ToolContext,
 } from '@bike4mind/mcp-server';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import {
+  createMcpHandler,
+  isLegacyRequest,
+  McpServer,
+  WebStandardStreamableHTTPServerTransport,
+} from '@modelcontextprotocol/server';
 import { resolveDocOrigin } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
@@ -71,6 +77,7 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.READ_PROJECTS,
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
+  ApiKeyScope.READ_AGENTS,
 ];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };
@@ -80,8 +87,11 @@ const ExpiredKeyRefusalSchema = z.object({
 });
 type ExpiredKeyRefusal = z.infer<typeof ExpiredKeyRefusalSchema>;
 
-/** The transport reads only these; the credential and any session id stay out of it. */
-const FORWARDED_HEADERS = ['accept', 'content-type', 'mcp-protocol-version'];
+/**
+ * The transport reads only these; the credential and any session id stay out of it. 2026-07-28 requests must carry
+ * Mcp-Method and Mcp-Name to match their body, or the SDK refuses them.
+ */
+const FORWARDED_HEADERS = ['accept', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
 
 const TOOL_NAMES = new Set(ALL_TOOLS.map(t => t.name));
 const KEYLESS_TOOL_NAMES = new Set(ALL_TOOLS.filter(t => t.toolset === 'about' && t.scope === null).map(t => t.name));
@@ -92,14 +102,18 @@ const message = (req: Pick<Request, 'body'>): RpcMessage =>
   req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as RpcMessage) : {};
 
 // Same exemption as pages/api/mcp/functions.ts: a stateless client sends these ahead of every tool call.
-const HANDSHAKE_METHODS = new Set(['initialize', 'notifications/initialized']);
+// server/discover is the 2026-07-28 equivalent: that protocol has no initialize.
+const HANDSHAKE_METHODS = new Set(['initialize', 'notifications/initialized', 'server/discover']);
 const isHandshake = (req: Pick<Request, 'body'>) => {
   const { method } = message(req);
   return typeof method === 'string' && HANDSHAKE_METHODS.has(method);
 };
 const isToolCall = (req: Pick<Request, 'body'>) => message(req).method === 'tools/call';
+// The Tasks extension (2026-07-28): each one polls or stops a job under the caller's key.
+const TASK_METHODS = new Set(['tasks/get', 'tasks/cancel']);
+const isTaskCall = (req: Pick<Request, 'body'>) => TASK_METHODS.has(message(req).method as string);
 // Methods that dispatch routes in-process, so each holds an in-flight slot while it runs.
-const DISPATCHING_METHODS = new Set(['tools/call', 'resources/list', 'resources/read']);
+const DISPATCHING_METHODS = new Set(['tools/call', 'resources/list', 'resources/read', ...TASK_METHODS]);
 const isDispatching = (req: Pick<Request, 'body'>) => DISPATCHING_METHODS.has(message(req).method as string);
 
 /** A JSON-RPC tool result carrying `text` as an error, as McpServer answers its own tool failures. */
@@ -166,7 +180,8 @@ function requestToolsets(req: Request, res: Response): ToolContext['toolsets'] |
 /**
  * Answers one MCP message with a fresh server holding the tools `scopes` and `toolsets` allow, then closes it and
  * runs `release` (an in-flight slot) whatever happens. A keyless server gets no resources or prompts: listing
- * notebooks would run an authenticated route with no credential.
+ * notebooks would run an authenticated route with no credential. A 2025-era message is served as before, with JSON
+ * responses; a 2026-07-28 one goes through the SDK's per-request handler, whose server also serves MCP Tasks.
  */
 async function serve(
   req: Request,
@@ -183,7 +198,6 @@ async function serve(
 ) {
   let server: McpServer | undefined;
   try {
-    server = new McpServer(SERVER_INFO);
     const signal = AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000);
     const ctx = {
       transport: createInProcessTransport({
@@ -203,17 +217,53 @@ async function serve(
       waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
       baseUrl: baseUrl(req),
     } satisfies ToolContext;
-    registerBike4MindTools(server, ctx);
-    if (!keyless) {
-      registerBike4MindResources(server, ctx);
-      registerBike4MindPrompts(server, ctx);
+    const build = (era: 'legacy' | 'modern') => {
+      server = new McpServer(SERVER_INFO, { extensions: era === 'modern' ? [createJobTasksExtension(ctx)] : [] });
+      registerBike4MindTools(server, ctx);
+      if (!keyless) {
+        registerBike4MindResources(server, ctx);
+        registerBike4MindPrompts(server, ctx);
+      }
+      // Both hosted transports close after each request, so advertise only the registered list operations.
+      const { tools, prompts, resources } = server.server.getCapabilities();
+      server.server.registerCapabilities({
+        ...(tools && { tools: { listChanged: false } }),
+        ...(prompts && { prompts: { listChanged: false } }),
+        ...(resources && { resources: { listChanged: false, subscribe: false } }),
+      });
+      return server;
+    };
+
+    const request = toWebRequest(req);
+    let answer: globalThis.Response;
+    if (await isLegacyRequest(request, req.body)) {
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      await build('legacy').connect(transport);
+      answer = await transport.handleRequest(request, { parsedBody: req.body });
+    } else {
+      // Mid-call notifications are dropped, as with enableJsonResponse on the 2025 leg.
+      const modern = createMcpHandler(() => build('modern'), {
+        legacy: 'reject',
+        responseMode: 'json',
+        onerror: error => req.logger.warn('MCP 2026-07-28 handler error', { error }),
+        logger: {
+          debug: (...args: unknown[]) => req.logger.debug('MCP SDK', { args }),
+          // The json-mode notice is logged on every handler construction, so it is expected noise.
+          warn: (...args: unknown[]) =>
+            String(args[0]).startsWith("responseMode: 'json'")
+              ? undefined
+              : req.logger.warn('MCP SDK warning', { args }),
+        },
+      });
+      try {
+        answer = await modern.fetch(request, { parsedBody: req.body });
+      } finally {
+        await modern.close();
+      }
     }
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    await server.connect(transport);
-    const answer = await transport.handleRequest(toWebRequest(req), { parsedBody: req.body });
     answer.headers.forEach((value, name) => res.setHeader(name, value));
     const body = await answer.text();
     res.status(answer.status);
@@ -308,6 +358,7 @@ const handler = baseApi({
       const name = message(req).params?.name;
       req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
     }
+    if (isTaskCall(req)) req.mcpTool = message(req).method as string;
 
     return serve(req, res, {
       scopes: req.apiKeyInfo!.scopes,

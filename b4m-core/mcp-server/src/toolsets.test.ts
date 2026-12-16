@@ -5,7 +5,7 @@ import { selectTools } from './register';
 import { defineTool } from './tool';
 import { DEFAULT_TOOLSETS, OPT_IN_TOOLSETS, parseToolsets, UnknownToolsetError } from './toolsets';
 
-const OPT_IN = ['create', 'artifacts_write', 'notebook_admin', 'files', 'projects', 'functions', 'research'];
+const OPT_IN = ['create', 'artifacts_write', 'notebook_admin', 'files', 'projects', 'functions', 'research', 'agents'];
 
 const ids = (raw: Parameters<typeof parseToolsets>[0]) => [...parseToolsets(raw)].sort();
 

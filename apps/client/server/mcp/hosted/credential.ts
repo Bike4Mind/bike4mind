@@ -36,9 +36,23 @@ export const CONNECTOR_TOKEN_FAILURE_PREFIX = 'connector_token:';
 type CredentialCarrier = { headers: IncomingHttpHeaders; query?: Record<string, unknown> };
 
 // tools/call is keyless too: the route serves the `about` tools and answers every other tool with key guidance.
-const KEYLESS_METHODS = new Set(['initialize', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'tools/call']);
+// server/discover is the 2026-07-28 handshake. tasks/* is not here: a keyless poll gets the 401 challenge.
+const KEYLESS_METHODS = new Set([
+  'initialize',
+  'server/discover',
+  'ping',
+  'tools/list',
+  'prompts/list',
+  'resources/list',
+  'tools/call',
+]);
 
-type RpcBody = { method?: unknown; id?: unknown; params?: { clientInfo?: { name?: unknown } } };
+type ClientInfo = { clientInfo?: { name?: unknown } };
+type RpcBody = {
+  method?: unknown;
+  id?: unknown;
+  params?: ClientInfo & { _meta?: Record<string, { name?: unknown } | undefined> };
+};
 const rpcBody = (body: unknown): RpcBody =>
   body && typeof body === 'object' && !Array.isArray(body) ? (body as RpcBody) : {};
 
@@ -50,19 +64,24 @@ export function isKeylessMethod(body: unknown): boolean {
 }
 
 /**
- * Lower-cased `clientInfo.name` of MCP clients that must see a 401 on a keyless `initialize`, because they do not
- * start sign-in when a later keyless `tools/call` is refused. Every other client keeps keyless discovery.
+ * Lower-cased client name of MCP clients that must see a 401 on a keyless handshake (`initialize`, or 2026-07-28
+ * `server/discover`), because they do not start sign-in when a later keyless `tools/call` is refused. Every other
+ * client keeps keyless discovery.
  */
 export const KEYLESS_INITIALIZE_REFUSED_CLIENTS: ReadonlySet<string> = new Set();
 
+// The SDK's CLIENT_INFO_META_KEY: 2026-07-28 carries client identity per request in params._meta.
+const CLIENT_INFO_META_KEY = 'io.modelcontextprotocol/clientInfo';
+
 export function refusesKeylessInitialize(body: unknown): boolean {
   const { method, params } = rpcBody(body);
-  const name = params?.clientInfo?.name;
-  return (
-    method === 'initialize' &&
-    typeof name === 'string' &&
-    KEYLESS_INITIALIZE_REFUSED_CLIENTS.has(name.trim().toLowerCase())
-  );
+  const name =
+    method === 'initialize'
+      ? params?.clientInfo?.name
+      : method === 'server/discover'
+        ? params?._meta?.[CLIENT_INFO_META_KEY]?.name
+        : undefined;
+  return typeof name === 'string' && KEYLESS_INITIALIZE_REFUSED_CLIENTS.has(name.trim().toLowerCase());
 }
 
 /**

@@ -59,3 +59,4 @@ export { envelope, fail, ok, paginationInput, pending, resourceLink, withStatus,
 export { checkToolDesign } from './designRules';
 export { JOB_KINDS, parseJob } from './jobs/registry';
 export type { JobKind, JobState, JobStatus } from './jobs/types';
+export { createJobTasksExtension, TASK_POLL_INTERVAL_MS } from './jobs/tasks';

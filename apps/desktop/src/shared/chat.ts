@@ -1826,6 +1826,8 @@ export interface ChatSessionOrigin {
 }
 
 interface ChatSessionMeta {
+  /** The runtime engine that runs this session. Nothing writes it yet, so debug info falls back to the model's provider. */
+  engine?: string;
   orchestrationPolicy?: RootPolicy;
   workerSelection?: ModelSelection;
   workerTask?: WorkerTask;
@@ -1949,6 +1951,8 @@ export interface ChatSessionSummary extends ChatSessionMeta {
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
+  /** The model the last assistant reply ran on; absent when it has none. It differs from `model` after a switch or a resume. */
+  lastModel?: string;
   /** How the last assistant turn ended; absent when the session has no assistant message. */
   lastOutcome?: ChildOutcome;
   /** One-line excerpt of the last assistant message; absent when it has no text. */
@@ -2089,6 +2093,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       content: string;
+      /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
+      model?: string;
       stopReason?: string;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
