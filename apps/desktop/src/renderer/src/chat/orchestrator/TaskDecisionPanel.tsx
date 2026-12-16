@@ -163,8 +163,8 @@ export function TaskDecisionPanel({ agent, compact = false }: { agent: AgentView
                 <>
                   <Typography level="body-xs">
                     Requested: {state.requestedModelId ? name(state.requestedModelId) : 'clarification'}. An approved
-                    upgrade starts one paid attempt in this task; siblings and planner keep their models. No hard
-                    spending cap is enforced.
+                    upgrade starts one paid attempt in this task; siblings and planner keep their models. The attempt
+                    counts against the run budget when the run has one.
                   </Typography>
                   <Select
                     data-testid="agent-task-upgrade-select"
