@@ -70,6 +70,7 @@ import { premiumWorkspaceSessionSettings } from '../premium-generated/premiumWor
 import { buildMcpEnvVariables } from './mcpEnv';
 import { LLMEvents, ModerationEvents, TelemetryEvents } from './eventBus';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
+import { lakeSpaceMembership } from '../dataLakes/lakeSpaceMembership';
 
 /**
  * Publish telemetry alert events to EventBridge for async processing.
@@ -156,6 +157,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       fabfilechunks: fabFileChunkRepository,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       mementos: mementoRepository,
       projects: projectRepository,

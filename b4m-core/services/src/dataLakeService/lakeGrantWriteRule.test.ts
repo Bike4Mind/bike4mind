@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import type { IDataLakeDocument } from '@bike4mind/common';
-import { refuseGrantWrite, refuseOwnerGrantChange } from './lakeGrantWriteRule';
+import type { IDataLakeDocument, ISpaceDocument } from '@bike4mind/common';
+import { refuseGrantWrite, refuseOwnerGrantChange, refuseSpaceGrant } from './lakeGrantWriteRule';
 
 const lake = (organizationId?: string): Pick<IDataLakeDocument, 'organizationId'> =>
   ({ organizationId }) as Pick<IDataLakeDocument, 'organizationId'>;
@@ -46,6 +46,13 @@ describe('refuseGrantWrite', () => {
     ).toMatch(/only be granted reader access/i);
   });
 
+  it('admits a space reader grant and refuses a space curator grant', () => {
+    expect(refuseGrantWrite(lake('org1'), { principalType: 'space', principalId: 's1', role: 'reader' })).toBeNull();
+    expect(refuseGrantWrite(lake('org1'), { principalType: 'space', principalId: 's1', role: 'curator' })).toMatch(
+      /only be granted reader access/i
+    );
+  });
+
   it('refuses every org grant on a personal lake', () => {
     expect(
       refuseGrantWrite(lake(undefined), { principalType: 'organization', principalId: 'org1', role: 'reader' })
@@ -79,6 +86,46 @@ describe('refuseGrantWrite', () => {
     );
     expect(refuseGrantWrite(lake('org1'), { ...input, expiresAt: new Date('2026-01-11T00:00:00Z') }, now)).toBeNull();
     expect(refuseGrantWrite(lake('org1'), { ...input, expiresAt: null }, now)).toBeNull();
+  });
+});
+
+describe('refuseSpaceGrant', () => {
+  type SpaceShape = Pick<ISpaceDocument, 'ownerUserId' | 'members' | 'parentOrganizationId' | 'deletedAt'>;
+  const space = (over: Partial<SpaceShape> = {}): SpaceShape =>
+    ({
+      ownerUserId: 'owner',
+      members: [],
+      parentOrganizationId: undefined,
+      deletedAt: undefined,
+      ...over,
+    }) as SpaceShape;
+  const memberOf = (userId: string) => [{ userId }] as unknown as SpaceShape['members'];
+
+  it('refuses a missing or deleted Space', () => {
+    expect(refuseSpaceGrant(lake(), null, 'owner')).toMatch(/no longer exists/i);
+    expect(refuseSpaceGrant(lake(), space({ deletedAt: new Date() }), 'owner')).toMatch(/no longer exists/i);
+  });
+
+  it('refuses an actor who is neither owner nor member', () => {
+    expect(refuseSpaceGrant(lake(), space({ members: memberOf('other') }), 'outsider')).toMatch(/Space you belong to/i);
+  });
+
+  it('refuses a Space outside the org that owns the lake', () => {
+    const s = space({ parentOrganizationId: 'org2' });
+    expect(refuseSpaceGrant(lake('org1'), s, 'owner')).toMatch(/inside that organization/i);
+    expect(refuseSpaceGrant(lake('org1'), space(), 'owner')).toMatch(/inside that organization/i);
+  });
+
+  it('admits the owner and a plain member on a personal lake', () => {
+    expect(refuseSpaceGrant(lake(), space(), 'owner')).toBeNull();
+    expect(refuseSpaceGrant(lake(), space({ members: memberOf('m1') }), 'm1')).toBeNull();
+  });
+
+  it('admits a member on an org lake when the Space parent matches, ObjectId-shaped included', () => {
+    const objectIdish = { toHexString: () => 'org1' } as unknown as string;
+    const s = space({ parentOrganizationId: objectIdish, members: memberOf('m1') });
+    expect(refuseSpaceGrant(lake('org1'), s, 'm1')).toBeNull();
+    expect(refuseSpaceGrant(lake('org1'), space({ parentOrganizationId: 'org1' }), 'owner')).toBeNull();
   });
 });
 

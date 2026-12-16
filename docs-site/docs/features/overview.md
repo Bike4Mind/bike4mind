@@ -14,7 +14,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines language 
 
 ### Multi-Model Support
 - **Text Models**: GPT, Claude, Gemini, Grok, DeepSeek, Kimi and Llama models. See [AI Models](./ai-models.md).
-- **Image Models**: GPT-Image-2, Nano Banana, FLUX Pro Ultra, FLUX Kontext
+- **Image Models**: for example GPT Image, FLUX, Gemini image (Nano Banana) and Grok Imagine models
 - **Local models**: Ollama
 
 ### Chat Controls
@@ -26,9 +26,9 @@ Bike4Mind is an AI-powered knowledge management platform that combines language 
 Some of the tools you can turn on:
 - **Web Search**: Search the web for current information
 - **Image Generation**: Create images from text descriptions
-- **Mermaid Charts**: Generate flowcharts and diagrams
+- **Mermaid Chart**: Generate flowcharts and diagrams
 - **Math Evaluation**: Evaluate mathematical expressions
-- **Weather Information**: Look up weather data
+- **Weather Info**: Look up weather data
 - **Dice Roll**: Random number generation
 - **Current Date/Time**: Look up the current date and time
 

@@ -535,7 +535,13 @@ export const listDataLakes = async (
   // includeReaders - so the recomputing branch would return an empty org half here too.
   const { grantedLakeIds, orgGrantedLakes } = precomputedGrantedLakeIds
     ? { grantedLakeIds: precomputedGrantedLakeIds, orgGrantedLakes: {} }
-    : await grantedLakeReachFor(ctx.userId, ctx.organizationIds ?? [], db.dataLakeAccessGrants, includeReaders);
+    : await grantedLakeReachFor(
+        ctx.userId,
+        ctx.organizationIds ?? [],
+        db.dataLakeAccessGrants,
+        includeReaders,
+        ctx.spaceIds
+      );
   let dynamicLakes: IDataLakeDocument[] = [];
   try {
     // Withheld from the owner arm: lakes this caller created but has since been transferred or

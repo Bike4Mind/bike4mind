@@ -39,6 +39,9 @@ export function toArtifactAccessLevel(
   return gateKind ?? visibility;
 }
 
+/** Length of ArtifactLiveState.viewsLast7Days. */
+export const ARTIFACT_VIEW_TREND_DAYS = 7;
+
 /** The newest live published page of an artifact. Never carries a gate secret, only its kind. */
 export type ArtifactLiveState = {
   publicId: string;
@@ -48,6 +51,10 @@ export type ArtifactLiveState = {
   gateKind: ArtifactAccessGateKind | null;
   access: ArtifactAccessLevel;
   viewCount: number;
+  /** Views on each of the last ARTIFACT_VIEW_TREND_DAYS UTC days, oldest first, zero-filled. */
+  viewsLast7Days: number[];
+  /** ISO time of the last counted view; null when none was recorded. */
+  lastViewedAt: string | null;
   /** Short-lived signed link to the owner-only thumbnail; null when there is none. */
   thumbnailUrl: string | null;
   publishedAt: string | null;
@@ -116,6 +123,10 @@ export type ArtifactLibraryPage = {
   versionsCount?: number;
   /** Short-lived signed link to the owner-only thumbnail. */
   thumbnailUrl?: string;
+  /** Owner-scoped listings only: views on each of the last ARTIFACT_VIEW_TREND_DAYS UTC days, oldest first. */
+  viewsLast7Days?: number[];
+  /** Owner-scoped listings only: ISO time of the last counted view, null when none was recorded. */
+  lastViewedAt?: string | null;
 };
 
 /**

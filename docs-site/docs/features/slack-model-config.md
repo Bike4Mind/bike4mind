@@ -12,13 +12,13 @@ Bike4Mind lets you control which AI model is used when responding in Slack at th
 
 ## Who Can Configure Models?
 
-Only **Slack workspace admins and owners** see the **AI Model Settings** section on the App Home tab. Regular users are not shown configuration controls.
+Only **Slack workspace admins and owners** whose Slack account is linked to a Bike4Mind account see the **AI Model Settings** section on the App Home tab. Other users are not shown configuration controls.
 
 The **Edit** button for organization defaults appears only when your Slack account is linked to a Bike4Mind account that belongs to an organization.
 
 ## Organization Defaults
 
-Organization defaults apply to every channel unless a channel override or custom agent setting takes precedence.
+Organization defaults apply to members of your Bike4Mind organization in every channel, unless a channel override or custom agent setting takes precedence.
 
 ### Setting Org Defaults
 
@@ -60,11 +60,11 @@ Click **Remove** next to the channel override. The channel reverts to the other 
 
 ### Default GitHub Repository per Channel
 
-The channel dialog also accepts a **Default GitHub Owner** and **Default GitHub Repository**. When both are set and a message in that channel does not name a repository, the agent uses `owner/repo` as the repository.
+The channel dialog also accepts a **Default GitHub Owner** and **Default GitHub Repository**. When both are set, the agent's GitHub instructions in that channel tell it to use `owner/repo` when the message does not name a repository.
 
 - Enter the owner (user or organization) and the repo name separately, for example owner `my-org`, repository `my-app`.
 - Both fields must be set together. Otherwise saving fails with "Please provide both a GitHub owner and repository, or leave both empty."
-- A repository named explicitly in the user's message always overrides the channel default.
+- The same instructions tell the agent to use a repository named in the user's message instead of the channel default.
 - Clear both fields and save to remove the default.
 
 Configured defaults are shown in the channel overrides list (for example ``Repo: `my-org/my-app` ``).
@@ -105,11 +105,10 @@ Suppose your org default is Model A, your custom agent for `@agent` is set to Mo
 
 The model dropdown in the dialogs lists text models only:
 
-- Models come from the configured providers: OpenAI, Anthropic, Bedrock, Gemini, xAI, Moonshot (Kimi), DeepSeek, Ollama, a local model server, and AWS
 - Models an admin disabled in the model configuration (**Admin > AI > Models**) are excluded
 - Deprecated models are filtered out
 - When credits are enforced, text models with no price are not offered
-- Models are grouped by provider
+- Models are grouped by provider, under labels such as OpenAI, Anthropic, Bedrock, Gemini, xAI, Moonshot (Kimi), DeepSeek, Ollama, Local model server and AWS
 
 The list is built each time a dialog opens.
 
@@ -118,7 +117,7 @@ The list is built each time a dialog opens.
 ### I don't see the AI Model Settings section
 
 - Verify you are a Slack workspace **admin or owner**
-- Make sure your Slack account is linked to a Bike4Mind account with an organization
+- Make sure your Slack account is linked to a Bike4Mind account. The **Edit** button for organization defaults also needs that account to belong to an organization
 
 ### The model dropdown is empty
 

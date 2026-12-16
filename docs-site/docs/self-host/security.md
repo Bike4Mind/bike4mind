@@ -66,7 +66,7 @@ docker compose -f compose.selfhost.yaml -f compose.caddy.yaml \
 
 Caddy [provisions and renews](https://caddyserver.com/docs/automatic-https) the TLS certificate and redirects HTTP to HTTPS. The Caddyfile routes `/ws` to the WebSocket gateway, and the override binds the direct app, WebSocket, and completions ports to loopback. Always use `compose.caddy.yaml` together with `--profile proxy`.
 
-The standalone completions and turns APIs stay internal by default. To expose them for the CLI, enable the sample route in the [Caddyfile](https://github.com/bike4mind/bike4mind/blob/main/selfhost/caddy/Caddyfile), set `CHAT_COMPLETION_PUBLIC_URL` to the HTTPS app origin, and run `up -d --force-recreate caddy app` with the same Compose files and profiles.
+The standalone completions and turns APIs are not published directly by default. The web app forwards only `/api/v1/turns` to the service for the browser chat composer, and the service authenticates every request. To expose them for the CLI, enable the sample route in the [Caddyfile](https://github.com/bike4mind/bike4mind/blob/main/selfhost/caddy/Caddyfile), set `CHAT_COMPLETION_PUBLIC_URL` to the HTTPS app origin, and run `up -d --force-recreate caddy app` with the same Compose files and profiles.
 
 Also configure a host or cloud firewall that allows only ports 80 and 443 inbound.
 

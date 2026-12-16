@@ -52,6 +52,7 @@ import {
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '../dataLakes/lakeSpaceMembership';
 import { buildAudioToolJobs } from '../generationJobs/audioJobWiring';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { signingKey } from '../security/signingKeys';
@@ -248,6 +249,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
         projects: projectRepository,
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
+        spaceMembership: lakeSpaceMembership,
         fallbackLakeSettings: fallbackLakeSettingsRepository,
         // Audit trail for images blocked by the image_generation/edit_image tools'
         // moderation gate. The gate itself is unconditional (constructed

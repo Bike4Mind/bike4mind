@@ -38,5 +38,5 @@ Shortcuts available while composing a message in the chat input.
 
 | Shortcut | Action |
 | -------- | ------ |
-| `Escape` | Close a dialog or menu. A few dialogs ignore it on purpose, for example one that shows a new API key secret |
+| `Escape` | Close a dialog or menu. A few dialogs ignore it on purpose, for example the admin dialog that shows a new OAuth client secret |
 

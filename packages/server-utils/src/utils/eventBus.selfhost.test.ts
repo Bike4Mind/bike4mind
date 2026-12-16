@@ -41,6 +41,16 @@ describe('EmailEvents.Send schema', () => {
     expect(EmailEvents.Send.schema.parse(detail)).toEqual(detail);
   });
 
+  it('keeps List-Unsubscribe headers and rejects any other header', () => {
+    const base = { to: 'a@b.com', subject: 'Hi', body: '<p>hello</p>' };
+    const headers = {
+      'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=t>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' as const,
+    };
+    expect(EmailEvents.Send.schema.parse({ ...base, headers }).headers).toEqual(headers);
+    expect(() => EmailEvents.Send.schema.parse({ ...base, headers: { ...headers, Bcc: 'x@y.z' } })).toThrow();
+  });
+
   it('keeps an attempt or incident-alert delivery ref', () => {
     const base = { to: 'a@b.com', subject: 'Hi', body: '<p>hello</p>' };
     const attempt = { ...base, ref: { kind: 'emailAttempt' as const, attemptId: 'att-1' } };
@@ -125,6 +135,15 @@ describe('eventBus publishSelfHost', () => {
     );
     expect(sendEmailMock.mock.calls[0][1]).not.toHaveProperty('text');
     expect(sendToQueueMock).not.toHaveBeenCalled();
+  });
+
+  it('passes List-Unsubscribe headers to the mailer', async () => {
+    const headers = {
+      'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=t>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' as const,
+    };
+    await EmailEvents.Send.publish({ to: 'a@b.com', subject: 'Hi', body: '<p>hello</p>', headers });
+    expect(sendEmailMock.mock.calls[0][1]).toEqual(expect.objectContaining({ headers }));
   });
 
   it('types a publish with neither or both of body and bodyRef as an error, as the schema rejects them', () => {

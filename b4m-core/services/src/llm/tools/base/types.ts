@@ -36,6 +36,7 @@ import {
   type DecisionResponse,
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
+import type { LakeSpaceMembership } from '../../../dataLakeService/resolveLakeReadAccess';
 
 /**
  * Strips comments from source code, returning the stripped text, or `null` when the
@@ -249,6 +250,8 @@ export interface ToolContext {
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes'> &
       // Manage-gate grant snapshot and the new lake's owner-grant seed, for the data-lake write tools.
       Partial<Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>>;
+    /** Live Space membership for Space reader grants (getDynamicDataLakeAccess). Absent -> none. */
+    spaceMembership?: LakeSpaceMembership;
     /**
      * The rest of what the data-lake write tools need (addFileToDataLake's restore lookup and its
      * config/membership audit sinks). Optional - absent, those tools report themselves unavailable

@@ -10,6 +10,7 @@ import {
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
 import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
+import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
 export type LimitEventRecord = {
   userId: string;
@@ -351,6 +352,8 @@ interface DatabaseAdapters {
    */
   dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes'> &
     Partial<Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>>;
+  /** Live Space membership for Space reader grants (getDynamicDataLakeAccess). Absent -> none. */
+  spaceMembership?: LakeSpaceMembership;
   /** Forwarded to ToolContext.db for the data-lake write tools - see its doc comment there. */
   lakeMembershipRemovals?: Pick<ILakeMembershipRemovalRepository, 'findLive'>;
   lakeConfigChangeEvents?: Pick<ILakeConfigChangeEventRepository, 'record'>;

@@ -22,8 +22,10 @@ import {
   resolveEnforceReadGrantsResult,
   supersededOwnLakeIdsForTurn,
   type LakeGrantReach,
+  type LakeSpaceMembership,
 } from './resolveLakeReadAccess';
 import { membershipOrgIdsForTurn } from './membershipOrgIdsForTurn';
+import { spaceIdsForTurn } from './spaceIdsForTurn';
 
 /**
  * The minimal context the data-lake access resolver needs. The knowledge tools
@@ -79,6 +81,8 @@ export interface DataLakeAccessContext {
      * own split).
      */
     adminSettings?: Pick<IAdminSettingsRepository, 'getSettingsValue'>;
+    /** Live Space membership for Space reader grants. Absent means no Space grant reaches. */
+    spaceMembership?: LakeSpaceMembership;
   };
   /**
    * The caller. Membership is resolved internally from `id` via `db.organizations` - there is
@@ -497,12 +501,17 @@ export async function getDynamicDataLakeAccess(
           excludedByAccessCountPrerequisitesComplete = false;
           countPrerequisiteReadFailed = true;
         }
+        const spaceIds =
+          includeReaders && context.db.spaceMembership
+            ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
+            : [];
         reach = await grantedLakeReachForTurn(
           context,
           userId,
           organizationIds,
           context.db.dataLakeAccessGrants,
-          includeReaders
+          includeReaders,
+          spaceIds
         );
       } catch (err) {
         // Same fail-closed contract as the dataLakes read below: a failed grants read narrows the
@@ -868,12 +877,17 @@ export async function measureIdentityNamedExclusion(
         context.logger?.warn('[dataLakes] scoped gate-excluded-lake count skipped; enforce-flag read failed this turn');
         return undefined;
       }
+      const spaceIds =
+        includeReaders && context.db.spaceMembership
+          ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
+          : [];
       reach = await grantedLakeReachForTurn(
         context,
         userId,
         organizationIds,
         context.db.dataLakeAccessGrants,
-        includeReaders
+        includeReaders,
+        spaceIds
       );
       supersededOwnLakeIds = new Set(
         await supersededOwnLakeIdsForTurn(
