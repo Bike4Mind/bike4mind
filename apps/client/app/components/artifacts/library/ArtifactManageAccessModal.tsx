@@ -68,53 +68,99 @@ export function useArtifactLivePages(artifactId: string | null) {
   });
 }
 
-/** Everything that shows an artifact's live state: the library, this artifact's pages, and the Live Artifacts tab. */
+/** Everything that shows an artifact's live state: the library, this artifact's pages, and the publish list API cache. */
 export function useInvalidateArtifactLiveState() {
   const queryClient = useQueryClient();
-  return (artifactId: string) =>
+  /** `artifactId` null: a live page with no library artifact behind it. */
+  return (artifactId: string | null) =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['artifact-library'] }),
-      queryClient.invalidateQueries({ queryKey: artifactLivePagesQueryKey(artifactId) }),
+      ...(artifactId ? [queryClient.invalidateQueries({ queryKey: artifactLivePagesQueryKey(artifactId) })] : []),
       queryClient.invalidateQueries({ queryKey: ['published-artifacts', 'mine'] }),
     ]);
 }
 
+/**
+ * What the modal manages: a library artifact's newest live page (fetched), or one live page the
+ * list already holds (a published reply, file or orphaned page). `settings` opens Page settings,
+ * the old Live Artifacts panel with its stats header; `access` opens it with sharing expanded.
+ */
+export type ArtifactPageModalTarget =
+  | { kind: 'artifact'; artifactId: string; mode: 'access' | 'settings' }
+  | { kind: 'page'; page: ManagedArtifact; mode: 'access' | 'settings' };
+
 export type ArtifactManageAccessModalProps = {
-  /** The library artifact's `id`; null keeps the modal closed. */
-  artifactId: string | null;
+  /** Null keeps the modal closed. */
+  target: ArtifactPageModalTarget | null;
   onClose: () => void;
 };
 
+const formatCount = (count: number | undefined, singular: string, plural: string) =>
+  `${(count ?? 0).toLocaleString()} ${count === 1 ? singular : plural}`;
+
+/** `<title> · N views · N saves · N searches`, then the most-searched places when there are any. */
+export function PageSettingsHeader({ page }: { page: ManagedArtifact }) {
+  const topPlaces = page.topSearchTerms ?? [];
+  return (
+    <Box sx={{ pr: 4 }} data-testid="artifact-page-settings-header">
+      <Typography level="body-sm" textColor="text.tertiary" sx={{ overflowWrap: 'anywhere' }}>
+        {[
+          page.title,
+          formatCount(page.viewCount, 'view', 'views'),
+          formatCount(page.saveImageCount, 'save', 'saves'),
+          formatCount(page.searchCount, 'search', 'searches'),
+        ].join(' \u00b7 ')}
+      </Typography>
+      {topPlaces.length > 0 && (
+        <Typography level="body-xs" textColor="text.tertiary" data-testid="artifact-page-settings-top-places">
+          Top places: {topPlaces.map(place => `${place.term} (${place.count})`).join(', ')}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 /**
- * "Manage access..." for a library artifact: its newest live page in the same PublishedArtifactSettings
- * panel the Live Artifacts grid opens, with the same mutations.
+ * "Manage access..." and "Page settings..." for a library row: the same PublishedArtifactSettings
+ * panel the Live Artifacts tab used, with the same mutations.
  */
-export function ArtifactManageAccessModal({ artifactId, onClose }: ArtifactManageAccessModalProps) {
+export function ArtifactManageAccessModal({ target, onClose }: ArtifactManageAccessModalProps) {
+  const artifactId = target?.kind === 'artifact' ? target.artifactId : null;
   const { data: livePages, isPending, error } = useArtifactLivePages(artifactId);
-  const page = livePages?.pages[0];
+  const page = target?.kind === 'page' ? target.page : livePages?.pages[0];
+  const loading = target?.kind === 'artifact' && isPending;
+  const isSettings = target?.mode === 'settings';
 
   return (
-    <Modal open={artifactId !== null} onClose={onClose}>
+    <Modal open={target !== null} onClose={onClose}>
       <ModalDialog
         layout="center"
         aria-labelledby="artifact-manage-access-title"
-        data-testid="artifact-manage-access-modal"
+        data-testid={isSettings ? 'artifact-page-settings-modal' : 'artifact-manage-access-modal'}
         sx={{ width: 'min(720px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 64px)', overflow: 'auto' }}
       >
         <ModalClose data-testid="artifact-manage-access-close" />
         <Typography id="artifact-manage-access-title" level="title-md" sx={{ pr: 4, overflowWrap: 'anywhere' }}>
-          {page?.title ?? 'Manage access'}
+          {isSettings ? 'Page settings' : (page?.title ?? 'Manage access')}
         </Typography>
-        {isPending ? (
+        {isSettings && page && <PageSettingsHeader page={page} />}
+        {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress size="sm" />
           </Box>
-        ) : error ? (
+        ) : target?.kind === 'artifact' && error ? (
           <Alert color="danger">Could not load this artifact&apos;s live page.</Alert>
-        ) : !page || !artifactId ? (
+        ) : !page || !target ? (
           <Alert color="neutral">This artifact is no longer published.</Alert>
         ) : (
-          <ManagedPageSettings artifactId={artifactId} page={page} onDeleted={onClose} />
+          <ManagedPageSettings
+            // A new target remounts the panel, so its local state never leaks across pages.
+            key={`${target.kind}:${page.publicId}`}
+            artifactId={artifactId}
+            initialPage={page}
+            sharingInitiallyOpen={!isSettings}
+            onDeleted={onClose}
+          />
         )}
       </ModalDialog>
     </Modal>
@@ -126,31 +172,43 @@ function useToastMutation<T>(
   run: (value: T) => Promise<unknown>,
   success: (value: T) => string,
   failure: string,
-  onSuccess: () => void
+  onSuccess: (value: T) => void
 ) {
   return useMutation({
     mutationFn: run,
     onSuccess: (_data, value) => {
       toast.success(success(value));
-      onSuccess();
+      onSuccess(value);
     },
     onError: (err: unknown) => toast.error(apiErrorMessage(err, failure)),
   });
 }
 
+/** Patches a page the list handed in, since a library refetch does not reach this panel's copy. */
+type PagePatch = Partial<Pick<ManagedArtifact, 'visibility' | 'commentPolicy' | 'agentUpdatePermission' | 'tags'>>;
+
 function ManagedPageSettings({
   artifactId,
-  page,
+  initialPage,
+  sharingInitiallyOpen,
   onDeleted,
 }: {
-  artifactId: string;
-  page: ManagedArtifact;
+  /** The library artifact the page was published from; null for a page with no artifact row. */
+  artifactId: string | null;
+  initialPage: ManagedArtifact;
+  sharingInitiallyOpen: boolean;
   onDeleted: () => void;
 }) {
   const queryClient = useQueryClient();
   const invalidateLiveState = useInvalidateArtifactLiveState();
-  const invalidate = () => void invalidateLiveState(artifactId);
-  const [sharingOpen, setSharingOpen] = useState(true);
+  const [localPage, setLocalPage] = useState(initialPage);
+  // An artifact's page comes from the live-pages query, which refetches; a page row's copy is local.
+  const page = artifactId ? initialPage : localPage;
+  const invalidate = (patch?: PagePatch) => {
+    if (patch && !artifactId) setLocalPage(current => ({ ...current, ...patch }));
+    void invalidateLiveState(artifactId);
+  };
+  const [sharingOpen, setSharingOpen] = useState(sharingInitiallyOpen);
   const [exporting, setExporting] = useState<string | null>(null);
   const { publicId } = page;
   const sharePath = toArtifactSharePath(page.tier, page.scopeId, page.slug);
@@ -165,31 +223,31 @@ function ManagedPageSettings({
     (visibility: PublishVisibility) => updatePublishedVisibility(publicId, visibility),
     () => 'Visibility updated',
     'Failed to update visibility',
-    invalidate
+    visibility => invalidate({ visibility })
   );
   const commentsMut = useToastMutation(
     (on: boolean) => updatePublishedCommentPolicy(publicId, on ? 'open' : 'none'),
     on => (on ? 'Comments enabled' : 'Comments turned off'),
     'Failed to update comments',
-    invalidate
+    on => invalidate({ commentPolicy: on ? 'open' : 'none' })
   );
   const agentUpdatesMut = useToastMutation(
     (on: boolean) => setAgentUpdatePermission(publicId, on),
     on => (on ? 'Agents can update this page' : 'Agent updates now ask you first'),
     'Failed to update agent permission',
-    invalidate
+    on => invalidate({ agentUpdatePermission: on ? { visibility: page.visibility } : null })
   );
   const restoreMut = useToastMutation(
     () => restorePreviousVersion(publicId),
     () => 'Restored the previous version',
     'Restore failed',
-    invalidate
+    () => invalidate()
   );
   const refreshMut = useToastMutation(
     () => refreshPublishedFromSource(page),
     () => 'Refreshed from source - a new version is live',
     'Refresh failed',
-    invalidate
+    () => invalidate()
   );
   const tagsMut = useToastMutation(
     async (tags: string[]) => {
@@ -198,7 +256,7 @@ function ManagedPageSettings({
     },
     () => 'Tags updated',
     'Failed to update tags',
-    invalidate
+    tags => invalidate({ tags })
   );
   const deleteMut = useMutation({
     mutationFn: () => deletePublishedArtifact(publicId),
@@ -247,9 +305,13 @@ function ManagedPageSettings({
   // A gate edit patches only what the badge reads; a full refetch here could unmount the panel while
   // it still shows a show-once passphrase, so the library and Live tab refresh without this query.
   const onGateChange = (gate: PublishAccessGateRead) => {
-    queryClient.setQueryData<ArtifactLivePages>(artifactLivePagesQueryKey(artifactId), current =>
-      withPageGate(current, publicId, gate)
-    );
+    if (artifactId) {
+      queryClient.setQueryData<ArtifactLivePages>(artifactLivePagesQueryKey(artifactId), current =>
+        withPageGate(current, publicId, gate)
+      );
+    } else {
+      setLocalPage(current => ({ ...current, gateKind: gate?.kind }));
+    }
     void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
     void queryClient.invalidateQueries({ queryKey: ['published-artifacts', 'mine'] });
   };

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { IArtifactDocument } from '../types/entities/ArtifactRepositoryTypes';
-import type { PublishVisibility } from './publishedArtifact';
+import type { CommentPolicy } from './annotation';
+import type { PublishScopeTier, PublishVisibility } from './publishedArtifact';
 
 /**
  * Shapes of `GET /api/artifacts` (the owner's artifact library). Live state comes from the
@@ -54,7 +55,8 @@ export type ArtifactLiveState = {
   liveCount: number;
 };
 
-export type ArtifactListItem = IArtifactDocument & {
+export type ArtifactListArtifactRow = IArtifactDocument & {
+  rowKind: 'artifact';
   /** Null when the artifact has no live published page. */
   live: ArtifactLiveState | null;
   /**
@@ -66,17 +68,97 @@ export type ArtifactListItem = IArtifactDocument & {
   sourceName: string | null;
 };
 
+/** Type chips for live pages that are not artifacts. Never stored on an Artifact row. */
+export const ARTIFACT_LIST_REPLY_TYPE = 'reply';
+export const ARTIFACT_LIST_FILE_TYPE = 'file';
+
 /**
- * Counts for the filter chips, over the artifacts the other filters match (status and access
- * filters themselves excluded, so each chip shows what selecting it would return). `byAccess`
- * counts an artifact under every access level one of its live pages has, so its buckets can sum
- * to more than `live`.
+ * Why a bundle page has no artifact row: the artifact it was published from was deleted (or its
+ * id no longer resolves), or it was uploaded directly with no artifact behind it.
+ */
+export type ArtifactPageOrphanReason = 'deletedArtifact' | 'uploadedDirectly';
+
+/**
+ * One live published page, in the shape the page-settings modal edits. Mirrors the owner's row of
+ * `GET /api/publish/artifacts?mine=true` (listPublishedPages), so the two lists never disagree.
+ */
+export type ArtifactLibraryPage = {
+  publicId: string;
+  tier: PublishScopeTier;
+  scopeId: string;
+  slug: string;
+  title: string;
+  description?: string;
+  tags?: string[];
+  visibility: PublishVisibility;
+  commentPolicy?: CommentPolicy;
+  discoverable?: boolean;
+  agentUpdatePermission?: { visibility: string } | null;
+  source: {
+    kind: 'bundle' | 'reply' | 'fabfile';
+    artifactId?: string;
+    artifactType?: string;
+    sessionId?: string;
+    messageId?: string;
+    fabFileId?: string;
+    reactSiblings?: string[];
+  };
+  size?: { totalBytes: number; fileCount: number };
+  viewCount?: number;
+  saveImageCount?: number;
+  searchCount?: number;
+  /** The five most-searched places, highest first. */
+  topSearchTerms?: Array<{ term: string; count: number }>;
+  publishedAt?: string;
+  updatedAt?: string;
+  gateKind?: ArtifactAccessGateKind;
+  previousVersionMeta?: { sha256Index?: string };
+  versionsCount?: number;
+  /** Short-lived signed link to the owner-only thumbnail. */
+  thumbnailUrl?: string;
+};
+
+/**
+ * A live page with no live artifact row of its own: a published reply, a published file, or a
+ * bundle whose artifact is gone or never existed. Always live; never returned for `notPublished`.
+ */
+export type ArtifactListPageRow = {
+  rowKind: 'page';
+  /** The page's publicId. Artifact ids are uuids, so the two never collide. */
+  id: string;
+  /** `reply`, `file`, or for a bundle its artifact type (`html` when unrecorded). */
+  type: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  live: ArtifactLiveState;
+  page: ArtifactLibraryPage;
+  /** Set for bundle pages only. */
+  orphanReason: ArtifactPageOrphanReason | null;
+  /** For replies: whether the notebook still exists. Null for files and bundles. */
+  sourceExists: boolean | null;
+  /** For replies: the notebook name when the caller can open it; null otherwise. */
+  sourceName: string | null;
+};
+
+export type ArtifactListItem = ArtifactListArtifactRow | ArtifactListPageRow;
+
+export function isArtifactPageRow(item: ArtifactListItem): item is ArtifactListPageRow {
+  return item.rowKind === 'page';
+}
+
+/**
+ * Counts for the filter chips, over the rows the other filters match (status, access and type
+ * filters themselves excluded, so each chip shows what selecting it would return). Page rows count
+ * as live. `byAccess` counts a row under every access level one of its live pages has, so its
+ * buckets can sum to more than `live`. `byType` keys are artifact types plus `reply` and `file`.
  */
 export type ArtifactListFacets = {
   all: number;
   live: number;
   notPublished: number;
   byAccess: Record<ArtifactAccessLevel, number>;
+  byType: Record<string, number>;
 };
 
 export type ArtifactListPagination = {
@@ -86,6 +168,10 @@ export type ArtifactListPagination = {
   hasMore: boolean;
 };
 
+/**
+ * Rows are ordered live first, then by the requested sort, then `_id`, across pages: page 2 of
+ * All starts with whatever live rows page 1 did not hold.
+ */
 export type ArtifactListResponse = {
   artifacts: ArtifactListItem[];
   pagination: ArtifactListPagination;

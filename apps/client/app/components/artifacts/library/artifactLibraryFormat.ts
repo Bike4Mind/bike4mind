@@ -13,7 +13,11 @@ const TYPE_LABEL: Partial<Record<ArtifactType, string>> = {
   code: 'Code',
 };
 
+/** Live pages that are not artifacts: published chat replies and files (ArtifactListPageRow.type). */
+const PAGE_TYPE_LABEL: Record<string, string> = { reply: 'Reply', file: 'File' };
+
 export function getArtifactTypeLabel(type: string): string {
+  if (Object.hasOwn(PAGE_TYPE_LABEL, type)) return PAGE_TYPE_LABEL[type];
   return TYPE_LABEL[type as ArtifactType] ?? 'Code';
 }
 

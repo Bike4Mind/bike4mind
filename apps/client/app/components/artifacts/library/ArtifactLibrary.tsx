@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from '@tanstack/react-router';
 import {
   Alert,
@@ -18,7 +18,9 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
-import type { ArtifactAccessLevel, ArtifactListFacets, ArtifactListSortBy } from '@bike4mind/common';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import type { ArtifactAccessLevel, ArtifactListFacets } from '@bike4mind/common';
 import { useArtifactLibrary } from '@client/app/hooks/data/artifacts';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useArtifactLibraryView, type ArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
@@ -27,19 +29,22 @@ import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccess
 import { ArtifactLibraryTable, ArtifactLibraryTableSkeleton } from './ArtifactLibraryTable';
 import { ArtifactLibraryGrid, ArtifactLibraryGridSkeleton } from './ArtifactLibraryGrid';
 import { useArtifactActions } from './useArtifactActions';
+import {
+  ARTIFACT_LIBRARY_SORTS,
+  ARTIFACT_TYPE_CHIPS,
+  DEFAULT_ARTIFACT_LIBRARY_SORT,
+  apiTypesFor,
+  type ArtifactLibrarySearch,
+  type ArtifactLibrarySortKey,
+  type ArtifactLibraryStatus,
+  type ArtifactTypeChipValue,
+} from './artifactLibrarySearch';
 
-type SortKey = 'updated' | 'newest' | 'title' | 'type';
-
-const SORTS: Record<SortKey, { label: string; sortBy: ArtifactListSortBy; sortOrder: 'asc' | 'desc' }> = {
-  updated: { label: 'Last updated', sortBy: 'updatedAt', sortOrder: 'desc' },
-  newest: { label: 'Newest', sortBy: 'createdAt', sortOrder: 'desc' },
-  title: { label: 'Title A-Z', sortBy: 'title', sortOrder: 'asc' },
-  type: { label: 'Type', sortBy: 'type', sortOrder: 'asc' },
-};
-
-type StatusFilter = 'all' | 'live' | 'notPublished';
-
-const STATUS_CHIPS: Array<{ value: StatusFilter; label: string; count: (facets: ArtifactListFacets) => number }> = [
+const STATUS_CHIPS: Array<{
+  value: ArtifactLibraryStatus;
+  label: string;
+  count: (facets: ArtifactListFacets) => number;
+}> = [
   { value: 'all', label: 'All', count: facets => facets.all },
   { value: 'live', label: 'Live', count: facets => facets.live },
   { value: 'notPublished', label: 'Not published', count: facets => facets.notPublished },
@@ -53,34 +58,84 @@ const ACCESS_CHIPS: Array<{ value: ArtifactAccessLevel; label: string }> = [
   { value: 'private', label: PUBLISH_ACCESS_META.private.label },
 ];
 
-/** "Diagram" is mermaid, "Chart" is recharts and "Code" is code plus python. */
-const TYPE_CHIPS: Array<{ value: string; label: string; types: string[] }> = [
-  { value: 'html', label: 'HTML', types: ['html'] },
-  { value: 'react', label: 'React', types: ['react'] },
-  { value: 'diagram', label: 'Diagram', types: ['mermaid'] },
-  { value: 'chart', label: 'Chart', types: ['recharts'] },
-  { value: 'code', label: 'Code', types: ['code', 'python'] },
-];
+/** Replies and files are live pages only, so their chips show only where they could match. */
+const PAGE_TYPE_ICONS: Partial<Record<ArtifactTypeChipValue, React.ReactNode>> = {
+  reply: <ChatBubbleOutlineIcon sx={{ fontSize: 13 }} />,
+  file: <InsertDriveFileOutlinedIcon sx={{ fontSize: 13 }} />,
+};
 
-const toggle = <T,>(values: T[], value: T): T[] =>
-  values.includes(value) ? values.filter(existing => existing !== value) : [...values, value];
+const toggle = <T,>(values: readonly T[] | undefined, value: T): T[] =>
+  values?.includes(value) ? values.filter(existing => existing !== value) : [...(values ?? []), value];
 
 const withCount = (label: string, count: number | undefined) => (count === undefined ? label : `${label} ${count}`);
 
-/** The signed-in user's artifacts: search, filter, sort, list or grid, and every action on each one. */
-export const ArtifactLibrary: React.FC = () => {
-  const { value: search, debouncedValue: debouncedSearch, setValue: setSearch } = useDebounceValue('', 300);
-  const [sortKey, setSortKey] = useState<SortKey>('updated');
-  const [status, setStatus] = useState<StatusFilter>('all');
-  const [access, setAccess] = useState<ArtifactAccessLevel[]>([]);
-  const [typeChips, setTypeChips] = useState<string[]>([]);
+export type ArtifactLibraryProps = {
+  /** The filters, held in the `/artifacts` URL. */
+  search: ArtifactLibrarySearch;
+  onSearchChange: (next: ArtifactLibrarySearch) => void;
+};
+
+/**
+ * Resolves the status filter. An explicit `?show=` (or its alias `?status=`) wins. With none, the list opens on Live and
+ * falls back to All once the first page's facets say there is no live page; until then the caller
+ * shows the skeleton, so All never flashes before Live.
+ */
+export function useDefaultStatus(explicit: ArtifactLibraryStatus | undefined, liveFacet: number | undefined) {
+  const [fallback, setFallback] = useState<ArtifactLibraryStatus | null>(null);
+  useEffect(() => {
+    if (explicit === undefined && fallback === null && liveFacet !== undefined) {
+      setFallback(liveFacet > 0 ? 'live' : 'all');
+    }
+  }, [explicit, fallback, liveFacet]);
+  return {
+    status: explicit ?? fallback ?? 'live',
+    resolving: explicit === undefined && fallback === null,
+    /** The default landed on All: the empty Live page still on screen is not All's answer. */
+    fellBackToAll: explicit === undefined && fallback === 'all',
+  };
+}
+
+/** The signed-in user's artifacts and live pages: search, filter, sort, list or grid, and every action on each one. */
+export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filters, onSearchChange }) => {
+  const {
+    value: search,
+    debouncedValue: debouncedSearch,
+    setValue: setSearch,
+    setValueImmediately: resetSearch,
+  } = useDebounceValue(filters.q ?? '', 300);
+  const sortKey: ArtifactLibrarySortKey = filters.sortKey ?? DEFAULT_ARTIFACT_LIBRARY_SORT;
+  const access = filters.access ?? [];
+  const typeChips = filters.type ?? [];
   const view = useArtifactLibraryView(state => state.view);
   const setView = useArtifactLibraryView(state => state.setView);
   const actions = useArtifactActions();
 
+  const update = (patch: Partial<ArtifactLibrarySearch>) => onSearchChange({ ...filters, ...patch });
+
+  // Two-way sync between the input and the URL's `q`. Each side acts only when its own value
+  // changes, so a route change is never mistaken for an edit and written back over itself.
   const query = debouncedSearch.trim();
-  const { sortBy, sortOrder } = SORTS[sortKey];
-  const types = TYPE_CHIPS.filter(chip => typeChips.includes(chip.value)).flatMap(chip => chip.types);
+  const routeQ = filters.q ?? '';
+  const seenRouteQ = useRef(routeQ);
+  useEffect(() => {
+    if (routeQ === seenRouteQ.current) return;
+    seenRouteQ.current = routeQ;
+    // Our own write echoing back is a no-op; anything else is a navigation, and drops a pending edit.
+    if (routeQ !== query) resetSearch(routeQ);
+  }, [routeQ, query, resetSearch]);
+
+  // The URL takes the search once it settles; a chip clicked meanwhile keeps it, since the write
+  // spreads the current filters.
+  const seenQuery = useRef<string | null>(null);
+  useEffect(() => {
+    if (query === seenQuery.current) return;
+    seenQuery.current = query;
+    if (routeQ !== query) onSearchChange({ ...filters, q: query || undefined });
+  }, [query, routeQ, filters, onSearchChange]);
+
+  const [liveFacet, setLiveFacet] = useState<number | undefined>(undefined);
+  const { status, resolving, fellBackToAll } = useDefaultStatus(filters.show, liveFacet);
+  const { sortBy, sortOrder } = ARTIFACT_LIBRARY_SORTS[sortKey];
   const {
     data,
     error,
@@ -96,39 +151,53 @@ export const ArtifactLibrary: React.FC = () => {
     sortBy,
     sortOrder,
     liveStatus: status === 'all' ? undefined : status,
-    access,
-    type: types,
+    access: status === 'live' ? access : [],
+    type: apiTypesFor(typeChips),
     facets: true,
+    includePages: true,
   });
 
   // Offset paging over an updatedAt sort can return a row twice if it is edited between page loads.
   const artifacts = useMemo(() => {
     const seen = new Set<string>();
     return (data?.pages.flatMap(page => page.artifacts) ?? []).filter(artifact => {
-      if (seen.has(artifact.id)) return false;
-      seen.add(artifact.id);
+      const key = `${artifact.rowKind}:${artifact.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
       return true;
     });
   }, [data]);
   const facets = data?.pages[0]?.facets;
   const total = data?.pages[0]?.pagination.total ?? 0;
-  const isFiltering = Boolean(query) || status !== 'all' || access.length > 0 || typeChips.length > 0;
+  useEffect(() => {
+    if (facets) setLiveFacet(facets.live);
+  }, [facets]);
+
+  const hasFilters = Boolean(query) || access.length > 0 || typeChips.length > 0;
+  const isFiltering = hasFilters || status !== 'all';
 
   // Access narrows live pages only, so leaving Live for All or Not published drops it.
-  const selectStatus = (next: StatusFilter) => {
-    setStatus(next);
-    if (next !== 'live') setAccess([]);
-  };
+  const selectStatus = (next: ArtifactLibraryStatus) =>
+    update({ show: next, ...(next === 'live' ? {} : { access: undefined }) });
 
   const clearFilters = () => {
     setSearch('');
-    setStatus('all');
-    setAccess([]);
-    setTypeChips([]);
+    // `q` stays until the cleared input settles, or the search write above would put it back.
+    onSearchChange({ show: 'all', sortKey: filters.sortKey, q: filters.q });
   };
 
+  const visibleTypeChips = ARTIFACT_TYPE_CHIPS.filter(
+    chip =>
+      !(chip.value in PAGE_TYPE_ICONS) ||
+      typeChips.includes(chip.value) ||
+      (status !== 'notPublished' && (facets?.byType[chip.types[0]] ?? 0) > 0)
+  );
+
   const renderBody = () => {
-    if (isPending) return view === 'grid' ? <ArtifactLibraryGridSkeleton /> : <ArtifactLibraryTableSkeleton />;
+    const awaitingDefault = (resolving && !(facets && facets.live > 0)) || (fellBackToAll && isPlaceholderData);
+    if (isPending || (awaitingDefault && !error)) {
+      return view === 'grid' ? <ArtifactLibraryGridSkeleton /> : <ArtifactLibraryTableSkeleton />;
+    }
     if (error) {
       return (
         <Alert
@@ -152,12 +221,17 @@ export const ArtifactLibrary: React.FC = () => {
       );
     }
     if (artifacts.length === 0) {
+      if (status === 'live' && !hasFilters) return <NoLivePages onShowAll={() => selectStatus('all')} />;
       return isFiltering ? <NoMatches query={query} onClear={clearFilters} /> : <NoArtifacts />;
     }
     return view === 'grid' ? (
       <ArtifactLibraryGrid artifacts={artifacts} actions={actions} />
     ) : (
-      <ArtifactLibraryTable artifacts={artifacts} actions={actions} />
+      <ArtifactLibraryTable
+        artifacts={artifacts}
+        actions={actions}
+        groups={status === 'all' && facets ? { live: facets.live, notPublished: facets.notPublished } : undefined}
+      />
     );
   };
 
@@ -191,14 +265,14 @@ export const ArtifactLibrary: React.FC = () => {
           <Select
             size="md"
             value={sortKey}
-            onChange={(_event, value) => value && setSortKey(value)}
+            onChange={(_event, value) => value && update({ sortKey: value })}
             aria-label="Sort"
             sx={{ minWidth: 150, flex: { xs: 1, sm: 'none' } }}
             slotProps={{ button: { 'data-testid': 'artifact-library-sort-select' } as Record<string, unknown> }}
           >
-            {(Object.keys(SORTS) as SortKey[]).map(key => (
+            {(Object.keys(ARTIFACT_LIBRARY_SORTS) as ArtifactLibrarySortKey[]).map(key => (
               <Option key={key} value={key}>
-                {SORTS[key].label}
+                {ARTIFACT_LIBRARY_SORTS[key].label}
               </Option>
             ))}
           </Select>
@@ -247,7 +321,7 @@ export const ArtifactLibrary: React.FC = () => {
             </FacetChip>
           ))}
         </FacetGroup>
-        {facets && facets.live > 0 && (
+        {status === 'live' && facets && facets.live > 0 && (
           <FacetGroup label="Access" wrap={false} data-testid="artifact-library-facet-group-access">
             {ACCESS_CHIPS.map(chip => {
               const { Icon } = PUBLISH_ACCESS_META[chip.value];
@@ -255,7 +329,7 @@ export const ArtifactLibrary: React.FC = () => {
                 <FacetChip
                   key={chip.value}
                   selected={access.includes(chip.value)}
-                  onToggle={() => setAccess(current => toggle(current, chip.value))}
+                  onToggle={() => update({ access: toggle(filters.access, chip.value) })}
                   startDecorator={<Icon sx={{ fontSize: 13 }} />}
                   data-testid={`artifact-filter-access-${chip.value}`}
                 >
@@ -266,11 +340,12 @@ export const ArtifactLibrary: React.FC = () => {
           </FacetGroup>
         )}
         <FacetGroup label="Type" wrap={false} data-testid="artifact-library-facet-group-type">
-          {TYPE_CHIPS.map(chip => (
+          {visibleTypeChips.map(chip => (
             <FacetChip
               key={chip.value}
               selected={typeChips.includes(chip.value)}
-              onToggle={() => setTypeChips(current => toggle(current, chip.value))}
+              onToggle={() => update({ type: toggle(filters.type, chip.value) })}
+              startDecorator={PAGE_TYPE_ICONS[chip.value]}
               data-testid={`artifact-filter-type-${chip.value}`}
             >
               {chip.label}
@@ -348,6 +423,26 @@ function NoArtifacts() {
       </Typography>
       <Button component={RouterLink} to="/new" sx={{ mt: 1 }} data-testid="artifact-library-new-chat-btn">
         New chat
+      </Button>
+    </EmptyState>
+  );
+}
+
+function NoLivePages({ onShowAll }: { onShowAll: () => void }) {
+  return (
+    <EmptyState testId="artifact-library-empty-live">
+      <Typography level="title-md">No live pages yet</Typography>
+      <Typography level="body-sm" textColor="text.tertiary" sx={{ maxWidth: 460 }}>
+        Publish an artifact to get a link you can share.
+      </Typography>
+      <Button
+        variant="outlined"
+        color="neutral"
+        onClick={onShowAll}
+        sx={{ mt: 1 }}
+        data-testid="artifact-library-show-all-btn"
+      >
+        Show all
       </Button>
     </EmptyState>
   );

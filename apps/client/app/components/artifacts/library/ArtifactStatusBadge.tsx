@@ -8,7 +8,7 @@ export function ArtifactStatusBadge({
   live,
   'data-testid': testId,
 }: {
-  live: Pick<ArtifactLiveState, 'visibility' | 'gateKind'> | null;
+  live: (Pick<ArtifactLiveState, 'visibility' | 'gateKind'> & { liveCount?: number }) | null;
   'data-testid'?: string;
 }) {
   if (!live) {
@@ -18,7 +18,15 @@ export function ArtifactStatusBadge({
       </Chip>
     );
   }
-  return <PublishAccessBadge visibility={live.visibility} gateKind={live.gateKind ?? undefined} data-testid={testId} />;
+  // One artifact can be live under several slugs; the badge shows the newest and counts the rest.
+  return (
+    <PublishAccessBadge
+      visibility={live.visibility}
+      gateKind={live.gateKind ?? undefined}
+      moreCount={Math.max(0, (live.liveCount ?? 1) - 1)}
+      data-testid={testId}
+    />
+  );
 }
 
 export default ArtifactStatusBadge;

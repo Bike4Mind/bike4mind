@@ -42,6 +42,10 @@ const rowStateStubs = {
     findSessionNames: async () => new Map<string, string | null>(),
     findProjectNames: async () => new Map<string, string | null>(),
   },
+  library: {
+    listLibrary: async () => ({ rows: [], total: 0 }),
+    countArtifactsByType: async () => ({}),
+  },
 };
 
 const listTitles = async (params: Record<string, unknown>) =>

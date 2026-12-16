@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -40,6 +40,7 @@ vi.mock('sonner', () => ({ toast: { success: h.toastSuccess, error: vi.fn() } })
 
 import { ArtifactLibrary } from './ArtifactLibrary';
 import { useArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
+import type { ArtifactLibrarySearch } from './artifactLibrarySearch';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -56,6 +57,7 @@ const LIVE = {
 };
 
 const artifact = (index: number, extra: Record<string, unknown> = {}) => ({
+  rowKind: 'artifact',
   id: `artifact_html_item-${index}_1700000000000_${index}`,
   type: 'html',
   title: `Artifact ${index}`,
@@ -72,17 +74,34 @@ const FACETS = {
   live: 1,
   notPublished: 2,
   byAccess: { public: 0, passphrase: 1, domain: 0, organization: 0, project: 0, private: 0 },
+  byType: {},
 };
 
 const page = (artifacts: unknown[], offset: number, hasMore: boolean, facets: unknown = FACETS) => ({
   data: { artifacts, pagination: { total: 99, limit: 20, offset, hasMore }, ...(offset === 0 ? { facets } : {}) },
 });
 
-const renderLibrary = () =>
+// Holds the filters the way the route does, and exposes the latest so tests can assert on the URL state.
+let latestSearch: ArtifactLibrarySearch = {};
+// Navigates the way the route does, so a test can change the search while the library stays mounted.
+let navigate: (next: ArtifactLibrarySearch) => void = () => undefined;
+
+const LibraryHarness = ({ initialSearch }: { initialSearch: ArtifactLibrarySearch }) => {
+  const [search, setSearch] = useState<ArtifactLibrarySearch>(initialSearch);
+  useEffect(() => {
+    navigate = setSearch;
+  }, []);
+  useEffect(() => {
+    latestSearch = search;
+  }, [search]);
+  return <ArtifactLibrary search={search} onSearchChange={setSearch} />;
+};
+
+const renderLibrary = (initialSearch: ArtifactLibrarySearch = { show: 'all' }) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CssVarsProvider theme={appTheme}>
-        <ArtifactLibrary />
+        <LibraryHarness initialSearch={initialSearch} />
       </CssVarsProvider>
     </QueryClientProvider>
   );
@@ -99,6 +118,7 @@ describe('ArtifactLibrary', () => {
     h.publishAndShare.mockReset();
     h.toastSuccess.mockReset();
     useArtifactLibraryView.setState({ view: 'list' });
+    latestSearch = {};
   });
 
   it('shows skeleton rows while the first page loads', () => {
@@ -161,6 +181,8 @@ describe('ArtifactLibrary', () => {
     expect(params.get('sortBy')).toBe('updatedAt');
     expect(params.get('sortOrder')).toBe('desc');
     expect(params.get('facets')).toBe('true');
+    expect(params.get('includePages')).toBe('true');
+    expect(params.has('liveStatus')).toBe(false);
   });
 
   it('shows facet counts and sends the chosen filters', async () => {
@@ -172,10 +194,12 @@ describe('ArtifactLibrary', () => {
     await screen.findByTestId('artifact-filter-status-live');
     await waitFor(() => expect(chipText('artifact-filter-status-live')).toBe('Live 1'));
     expect(chipText('artifact-filter-status-notPublished')).toBe('Not published 2');
-    expect(chipText('artifact-filter-access-passphrase')).toBe('Passphrase 1');
+    // Access narrows live pages only, so its chips wait for the Live view.
+    expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).get('liveStatus')).toBe('live'));
+    await waitFor(() => expect(chipText('artifact-filter-access-passphrase')).toBe('Passphrase 1'));
 
     fireEvent.click(screen.getByTestId('artifact-filter-access-passphrase'));
     fireEvent.click(screen.getByTestId('artifact-filter-access-public'));
@@ -191,10 +215,11 @@ describe('ArtifactLibrary', () => {
   it('drops the access chips when the status goes back to All, and keeps them on Live', async () => {
     h.get.mockResolvedValue(page([artifact(1, { live: LIVE })], 0, false));
     renderLibrary();
-    await screen.findByTestId('artifact-filter-access-passphrase');
+    await screen.findByTestId('artifact-filter-status-live');
+    expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
-    fireEvent.click(screen.getByTestId('artifact-filter-access-passphrase'));
+    fireEvent.click(await screen.findByTestId('artifact-filter-access-passphrase'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual(['passphrase']));
 
     fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
@@ -203,14 +228,15 @@ describe('ArtifactLibrary', () => {
     fireEvent.click(screen.getByTestId('artifact-filter-status-all'));
     await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual([]));
     expect(requestedParams(listCalls().length - 1).get('liveStatus')).toBeNull();
-    expect(screen.getByTestId('artifact-filter-access-passphrase')).toHaveAttribute('aria-pressed', 'false');
+    expect(latestSearch.access).toBeUndefined();
+    expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
   });
 
   it('hides the access chips when nothing is live', async () => {
     h.get.mockResolvedValueOnce(
       page([artifact(1)], 0, false, { ...FACETS, live: 0, byAccess: { ...FACETS.byAccess, passphrase: 0 } })
     );
-    renderLibrary();
+    renderLibrary({ show: 'live' });
 
     await screen.findByTestId('artifact-filter-status-all');
     expect(screen.queryByTestId('artifact-filter-access-passphrase')).toBeNull();
@@ -229,6 +255,7 @@ describe('ArtifactLibrary', () => {
 
     expect(await screen.findByTestId('artifact-library-row-artifact_html_item-1_1700000000000_1')).toBeInTheDocument();
     expect(screen.getByTestId('artifact-filter-type-html')).toHaveAttribute('aria-pressed', 'false');
+    expect(latestSearch).toEqual({ show: 'all' });
   });
 
   it('names the search term when a search matches nothing', async () => {
@@ -247,6 +274,48 @@ describe('ArtifactLibrary', () => {
       await waitFor(() => expect(listCalls()).toHaveLength(2));
       expect(requestedParams(1).get('search')).toBe('mods');
       expect(await screen.findByTestId('artifact-library-no-matches')).toHaveTextContent('No artifacts match "mods"');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows a search the route changes while the library stays mounted', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+    expect(requestedParams(0).get('search')).toBe('first');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      await waitFor(() => expect(requestedParams(listCalls().length - 1).get('search')).toBe('second'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a pending edit when the route changes the search', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.change(screen.getByTestId('artifact-library-search-input'), { target: { value: 'typed' } });
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      expect(listCalls().some((_, index) => requestedParams(index).get('search') === 'typed')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -382,6 +451,7 @@ describe('ArtifactLibrary', () => {
       'Open in new tab',
       'Copy live link',
       'Manage access...',
+      'Page settings...',
       'Rename',
       'Download.html',
       'Open source notebook',

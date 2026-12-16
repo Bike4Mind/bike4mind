@@ -8,6 +8,7 @@ import { ArtifactSourceLine, getArtifactSourceLink } from './ArtifactSourceLine'
 import { ArtifactStatusBadge } from './ArtifactStatusBadge';
 import { ArtifactTypeChip, toActionTarget } from './ArtifactLibraryTable';
 import { formatArtifactDate } from './artifactLibraryFormat';
+import { ArtifactPageActionsMenu, PageSourceLine, PageThumbnail, pageLiveHref } from './ArtifactPageRow';
 import { displayTitle, type ArtifactActions } from './useArtifactActions';
 
 /** Same dark backing the Live Artifacts cards give their badge, so it reads on any thumbnail. */
@@ -33,11 +34,18 @@ const gridSx = {
 const aboveCardLink = { position: 'relative', zIndex: 1 } as const;
 
 function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actions: ArtifactActions }) {
+  const isPage = artifact.rowKind === 'page';
+  // A page row has no detail page, so its title opens the live page in a new tab.
+  const titleLink = isPage
+    ? { component: 'a' as const, href: pageLiveHref(artifact), target: '_blank', rel: 'noopener noreferrer' }
+    : { component: RouterLink, to: `/artifacts/${artifact.id}` };
   return (
     <Sheet
       component="li"
       variant="outlined"
-      data-testid={`artifact-library-row-${artifact.id}`}
+      data-testid={
+        isPage ? `artifact-library-row-page-${artifact.page.publicId}` : `artifact-library-row-${artifact.id}`
+      }
       sx={{
         position: 'relative',
         borderRadius: 'md',
@@ -49,12 +57,16 @@ function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actio
       }}
     >
       <Box sx={{ position: 'relative', aspectRatio: '16 / 10', width: '100%', overflow: 'hidden' }}>
-        <ArtifactThumbnail
-          publicId={artifact.live?.publicId ?? artifact.id}
-          title={artifact.title}
-          thumbnailUrl={artifact.live?.thumbnailUrl ?? undefined}
-          size="fill"
-        />
+        {isPage ? (
+          <PageThumbnail row={artifact} size="fill" />
+        ) : (
+          <ArtifactThumbnail
+            publicId={artifact.live?.publicId ?? artifact.id}
+            title={artifact.title}
+            thumbnailUrl={artifact.live?.thumbnailUrl ?? undefined}
+            size="fill"
+          />
+        )}
         <Box sx={{ ...BADGE_BACKING_SX, zIndex: 1 }}>
           <ArtifactStatusBadge live={artifact.live} data-testid={`artifact-library-status-${artifact.id}`} />
         </Box>
@@ -62,8 +74,7 @@ function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actio
       <Box sx={{ p: 1.25, flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
         <Typography
           level="title-sm"
-          component={RouterLink}
-          to={`/artifacts/${artifact.id}`}
+          {...titleLink}
           data-testid="artifact-library-item-link"
           sx={{
             color: 'text.primary',
@@ -83,20 +94,28 @@ function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actio
         <Box sx={{ mt: 'auto', display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           <Typography level="body-xs" textColor="text.tertiary" noWrap sx={{ flex: 1, minWidth: 0 }}>
             <Box component="span" sx={aboveCardLink}>
-              <ArtifactSourceLine artifact={artifact} />
+              {isPage ? <PageSourceLine row={artifact} /> : <ArtifactSourceLine artifact={artifact} />}
             </Box>
             {' · '}
             {formatArtifactDate(artifact.updatedAt)}
           </Typography>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 'none', ...aboveCardLink }}>
             <ArtifactTypeChip type={artifact.type} />
-            <ArtifactActionsMenu
-              target={toActionTarget(artifact)}
-              actions={actions}
-              sourceLink={getArtifactSourceLink(artifact)}
-              placement="row"
-              data-testid={`artifact-row-menu-${artifact.id}`}
-            />
+            {isPage ? (
+              <ArtifactPageActionsMenu
+                row={artifact}
+                actions={actions}
+                data-testid={`artifact-row-menu-${artifact.id}`}
+              />
+            ) : (
+              <ArtifactActionsMenu
+                target={toActionTarget(artifact)}
+                actions={actions}
+                sourceLink={getArtifactSourceLink(artifact)}
+                placement="row"
+                data-testid={`artifact-row-menu-${artifact.id}`}
+              />
+            )}
           </Box>
         </Box>
       </Box>
@@ -104,7 +123,7 @@ function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actio
   );
 }
 
-/** The grid view: a card per artifact, laid out like the Live Artifacts cards. */
+/** The grid view: a card per artifact or live page, in the list's live-first order without group headers. */
 export function ArtifactLibraryGrid({
   artifacts,
   actions,
@@ -115,7 +134,7 @@ export function ArtifactLibraryGrid({
   return (
     <Box component="ul" sx={gridSx} data-testid="artifact-library-grid">
       {artifacts.map(artifact => (
-        <ArtifactCard key={artifact.id} artifact={artifact} actions={actions} />
+        <ArtifactCard key={`${artifact.rowKind}:${artifact.id}`} artifact={artifact} actions={actions} />
       ))}
     </Box>
   );

@@ -21,6 +21,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { getArtifactFileExtension } from './artifactLibraryFormat';
 import { displayTitle, type ArtifactActions, type ArtifactActionTarget } from './useArtifactActions';
 
@@ -105,6 +106,14 @@ export function ArtifactActionsMenu({
               <ShieldOutlinedIcon />
             </ListItemDecorator>
             Manage access...
+          </MenuItem>
+        )}
+        {isRow && isLive && (
+          <MenuItem onClick={() => actions.pageSettings(target)} data-testid="artifact-row-menu-page-settings">
+            <ListItemDecorator>
+              <TuneRoundedIcon />
+            </ListItemDecorator>
+            Page settings...
           </MenuItem>
         )}
         {isRow && !isLive && (
