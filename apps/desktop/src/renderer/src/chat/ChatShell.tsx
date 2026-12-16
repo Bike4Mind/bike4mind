@@ -2803,7 +2803,7 @@ export function ChatShell({
                             id: persistedId,
                             model: conversation.session?.model ?? '',
                             engine: conversation.session?.engine,
-                            lastModel: lastRanModelOf(conversation.session?.messages ?? []),
+                            lastModel: lastRanModelOf(conversation.messages),
                           },
                           kind
                         )
