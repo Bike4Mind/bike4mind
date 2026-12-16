@@ -11,18 +11,17 @@ import type {
 import { AxiosError, AxiosHeaders } from 'axios';
 
 /**
- * Set to 'true' to send composer turns through POST /api/v1/turns; anything else keeps the legacy
- * POST /api/ai/llm path. Opt-in because on the turns path the quest can finish before the send
- * resolves, and the late quest read / tmp-id migration can then overwrite the finished quest
- * with a stale running copy (no credits chip, stuck processing state).
+ * Composer turns go through POST /api/v1/turns by default. Set to 'false' to fall back to the legacy
+ * POST /api/ai/llm path in this browser.
  */
 export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
 
 export const isComposerViaTurnsEnabled = (): boolean => {
+  if (typeof window === 'undefined') return false;
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) === 'true';
+    return window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 };
 
