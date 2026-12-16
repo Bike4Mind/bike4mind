@@ -28,6 +28,7 @@ import {
   type WebContents,
 } from 'electron';
 import type { AuthState } from '@shared/auth';
+import { isExternallyOpenable } from '@shared/externalLinks';
 import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
@@ -144,7 +145,8 @@ import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
-import { registerClaudeImport } from '../claudeImport';
+import { registerClaudeImport, registerWebParts } from '../claudeImport';
+import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
 import type { HostEnvironment, HostEventSink } from '../../host';
 import { composeHost } from '../../host/composeHost';
@@ -1443,6 +1445,16 @@ export function registerChat(
       api: () => auth.getApiClient(),
       createSocket: openRuntimeSocket,
       authExpiresAt: () => auth.accessTokenExpiresAt(),
+    },
+  });
+
+  registerWebParts(ipcMain, {
+    api: () => auth.getApiClient(),
+    fetchBytes: fetchSignedBytes,
+    media,
+    store,
+    openExternal: url => {
+      if (isExternallyOpenable(url)) void shell.openExternal(url);
     },
   });
 

@@ -261,7 +261,7 @@ export function ArtifactCard({
   showFooter = true,
 }: {
   /** A reply's artifact carries the model's identifier; a library row does not. */
-  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier'>;
+  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier' | 'writing'>;
   /**
    * Fill the box it is placed in, with the drawing taking every spare pixel: the library's opened
    * view, whose own header already names the artifact. A type drawn only as source shows it open.
@@ -309,7 +309,7 @@ export function ArtifactCard({
           <Chip size="sm" variant="soft" color="neutral" data-testid="chat-artifact-type">
             {TYPE_LABEL[artifact.type] ?? artifact.type}
           </Chip>
-          {openInBrowser && artifact.type === 'html' && (
+          {openInBrowser && artifact.type === 'html' && !artifact.writing && (
             <Tooltip title="Open in browser" size="sm">
               <IconButton
                 size="sm"
@@ -329,6 +329,57 @@ export function ArtifactCard({
         </Stack>
       )}
 
+      {/* A synced web reply still streaming this artifact: the header from its open tag, and no
+          body until the tag closes, so the partial markup never shows. */}
+      {artifact.writing ? (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          sx={{ px: 1.5, py: 1.25 }}
+          data-testid="chat-artifact-writing"
+        >
+          Writing...
+        </Typography>
+      ) : (
+        <ArtifactBody
+          artifact={artifact}
+          fill={fill}
+          rendered={rendered}
+          note={note}
+          showFooter={showFooter}
+          showPublish={showPublish}
+          showSource={showSource}
+          setShowSource={setShowSource}
+          setDiagramFailure={setDiagramFailure}
+        />
+      )}
+    </Sheet>
+  );
+}
+
+function ArtifactBody({
+  artifact,
+  fill,
+  rendered,
+  note,
+  showFooter,
+  showPublish,
+  showSource,
+  setShowSource,
+  setDiagramFailure,
+}: {
+  artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier'>;
+  fill: boolean;
+  rendered: boolean;
+  note: string | undefined;
+  showFooter: boolean;
+  showPublish: boolean;
+  showSource: boolean;
+  setShowSource: (open: boolean) => void;
+  setDiagramFailure: (failure: MermaidFailure | undefined) => void;
+}) {
+  return (
+    <>
       {/* Mermaid stays mounted through a failure, unlike the other two: its verdict comes from
           compiling the source, and a streaming artifact's source is malformed until the last
           line lands. Unmounting on the first bad parse would leave the finished diagram
@@ -436,17 +487,22 @@ export function ArtifactCard({
           )}
         </Box>
       )}
-    </Sheet>
+    </>
   );
 }
 
-export function ArtifactList({ artifacts }: { artifacts: ChatArtifact[] }) {
+/**
+ * A reply's artifacts. `showPublish` is false on a reply mirrored from a web chat: the artifact
+ * already belongs to the web notebook, and publishing it from here would file a second, desktop
+ * copy of it.
+ */
+export function ArtifactList({ artifacts, showPublish = true }: { artifacts: ChatArtifact[]; showPublish?: boolean }) {
   if (artifacts.length === 0) return null;
 
   return (
     <Box data-testid="chat-artifact-list">
       {artifacts.map(artifact => (
-        <ArtifactCard key={artifact.id} artifact={artifact} />
+        <ArtifactCard key={artifact.id} artifact={artifact} showPublish={showPublish} />
       ))}
     </Box>
   );
