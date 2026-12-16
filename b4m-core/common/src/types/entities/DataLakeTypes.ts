@@ -1025,6 +1025,23 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    */
   demoteToDraft(id: string, extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>): Promise<boolean>;
   /**
+   * Release (`released: true`) or pull back (`false`) a platform lake. The conditions live in the
+   * filter so a concurrent call is idempotent: releasing stamps `releasedAt` only while it is unset
+   * and the lake is active, pulling back unsets it. Returns whether this call changed the lake.
+   */
+  setPlatformRelease(
+    id: string,
+    released: boolean,
+    at: Date,
+    extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>
+  ): Promise<boolean>;
+  /** Sets a platform lake's monthly research budget, or unsets it (`null`) so the default setting applies. */
+  setPlatformResearchBudget(
+    id: string,
+    usd: number | null,
+    extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>
+  ): Promise<boolean>;
+  /**
    * Claim `filesDeletedAt` for a phase-1 teardown: writes `at` only if the lake carries no stamp,
    * and returns the stamp now in force - the existing one when a concurrent teardown or a crashed
    * prior attempt already claimed it. Callers must sweep with the RETURNED value, not their own,

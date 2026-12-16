@@ -46,6 +46,7 @@ const FIELD_LABEL: Record<LakeConfigChangeField, string> = {
   origin: 'Origin',
   createdByUserId: 'Created by',
   ownerKind: 'Owner kind',
+  releasedAt: 'Released at',
   researchBudgetMonthlyUsd: 'Monthly research budget (USD)',
   effectiveOwnerUserId: 'Owner',
   accessGrant: 'Access grant',
@@ -89,6 +90,10 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   'complete-research-run': 'Research run finished',
   create: 'Data lake created',
   'upload-files': 'Files uploaded',
+  'platform-access': 'Platform access changed',
+  release: 'Released',
+  'pull-back': 'Pulled back',
+  'platform-budget': 'Research budget changed',
 };
 
 /**

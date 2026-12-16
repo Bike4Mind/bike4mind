@@ -28833,7 +28833,11 @@
                             "start-research-run",
                             "complete-research-run",
                             "create",
-                            "upload-files"
+                            "upload-files",
+                            "platform-access",
+                            "release",
+                            "pull-back",
+                            "platform-budget"
                           ]
                         },
                         "changes": {
@@ -29214,7 +29218,11 @@
                       "start-research-run",
                       "complete-research-run",
                       "create",
-                      "upload-files"
+                      "upload-files",
+                      "platform-access",
+                      "release",
+                      "pull-back",
+                      "platform-budget"
                     ]
                   },
                   "changes": {
