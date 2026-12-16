@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatModelOption, ChatSessionSummary, ChatStreamEvent, ReasoningEffortSetting } from '@shared/chat';
+import {
+  localBackend,
+  localModelId,
+  type ChatModelOption,
+  type ChatSessionSummary,
+  type ChatStreamEvent,
+  type ReasoningEffortSetting,
+} from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { ModelCatalog } from './ModelCatalog';
@@ -176,6 +183,40 @@ describe('ChatService model selection', () => {
     await vi.waitUntil(() => post.mock.calls.length > 0, { timeout: 2000, interval: 5 });
 
     expect(post.mock.calls[0][1]).toMatchObject({ model: 'gpt-4o' });
+  });
+
+  describe('session engine', () => {
+    const engineOf = async (id: string) => (await store.get(id))?.engine;
+
+    it('records the local runtime when a turn runs on a local model', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, localModelId('ollama', 'qwen3:8b'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(async () => (await engineOf(id)) === localBackend('ollama'), { timeout: 2000, interval: 5 });
+    });
+
+    it('still sends the turn when the engine cannot be recorded', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, 'gpt-4o');
+      await store.setEngine(id, localBackend('ollama'));
+      vi.spyOn(store, 'setEngine').mockRejectedValueOnce(new Error('disk full'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(() => turnRequest(post), { timeout: 2000, interval: 5 });
+    });
+
+    it('clears a recorded engine when a turn runs on a hosted model', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, 'gpt-4o');
+      await store.setEngine(id, localBackend('ollama'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(async () => (await engineOf(id)) === undefined, { timeout: 2000, interval: 5 });
+    });
   });
 
   it("asks for the model's own output ceiling, so a long file write is not cut off at 4096", async () => {
