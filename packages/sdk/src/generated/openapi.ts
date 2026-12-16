@@ -3386,7 +3386,7 @@ export interface paths {
     put?: never;
     /**
      * Enhance an agent personality field
-     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved: send it back with `updateAgent` to keep it. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
+     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved, and `createAgent` and `updateAgent` do not accept personality fields. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
      */
     post: operations['enhanceAgentField'];
     delete?: never;
@@ -42013,7 +42013,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling. Nothing is started. */
+      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

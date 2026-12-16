@@ -52,6 +52,21 @@ export const MCP_CONNECTOR_FORBIDDEN_SCOPES: readonly string[] = [
   'offline_access',
 ];
 
+/**
+ * Requestable scopes that spend credits. The consent screen leaves each one unchecked until the user opts in and
+ * sets the grant's monthly spend cap (billing/keyMonthlySpendCap.ts meters and caps a connector grant like a key);
+ * a host that requests every advertised scope (Claude Code does) therefore gets none of these on a bare Allow.
+ * Other granted scopes may still reach credit-billed routes; those are not capped by this list.
+ */
+export const MCP_CONNECTOR_SPENDING_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.BOB_RUN,
+];
+
+export const isMcpConnectorSpendingScope = (scope: string): boolean =>
+  (MCP_CONNECTOR_SPENDING_SCOPES as readonly string[]).includes(scope);
+
 export const isMcpConnectorRequestableScope = (scope: string): boolean =>
   (MCP_CONNECTOR_REQUESTABLE_SCOPES as readonly string[]).includes(scope);
 

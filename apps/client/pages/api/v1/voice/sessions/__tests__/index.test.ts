@@ -52,7 +52,9 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
     userApiKeys: { findSpendState: h.findKeySpendState, incrementSpend: vi.fn().mockResolvedValue(undefined) },
     oauthGrants: {
       findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
       incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
     },
   },
 }));

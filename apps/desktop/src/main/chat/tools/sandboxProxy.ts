@@ -49,7 +49,8 @@ export type SandboxNetworkLogEntry = {
   project?: string;
   host: string;
   port: number;
-  kind: 'connect' | 'http';
+  /** `socket`: a request through a call's gh socket (githubSocket.ts), recorded by the gateway, not the proxy. */
+  kind: 'connect' | 'http' | 'socket';
   decision: SandboxProxyDecision | 'failed';
   /** Plain HTTP only. Never the path or headers. */
   method?: string;

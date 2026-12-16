@@ -173,7 +173,7 @@ export interface AgentDefinition {
   /** Full file path to the agent markdown file */
   filePath: string;
 
-  /** Whether the model was successfully resolved from alias/ID (false = fell back to default) */
+  /** Whether the agent declares a usable model (false = none set, or unknown/retired: inherit at spawn) */
   modelResolved: boolean;
 
   /** Retry configuration for transient failure handling */
@@ -298,7 +298,7 @@ export const DEFAULT_MAX_ITERATIONS = {
 } as const;
 
 /**
- * Default model for agents
+ * Last-resort model for agents that declare none and have no parent or session model to inherit
  */
 export const DEFAULT_AGENT_MODEL = ChatModels.CLAUDE_4_5_HAIKU;
 

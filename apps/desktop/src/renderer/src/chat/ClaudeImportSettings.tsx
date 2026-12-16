@@ -550,8 +550,8 @@ export function ClaudeImportSettings({
         <HowItWorks>
           <Typography level="body-xs" textColor="text.tertiary">
             Your notebooks on Bike4Mind web, for the account you are signed in with, synced when you sign in, when you
-            come back to this app, and when you press Sync now. Prompts and replies come over; agent steps, images and
-            files stay on the web. Share a folder to let this Desktop run approved shell commands in a synced chat.
+            come back to this app, and when you press Sync now. Prompts, replies, artifacts, images, attached files and
+            tool steps come over. Share a folder to let this Desktop run approved shell commands in a synced chat.
             Sending a skill, editing a message, regenerating a reply or clearing the context continues in a local copy.
           </Typography>
         </HowItWorks>

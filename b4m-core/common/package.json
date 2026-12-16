@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/common",
-  "version": "35.8.1",
+  "version": "35.9.0",
   "publishConfig": {
     "access": "restricted"
   },

@@ -39,7 +39,7 @@ The fast model comes from a mapping that your administrator manages in **Admin >
 2. Go to the **Settings** tab
 3. On the **General** sub-tab, find the **Beta Features** section
 
-The **Rapid Reply** toggle is listed there. The section only appears when your administrator has enabled at least one of these features: Mementos, Artifacts, Agents, Private Model Hub, Research Engine or Rapid Reply. Whether acknowledgments are generated in a standard notebook is decided by the administrator setting `Enable Rapid Reply` (the **Rapid reply** switch in **Admin > AI > Rapid reply**), which is on by default, and not by your toggle.
+The **Rapid Reply** toggle is listed there. The section only appears when your administrator has enabled at least one of these features: Mementos, Artifacts, Agents, Private Model Hub, Research Engine or Rapid Reply. In a standard notebook, acknowledgments are generated only when the administrator setting `Enable Rapid Reply` (the **Rapid reply** switch in **Admin > AI > Rapid reply**, on by default) and your toggle are both on. Until you change your toggle, it follows the administrator setting **Rapid Reply: On by default for users**, which is also on by default.
 
 ## Troubleshooting
 

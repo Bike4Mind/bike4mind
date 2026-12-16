@@ -2,6 +2,7 @@
 title: API Reference
 description: How the B4M Completions endpoint works, with a link to the full machine-generated reference
 sidebar_position: 3
+last_reviewed: 2026-12-16
 ---
 
 # API Reference
@@ -23,7 +24,7 @@ Send a JSON body with a `model` and a `messages` array. Other options (tools, ex
 
 ## Authentication
 
-Send your API key as `Authorization: Bearer b4m_live_<key>`, or with the legacy `x-api-key: b4m_live_<key>` header. The two are equivalent. The key needs the `ai:chat` or `ai:generate` scope. See [Authentication](./authentication.md) for how to create a key (Profile menu -> More -> API Keys).
+Send your API key as `Authorization: Bearer b4m_live_<key>`, or with the legacy `x-api-key: b4m_live_<key>` header. The two are equivalent. The key needs the `ai:chat` or `ai:generate` scope. See [Authentication](./authentication.md) for how to create a key (**More > API Keys** in the profile menu).
 
 ## End users of your product
 
@@ -53,7 +54,7 @@ After adding or activating a provider key, allow up to 60 seconds for `GET /api/
 
 ## Response
 
-A successful request is always answered with a server-sent event stream (`text/event-stream`), whether or not you set a `stream` flag. The stream carries a `meta` event, then `content` and `tool_use` events with `usage` and `credits`, and ends with `data: [DONE]`. The last `content` event carries `usage` and `credits`. The final `content` event also carries `stopReason` when the provider reports one. `max_tokens` means the reply was truncated (raise `max_tokens` or reduce thinking); an absent `stopReason` means unknown, not truncated. `degenerate_repetition` is an aborted repeating reply, `refusal` is a declined request, and `pause_turn` requires continuation rather than publishing a final answer. See [Streaming](./streaming.md) for how to parse it.
+A successful request is always answered with a server-sent event stream (`text/event-stream`), whether or not you set a `stream` flag. The stream carries a `meta` event, then `content` and `tool_use` events (and `provider_block` events for provider-run tool search). The last `content` event carries `usage` and `credits`, and also `stopReason` when the provider reports one. A `settled` event follows once the charge is committed, and `data: [DONE]` ends the stream. `max_tokens` means the reply was truncated (raise `max_tokens` or reduce thinking); an absent `stopReason` means unknown, not truncated. `degenerate_repetition` is an aborted repeating reply, `refusal` is a declined request, and `pause_turn` requires continuation rather than publishing a final answer. See [Streaming](./streaming.md) for how to parse it.
 
 ## Credits
 
@@ -73,12 +74,12 @@ The request that crosses the allowance is allowed to finish; concurrent requests
 
 The default allowance is 500 credits for accounts under 24 hours old, 300 credits from 24 hours
 to under seven days old, and 200 credits thereafter. Your deployment administrator can change
-these limits. Paid ladder-tier subscribers and organization-billed requests are exempt; organization
-spend does not count toward your personal allowance. See [Troubleshooting](./errors.md#daily-free-tier-limit).
+these limits. Accounts with an active paid subscription or a credit purchase, and organization-billed requests, are exempt; organization
+spend does not count toward your personal allowance. For a free-tier account, the response headers `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) report today's allowance. See [Troubleshooting](./errors.md#daily-free-tier-limit).
 
 ## Rate limits and size
 
-Each API key has a per-minute and a per-day request limit; the in-app reference lists the defaults. Exceeding either returns `429` with a `Retry-After` header in seconds. On this endpoint the `X-RateLimit-Limit-*`, `X-RateLimit-Remaining-*` and `X-RateLimit-Reset-*` headers (`Minute` and `Day` variants, reset as Unix epoch seconds) are sent only on an API-key `429`, not on successful responses. A request body over the size limit returns `413`. The in-app reference describes the limits shared across endpoints: [https://app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).
+Each API key has a per-minute and a per-day request limit: 60 and 1000 unless the key was created with its own. Some accounts have a lower limit. Exceeding either returns `429` with a `Retry-After` header in seconds. On this endpoint the `X-RateLimit-Limit-*`, `X-RateLimit-Remaining-*` and `X-RateLimit-Reset-*` headers (`Minute` and `Day` variants, reset as Unix epoch seconds) are sent only on an API-key `429`, not on successful responses. A request body over 25 MB returns `413`. The in-app reference describes the limits shared across endpoints: [https://app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).
 
 ## Errors
 
@@ -86,8 +87,8 @@ Anything checked before the model provider is called fails with a JSON body and 
 
 - 400: with `errorCode: "invalid_end_user_id"`, `end_user_id` broke the format rules; with `errorCode: "end_user_id_not_allowed"`, the request sent `end_user_id` on a credential that may not send it (see [End users of your product](#end-users-of-your-product)).
 - 401: missing or invalid credentials.
-- 403: with `required_scopes` in the body, the API key lacks a scope. Without it, the account may be suspended or under a dispute (contact support), or a JWT caller may need to enroll in MFA in the web app.
+- 403: with `required_scopes` in the body, the API key lacks a scope. Without it, the key may be an MCP key, the account may be suspended or under a dispute (contact support), or a JWT caller may need to enroll in MFA in the web app.
 - 422: the body failed schema validation, or insufficient credits (see above).
-- 429: rate limited. Wait `Retry-After` seconds.
+- 429: rate limited. Wait `Retry-After` seconds if it is there.
 
 After the stream opens, a failure is a single terminal `error` event. See [Errors](./errors.md) for the event shape and retry guidance, and the in-app reference for every status code.

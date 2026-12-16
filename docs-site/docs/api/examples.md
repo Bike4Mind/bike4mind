@@ -1,480 +1,211 @@
 ---
-description: "Code examples for calling the Bike4Mind API over plain HTTPS and JSON from different languages."
+title: SDKs & Examples
+description: Small JavaScript and Python clients for the Bike4Mind API over plain HTTPS, with paging, job polling and audio transcription examples.
+sidebar_position: 15
+last_reviewed: 2026-12-16
 ---
 
 # SDKs & Examples
 
-Code examples for integrating with the Bike4Mind API across different programming languages and frameworks. The API is plain HTTPS + JSON - no SDK required. For a typed TypeScript client, see [TypeScript SDK](./sdk.md).
+The API is HTTPS and JSON, so any HTTP client works. This page has a small client for JavaScript and Python that you can copy. From TypeScript, the [TypeScript SDK](./sdk.md) saves you writing one.
 
-## Basic API Client
+To stream a chat completion, start from the completions examples for [curl](./completions/examples/curl.md), [JavaScript](./completions/examples/javascript.md) or [Python](./completions/examples/python.md) instead.
 
-### JavaScript/TypeScript
+## Prerequisites
 
-```typescript
-class BikeForMindAPI {
-  private token: string;
-  private baseUrl: string;
+- An API key in `B4M_API_KEY`. [Create an API key](../tutorials/call-the-api-from-a-script.md#1-create-an-api-key) shows how. Each example names the scope it needs.
+- Node.js 18 or later for JavaScript, or Python 3 with `pip install requests`.
 
-  constructor(token: string, baseUrl: string = 'https://app.bike4mind.com') {
-    this.token = token;
-    this.baseUrl = baseUrl;
-  }
+On a self-hosted instance, use your own domain in place of `app.bike4mind.com`.
 
-  private async request(endpoint: string, options: RequestInit = {}) {
-    const url = `${this.baseUrl}${endpoint}`;
-    
-    const response = await fetch(url, {
-      ...options,
-      headers: {
-        'Authorization': `Bearer ${this.token}`,
-        'Content-Type': 'application/json',
-        ...options.headers
-      }
-    });
+## JavaScript
 
-    if (!response.ok) {
-      const text = await response.text();
-      let message = text;
-      try {
-        const body = JSON.parse(text);
-        message = body.error?.message ?? (typeof body.error === 'string' ? body.error : text);
-      } catch {
-        // Not JSON: keep the raw text
-      }
-      throw Object.assign(new Error(`API Error: ${message}`), {
-        status: response.status,
-        retryAfter: Number(response.headers.get('Retry-After')) || undefined,
-      });
-    }
+Save this as `b4m.mjs`. It sends JSON, and turns an error response into an exception with the fields from [Error Handling](./errors.md):
 
-    if (response.status === 204) return undefined;
-    return response.json();
-  }
+```js
+const BASE_URL = 'https://app.bike4mind.com';
 
-  async get(endpoint: string) {
-    return this.request(endpoint);
-  }
-
-  async post(endpoint: string, data?: unknown) {
-    return this.request(endpoint, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    });
-  }
-
-  async put(endpoint: string, data: unknown) {
-    return this.request(endpoint, {
-      method: 'PUT', 
-      body: JSON.stringify(data)
-    });
-  }
-
-  async delete(endpoint: string) {
-    return this.request(endpoint, {
-      method: 'DELETE'
-    });
+export class ApiError extends Error {
+  constructor(response, body) {
+    super(body.error ?? `HTTP ${response.status}`);
+    this.name = 'ApiError';
+    this.status = response.status;
+    this.errorCode = body.errorCode;
+    this.requestId = body.request_id ?? response.headers.get('X-Request-ID');
+    this.retryAfter = Number(response.headers.get('Retry-After')) || undefined;
   }
 }
 
-// Usage
-const api = new BikeForMindAPI('your-jwt-token');
-const agents = await api.get('/api/agents');
-```
-
-### Python
-
-```python
-import requests
-import json
-
-class BikeForMindAPI:
-    def __init__(self, token, base_url='https://app.bike4mind.com'):
-        self.token = token
-        self.base_url = base_url
-        self.headers = {
-            'Authorization': f'Bearer {token}',
-            'Content-Type': 'application/json'
-        }
-    
-    def _request(self, method, endpoint, data=None):
-        url = f'{self.base_url}{endpoint}'
-        
-        response = requests.request(
-            method, url, 
-            headers=self.headers,
-            json=data if data else None
-        )
-        
-        if not response.ok:
-            try:
-                error = response.json().get('error')
-                message = error.get('message') if isinstance(error, dict) else error
-            except ValueError:
-                message = None
-            raise requests.HTTPError(f"API Error: {message or response.text}", response=response)
-        
-        if response.status_code == 204:
-            return None
-        return response.json()
-    
-    def get(self, endpoint):
-        return self._request('GET', endpoint)
-    
-    def post(self, endpoint, data=None):
-        return self._request('POST', endpoint, data)
-    
-    def put(self, endpoint, data):
-        return self._request('PUT', endpoint, data)
-    
-    def delete(self, endpoint):
-        return self._request('DELETE', endpoint)
-
-# Usage
-api = BikeForMindAPI('your-jwt-token')
-agents = api.get('/api/agents')
-```
-
-## Common Use Cases
-
-### Agent Management
-
-```typescript
-// List your agents
-const agents = await api.get('/api/agents');
-
-// Get one agent
-const agent = await api.get('/api/agents/agent_123');
-```
-
-### Agent Operations
-
-```typescript
-// Create a custom agent
-const agent = await api.post('/api/agents', {
-  name: 'Code Review Assistant',
-  description: 'Helps review code and suggest improvements',
-  personality: {
-    majorMotivation: 'Analyzer',
-    minorMotivation: 'Teacher',
-    flaw: 'None',
-    quirk: 'None'
-  },
-  capabilities: [JSON.stringify({
-    triggerWords: ['@review', '@code'],
-    responseStyle: 'detailed',
-    specialBehaviors: ['code_review', 'best_practices']
-  })],
-  triggerWords: ['@review', '@code'],
-  isPublic: false
-});
-
-// List all available agents
-const agents = await api.get('/api/agents'); // accessible agents
-
-// Attach agent to a session
-await api.post(`/api/sessions/${sessionId}/agents`, {
-  agentId: agent.id
-});
-
-// Generate description using AI
-const description = await api.post(`/api/agents/${agent.id}/generate-description`);
-```
-
-### File Upload Example
-
-```typescript
-// Upload and transcribe audio
-async function transcribeAudio(audioFile: File) {
-  const formData = new FormData();
-  formData.append('file', audioFile);
-
-  const response = await fetch('/api/ai/transcribe', {
-    method: 'POST',
+export async function api(method, path, { body, headers } = {}) {
+  const response = await fetch(`${BASE_URL}${path}`, {
+    method,
     headers: {
-      'Authorization': `Bearer ${token}`
+      Authorization: `Bearer ${process.env.B4M_API_KEY}`,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
     },
-    body: formData
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
 
   if (!response.ok) {
-    throw new Error('Transcription failed');
+    // Fall back to an empty object if the body is not JSON
+    throw new ApiError(response, await response.json().catch(() => ({})));
   }
-
-  return response.json();
-}
-
-// Usage
-const audioFile = document.getElementById('audio-input').files[0];
-const result = await transcribeAudio(audioFile);
-console.log('Transcription:', result.text);
-```
-
-### WebSocket Integration
-
-```typescript
-class BikeForMindWebSocket {
-  private ws: WebSocket;
-  private token: string;
-
-  constructor(token: string) {
-    this.token = token;
-    this.connect();
-  }
-
-  private connect() {
-    this.ws = new WebSocket('wss://app.bike4mind.com/websocket');
-    
-    this.ws.onopen = () => {
-      // Authenticate connection
-      this.send({
-        action: 'authenticate',
-        token: this.token
-      });
-    };
-
-    this.ws.onmessage = (event) => {
-      const message = JSON.parse(event.data);
-      this.handleMessage(message);
-    };
-
-    this.ws.onclose = () => {
-      // Reconnect after delay
-      setTimeout(() => this.connect(), 5000);
-    };
-  }
-
-  private send(data: unknown) {
-    if (this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(data));
-    }
-  }
-
-  private handleMessage(message: unknown) {
-    if (typeof message !== 'object' || message === null || !('type' in message)) return;
-    switch (message.type) {
-      case 'agent_attached':
-        console.log('Agent attached:', message);
-        break;
-      case 'agent_response':
-        console.log('Agent response:', message);
-        break;
-      default:
-        console.log('Unknown message:', message);
-    }
-  }
-
-  subscribeToSession(sessionId: string) {
-    this.send({
-      action: 'subscribe_query',
-      data: {
-        query: 'sessions',
-        filters: { sessionId }
-      }
-    });
-  }
-}
-
-// Usage
-const ws = new BikeForMindWebSocket('your-jwt-token');
-ws.subscribeToSession('session_123');
-```
-
-### Error Handling with Retry Logic
-
-Retry only 429, 500 and 503, wait the `Retry-After` seconds on a 429, and never retry 400, 401, 403, 413 or 422. The `request` method above attaches `status` and `retryAfter` to the error it throws, so the [retry helper](./completions/examples/javascript.md#retry-helper) works with it unchanged. The full retry table is in [Completions errors](./completions/errors.md#retry-guidance).
-
-### Pagination Helper
-
-```typescript
-async function getAllPages<T>(
-  api: BikeForMindAPI,
-  endpoint: string,
-  pageSize: number = 20
-): Promise<T[]> {
-  const allItems: T[] = [];
-  let page = 1;
-  let hasMore = true;
-
-  while (hasMore) {
-    const response = await api.get(`${endpoint}?page=${page}&limit=${pageSize}`);
-    
-    allItems.push(...response.data);
-    
-    hasMore = response.hasMore;
-    page++;
-  }
-
-  return allItems;
-}
-
-// Usage
-const allAgents = await getAllPages(api, '/api/agents');
-```
-
-## cURL Examples
-
-### Basic Authentication
-```bash
-# List your agents
-curl -X GET https://app.bike4mind.com/api/agents \
-  -H "Authorization: Bearer $JWT_TOKEN"
-```
-
-### Create Agent
-```bash
-curl -X POST https://app.bike4mind.com/api/agents \
-  -H "Authorization: Bearer $JWT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Research Assistant",
-    "description": "Helps with research tasks",
-    "personality": {
-      "majorMotivation": "Explorer",
-      "flaw": "None",
-      "quirk": "None"
-    },
-    "capabilities": ["{\"responseStyle\":\"analytical\",\"specialBehaviors\":[\"research\",\"analysis\"]}"]
-  }'
-```
-
-### File Upload
-```bash
-# Transcribe audio file
-curl -X POST https://app.bike4mind.com/api/ai/transcribe \
-  -H "Authorization: Bearer $JWT_TOKEN" \
-  -F "file=@audio.mp3"
-```
-
-### With Error Handling
-```bash
-# Using jq for JSON processing
-response=$(curl -s -w "%{http_code}" \
-  -X GET https://app.bike4mind.com/api/agents \
-  -H "Authorization: Bearer $JWT_TOKEN")
-
-http_code="${response: -3}"
-body="${response%???}"
-
-if [ "$http_code" -eq 200 ]; then
-  printf '%s\n' "$body" | jq .
-else
-  printf '%s\n' "$body" | jq .error
-fi
-```
-
-## Framework Integration
-
-### React Hook
-
-```typescript
-import { useState, useEffect } from 'react';
-import { BikeForMindAPI } from './api';
-
-export function useAgents(searchTerm?: string) {
-  const [agents, setAgents] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    const fetchAgents = async () => {
-      try {
-        setLoading(true);
-        const api = new BikeForMindAPI(userToken);
-        const response = await api.get(`/api/agents?query=${encodeURIComponent(searchTerm || '')}`);
-        setAgents(response.data);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchAgents();
-  }, [searchTerm]);
-
-  return { agents, loading, error };
+  return response.status === 204 ? undefined : response.json();
 }
 ```
 
-### Vue Composable
+Use it to read your account, which needs `me:read`:
 
-```typescript
-import { ref, computed } from 'vue';
-import { BikeForMindAPI } from './api';
+```js
+import { api } from './b4m.mjs';
 
-export function useAPI() {
-  const loading = ref(false);
-  const error = ref(null);
-
-  const api = new BikeForMindAPI(userToken);
-
-  const callAPI = async (apiCall: () => Promise<unknown>) => {
-    try {
-      loading.value = true;
-      error.value = null;
-      return await apiCall();
-    } catch (err) {
-      error.value = err.message;
-      throw err;
-    } finally {
-      loading.value = false;
-    }
-  };
-
-  return {
-    api,
-    loading: computed(() => loading.value),
-    error: computed(() => error.value),
-    callAPI
-  };
-}
+const me = await api('GET', '/api/v1/me');
+console.log(me.name, me.credits.balance);
 ```
 
-## Testing
+## Python
 
-### Jest Test Example
+Save this as `b4m.py`. It does the same as the JavaScript client:
 
-```typescript
-import { BikeForMindAPI } from '../api';
+```python
+import os
 
-// Mock fetch
-global.fetch = jest.fn();
+import requests
 
-describe('BikeForMindAPI', () => {
-  let api: BikeForMindAPI;
+BASE_URL = "https://app.bike4mind.com"
 
-  beforeEach(() => {
-    api = new BikeForMindAPI('test-token');
-    (fetch as jest.Mock).mockClear();
-  });
 
-  test('should create agent successfully', async () => {
-    const mockAgent = {
-      id: 'agent_123',
-      name: 'Test Agent'
-    };
+class ApiError(Exception):
+    def __init__(self, response):
+        try:
+            body = response.json()
+        except ValueError:  # The body is not JSON
+            body = {}
+        super().__init__(body.get("error") or f"HTTP {response.status_code}")
+        self.status = response.status_code
+        self.error_code = body.get("errorCode")
+        self.request_id = body.get("request_id") or response.headers.get("X-Request-ID")
+        self.retry_after = int(response.headers.get("Retry-After", 0)) or None
 
-    (fetch as jest.Mock).mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(mockAgent)
-    });
 
-    const result = await api.post('/api/agents', {
-      name: 'Test Agent'
-    });
+def api(method, path, body=None, params=None, headers=None):
+    response = requests.request(
+        method,
+        f"{BASE_URL}{path}",
+        headers={"Authorization": f"Bearer {os.environ['B4M_API_KEY']}", **(headers or {})},
+        json=body,
+        params=params,
+        timeout=60,
+    )
+    if not response.ok:
+        raise ApiError(response)
+    return None if response.status_code == 204 else response.json()
+```
 
-    expect(result).toEqual(mockAgent);
-    expect(fetch).toHaveBeenCalledWith(
-      'https://app.bike4mind.com/api/agents',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'Authorization': 'Bearer test-token'
-        })
-      })
-    );
-  });
+Use it to read your account, which needs `me:read`:
+
+```python
+from b4m import api
+
+me = api("GET", "/api/v1/me")
+print(me["name"], me["credits"]["balance"])
+```
+
+## Read every page of a list
+
+List endpoints that page return `data` and `next_cursor`. This reads every agent you own or that is shared with you, and needs `agents:read` or `agents:write`:
+
+```python
+from b4m import api
+
+
+def list_all(path):
+    cursor = None
+    while True:
+        page = api("GET", path, params={"limit": 100, "cursor": cursor})
+        yield from page["data"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return
+
+
+for agent in list_all("/api/v1/agents"):
+    print(agent["id"], agent["name"])
+```
+
+`requests` leaves out a parameter whose value is `None`, so the first request sends no cursor. [API reference](./reference.md#pagination) has the paging rules.
+
+## Start a job and wait for it
+
+Slow work, such as making an image, returns `202` with a job to poll. This needs `ai:generate` and spends credits. Pick a `model` from `GET /api/v1/image-models`:
+
+```js
+import { randomUUID } from 'node:crypto';
+import { api } from './b4m.mjs';
+
+const { data } = await api('POST', '/api/v1/image-jobs', {
+  // Send the same key again if you have to retry this request
+  headers: { 'Idempotency-Key': randomUUID() },
+  body: { model: '<image-model-id>', mode: 'generate', prompt: 'A watercolor lighthouse at dusk' },
 });
+
+const isSettled = (job) =>
+  ['failed', 'blocked', 'cancelled'].includes(job.state) ||
+  (job.state === 'succeeded' && job.output?.availability !== 'pending_scan');
+
+let [job] = data;
+while (!isSettled(job)) {
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  job = await api('GET', `/api/v1/image-jobs/${job.id}`);
+}
+
+if (job.output?.availability === 'ready') {
+  console.log(job.output.url);
+} else {
+  console.error(job.state, job.error?.code, job.error?.message);
+}
 ```
 
-This comprehensive documentation provides developers with everything they need to integrate with the Bike4Mind API, from basic usage to advanced patterns and error handling.
+A finished image can still be waiting for a scan, which is why the loop also checks `output.availability`. The `url` works for 15 minutes; read the job again for a new one.
+
+## Transcribe an audio file
+
+You upload the audio first, then ask for the text. Both calls need `ai:generate`, and transcription spends credits:
+
+```js
+import { readFile } from 'node:fs/promises';
+import { api } from './b4m.mjs';
+
+const audio = await readFile('meeting.mp3');
+
+// 1. Get an upload URL
+const upload = await api('POST', '/api/v1/transcriptions/uploads', {
+  body: { mime_type: 'audio/mpeg', file_size: audio.length },
+});
+
+// 2. Upload the audio. Send the fields first, the file last, and no Authorization header
+const form = new FormData();
+for (const [name, value] of Object.entries(upload.upload_fields)) form.append(name, value);
+form.append('file', new Blob([audio], { type: 'audio/mpeg' }));
+const uploaded = await fetch(upload.upload_url, { method: 'POST', body: form });
+if (!uploaded.ok) throw new Error(`Upload failed: HTTP ${uploaded.status}`);
+
+// 3. Get the text
+const { text } = await api('POST', '/api/v1/transcriptions', { body: { file_key: upload.file_key } });
+console.log(text);
+```
+
+A file can be at most 25 MiB. Ask for the text within 5 minutes of requesting the upload. The upload can be transcribed once, and is deleted afterwards. A long recording can end in a `504`: upload shorter audio instead of sending the same `file_key` again.
+
+## Retry a failed request
+
+Retry a `GET` on `429`, `500`, `502`, `503` and `504`. Wait for `Retry-After` when the response has it, and use a growing delay when it does not. The [JavaScript](./completions/examples/javascript.md#retry-helper) and [Python](./completions/examples/python.md#retry-helper) completions examples have a helper to start from.
+
+Before you retry a request that creates something, read [Retry without repeating work](./errors.md#retry-without-repeating-work).
+
+## Next steps
+
+- [API reference](https://app.bike4mind.com/api/v1/docs) - every endpoint, most with sample requests.
+- [Agents](./agents.md) - create an agent and run it on a task.
+- [Error Handling](./errors.md) - what each status and error code means for your code.

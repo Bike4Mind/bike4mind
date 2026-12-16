@@ -2040,7 +2040,7 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/chat.ts": {
+  "apps/client/server/chatCompletion/turns/chatTurnRoute.ts": {
     "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
@@ -3938,11 +3938,6 @@
   "b4m-core/services/src/llm/tools/ToolValidator.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
-    }
-  },
-  "b4m-core/services/src/llm/tools/implementation/blogEdit/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "b4m-core/services/src/llm/tools/implementation/excelGeneration/index.characterization.test.ts": {
