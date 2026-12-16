@@ -1446,7 +1446,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | `/api/v1/quests/[id]` | 1: `components/Session/VoiceSessionModal/voiceToolExecutor.ts` |
+| `/api/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | `/api/v1/quests/[id]` | 2: `components/Session/VoiceSessionModal/voiceToolExecutor.ts`, `utils/composerTurns.ts` |
 | `/api/quests/[id]/check-timeout` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/quests/[id]/client-timing` | POST | jwt+key | - | - | no | - | 1: `hooks/useStreamingMetrics.ts` |
 | `/api/quests/[id]/context` | GET | jwt | - | - | no | - | 1: `hooks/data/quests.ts` |
