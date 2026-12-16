@@ -24,11 +24,13 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
@@ -38,6 +40,11 @@ import { hostForSession, useSessionHost } from '../../host/sessionHost';
 import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons';
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
+import { caretInCode, caretInFencedBlock, codeRanges } from '../composerMarkdown';
+import { composerEscapeAction, composerMenuAction } from '../composerInput';
+import { insertSkill, matchSkills, skillQuery } from '../skillMenu';
+import { SkillPicker } from '../SkillPicker';
+import type { SkillsController } from '../useSkills';
 import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
@@ -257,6 +264,7 @@ export function ReplyBox({
   onSent,
   renderHistory,
   canSendQueuedNow = false,
+  skills,
 }: {
   agentId: string;
   hostId: string;
@@ -265,9 +273,16 @@ export function ReplyBox({
   onSent(): void;
   renderHistory?: (queuedMessages: ReactNode) => ReactNode;
   canSendQueuedNow?: boolean;
+  /** Opts in to the `/` skill picker; without it `/` is an ordinary character. */
+  skills?: SkillsController;
 }) {
   const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const pendingCaret = useRef<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [queue, setQueue] = useState<readonly ChatQueuedMessage[]>([]);
   const showQueueInHistory = renderHistory !== undefined;
@@ -384,15 +399,91 @@ export function ReplyBox({
     }
   };
 
+  const code = useMemo(() => codeRanges(text), [text]);
+  const inCode = caretInCode(text, caret, code, caretInFencedBlock(text, caret));
+  const token = skills && !inCode ? skillQuery(text, caret) : null;
+  const query = token?.query ?? null;
+  const wholeDraft = token?.wholeDraft;
+  const matches = useMemo(
+    () => (skills && query !== null ? matchSkills(skills.skills, query, !wholeDraft) : []),
+    [skills, query, wholeDraft]
+  );
+  const pickerOpen = query !== null && dismissed !== text;
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  const justOpened = useRef(false);
+  useEffect(() => {
+    if (!pickerOpen) {
+      justOpened.current = false;
+      return;
+    }
+    if (justOpened.current) return;
+    justOpened.current = true;
+    void skills?.refresh();
+  }, [pickerOpen, skills]);
+
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    const el = textareaRef.current;
+    if (at === null || !el) return;
+    pendingCaret.current = null;
+    el.setSelectionRange(at, at);
+  }, [text]);
+
+  const pickSkill = (name: string) => {
+    if (!token) return;
+    const next = insertSkill(text, token, name);
+    pendingCaret.current = next.caret;
+    setText(next.text);
+    setCaret(next.caret);
+    setDismissed(null);
+    textareaRef.current?.focus();
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      if (composerEscapeAction({ pickerOpen, streaming: false }) === 'dismiss-picker') {
+        event.preventDefault();
+        setDismissed(text);
+      }
+      return;
+    }
+    const menu = composerMenuAction(event.key, event.shiftKey, { open: pickerOpen, count: matches.length });
+    if (menu !== 'default') {
+      event.preventDefault();
+      if (menu === 'next') setActiveIndex(current => (current + 1) % matches.length);
+      else if (menu === 'previous') setActiveIndex(current => (current - 1 + matches.length) % matches.length);
+      else {
+        const skill = matches[Math.min(activeIndex, matches.length - 1)];
+        if (skill) pickSkill(skill.name);
+      }
+      return;
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void send();
   };
 
   const queued = showQueueInHistory ? null : queue.find(message => message.id === queuedId.current);
   const composer = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, position: 'relative' }}>
+      {skills && pickerOpen && (
+        <Box sx={{ position: 'absolute', bottom: '100%', insetInline: 0, zIndex: 'popup', mb: 0.5 }}>
+          <SkillPicker
+            skills={matches}
+            installedCount={skills.skills.length}
+            query={query ?? ''}
+            activeIndex={activeIndex}
+            untrustedProject={skills.untrustedProject}
+            skillsUnavailable={skills.unavailable}
+            onPick={skill => pickSkill(skill.name)}
+            onTrustProject={() => void skills.trustProject()}
+          />
+        </Box>
+      )}
       {(draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 112, overflowY: 'auto' }}>
           <AttachmentRow
@@ -425,9 +516,18 @@ export function ReplyBox({
         maxRows={6}
         placeholder="Reply to this agent"
         value={text}
-        onChange={event => setText(event.target.value)}
+        onChange={event => {
+          setText(event.target.value);
+          setCaret(event.target.selectionStart);
+        }}
         onKeyDown={onKeyDown}
-        slotProps={{ textarea: { 'data-testid': 'orchestrator-peek-reply-input' } }}
+        slotProps={{
+          textarea: {
+            'data-testid': 'orchestrator-peek-reply-input',
+            ref: textareaRef,
+            onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => setCaret(event.currentTarget.selectionStart),
+          },
+        }}
       />
       {error && (
         <Typography level="body-xs" color="danger" data-testid="orchestrator-peek-error">
