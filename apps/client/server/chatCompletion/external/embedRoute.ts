@@ -575,9 +575,8 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         return res.status(403).json({ error: 'forbidden', error_description: 'Embed key organization not found' });
       }
 
-      // Identified mode: re-authorize client, grant and user on every turn, so a revocation
-      // lands mid-session rather than at token expiry.
-      // Also catches the raw-key path and an anonymous token minted before the key was switched.
+      // Signed-in only key: also catches the raw-key path and an anonymous token minted before the
+      // key was switched.
       if (ctx.identifiedOnly && !ctx.endUserId) {
         logEmbedEvent(logger, { event: 'sign_in_required', keyId: ctx.keyId, surface: 'chat' });
         return res.status(403).json({
@@ -585,6 +584,9 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
           error_description: 'This embed key only accepts signed-in (identified) sessions',
         });
       }
+
+      // Identified mode: re-authorize client, grant and user on every turn, so a revocation
+      // lands mid-session rather than at token expiry.
       let endUser: Awaited<ReturnType<typeof userRepository.findById>> = null;
       if (ctx.endUserId) {
         const loaded = await reauthorizeIdentifiedSession({

@@ -495,4 +495,36 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     expect(document.getElementById('b4m-sign-in')).toBeNull();
     expect(inputDisabled()).toBe(false);
   });
+
+  it('shows the Sign in gate when the chat route (not the mint) answers sign_in_required', async () => {
+    let chats = 0;
+    const fetchMock = setup(() => {
+      chats++;
+      return {
+        ok: false,
+        status: 403,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ error: 'sign_in_required' }),
+      };
+    });
+    type('q');
+    await vi.waitFor(() => expect(gateText()).toBe('Sign in to chat.'));
+    expect(lastBubble()).not.toBe('This chat is not available here.');
+    expect(inputDisabled()).toBe(true);
+    expect(chats).toBe(1);
+    expect(mints(fetchMock)).toBe(1);
+  });
+
+  it('still shows the generic message for any other 403 from the chat route', async () => {
+    setup(() => ({
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: 'forbidden' }),
+    }));
+    type('q');
+    await idle();
+    expect(lastBubble()).toBe('This chat is not available here.');
+    expect(gateText()).toBeUndefined();
+  });
 });

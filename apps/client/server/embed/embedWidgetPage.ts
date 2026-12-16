@@ -372,8 +372,16 @@ export const EMBED_WIDGET_JS = `(function () {
         return streamChat(true);
       }
       if (!res.ok) {
-        addBubble('b4m-msg-error', errorTextFor(res.status));
-        return;
+        // The chat route also answers sign_in_required (a raw key, or an anonymous session minted
+        // before the key became signed-in only), so read the code here too, not only on the mint.
+        return res.json().catch(function () { return {}; }).then(function (b) {
+          if (b && b.error === 'sign_in_required') {
+            sessionToken = null;
+            setSignInGate(true);
+            return;
+          }
+          addBubble('b4m-msg-error', errorTextFor(res.status));
+        });
       }
       var contentType = res.headers.get('content-type') || '';
       if (contentType.indexOf('text/event-stream') === -1 || !res.body) {
