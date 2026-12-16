@@ -55,7 +55,8 @@ export function LocalImageEndpointSettings({
   const [draft, setDraft] = useState('');
   useEffect(() => setDraft(endpoint ?? ''), [endpoint]);
   const loading = endpoint === undefined;
-  const changed = draft.trim() !== (endpoint ?? '');
+  // Main drops a trailing slash, so a draft differing only by one is the saved value.
+  const changed = draft.trim().replace(/\/+$/, '') !== (endpoint ?? '');
   return (
     <Stack spacing={1}>
       <Stack direction="row" spacing={1}>
