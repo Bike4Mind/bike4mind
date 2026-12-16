@@ -25,6 +25,7 @@ import {
   type LakeSpaceMembership,
 } from './resolveLakeReadAccess';
 import { membershipOrgIdsForTurn } from './membershipOrgIdsForTurn';
+import { spaceIdsForTurn } from './spaceIdsForTurn';
 
 /**
  * The minimal context the data-lake access resolver needs. The knowledge tools
@@ -502,7 +503,7 @@ export async function getDynamicDataLakeAccess(
         }
         const spaceIds =
           includeReaders && context.db.spaceMembership
-            ? await context.db.spaceMembership.liveSpaceIdsForUser(userId)
+            ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
             : [];
         reach = await grantedLakeReachForTurn(
           context,
@@ -878,7 +879,7 @@ export async function measureIdentityNamedExclusion(
       }
       const spaceIds =
         includeReaders && context.db.spaceMembership
-          ? await context.db.spaceMembership.liveSpaceIdsForUser(userId)
+          ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
           : [];
       reach = await grantedLakeReachForTurn(
         context,
