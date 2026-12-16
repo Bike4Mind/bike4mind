@@ -8,7 +8,7 @@ import { DEFAULT_TOOLSETS, OPT_IN_TOOLSETS, parseToolsets } from '../../toolsets
 import type { OperationName } from '../../transport/operations';
 import type { TransportResponse } from '../../transport/types';
 import { bobTools } from '.';
-import { BOB_UNAVAILABLE } from './shared';
+import { BOB_UNAVAILABLE, NO_API_ROUTE } from './shared';
 
 const RUN = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 const CMP = '2c5f39cb-3fb2-42e3-994f-1127e4ddb538';
@@ -88,6 +88,22 @@ describe('bob toolset', () => {
         expect(res.isError, name).toBe(true);
         expect(resultText(res)).toBe('Bob is not available on this server.');
       }
+    }
+  );
+
+  it.each(Object.entries(TOOL_ARGS))(
+    '%s answers the server catch-all 404 as "Bob is not available"',
+    async (name, args) => {
+      const catchAll = json(404, { error: 'No API route matches this path', request_id: 'req-1' });
+      expect(
+        resultText(
+          await call(
+            mockTransport(async () => catchAll),
+            name,
+            args
+          )
+        )
+      ).toBe(BOB_UNAVAILABLE);
     }
   );
 
@@ -195,6 +211,11 @@ describe('bob_read_site', () => {
   it('says how long to wait on a 429 that carries retryAfterMs', async () => {
     const busy = routed({ startBobRun: () => json(429, { error: 'Bob is busy', retryAfterMs: 4200 }) });
     expect(resultText(await call(busy, 'bob_read_site', { url: 'acme.io' }))).toBe('Bob is busy (retry after 5s).');
+  });
+
+  it('reads the wait message from `message` too', async () => {
+    const busy = routed({ startBobRun: () => json(503, { message: 'Too soon', retryAfterMs: 2000 }) });
+    expect(resultText(await call(busy, 'bob_read_site', { url: 'acme.io' }))).toBe('Too soon (retry after 2s).');
   });
 
   it('names the run to check when the start answer never arrived', async () => {
@@ -408,10 +429,19 @@ describe('bob_run and bob_compare jobs', () => {
   });
 
   it('report a missing job, Bob absent, and throw on a transient status', async () => {
-    expect(await bobRunJob.poll(RUN, ctxAnswering(json(404, { error: 'Run not found' })), signal)).toMatchObject({
-      state: 'failed',
-      missing: true,
-    });
+    for (const body of [{ error: 'Run not found' }, { message: 'Run not found' }]) {
+      expect(await bobRunJob.poll(RUN, ctxAnswering(json(404, body)), signal)).toMatchObject({
+        state: 'failed',
+        missing: true,
+      });
+    }
+    const catchAll = json(404, { error: NO_API_ROUTE, request_id: 'req-1' });
+    for (const [job, id] of [
+      [bobRunJob, RUN],
+      [bobCompareJob, CMP],
+    ] as const) {
+      expect(await job.poll(id, ctxAnswering(catchAll), signal)).toEqual({ state: 'failed', error: BOB_UNAVAILABLE });
+    }
     expect(await bobCompareJob.poll(CMP, ctxAnswering(NOT_SERVED), signal)).toEqual({
       state: 'failed',
       error: 'Bob is not available on this server.',

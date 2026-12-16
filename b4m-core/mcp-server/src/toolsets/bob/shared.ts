@@ -12,13 +12,18 @@ function bobMessage(res: TransportResponse): string {
   return '';
 }
 
+// Must match the catch-all 404 in apps/client/pages/api/[...unmatchedApiPath].ts, which a server without Bob answers.
+export const NO_API_ROUTE = 'No API route matches this path';
+
 /**
  * A deployment without Bob: the hosted transport answers 501 for a route it does not link, and over HTTP the route
- * is a 404 with no message (the CLI's mapBobApiError reads it the same way).
+ * is the catch-all 404, or a 404 with no message from a proxy in front of it.
  */
 export function isBobUnavailable(res: TransportResponse): boolean {
   if (res.status === 501) return true;
-  return res.status === 404 && bobMessage(res) === '';
+  if (res.status !== 404) return false;
+  const message = bobMessage(res);
+  return message === '' || message === NO_API_ROUTE;
 }
 
 /** A 2xx `{ ok: false, error }` is Bob refusing (the daily cap, credits), in its own words. */
