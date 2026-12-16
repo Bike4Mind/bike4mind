@@ -26,7 +26,7 @@ Use whole-number intervals with `s` (seconds), `m` (minutes), `h` (hours), or `d
 
 Add `--until` after the interval to end the loop at a time: a time today such as `18:00` or `6pm`, or an ISO date-time such as `2026-05-01T09:00`, at most 7 days ahead. No run starts at or after that time, and the loop then shows as ended.
 
-Without an interval, the model selects a delay after each run. Desktop asks it to end its final reply with `LOOP_NEXT: 5m`, using a valid interval between `30s` and `1d`. A missing or invalid decision pauses the loop instead of substituting a fixed delay. This scheduling decision uses the normal conversation model and credits, not a separate hidden request.
+Without an interval, the model selects a delay after each run. Desktop asks it to end its final reply with `LOOP_NEXT: <interval>` (for example `LOOP_NEXT: 5m`), using a whole-number interval between `30s` and `1d`. A missing or invalid decision pauses the loop instead of substituting a fixed delay. This scheduling decision uses the normal conversation model and credits, not a separate hidden request.
 
 ## Controls and safety
 

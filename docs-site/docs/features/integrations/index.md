@@ -8,7 +8,7 @@ tags: [integrations, github, slack, jira, confluence, mcp]
 
 # External Integrations
 
-Bike4Mind connects to the tools your team already uses - GitHub, Slack, Jira, and Confluence - so your AI agents can read, write, and act across your entire workflow.
+Bike4Mind connects to GitHub, Slack, Jira, and Confluence so your AI agents can read from and write to those services.
 
 ## Integration Matrix
 
@@ -73,7 +73,7 @@ Manage issues, sprints, and boards through AI-powered conversations with full JQ
 
 ### Confluence
 
-Create, search, and manage Confluence pages and spaces through natural language.
+Create, search, and manage Confluence pages, and browse spaces, through natural language.
 
 - [Confluence Integration Guide](./confluence-integration.md) - Setup and features
 - [Confluence MCP Tools Reference](./confluence-mcp-tools.md) - All 23 tools with CQL reference
@@ -87,7 +87,7 @@ Having issues? See the [Troubleshooting Guide](./troubleshooting.md) for common 
 If an integration is not responding, check the external service status:
 
 - [GitHub Status](https://www.githubstatus.com/)
-- [Slack Status](https://status.slack.com/)
+- [Slack Status](https://slack-status.com/)
 - [Atlassian Status](https://status.atlassian.com/) (Jira and Confluence)
 
 ## Related Documentation

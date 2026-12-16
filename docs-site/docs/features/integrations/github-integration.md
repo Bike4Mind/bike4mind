@@ -87,7 +87,7 @@ Search code with GitHub's search syntax, within the repositories you selected:
 
 | Action | What It Does |
 |---|---|
-| List projects | View all Projects v2 for an organization |
+| List projects | List an organization's Projects v2, a page at a time |
 | List fields | See project fields (Status, Priority, Size, etc.) with available options |
 | Get project item | View an issue's project field values |
 | Add to project | Add an issue to a project (required before updating fields) |

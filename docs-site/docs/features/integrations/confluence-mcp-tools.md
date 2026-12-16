@@ -10,7 +10,7 @@ tags: [confluence, mcp, tools, reference, api, cql]
 
 This reference documents all 23 Confluence MCP tools available through the Bike4Mind Atlassian integration, organized by category.
 
-Write tools (create, update, delete, comment, restriction and attachment-changing tools) show a preview first and run only after you confirm it.
+The tools that change content (creating, updating and deleting pages; creating, replying to, updating and deleting comments; adding and removing restrictions; uploading and deleting attachments) show a preview first and run only after you confirm it.
 
 ## Pages (7 tools)
 
@@ -77,22 +77,28 @@ Use the `inlineOriginalSelection` parameter in `confluence_create_comment` to cr
 
 | Tool | Description | Key Parameters |
 |---|---|---|
-| `confluence_list_attachments` | List all attachments on a page | `pageId`, `limit` |
-| `confluence_upload_attachment` | Upload a file to a page, up to 25 MB (supports Slack files; embeds the file in the page body) | `pageId`, `filename`, `content`, `slackFileUrl`, `mimeType`, `comment` |
+| `confluence_list_attachments` | List the attachments on a page | `pageId`, `limit` (default 50; values outside 1-100 are clamped to that range) |
+| `confluence_upload_attachment` | Upload a file to a page, up to 25 MB (supports Slack files; adds the file to the page body) | `pageId`, `filename`, `content`, `slackFileUrl`, `mimeType`, `comment` |
 | `confluence_download_attachment` | Download an attachment by ID (returns base64-encoded content) | `attachmentId` |
 | `confluence_delete_attachment` | Delete an attachment from a page | `attachmentId` |
 
 :::tip Embedding uploads in the page
-After an upload, the tool appends the file to the page body: images as an image, other file types with a file-viewer macro. If that step fails, the file stays attached and the tool reports the failure.
+After an upload, the tool appends the file to the page body: images as an image, other file types with a `view-file` macro. If that step fails, the file stays attached and the tool reports the failure.
 :::
 
 ## CQL Quick Reference
 
 CQL (Confluence Query Language) is used with `confluence_search`.
 
+:::info How confluence_search reads a query
+The tool treats a query as CQL only when it contains one of the lowercase words `type`, `space`, `text`, `title`, `created` or `modified` followed directly by `=` or `~`. Any other query, such as `label = "architecture"` or `lastModified >= startOfMonth()` on its own, is searched as a page title. A CQL query without a `type =` clause gets `type=page` added, and `spaceKey` adds `space=<key>` when the query has no space clause. Start a query with `type = page AND` to use the other fields below.
+:::
+
 ### Basic Syntax
 
-```
+A clause is a field, an operator and a value or function. Clauses combine with `AND`, `OR` and `NOT`, and parentheses set the order.
+
+```text
 field operator value [AND/OR field operator value]
 ```
 
@@ -100,16 +106,16 @@ field operator value [AND/OR field operator value]
 
 | Query | Description |
 |---|---|
-| `text ~ "deployment guide"` | Full-text search across all content |
+| `text ~ "deployment guide"` | Pages whose title, body or labels contain the text |
 | `space = "ENG" AND type = page` | Pages in a specific space |
-| `label = "architecture"` | Content with a specific label |
-| `creator = currentUser()` | Content you created |
-| `lastModified >= startOfMonth()` | Content modified since the start of this month |
-| `ancestor = 12345` | Pages under a specific parent page |
+| `type = page AND label = "architecture"` | Pages with a specific label |
+| `type = page AND creator = currentUser()` | Pages you created |
+| `type = page AND lastModified >= startOfMonth()` | Pages modified since the start of this month |
+| `type = page AND ancestor = 12345` | Pages under a specific page, at any depth |
 | `title = "API Documentation"` | Exact title match |
 | `title ~ "API"` | Title contains "API" |
-| `space = "ENG" AND label in ("api", "docs")` | Multiple label filter |
-| `type = page AND lastModified >= now("-4w")` | Pages modified in the last 4 weeks |
+| `space = "ENG" AND label in ("api", "docs")` | Pages in a space with either label |
+| `type = page AND created >= now("-4w")` | Pages created in the last 4 weeks |
 
 ### Operators
 
@@ -120,7 +126,7 @@ field operator value [AND/OR field operator value]
 | `~` | Contains (text search) | `text ~ "authentication"` |
 | `in` | In list | `label in ("api", "docs")` |
 | `not in` | Not in list | `space not in ("ARCHIVE")` |
-| `>=`, `<=` | Date/number comparison | `lastModified >= startOfMonth()` |
+| `>=`, `<=` | Range comparison, on fields that support it such as dates | `lastModified >= startOfMonth()` |
 
 ### Fields
 
@@ -132,7 +138,7 @@ field operator value [AND/OR field operator value]
 | `type` | Content type (for example page, blogpost, comment, attachment) | `type = page` |
 | `label` | Content labels | `label = "architecture"` |
 | `creator` | Content creator | `creator = currentUser()` |
-| `lastModified` | Last modification date | `lastModified >= now("-4w")` |
+| `lastModified` | Last modification date | `lastModified >= startOfMonth()` |
 | `created` | Creation date | `created >= startOfYear()` |
 | `ancestor` | Ancestor page ID (all descendants of that page) | `ancestor = 12345` |
 | `parent` | Direct parent page ID | `parent = 12345` |
@@ -151,12 +157,14 @@ All Confluence tools require the Atlassian OAuth connection. The integration req
 
 ## Rate Limits
 
-When Atlassian answers a request with `429`, Bike4Mind retries it once after the `Retry-After` delay (capped at 10 seconds) and then returns the error. Uploads are limited to 25 MB per file.
+When Atlassian answers a request with `429`, Bike4Mind retries it once and then returns the error. The retry waits for the `Retry-After` delay (5 seconds when Atlassian sends no usable delay), plus up to 1 second of random jitter, and never longer than 10 seconds in total. Attachment uploads and downloads are not retried. Uploads are limited to 25 MB per file.
 
 ## Error Handling
 
 - A `401` or `403` response is returned as "Confluence API returned 401" (or 403) with Atlassian's message, and a note that the OAuth token may have expired and that you should confirm you can view the page or space. Reconnect Atlassian in your profile **Integrations** tab if the token expired.
 - Any other error status is returned as "Confluence API Error", the status code, and Atlassian's message.
+- `confluence_upload_attachment` and `confluence_download_attachment` report their own errors: "Confluence attachment upload error" or "Failed to download attachment", with the status code.
+- A `403` when `confluence_create_comment` adds a page (footer) comment, or when `confluence_reply_to_comment` posts a reply, is returned as "Permission Denied (403). Check 'write:comment:confluence' scope." An inline comment (one with `inlineOriginalSelection`) gets the general "Confluence API returned 403" message instead.
 - Updating or deleting a comment you did not write is refused with "Permission Denied: You can only update your own comments." (or "delete").
 - A `429` response is retried once, as described under Rate Limits.
 

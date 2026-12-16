@@ -16,7 +16,7 @@ The GitHub webhook system provides:
 
 - **Organization-level webhook configuration** with an encrypted secret
 - **Per-user subscriptions** with event and repository filtering
-- **Delivery history** kept for 7 days, with a retry button for failed deliveries that stored their payload
+- **Delivery history** kept for 7 days, with a retry button on failed deliveries (a retry is accepted only when the payload was stored)
 - **Secret rotation** with an immediate switch to the new secret
 
 ## Getting Started
@@ -26,7 +26,7 @@ The GitHub webhook system provides:
 Organization owners create a webhook configuration that generates a unique URL for GitHub:
 
 1. Open your organization and go to **Integrations > Webhooks**
-2. Under **Select Events to Subscribe**, click the events you want. Leave all unselected to subscribe to all events.
+2. Under **Select Events to Subscribe**, click the events you want. If you leave all unselected, all 8 events in the picker are enabled.
 3. Click **Create Webhook Configuration**
 4. Copy the **Webhook URL** and the secret
 
@@ -51,7 +51,7 @@ Source: [GitHub: Creating webhooks](https://docs.github.com/en/webhooks/using-we
 Each team member subscribes individually:
 
 1. Go to **Profile > Integrations** and find **GitHub Webhook Subscriptions**
-2. Click **Subscribe to Organization**, choose the organization, and click **Subscribe**
+2. Click **Subscribe to Organization** (**Subscribe to Organization Webhook** when you have no subscriptions yet), choose the organization under **Select Organization**, and click **Subscribe**
 
 A subscription from this screen covers all repositories and all events. Where the messages go is set in your GitHub notification settings; see [GitHub Slack Notifications](../github-slack-notifications.md).
 
@@ -77,19 +77,19 @@ Bike4Mind processes these GitHub events. Any other event is acknowledged and ign
 | Event | What Bike4Mind does with it |
 |---|---|
 | `ping` | Logged; confirms the webhook is set up. No notification. |
-| `push` | Notifies subscribers about pushes to `main`, `master`, `develop` or a `release/` branch. Tag pushes, branch deletions and empty pushes are skipped, and the pusher is not notified. A subscriber receives it when its events list is empty or includes `push`. |
+| `push` | Notifies subscribers about pushes to `main`, `master`, `develop` or a `release/` branch. Tag pushes, branch deletions and pushes with no commits (other than a new branch) are skipped, and the pusher is not notified. A subscriber receives it when its events list is empty or includes `push`. |
 | `pull_request` | Opened (notifies the requested reviewers), merged (notifies the PR author unless they merged it), review requested (notifies the requested reviewer) |
 | `pull_request_review` | A submitted review that approves or requests changes notifies the PR author |
-| `pull_request_review_comment` | A created review comment notifies the PR author and anyone @mentioned in it |
-| `issues` | Opened, closed or assigned |
+| `pull_request_review_comment` | A created review comment by someone other than the PR author notifies the PR author and anyone @mentioned in it |
+| `issues` | Opened (notifies the assignees and the subscribers who receive `issues` events, except the author), closed (notifies the author when someone else closed it), assigned (notifies the assignee unless they assigned themselves) |
 | `issue_comment` | A created comment notifies the users it @mentions, on issues and PRs |
-| `workflow_run` | A completed run with a failure or success conclusion notifies the user who triggered it, subject to that user's CI notification settings |
+| `workflow_run` | A completed run notifies the user who triggered it: a failure when their **CI Failed** setting is on (on by default), a success only when their **CI Passed** setting is on (off by default) |
 | `check_run` | Received and logged; no notification is sent |
 | `check_suite` | Received and logged; no notification is sent |
 
 ## Subscription Management
 
-A subscription belongs to one user and one organization, and has these fields:
+A subscription belongs to one user and one organization. Its fields include:
 
 | Field | Description |
 |---|---|
@@ -116,7 +116,7 @@ Each organization can have up to **500** subscriptions. A user can have one subs
 
 ## Delivery Tracking
 
-Every processed event is recorded per subscription:
+An event is recorded for each enabled subscription that covers its repository. A current member's subscription whose events list excludes the event gets no record. Each record has:
 
 | Field | Description |
 |---|---|

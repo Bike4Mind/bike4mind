@@ -21,7 +21,7 @@ Write tools (create, update, delete, comment, assign, transition, watcher, link,
 | `jira_bulk_create_issues` | Create 1-50 issues or subtasks in a single call (preferred when creating 2 or more) | `issues[]` (each with `projectKey`, `summary`, `issueTypeName`, etc.) |
 | `jira_update_issue` | Update an existing issue's summary, description or labels (a non-empty `labels` list replaces the existing labels) | `issueKey`, `summary`, `description`, `labels[]` |
 | `jira_bulk_update_issues` | Update labels on 1-1,000 issues at once (ADD/REMOVE/SET) | `issueIdsOrKeys[]`, `labels` (`values[]` and `action`) |
-| `jira_search_issues` | Search issues using JQL with pagination and field selection (`maxResults` default 50, max 100) | `jql`, `startAt`, `maxResults`, `fields[]`, `expand[]` |
+| `jira_search_issues` | Search issues using JQL with field selection (`maxResults` default 50, max 100) | `jql`, `maxResults`, `fields[]`, `expand[]` |
 | `jira_delete_issue` | Delete an issue | `issueKey` |
 
 :::danger Destructive Actions
@@ -81,22 +81,22 @@ Always call `jira_get_transitions` first to get the available transition IDs, th
 | `jira_delete_attachment` | Delete an attachment from an issue | `attachmentId` |
 
 :::tip Slack File Sharing
-Use the `slackFileUrl` parameter to attach files shared in Slack directly to Jira issues without downloading them first.
+Use the `slackFileUrl` parameter to attach a file shared in Slack: when you confirm the upload, Bike4Mind downloads the file and attaches it to the Jira issue.
 :::
 
 ## Agile / Boards (10 tools)
 
 | Tool | Description | Key Parameters |
 |---|---|---|
-| `jira_list_boards` | List Jira boards visible to you (scrum, kanban or simple; requires a Jira Software license) | `projectKeyOrId`, `type`, `name`, `startAt`, `maxResults` |
+| `jira_list_boards` | List Jira boards visible to you, optionally filtered by type (`scrum`, `kanban` or `simple`) | `projectKeyOrId`, `type`, `name`, `startAt`, `maxResults` |
 | `jira_get_board` | Get details of a specific board | `boardId` |
 | `jira_list_sprints` | List sprints with state filtering (`future`, `active`, `closed`, `future,active` or `active,closed`) | `boardId`, `state`, `startAt`, `maxResults` |
 | `jira_get_sprint` | Get details of a specific sprint | `sprintId` |
-| `jira_create_sprint` | Create a new sprint for a Scrum board (created in the `future` state) | `name`, `boardId`, `goal`, `startDate`, `endDate` |
+| `jira_create_sprint` | Create a new sprint on a board (Jira creates it as a future sprint) | `name`, `boardId`, `goal`, `startDate`, `endDate` |
 | `jira_update_sprint` | Update sprint name, goal, dates, or state (start/close) | `sprintId`, `name`, `goal`, `startDate`, `endDate`, `state` |
 | `jira_get_sprint_issues` | Get all issues in a sprint with JQL filtering | `sprintId`, `jql`, `startAt`, `maxResults` |
-| `jira_move_issues_to_sprint` | Move up to 50 issues to a future or active sprint | `sprintId`, `issues[]` |
-| `jira_get_board_configuration` | Get board configuration (columns, WIP limits, swimlanes) | `boardId` |
+| `jira_move_issues_to_sprint` | Move up to 50 issues to an open or active sprint | `sprintId`, `issues[]` |
+| `jira_get_board_configuration` | Get board configuration (columns with their WIP limits, board filter and estimation settings) | `boardId` |
 | `jira_get_board_issues` | Get issues on a board with JQL and grouping (`groupBy`: `status`, `assignee` or `epic`) | `boardId`, `jql`, `groupBy`, `startAt`, `maxResults` |
 
 ## JQL Quick Reference
@@ -158,7 +158,7 @@ When Atlassian answers a request with `429`, Bike4Mind retries it once after the
 
 ## Error Handling
 
-When Jira answers with an error status, the tool returns the message `Jira API error (<status>): <response body>` to the assistant. Fix the cause the response describes, for example an invalid JQL query, a wrong issue key or missing project permissions. If Atlassian access has expired, reconnect Atlassian in **Profile > Integrations**.
+When Jira answers with an error status, the tool returns the message `Error: Jira API error (<status>): <response body>` to the assistant. Fix the cause the response describes, for example an invalid JQL query, a wrong issue key or missing project permissions. If Atlassian access has expired, reconnect Atlassian in **Profile > Integrations**.
 
 ## Related Documentation
 

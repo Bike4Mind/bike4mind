@@ -18,7 +18,7 @@ The Slack integration provides:
 - **Thread context** - agents read the thread they are called from
 - **Slash commands** - quick actions with `/b4m`, `/notebook`, `/channel` and `/paint`
 - **Cross-integration actions** - work with GitHub, Jira and Confluence from Slack
-- **Model configuration** - admins can set the AI model per organization and per channel
+- **Model configuration** - Slack workspace admins and owners can set the AI model defaults for the organization and per channel
 
 ## Available Agents
 
@@ -50,7 +50,7 @@ If the **Connect with Slack** button is not shown, ask an administrator to confi
 
 If you message the bot before linking, it replies with these instructions.
 
-When you ask to share a curated file, review the file and destination in the preview. Only you can click **Confirm** to publish its download link in that conversation. Click **Cancel** to discard it.
+When you ask to share a curated file, review the file and destination in the preview. Click **Confirm** to publish its download link in that conversation, or **Cancel** to discard it. Only the person who made the request can confirm or cancel; a click from anyone else is refused.
 
 ### Step 2: Start Using Agents
 

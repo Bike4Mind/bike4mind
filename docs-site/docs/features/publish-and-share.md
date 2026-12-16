@@ -18,7 +18,7 @@ Turn what you create in Bike4Mind into a shareable, hosted page. You can publish
 | **An artifact**      | The **Share** button on an artifact card in a chat, or **Publish...** in the actions menu of an artifact in the Artifacts library that is not live yet | `/p/u/{you}/{slug}`, or `/p/o/{organizationId}/{slug}` when published to your organization |
 | **A file (FabFile)** | API only: `POST /api/publish/fabfile` (see the API reference below)                                     | `/p/f/{id}`         |
 
-**Publish & Share** and **Share** open a dialog titled "Share". You choose who can see the page, then select **Create share link**. Nothing is published until you do. After that, the dialog title changes to "Shared & ready" and it shows the link and a share bar with **Bluesky**, **Twitter / X**, **LinkedIn**, **Copy Link**, **Copy Markdown** (replies and other content that has markdown) and **More...**.
+**Publish & Share** and **Share** open a dialog titled "Share". You choose who can see the page, then select **Create share link**. Nothing is published until you do. After that, the dialog title changes to "Shared & ready" and it shows the link and a share bar with **Bluesky**, **Twitter / X**, **LinkedIn**, **Copy Link**, **Copy Markdown** (replies only) and **More...**.
 
 ## How it works
 
@@ -27,7 +27,7 @@ Turn what you create in Bike4Mind into a shareable, hosted page. You can publish
 
 Published pages are served by the app with a Content-Security-Policy and a visibility check on every request.
 
-The Live Artifacts gear opens when you publish a page. Its reward becomes eligible after another signed-in account with a verified email views the page. Your own account must also meet the verification and account-age requirements shown in Gears.
+Publishing a page unlocks the publishing gear in Gears. Its reward is paid only after another signed-in account with a verified email views the page, and your own account must also meet the verification and account-age requirements shown in Gears.
 
 ## Publish a multi-file React app
 
@@ -69,7 +69,7 @@ Every published page is served with `noindex, nofollow` (as both an `X-Robots-Ta
 
 What the opt-out does _not_ affect:
 
-- **Link previews still work** for an ungated public page. The page keeps its Open Graph title and description tags whether or not the search listing is on. Pages behind a passphrase or domain gate do not carry them.
+- **Link previews still work** for an ungated public page. The page keeps its Open Graph title and description tags whether or not the search listing is on.
 - **The link still works.** Anyone you send it to can open it. Not being indexed is not access control.
 
 Changing the switch purges the CDN copy of the page. Note that removing a page from a search index that already crawled it is up to the search engine - use the gates below if the content is actually sensitive.
@@ -81,7 +81,7 @@ Never rely on a URL being hard to guess. If content shouldn't be seen by everyon
 ## Managing what you've published
 
 - **List:** `GET /api/publish/artifacts` returns your own pages, ungated public pages, and organization or project pages published under your organization or projects.
-- **Update:** change `title`, `description`, or `visibility` (owner/admin).
+- **Update:** change `title`, `description`, or `visibility` (the owner, an admin, or for an organization page an owner or manager of that organization).
 - **Link-card image:** set `shareImageUrl` (on upload-url or the update call) to an absolute `https://` URL of an image you host. Link previews show it instead of the deployment's default image. Signed, expiring links (S3 and GCS presigned, CloudFront signed and Azure SAS URLs) are rejected. Send `null` on the update call to remove it.
 - **Unpublish:** delete an item - it's soft-deleted and drops from all listings and stops serving (404). An ungated public page can keep serving from the edge cache until the purge completes. The slug becomes free to reuse.
 
@@ -101,7 +101,7 @@ window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' },
 - A search term is trimmed, lowercased and cut to 60 characters. Each page keeps counts for up to 100 distinct places; past that, searches are still counted but new places are not listed.
 - A page load sends at most 20 events, and the same search repeated within 2 seconds counts once.
 - Image saves and searches on your own page are not counted while you are signed in in that browser. If you are not signed in, they count like any visitor's.
-- Views of a public bundle page are reported by the page itself, so visitors whose browser does not run the page's script (most bots) are not counted, and neither are you while you are signed in in that browser.
+- Views of a public bundle page served from the shared cache are reported by the page itself, so visitors whose browser does not run the page's script are not counted, and neither are you while you are signed in in that browser.
 - Other views are counted when the page opens. Pages that require sign-in leave you out. A public reply or file page, a share link and an embed open without your sign-in, so your own visits there count.
 - Link-preview crawlers are never counted.
 - You see views, image saves, searches and the top places on the page's card in the **Live Artifacts** tab (image saves and searches appear once they are above zero). Counts are totals; nothing about the visitor is stored.
@@ -109,7 +109,7 @@ window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' },
 ## Safety notes
 
 - **Public means public.** Anyone with a public link can view it - don't publish anything you wouldn't post openly. Being absent from search results is not protection; see [Search engines](#search-engines).
-- **Published artifact bundles run on a separate origin.** Author JavaScript does execute, but never on the app's origin. On a normal deployment each artifact is framed from **its own per-artifact origin** (`{id}.usercontent.app.<domain>`) - that separate origin _is_ the isolation boundary, and it also isolates artifacts from each other. Because it is cross-origin to the app, code in the bundle cannot read the app's cookies or `localStorage`, and cannot call `/api/*` with your credentials. (Where that per-artifact host isn't provisioned, the bundle falls back to a same-origin `<iframe sandbox="allow-scripts">` `srcdoc` with **no** `allow-same-origin`, which puts it on an opaque origin instead. Both paths keep the app origin out of reach; they differ in mechanism.)
+- **Published artifact bundles never run on the app's origin.** Author JavaScript does execute. An ungated public bundle, on a deployment that provisions per-artifact hosts, is framed from **its own per-artifact origin** (`{id}.usercontent.app.<domain>`), which also isolates artifacts from each other. Every other bundle (gated, non-public, opened through a share link, or on a deployment without those hosts) runs in a sandboxed `srcdoc` iframe that allows scripts but not `allow-same-origin`, which puts it on an opaque origin. Either way, code in the bundle cannot read the app's cookies or `localStorage`, and cannot call `/api/*` with your credentials.
 - Bundles are validated at publish time: no `iframe`s, no `eval`/`new Function`/`document.write`, and assets/scripts must come from an allowlist.
 
 ## Publish a stored artifact with the v1 API
@@ -145,11 +145,11 @@ The gate and the visibility are written in the same request, so a gated page is 
 
 ### The page address
 
-The URL is absolute, for example `https://app.example.com/p/u/<userId>/<slug>`. The address contains your user id, so anyone who has the link can see that id. The address format is the same for every page you publish and does not change.
+The URL is absolute, for example `https://app.example.com/p/u/<userId>/<slug>`. The address contains your user id, so anyone who has the link can see that id. Every page you publish with the v1 API uses this format, and a republish keeps the address.
 
 ### The `artifacts:publish` scope
 
-- API keys created before this scope existed need `artifacts:publish` added. Creating a key with **Full access** includes it.
+- A key without `artifacts:publish` needs it added. Creating a key with **Full access** includes it.
 - The scope covers the three v1 routes above. It also applies when you call these web app routes with an API key: `POST /api/publish/artifact/upload-url`, `POST /api/publish/artifact/finalize`, `GET /api/publish/artifacts` and `/api/publish/artifacts/<id>`. Existing keys keep working on those routes for now; add `artifacts:publish` to any key you publish with.
 - The scope does not let a key read your stored artifacts. Add `notebooks:read` as well if the same key also lists or fetches artifacts through `/api/v1/artifacts`.
 

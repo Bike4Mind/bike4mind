@@ -46,7 +46,7 @@ driven by the pursuit of knowledge, with a flaw of suppressing emotions
 and a quirk of raising one eyebrow
 ```
 
-The CLI agent fills in personality fields from your description. Available personality dimensions:
+The `tavern_create_agent` tool takes these personality fields, which the CLI agent fills from your description:
 
 - **Motivations** - major and minor drives
 - **Flaw & quirk** - character imperfections and distinctive behaviors
@@ -118,7 +118,7 @@ Read an agent's activity history - their thoughts, conversations, and quest prog
 read Spock's notebook
 ```
 
-The CLI agent looks up the agent's ID with `tavern_list_agents` first.
+The notebook tool needs the agent's ID, and the CLI agent is instructed to look it up with `tavern_list_agents` first.
 
 ### Confidence Gates
 
@@ -174,7 +174,7 @@ View recent activity with the `/tavern` slash command:
 /tavern
 ```
 
-This shows up to the last 20 heartbeat log entries with timestamps, an action icon (an emoji), the agent name, the action and a text summary cut at 120 characters. With no entries yet it prints a short hint instead. Example output, with the icons left out:
+This shows up to the last 20 heartbeat log entries with timestamps, an action icon, the agent name, the action and a text summary cut at 120 characters. With no entries yet it prints a short hint instead. Example output, with the icons left out:
 
 ```
 Tavern Activity (last 3 of 3 entries):

@@ -20,7 +20,12 @@ Quick answers to the most common questions and problems. Click any item to expan
 3. **Use the code within 10 minutes.** The code email says it expires in 10 minutes. Select **Resend code** to get a new one.
 4. **Use Google or GitHub if that is how you signed up.** The login page offers **Google** and **GitHub** buttons.
 
-If your account has no password and was created with Google or GitHub, or your account or email domain is set up for an identity provider (SAML or Okta), entering your email redirects you to that provider instead of sending a code.
+Instead of sending a code, entering your email redirects you to a sign-in provider when:
+
+- Your account has no password and was created with Google or GitHub.
+- Your account uses Okta sign-in.
+- Your account uses SAML sign-in and your email domain is matched to an active identity provider.
+- You have no account yet and your email domain is matched to an active SAML or Okta identity provider.
 
 </details>
 
@@ -36,7 +41,7 @@ Your sign-in is kept in a refresh cookie. The session lasts 30 days from your la
 <details>
 <summary>SSO / identity provider login isn't working</summary>
 
-Identity providers are matched to your email domain and use SAML or Okta. When your account or email domain is set up for one, entering your email on the login page redirects you to it.
+Identity providers use SAML or Okta and are matched to your email domain. Entering your email on the login page redirects you to one when your account uses SAML or Okta sign-in, or when you have no account yet and your email domain is matched to an active identity provider. An existing account without SAML or Okta sign-in is not redirected to the identity provider, even if its email domain has one.
 
 1. **Confirm your identity provider account is active** - Check that you can sign in to the provider directly.
 2. **Ask an admin to check the provider** - Identity providers are configured by admins under **Admin > Trust and safety > Identity providers**.

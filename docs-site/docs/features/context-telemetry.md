@@ -8,7 +8,7 @@ tags: [telemetry, privacy, gdpr, settings]
 
 # Performance Telemetry
 
-Bike4Mind collects pseudonymized performance telemetry to monitor service reliability, detect anomalies, and optimize costs. This page explains what we collect, how we protect your privacy, and how to control your preferences.
+Bike4Mind collects pseudonymized performance telemetry to monitor service reliability and detect anomalies. This page explains what we collect, how we protect your privacy, and how to control your preferences.
 
 ## What We Collect
 
@@ -46,8 +46,8 @@ You can choose your telemetry level at any time in the **Help Improve Bike4Mind*
 - You can re-enable at any time
 
 ### Basic (default)
-- Operational metrics only: model selection, response times, token counts, tool success/failure rates
-- Excludes fields that could fingerprint your behavior: system prompt details, feature contributions, request metadata and capture errors
+- Operational metrics: model selection, response times, token counts, tool success/failure rates, cache use, costs, truncation and anomaly flags
+- Excludes fields that could fingerprint your behavior: system prompt details, feature contributions, request metadata, capture errors and raw tool error text
 
 ### Enhanced
 - Everything in Basic, plus detailed diagnostics: per-layer system prompt details (name, source, token count and whether it was included), what each feature contributed (tokens, time, success), request metadata (query complexity and counts of history messages, attached files and mementos, plus the names of enabled features), capture errors, and raw tool error text
@@ -62,7 +62,7 @@ You can choose your telemetry level at any time in the **Help Improve Bike4Mind*
 4. Bike4Mind deletes the telemetry it can identify from the last 90 days, then checks that none of it is left.
 5. When the check passes, the card shows "Deleted the telemetry we could identify from the last 90 days."
 
-If the deletion cannot be confirmed, the card says so and shows a **Retry deletion** button. Collection stays stopped while you retry. You can also click **None** and **Stop & Delete** again to run the deletion and the check again. If a retry still cannot confirm the deletion, contact support.
+If the deletion cannot be confirmed, the card says so and shows a **Retry deletion** button. Collection stays stopped while you retry. You can also click **None** and **Stop & Delete** again to run the deletion and the check again.
 
 The confirmation appears right after the deletion runs. It is not shown again after you reload the page.
 
@@ -83,5 +83,5 @@ Telemetry records are **automatically deleted after 90 days**. The cleanup runs 
 ## Your Rights
 
 - **Opt out at any time** - Switch to "None" to stop collection and delete the telemetry we can identify from the last 90 days. The settings card confirms the deletion, or offers a retry if it cannot
-- **Export your data** - Click **Export telemetry data** next to the telemetry level buttons to download a JSON file of all your telemetry records. The card shows "No telemetry data yet" if there are none. This does not include your notebooks or files; use **Export All** on the Notebooks and Knowledge Files cards in General settings for those
-- **Right to erasure** - Runs when you opt out. You only need to contact support if the card still cannot confirm the deletion after a retry
+- **Export your data** - At Basic or Enhanced, click **Export telemetry data** next to the telemetry level buttons to download a JSON file of the telemetry records we can identify as yours. The card shows "No telemetry data yet" if there are none. This does not include your notebooks or files; use **Export All** on the Notebooks and Knowledge Files cards in General settings for those
+- **Right to erasure** - Runs when you opt out
