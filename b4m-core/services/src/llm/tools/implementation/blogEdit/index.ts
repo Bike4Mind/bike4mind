@@ -1,8 +1,6 @@
 import { ToolContext, ToolDefinition } from '../../base/types';
 import { IUserDocument } from '@bike4mind/common';
-import { guardedFetch } from '../webfetch/guardedFetch';
-import { resolveBlogApiKey } from '../blogIntegration';
-import { canAskBlogConfirm } from '../blogPendingAction';
+import { canAskBlogConfirm, runBlogPendingAction } from '../blogPendingAction';
 
 interface BlogEditParams {
   postId: string;
@@ -28,69 +26,35 @@ async function editBlogPost(context: ToolContext, params: BlogEditParams): Promi
     throw new Error('blog_edit status must be "draft" or "published".');
   }
 
-  // We cannot tell whether a post is live, so every change except unpublishing waits for the user's click.
-  if (params.status !== 'draft') {
-    if (!canAskBlogConfirm(context)) {
-      throw new Error(
-        'This change needs the user to click Update, which this run cannot show. Ask the user to make it from Bike4Mind chat in the app or in their blog.'
-      );
-    }
-    const { postId, title, content, summary, tags, status, publishedAt } = params;
-    const actionParams = Object.fromEntries(
-      Object.entries({ postId, title, content, summary, tags, status, publishedAt }).filter(([, v]) => v !== undefined)
+  const { postId, title, content, summary, tags, status, publishedAt } = params;
+  const changes = Object.fromEntries(
+    Object.entries({ title, content, summary, tags, status, publishedAt }).filter(([, v]) => v !== undefined)
+  );
+  if (Object.keys(changes).length === 0) {
+    throw new Error('blog_edit needs at least one field to change.');
+  }
+
+  // A bare unpublish only hides the post, so it runs at once. We cannot tell whether a post is live,
+  // so every other change (including text sent along with an unpublish) waits for the user's click.
+  if (status === 'draft' && Object.keys(changes).length === 1) {
+    await runBlogPendingAction(user, { tool: 'blog_edit', params: { postId, status: 'draft' } });
+    return `Blog post unpublished. It is now a draft (Post ID: ${postId}).`;
+  }
+
+  if (!canAskBlogConfirm(context)) {
+    throw new Error(
+      'This change needs the user to click Update, which this run cannot show. Ask the user to make it from Bike4Mind chat in the app or in their blog.'
     );
-    await context.requestConfirmation!({ tool: 'blog_edit', params: actionParams, ts: Date.now() });
-    return 'Nothing changed yet. An "Update this blog post?" card is shown below; the change happens only if the user clicks Update.';
   }
-
-  const { baseUrl } = user.blogIntegration;
-  const apiKey = resolveBlogApiKey(user.blogIntegration.apiKey);
-
-  // Build update payload - only include fields that were provided
-  const updatePayload: Record<string, any> = {};
-  if (params.title !== undefined) updatePayload.title = params.title;
-  if (params.content !== undefined) updatePayload.content = params.content;
-  if (params.summary !== undefined) updatePayload.summary = params.summary;
-  if (params.tags !== undefined) updatePayload.tags = params.tags;
-  if (params.status !== undefined) updatePayload.status = params.status;
-  if (params.publishedAt !== undefined) updatePayload.publishedAt = params.publishedAt;
-
-  // Make HTTP PUT request to blog API (SSRF-guarded: baseUrl is user-supplied)
-  const response = await guardedFetch(`${baseUrl}/api/posts/${params.postId}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey,
-    },
-    body: JSON.stringify(updatePayload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Failed to edit blog post: ${response.status} ${response.statusText}. ${errorText}`);
+  try {
+    await context.requestConfirmation!({ tool: 'blog_edit', params: { postId, ...changes }, ts: Date.now() });
+  } catch (error) {
+    context.logger.warn('[blog_edit] Could not show the update card', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return 'Nothing changed. The Update card could not be shown; ask the user to try again.';
   }
-
-  const data = await response.json();
-  const post = data.post;
-
-  // Build success message
-  const changes: string[] = [];
-  if (params.title !== undefined) changes.push(`title updated to "${params.title}"`);
-  if (params.status !== undefined) changes.push(`status changed to ${params.status}`);
-  if (params.summary !== undefined) changes.push(`summary updated`);
-  if (params.tags !== undefined) changes.push(`tags updated to [${params.tags.join(', ')}]`);
-  if (params.content !== undefined) changes.push(`content updated`);
-  if (params.publishedAt !== undefined) {
-    const date = new Date(params.publishedAt).toISOString().split('T')[0];
-    changes.push(`publish date set to ${date}`);
-  }
-
-  const changesText = changes.length > 0 ? `\n\n📝 Changes:\n  - ${changes.join('\n  - ')}` : '';
-
-  // Return success message with URL if published
-  const publishedUrl = post.status === 'published' ? `\n\n🔗 URL: ${baseUrl}/blog/post/${params.postId}` : '';
-
-  return `✅ Blog post edited successfully!${changesText}${publishedUrl}\n\n📝 Post ID: ${params.postId}`;
+  return 'Nothing changed yet. An "Update this blog post?" card is shown below; the change happens only if the user clicks Update.';
 }
 
 export const blogEditTool: ToolDefinition = {
@@ -103,7 +67,7 @@ export const blogEditTool: ToolDefinition = {
     toolSchema: {
       name: 'blog_edit',
       description:
-        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, publish or unpublish it, or modify any post fields. Only provide the fields that need to be edited. Unpublishing (status draft) happens at once; every other change waits for the user to click Update on a card in the app chat.",
+        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, publish or unpublish it, or modify any post fields. Only provide the fields that need to be edited. Unpublishing (status draft with no other field) happens at once; every other change waits for the user to click Update on a card in the app chat.",
       parameters: {
         type: 'object',
         properties: {

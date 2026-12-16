@@ -1363,7 +1363,7 @@ ONLY call blog_publish directly if:
 Note: blog_publish saves a DRAFT. In the app chat it also shows the user a "Publish this post?" card; never say the post is live until the user confirms. Elsewhere, tell the user to publish it from their blog.
 
 ## Editing a post (blog_edit)
-- Unpublishing (status draft) happens at once.
+- Unpublishing (status draft and no other field) happens at once.
 - Any other change waits for the user to click Update on a card. Tell the user to click it; nothing changes until they do.
 
 Otherwise: USE blog_draft TOOL FIRST!`);

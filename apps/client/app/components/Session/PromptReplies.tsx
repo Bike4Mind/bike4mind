@@ -825,8 +825,19 @@ function blogCardText({ tool, params }: PendingActionButtonsProps['pendingAction
     heading: publishing ? 'Publish this post?' : 'Update this blog post?',
     note: tool === 'blog_edit' ? 'If the post is published, the change shows right away.' : '',
     title: str(params.title),
-    preview: preview.length > BLOG_PREVIEW_MAX ? `${preview.slice(0, BLOG_PREVIEW_MAX)}...` : preview,
+    preview:
+      preview.length > BLOG_PREVIEW_MAX
+        ? `${preview.slice(0, BLOG_PREVIEW_MAX)}... (first ${BLOG_PREVIEW_MAX} characters shown)`
+        : preview,
     tags: Array.isArray(params.tags) ? params.tags.filter(tag => typeof tag === 'string').join(', ') : '',
+    // Every changed field is listed so an Update click is never blind.
+    details: [
+      str(params.postId) && `Post ID: ${str(params.postId)}`,
+      str(params.summary) && `Summary: ${str(params.summary)}`,
+      typeof params.publishedAt === 'number' &&
+        `Publish date: ${new Date(params.publishedAt).toISOString().slice(0, 10)}`,
+      tool === 'blog_edit' && params.status === 'draft' && 'Status: draft (hidden from readers)',
+    ].filter((line): line is string => !!line),
     confirmLabel: publishing ? 'Publish' : 'Update',
   };
 }
@@ -1003,6 +1014,11 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
               Tags: {blog.tags}
             </Typography>
           )}
+          {blog.details.map(line => (
+            <Typography key={line} level="body-xs" sx={{ mt: 0.5 }}>
+              {line}
+            </Typography>
+          ))}
         </Box>
       ) : (
         <Typography level="body-sm" sx={{ mb: 1.5, fontWeight: 'md' }}>
