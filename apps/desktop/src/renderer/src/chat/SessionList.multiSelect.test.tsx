@@ -248,6 +248,21 @@ describe('SessionList multi-select', () => {
     expect(selectedIds()).toEqual([]);
   });
 
+  it('offers Unarchive when every selected session is archived, and unarchives them', async () => {
+    const archived = [summary('s1', 'One', { archived: true }), summary('s2', 'Two', { archived: true }), SESSIONS[2]];
+    await mount(archived);
+    act(() => query('sidebar-archived-btn')?.click());
+    await settle();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    await openRowMenu('s1');
+    expect(query('chat-bulk-archive-btn')?.textContent).toContain('Unarchive');
+    act(() => query('chat-bulk-archive-btn')?.click());
+    await settle();
+    expect(onToggleArchived.mock.calls.map(([session]) => session.id).sort()).toEqual(['s1', 's2']);
+    expect(selectedIds()).toEqual([]);
+  });
+
   it('bulk Delete asks first, stating the count, then deletes every selected session', async () => {
     await mount();
     await clickRow('s1', PRIMARY);

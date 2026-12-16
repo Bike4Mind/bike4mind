@@ -433,6 +433,8 @@ interface RowProps extends NestProps {
   bulk?: boolean;
   /** Every selected session is pinned, so the bulk menu offers Unpin. */
   bulkUnpin?: boolean;
+  /** Every selected session is archived, so the bulk menu offers Unarchive. */
+  bulkUnarchive?: boolean;
 }
 
 /** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
@@ -510,7 +512,7 @@ function MoveToItems({
   );
 }
 
-function BulkItems({ unpin, actions }: { unpin: boolean; actions: RowActions }) {
+function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: boolean; actions: RowActions }) {
   return (
     <>
       <MenuItem onClick={actions.bulkPin} data-testid="chat-bulk-pin-btn" data-shortcut="P" aria-keyshortcuts="P">
@@ -523,7 +525,7 @@ function BulkItems({ unpin, actions }: { unpin: boolean; actions: RowActions }) 
         data-shortcut="A"
         aria-keyshortcuts="A"
       >
-        <Box sx={{ flex: 1 }}>Archive</Box>
+        <Box sx={{ flex: 1 }}>{unarchive ? 'Unarchive' : 'Archive'}</Box>
         <MenuShortcut letter="A" />
       </MenuItem>
       {actions.bulkDelete && (
@@ -671,6 +673,7 @@ const SessionRow = memo(function SessionRow({
   multiSelected = false,
   bulk = false,
   bulkUnpin = false,
+  bulkUnarchive = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move'>('main');
@@ -759,7 +762,7 @@ const SessionRow = memo(function SessionRow({
               </MenuButton>
               <Menu size="sm" placement="bottom-end" onKeyDown={onRowMenuKeyDown} sx={{ minWidth: 200 }}>
                 {bulk ? (
-                  <BulkItems unpin={bulkUnpin} actions={actions} />
+                  <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
                 ) : menuView === 'move' ? (
                   <MoveToItems
                     session={session}
@@ -1577,16 +1580,20 @@ export function SessionList({
   target.current = latest;
 
   const bulk = selection.size > 1;
-  const allSelectedPinned = useMemo(() => {
-    if (selection.size < 2) return false;
+  const [allSelectedPinned, allSelectedArchived] = useMemo(() => {
+    if (selection.size < 2) return [false, false];
     let found = false;
-    for (const session of ordered) {
+    let pinned = true;
+    let archived = true;
+    // `ordered` leaves out the Archived block, whose rows can be selected too.
+    for (const session of [...ordered, ...sections.archived]) {
       if (!selection.has(session.id)) continue;
-      if (!session.pinned) return false;
       found = true;
+      pinned &&= !!session.pinned;
+      archived &&= !!session.archived;
     }
-    return found;
-  }, [ordered, selection]);
+    return [found && pinned, found && archived];
+  }, [ordered, sections.archived, selection]);
 
   useEffect(() => setSelection(NO_SELECTION), [mode]);
 
@@ -1664,7 +1671,9 @@ export function SessionList({
         setSelection(NO_SELECTION);
       },
       bulkArchive: () => {
-        for (const session of selectedSessions()) if (!session.archived) target.current.onToggleArchived(session);
+        const chosen = selectedSessions();
+        const archive = !chosen.every(session => session.archived);
+        for (const session of chosen) if (!!session.archived !== archive) target.current.onToggleArchived(session);
         setSelection(NO_SELECTION);
       },
       ...(canDeleteMany
@@ -1701,7 +1710,12 @@ export function SessionList({
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);
-    return { multiSelected: chosen, bulk: bulk && chosen, bulkUnpin: allSelectedPinned && chosen };
+    return {
+      multiSelected: chosen,
+      bulk: bulk && chosen,
+      bulkUnpin: allSelectedPinned && chosen,
+      bulkUnarchive: allSelectedArchived && chosen,
+    };
   };
 
   /**
