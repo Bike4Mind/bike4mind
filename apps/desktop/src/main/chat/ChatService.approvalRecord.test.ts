@@ -805,7 +805,7 @@ describe('ChatService approval record', () => {
       await awaitCall('escape-1', 'done');
       expect(rememberAllows).toHaveBeenCalledExactlyOnceWith([SANDBOX_ESCAPE_RULE]);
 
-      await outside('escape-2', 'head -1 notes.txt', 'ask');
+      await outside('escape-2', 'head -1 notes.txt', 'auto');
       const second = await awaitCall('escape-2', 'done');
       expect(second.approval).toMatchObject({ asked: false, decidedBy: { kind: 'rule', rule: SANDBOX_ESCAPE_RULE } });
 
@@ -1235,7 +1235,7 @@ describe('ChatService approval record', () => {
 
       const index = streams.length;
       const next = await service.createSession();
-      await service.setApprovalMode(next.id, 'ask');
+      await service.setApprovalMode(next.id, 'auto');
       await service.send(next.id, 'go');
       await vi.waitUntil(() => streams.length > index, { timeout: 5000, interval: 5 });
       useTool(streams[index], 'c2', 'gh pr edit 747 --title "Updated title"');

@@ -37,10 +37,11 @@ When a call needs your approval, a card shows what the agent wants to do.
 - The menu beside **Allow once** has more choices:
   - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
-  - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
+  - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
 - A shell command that needs approval to run outside the sandbox offers **Always allow**. This saves the `SandboxEscape` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
 - A shell command that needs approval to send a change to another service offers **Always allow**. This saves the `OutboundWrite` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore prompts for outbound shell writes.
+- Each saved shell rule covers only its own effect. Other effects in the same command still follow the chat's approval mode and may require approval.
 - An irreversible action can only be allowed once.
 
 To keep a record, choose **Help > Export approval log...**.

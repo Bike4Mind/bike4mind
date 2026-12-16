@@ -3,6 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { scratchDirectory } from '../scratchDirectory';
 import { ApprovalGate } from '../tools/ApprovalGate';
 import { bashBackground } from '../tools/backgroundTools';
@@ -32,7 +33,14 @@ import type { EvalItem } from './labelled/types';
 import PINNED_VERDICTS from './labelled/verdicts.json';
 import { sandboxDenialRecord } from '../tools/sandboxDenialRecord';
 import { mcpApprovalFacts } from './mcpApproval';
-import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  compileRule,
+  DESKTOP_USER_SOURCE_ID,
+  parseRule,
+  PermissionRuleSet,
+} from './rules';
 
 // The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
 vi.mock('node:child_process', async original =>
@@ -145,13 +153,16 @@ function toolFor(name: string): ToolDefinition {
   return tool;
 }
 
-function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>): PermissionRuleSet {
+function ruleSet(
+  lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>,
+  source = { id: 'labelled', label: 'labelled rules' }
+): PermissionRuleSet {
   const base = { home: workspace.home, root: workspace.main, cwd: workspace.main };
   const compiled: CompiledRule[] = [];
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list]) {
-      const parsed = parseRule(text);
-      const rule = parsed.ok ? compileRule(parsed.rule, list, { id: 'labelled', label: 'labelled rules' }, base) : null;
+      const parsed = parseRule(text, { native: source.id === DESKTOP_USER_SOURCE_ID, list });
+      const rule = parsed.ok ? compileRule(parsed.rule, list, source, base) : null;
       if (rule) compiled.push(rule);
     }
   }
@@ -294,6 +305,40 @@ const verdicts = async (item: EvalItem, rules?: PermissionRuleSet): Promise<(str
   for (const mode of MODES) decided.push((await labelledItem(item, mode, rules))?.decision.verdict);
   return decided;
 };
+
+it.each([
+  [SANDBOX_ESCAPE_RULE, 'escape', 'sandbox-escape'],
+  [OUTBOUND_WRITE_RULE, 'remote-write', 'outbound-write'],
+] as const)('keeps Ask mode for other effects when %s applies', (rule, effect, reason) => {
+  const name = 'bash_execute';
+  const prompt: ApprovalPrompt = {
+    key: 'mixed-effects',
+    detail: 'Mixed-effect shell call',
+    effects: [effect],
+    reasonCodes: [reason],
+    always: {
+      namespace: name,
+      commands: [{ text: 'command', pattern: 'command *', coverable: true }],
+      directories: [],
+    },
+  };
+  const rules = ruleSet({ allow: [rule], ask: [], deny: [] }, { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' });
+  const { decision } = decideCall({
+    name,
+    prompt,
+    subject: permissionSubject({ name, input: {} }, prompt, { roots: [workspace.main] }),
+    rules,
+    command: undefined,
+    mode: 'ask',
+    looping: false,
+    sessionId: 'mixed-effects',
+  });
+  expect(decision.verdict).toBe('ask');
+  expect(decision.parts).toMatchObject([
+    { kind: 'command', effect: 'write', step: 'mode', verdict: 'ask' },
+    { kind: 'call', effect, step: 'allow-rule', verdict: 'allow', rule },
+  ]);
+});
 
 describe('the live decision on the labelled sets', () => {
   it('runs a plain read in Approve for me and Full access, and asks in Ask', async () => {

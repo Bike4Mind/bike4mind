@@ -130,7 +130,7 @@ export function decideCall(call: CallToDecide): CallDecision {
   const namedSite =
     Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
   const decision = decide({
-    mode: (sandboxEscapeRule || outboundWriteRule) && mode === 'ask' ? 'auto' : mode,
+    mode,
     parts,
     looping: stuck,
     namedSite,
