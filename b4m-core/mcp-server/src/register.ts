@@ -9,6 +9,7 @@ import type { Tool } from './tool';
 import type { ToolsetId } from './toolsets';
 import { aboutTools } from './toolsets/about';
 import { agentTools } from './toolsets/agents';
+import { bobTools } from './toolsets/bob';
 import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
 import { chatTools } from './toolsets/chat';
@@ -43,6 +44,7 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...projectTools,
   ...researchTools,
   ...agentTools,
+  ...bobTools,
 ];
 export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];

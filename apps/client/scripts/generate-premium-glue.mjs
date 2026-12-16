@@ -19,6 +19,7 @@
  *   app/premium-generated/premiumToolDisplayLabels.generated.ts - overlay tool display names
  *   app/premium-generated/premiumToolRunningCopy.generated.ts - overlay tool loading copy
  *   server/premium-generated/premiumContracts.generated.ts - API contract contributions
+ *   server/premium-generated/premiumApiRouteLoaders.generated.ts - lazy loaders for the API stubs
  *   server/premium-generated/deploymentOpenApi.generated.ts - deployment spec patch (null form)
  *
  * plus packages/scripts/migrate/migrations/core.generated.ts, the core migrations registry built
@@ -1764,6 +1765,7 @@ function generateApiStubs(packages) {
 
   // No packages -> zero stubs (the "absent" form for API routes).
   const pagesApiRoot = resolve(pagesApiDir);
+  const written = [];
   for (const pkg of packages) {
     if (!pkg.contributions.apiRouteStubs) continue;
     for (const stub of pkg.contributions.apiRouteStubs) {
@@ -1803,8 +1805,28 @@ function generateApiStubs(packages) {
         outPath,
         `${GENERATED_BANNER}// Source: ${pkg.name} via b4mContributions.apiRouteStubs\nexport { default } from '${exportFrom}';\n${configExport}`
       );
+      written.push(rel.split(sep).join('/').replace(/\.ts$/, ''));
     }
   }
+  return written;
+}
+
+// The hosted MCP transport dispatches an operation in-process by importing its route, but a
+// committed import of a stub above breaks every build without the overlay. This map is the one
+// place those imports live: keyed by served path in OPERATIONS form (`/api/x/{id}`), `{}` when
+// nothing is linked. Read by apps/client/server/mcp/hosted/operationHandlers.ts.
+// Must run after generateServerHandlerStubs, which wipes server/premium-generated/.
+function generateApiRouteLoaders(stubs) {
+  const outPath = join(CLIENT_ROOT, 'server/premium-generated/premiumApiRouteLoaders.generated.ts');
+  const entries = stubs.map(rel => {
+    const servedPath = `/api/${rel.replace(/(^|\/)index$/, '')}`.replace(/\/$/, '').replace(/\[(\w+)\]/g, '{$1}');
+    return `  ${JSON.stringify(servedPath)}: () => import('@pages/api/${rel}'),\n`;
+  });
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nimport type { RouteLoader } from '@server/mcp/hosted/operationHandlers';\n\n` +
+      `export const premiumApiRouteLoaders: Readonly<Record<string, RouteLoader>> = {${entries.length ? `\n${entries.join('')}` : ''}};\n`
+  );
 }
 
 // --- Generate server handler stubs ---
@@ -3006,8 +3028,9 @@ generateNavItems(linkedPackages);
 generateRouteIndexing(linkedPackages);
 generateNotebookSidenavs(linkedPackages);
 generateReplyAccessories(linkedPackages);
-generateApiStubs(linkedPackages);
+const apiStubs = generateApiStubs(linkedPackages);
 generateServerHandlerStubs(linkedPackages);
+generateApiRouteLoaders(apiStubs);
 generatePartnerSignupHooks(linkedPackages);
 // Relative-import glue the server and workers load at runtime: linked packages only too. The
 // relative path itself resolves without a link, but the overlay source's own imports resolve only

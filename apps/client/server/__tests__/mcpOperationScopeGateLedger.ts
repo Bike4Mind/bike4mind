@@ -17,3 +17,19 @@ export const PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
  * The tool that calls it must degrade on the 403.
  */
 export const MCP_KEY_REFUSED: Readonly<Record<string, string>> = {};
+
+/**
+ * Operations whose route is OPTIONAL_ROUTE in operationHandlers.ts: no route file in this tree for the gate to run,
+ * and a deployment that does not link it answers 501.
+ */
+const ADD_ON_ROUTE =
+  'Served by an add-on route outside this repository, loaded only where a deployment links it; that route enforces its own scope.';
+export const OPTIONAL_ROUTES: Readonly<Record<string, string>> = {
+  getBobComparison: ADD_ON_ROUTE,
+  getBobQuota: ADD_ON_ROUTE,
+  getBobRun: ADD_ON_ROUTE,
+  listBobReports: ADD_ON_ROUTE,
+  recheckBob: ADD_ON_ROUTE,
+  startBobComparison: ADD_ON_ROUTE,
+  startBobRun: ADD_ON_ROUTE,
+};

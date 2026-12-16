@@ -90,7 +90,7 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { createInProcessTransport, dispatchUserAgent } from './inProcessTransport';
-import { OPERATION_HANDLERS } from './operationHandlers';
+import { OPERATION_HANDLERS, OPTIONAL_ROUTE } from './operationHandlers';
 
 const USER_ID = '65a000000000000000000001';
 const outer = {
@@ -110,12 +110,14 @@ function withKey(scopes: readonly string[]) {
   });
 }
 
-const transport = (handlers?: Parameters<typeof createInProcessTransport>[0]['handlers'], signal?: AbortSignal) =>
+type Options = Parameters<typeof createInProcessTransport>[0];
+const transport = (handlers?: Options['handlers'], signal?: AbortSignal, optionalRoutes?: Options['optionalRoutes']) =>
   createInProcessTransport({
     outer,
     signal: signal ?? new AbortController().signal,
     mcpClient: 'claude-code',
     handlers,
+    optionalRoutes,
   });
 
 beforeEach(() => {
@@ -181,6 +183,32 @@ describe('createInProcessTransport through real routes', () => {
     expect(res.status).toBe(501);
     expect(mockValidate).not.toHaveBeenCalled();
   });
+});
+
+describe('createInProcessTransport optional routes', () => {
+  it('answers 501 "not available on this server" when the deployment does not serve the route', async () => {
+    const res = await transport({ getMe: OPTIONAL_ROUTE }, undefined, {}).call('getMe');
+    expect(res).toMatchObject({ status: 501, json: { error: 'getMe is not available on this server.' } });
+    expect(mockValidate).not.toHaveBeenCalled();
+  });
+
+  it('runs the linked route keyed by its OPERATIONS path, with params, query and body intact', async () => {
+    const seen = vi.fn();
+    const handler = baseApi({ requiredScopes: [ApiKeyScope.ARTIFACTS_PUBLISH] }).post((req, res) => {
+      seen({ method: req.method, url: req.url, query: req.query, body: req.body });
+      res.status(202).json({ ok: true });
+    });
+    const res = await transport({ publishArtifact: OPTIONAL_ROUTE }, undefined, {
+      '/api/v1/artifacts/{id}/publish': async () => ({ default: handler }),
+    }).call('publishArtifact', { params: { id: 'a1' }, query: { view: 'agent' }, body: { title: 't' } });
+    expect(res).toMatchObject({ status: 202, json: { ok: true } });
+    expect(seen).toHaveBeenCalledWith({
+      method: 'POST',
+      url: '/api/v1/artifacts/a1/publish?view=agent',
+      query: expect.objectContaining({ id: 'a1', view: 'agent' }),
+      body: { title: 't' },
+    });
+  }, 60_000);
 });
 
 describe('createInProcessTransport dispatch mechanics', () => {
