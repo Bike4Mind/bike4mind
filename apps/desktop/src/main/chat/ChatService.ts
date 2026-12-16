@@ -2,6 +2,7 @@ import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
 import type { SandboxRunReport } from './tools/sandboxRunNote';
+import type { GitHubGrant } from './tools/githubGrant';
 import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
@@ -4891,6 +4892,9 @@ export class ChatService {
       : { session: claimed };
     if ('error' in settled) return { ok: false, error: settled.error };
     const existing = settled.session;
+    // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
+    // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
+    if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -7739,6 +7743,7 @@ export class ChatService {
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
             proxyDeferred: gated.proxyDeferred,
+            githubGrant: gated.githubGrant,
             ...(gated.sandboxRoute === 'proxy' || gated.sandboxed ? { callId: call.id } : {}),
             // Ignored only when the call ran in the sandbox with no escape card; otherwise the flag was honored.
             ...(gated.input.unsandboxed === true
@@ -10013,6 +10018,7 @@ export class ChatService {
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
       proxyDeferred?: ProxyDeferral;
+      githubGrant?: GitHubGrant;
       /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
       callId?: string;
       unsandboxedFlag?: 'honored' | 'ignored';
@@ -10049,6 +10055,7 @@ export class ChatService {
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
+        ...(details.githubGrant ? { githubGrant: details.githubGrant } : {}),
         ...(details.callId ? { callId: details.callId } : {}),
         ...(details.unsandboxedFlag ? { unsandboxedFlag: details.unsandboxedFlag } : {}),
         approval,
@@ -10071,6 +10078,7 @@ export class ChatService {
         networkHosts: report.networkHosts,
         ...(report.fallback ? { proxyFallback: report.fallback } : {}),
         ...(report.install ? { proxyWrites: report.install.proxyWrites, sessionCode: report.install.sessionCode } : {}),
+        ...(report.github ? { github: report.github } : {}),
       })
       .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
@@ -10263,6 +10271,7 @@ export class ChatService {
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
     const proxyDeferred = prompt.proxyDeferred;
+    const githubGrant = prompt.githubGrant;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -10288,6 +10297,7 @@ export class ChatService {
           sandboxed,
           sandboxRoute,
           proxyDeferred,
+          githubGrant,
         };
       }
     }
@@ -10607,6 +10617,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10633,6 +10644,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10647,6 +10659,7 @@ export class ChatService {
       sandboxed,
       sandboxRoute,
       proxyDeferred,
+      githubGrant,
     };
   }
 
@@ -12392,6 +12405,8 @@ interface ApprovalOutcome {
   sandboxRoute?: SandboxRoute;
   /** A proxyable call kept on the `network` route for now. For the approval log. */
   proxyDeferred?: ProxyDeferral;
+  /** A `proxy` route given the GitHub read grant. For the approval log. */
+  githubGrant?: GitHubGrant;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */

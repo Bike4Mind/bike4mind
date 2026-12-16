@@ -10,6 +10,7 @@ import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
 import type { SandboxRunReport } from './sandboxRunNote';
+import type { GitHubGrant } from './githubGrant';
 import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
@@ -889,6 +890,8 @@ export interface ApprovalPrompt {
   networkProxyable?: true;
   /** A proxyable call kept on the `network` route for now, and why (sandboxRouting.ts `proxyDeferral`); logged only. */
   proxyDeferred?: ProxyDeferral;
+  /** A `proxy` route given the GitHub read grant (sandboxRouting.ts `githubReadGrant`); logged only. */
+  githubGrant?: GitHubGrant;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
