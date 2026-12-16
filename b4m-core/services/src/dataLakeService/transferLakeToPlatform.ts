@@ -107,18 +107,26 @@ export async function transferLakeToPlatform(
     }
   }
 
-  const priorOwners = grants
-    .filter(g => g.principalType === 'user' && g.role === 'owner' && g.principalId !== PLATFORM_LAKES_SYSTEM_USER_ID)
-    .map(g => g.principalId);
-  const hadPrincipalGrant = grants.some(
-    g => g.principalType === 'user' && g.role === 'owner' && g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID
-  );
   const atomically = runAtomically ?? (<T>(fn: () => Promise<T>) => fn());
 
   const fenced = await withLakeMemoryFence(
     lake.id,
     async () => {
       const grantsChanged = await atomically(async () => {
+        // Read inside the unit: an ownership offer accepted since the eligibility check above has
+        // already changed the owners, and demoting a stale list would leave the new owner in place.
+        const liveGrants = await loadActiveLakeGrants(lake, { db });
+        const priorOwners = liveGrants
+          .filter(
+            g => g.principalType === 'user' && g.role === 'owner' && g.principalId !== PLATFORM_LAKES_SYSTEM_USER_ID
+          )
+          .map(g => g.principalId);
+        const hadPrincipalGrant = liveGrants.some(
+          g => g.principalType === 'user' && g.role === 'owner' && g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID
+        );
+        const pending = await db.ownershipOffers.findPendingForLake(lake.id);
+        const offerCancelled = pending ? (await db.ownershipOffers.resolve(pending.id, 'cancelled')) !== null : false;
+
         await db.dataLakeAccessGrants.upsertGrant({
           dataLakeId: lake.id,
           principalType: 'user',
@@ -142,7 +150,24 @@ export async function transferLakeToPlatform(
             ...(input.budgetUsd !== undefined ? { researchBudgetMonthlyUsd: input.budgetUsd } : {}),
           });
         }
-        return !hadPrincipalGrant || demoted.length > 0 || !alreadyPlatform || budgetMoves;
+        const changed = !hadPrincipalGrant || demoted.length > 0 || !alreadyPlatform || budgetMoves || offerCancelled;
+        if (changed) {
+          const changes: ILakeConfigFieldChange[] = [
+            ...diffLakeConfig(lake, {
+              ...lake,
+              ownerKind: 'platform',
+              ...(input.budgetUsd !== undefined ? { researchBudgetMonthlyUsd: input.budgetUsd } : {}),
+            }),
+          ];
+          const ownership = priorOwners.length > 0 ? ownershipChange(priorOwners, PLATFORM_LAKES_SYSTEM_USER_ID) : null;
+          if (ownership) changes.push(ownership);
+          // Committed with the flag, so a failure in the steps below cannot lose the row on retry.
+          await recordLakeConfigChange(
+            { actor, lake, grants: liveGrants, action: 'transfer-to-platform', changes },
+            { db, logger }
+          );
+        }
+        return changed;
       });
 
       const stamped = await db.fabFiles.stampDataLakeTagOnPrefixOnlyMembers(
@@ -156,24 +181,6 @@ export async function transferLakeToPlatform(
     rehome
   );
 
-  const pending = await db.ownershipOffers.findPendingForLake(lake.id);
-  let offerCancelled = false;
-  if (pending) offerCancelled = (await db.ownershipOffers.resolve(pending.id, 'cancelled')) !== null;
-
-  const changed = fenced || offerCancelled;
   const updated = (await db.dataLakes.findById(lake.id)) ?? lake;
-  if (!changed) return { changed: false, lake: updated };
-
-  const changes: ILakeConfigFieldChange[] = [
-    ...diffLakeConfig(lake, {
-      ...lake,
-      ownerKind: 'platform',
-      ...(input.budgetUsd !== undefined ? { researchBudgetMonthlyUsd: input.budgetUsd } : {}),
-    }),
-  ];
-  const ownership = priorOwners.length > 0 ? ownershipChange(priorOwners, PLATFORM_LAKES_SYSTEM_USER_ID) : null;
-  if (ownership) changes.push(ownership);
-
-  await recordLakeConfigChange({ actor, lake, grants, action: 'transfer-to-platform', changes }, { db, logger });
-  return { changed: true, lake: updated };
+  return { changed: fenced, lake: updated };
 }

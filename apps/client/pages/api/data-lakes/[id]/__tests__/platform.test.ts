@@ -65,7 +65,7 @@ describe('POST /api/data-lakes/[id]/platform', () => {
       expect.objectContaining({ userId: 'user-a', isAdmin: true }),
       'lake1',
       { budgetUsd: 12 },
-      expect.anything()
+      expect.objectContaining({ runAtomically: expect.any(Function) })
     );
     expect(res.json).toHaveBeenCalledWith({ data: { id: 'lake1' } });
   });

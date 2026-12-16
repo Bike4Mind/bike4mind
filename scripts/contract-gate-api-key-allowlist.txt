@@ -335,7 +335,6 @@ apps/client/pages/api/data-lakes/[id]/lake-memory.ts
 apps/client/pages/api/data-lakes/[id]/lifecycle.ts
 apps/client/pages/api/data-lakes/[id]/membership-decisions.ts
 apps/client/pages/api/data-lakes/[id]/membership-duplicates.ts
-apps/client/pages/api/data-lakes/[id]/platform.ts
 apps/client/pages/api/data-lakes/[id]/proposals/[proposalId].ts
 apps/client/pages/api/data-lakes/[id]/proposals/index.ts
 apps/client/pages/api/data-lakes/[id]/rechunk.ts
