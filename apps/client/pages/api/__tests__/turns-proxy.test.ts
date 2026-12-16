@@ -4,6 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 const base = vi.hoisted(() => ({ url: '' }));
+const network = vi.hoisted(() => ({ connect: vi.fn(), refusal: vi.fn() }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: network.connect }));
+vi.mock('@bike4mind/observability', () => ({
+  Logger: class {
+    error = vi.fn();
+  },
+}));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mock-db', STAGE: 'test' } }));
+vi.mock('@bike4mind/server-utils/utils/serializeError', () => ({ serializeError: String }));
+vi.mock('@server/middlewares/checkBlockedIP', () => ({ ipBlockRefusal: network.refusal }));
 vi.mock('@server/utils/chatCompletionBaseUrl', () => ({ chatCompletionBaseUrl: () => base.url }));
 
 import handler from '../turns-proxy';
@@ -20,6 +30,8 @@ describe('POST /api/turns-proxy (served as /api/v1/turns)', () => {
   let seen: { method?: string; url?: string; headers: http.IncomingHttpHeaders; body: string };
 
   beforeEach(async () => {
+    network.connect.mockReset().mockResolvedValue(undefined);
+    network.refusal.mockReset().mockResolvedValue(null);
     seen = { headers: {}, body: '' };
     upstream = http.createServer((req, res) => {
       seen.method = req.method;
@@ -80,6 +92,32 @@ describe('POST /api/turns-proxy (served as /api/v1/turns)', () => {
     });
 
     expect(seen.headers['x-forwarded-for']).toMatch(/^203\.0\.113\.9, /);
+  });
+
+  it('refuses a blocked client at app ingress before contacting the service', async () => {
+    network.refusal.mockResolvedValueOnce({ message: 'Network blocked', scope: 'all', expiresAt: new Date() });
+
+    const response = await fetch(`${proxyUrl}/api/v1/turns`, { method: 'POST', body: '{}' });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'Network blocked', blocked: true });
+    expect(network.refusal).toHaveBeenCalledWith(
+      expect.objectContaining({ socket: expect.objectContaining({ remoteAddress: '127.0.0.1' }) }),
+      'app',
+      expect.anything()
+    );
+    expect(network.connect).toHaveBeenCalledBefore(network.refusal);
+    expect(seen.method).toBeUndefined();
+  });
+
+  it('answers 503 when the app cannot establish the network check connection', async () => {
+    network.connect.mockRejectedValueOnce(new Error('DB offline'));
+
+    const response = await fetch(`${proxyUrl}/api/v1/turns`, { method: 'POST', body: '{}' });
+
+    expect(response.status).toBe(503);
+    expect(network.refusal).not.toHaveBeenCalled();
+    expect(seen.method).toBeUndefined();
   });
 
   it('refuses other methods', async () => {

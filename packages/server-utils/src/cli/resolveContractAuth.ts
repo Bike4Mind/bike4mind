@@ -24,12 +24,13 @@ export type ContractAuthResult =
 export async function resolveContractAuth(
   headers: Record<string, string | undefined>,
   contract: EndpointContract,
-  options: { allowExchangeKeys?: boolean } = {}
+  options: { allowExchangeKeys?: boolean; allowBrowserSession?: boolean } = {}
 ): Promise<ContractAuthResult> {
   const bearer = headers.authorization?.replace('Bearer ', '');
+  const jwtOptions = { requireApiAccess: true, ...(options.allowBrowserSession && { allowBrowserSession: true }) };
 
   if (contract.auth === 'jwtOnly') {
-    const user = await verifyJwtToken(bearer, { requireApiAccess: true });
+    const user = await verifyJwtToken(bearer, jwtOptions);
     return { method: 'jwt', userId: user.id, user };
   }
 
@@ -50,7 +51,7 @@ export async function resolveContractAuth(
       // No valid API key - fall through to JWT (a valid-but-rate-limited key never
       // reaches here; verifyApiKey does not rate-limit, so success returns above).
       try {
-        const user = await verifyJwtToken(bearer, { requireApiAccess: true });
+        const user = await verifyJwtToken(bearer, jwtOptions);
         return { method: 'jwt', userId: user.id, user };
       } catch (jwtError) {
         // A session lookup outage is retryable even when a second supplied key is forbidden.

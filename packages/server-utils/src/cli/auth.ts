@@ -6,6 +6,7 @@ import {
   ApiKeyScopeValue,
   CreditHolderType,
   type ApiKeyBillingOwnerType,
+  type AuthSessionCreatedVia,
   type CompletionSource,
   type IEmbedBranding,
   type OAuthClientUnpaidAccountLimits,
@@ -40,11 +41,27 @@ export type RateLimitErrorInfo = {
   rateLimitHeaders?: Record<string, string | number>;
 };
 
+// Browser logins issue a refresh cookie. A migrated browser session also has no OAuth client id.
+const BROWSER_SESSION_ORIGINS: ReadonlySet<AuthSessionCreatedVia> = new Set([
+  'otc',
+  'otc-registration',
+  'mfa',
+  'mfa-setup',
+  'oauth',
+  'okta',
+  'saml',
+  'emergency',
+  'legacy-migration',
+  'desktop-handoff',
+]);
+
 export interface VerifiedUser {
   id: string;
   email: string | null;
   username: string | null;
   user: IUserDocument;
+  /** The endpoint opted into browser policy and this JWT has a verified browser session. */
+  browserSession?: true;
 }
 
 export interface ApiKeyInfo {
@@ -92,7 +109,7 @@ export interface ApiKeyInfo {
  */
 export async function verifyJwtToken(
   token: string | undefined,
-  options: { requireApiAccess?: boolean } = {}
+  options: { requireApiAccess?: boolean; allowBrowserSession?: boolean } = {}
 ): Promise<VerifiedUser> {
   if (!token) {
     throw new Error('No authorization token provided');
@@ -190,10 +207,11 @@ export async function verifyJwtToken(
       throw new ForbiddenError(`${MFA_ENROLLMENT_REQUIRED_MESSAGE} Set it up in the web app to continue.`);
     }
 
-    // Shared web surfaces identify device sessions from the session row loaded above;
-    // dedicated CLI/API surfaces apply the policy to every JWT.
+    // A caller can opt into web policy only for a JWT backed by a verified browser session.
+    const browserSession =
+      options.allowBrowserSession && session && !session.clientId && BROWSER_SESSION_ORIGINS.has(session.createdVia);
     try {
-      await assertCliSessionAllowed(user, session, options);
+      await assertCliSessionAllowed(user, session, browserSession ? { requireApiAccess: false } : options);
     } catch (error) {
       throw toApiKeyAuthError(error);
     }
@@ -205,6 +223,7 @@ export async function verifyJwtToken(
       email: user.email,
       username: user.username,
       user,
+      ...(browserSession && { browserSession: true as const }),
     };
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {

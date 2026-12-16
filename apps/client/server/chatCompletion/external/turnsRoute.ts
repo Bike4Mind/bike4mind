@@ -184,10 +184,17 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       const parsed = SessionTurnRequestSchema.safeParse(req.body);
       if (!parsed.success) throw new UnprocessableEntityError(formatZodError(parsed.error));
       const body = parsed.data;
+      const rawComposer: unknown = req.body?.composer;
+      const parsedComposer =
+        rawComposer === undefined ? undefined : SessionTurnComposerOptionsSchema.safeParse(rawComposer);
 
       let authResult;
       try {
-        authResult = await resolveContractAuth(headers, createSessionTurnContract);
+        authResult = await resolveContractAuth(
+          headers,
+          createSessionTurnContract,
+          parsedComposer?.success ? { allowBrowserSession: true } : undefined
+        );
       } catch (authError) {
         logger.warn('[TURNS] Authentication failed', { error: serializeError(authError) });
         throw authError instanceof HTTPError
@@ -215,19 +222,19 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         });
         caller = { user: await loadKeyOwner(apiKeyInfo), apiKeyInfo, logger };
       } else {
-        await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        // A verified browser composer send uses the existing tier limit and spend gates.
+        // Public JWT turns keep their hourly API window.
+        if (!(authResult.user.browserSession && parsedComposer?.success)) {
+          await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        }
         caller = { user: authResult.user.user, logger };
       }
       const { user, apiKeyInfo } = caller;
-      const rawComposer: unknown = req.body?.composer;
       if (rawComposer !== undefined && apiKeyInfo)
         throw new ForbiddenError('composer options are only available to signed-in sessions.');
-      let composer: SessionTurnComposerOptions | undefined;
-      if (rawComposer !== undefined) {
-        const parsedComposer = SessionTurnComposerOptionsSchema.safeParse(rawComposer);
-        if (!parsedComposer.success) throw new UnprocessableEntityError(formatZodError(parsedComposer.error));
-        composer = parsedComposer.data;
-      }
+      if (parsedComposer && !parsedComposer.success)
+        throw new UnprocessableEntityError(formatZodError(parsedComposer.error));
+      const composer = parsedComposer?.data;
       logger.updateMetadata({ userId: user.id, model: body.model, apiKeyId: apiKeyInfo?.keyId });
       await applyUserTierRateLimit(req, res, user);
 

@@ -1,5 +1,10 @@
 import { Readable } from 'stream';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { connectDB } from '@bike4mind/database/connect';
+import { Logger } from '@bike4mind/observability';
+import { Config } from '@bike4mind/server-utils/utils/config';
+import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
+import { ipBlockRefusal } from '@server/middlewares/checkBlockedIP';
 import { chatCompletionBaseUrl } from '@server/utils/chatCompletionBaseUrl';
 
 /**
@@ -14,6 +19,7 @@ import { chatCompletionBaseUrl } from '@server/utils/chatCompletionBaseUrl';
 export const config = { api: { bodyParser: false, responseLimit: false } };
 
 const UPSTREAM_PATH = '/api/v1/turns';
+const logger = new Logger({ metadata: { endpoint: '/api/turns-proxy' } });
 // Hop-by-hop headers, plus the ones fetch already rewrote by decoding and re-framing the body.
 const DROPPED_RESPONSE_HEADERS = new Set([
   'connection',
@@ -31,6 +37,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return;
   }
 
+  // Disconnecting detaches the turn at the service. Also stop before forwarding if the client
+  // left while the app was checking the network.
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+
+  // Self-host resolves trusted proxy hops at the app ingress.
+  try {
+    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Config.STAGE), logger);
+    const refusal = await ipBlockRefusal(req, 'app', logger);
+    if (controller.signal.aborted) return;
+    if (refusal) {
+      res.status(403).json({ error: refusal.message, blocked: true });
+      return;
+    }
+  } catch (error) {
+    logger.error('Failed to check the turns proxy network', { error: serializeError(error) });
+    if (!controller.signal.aborted) res.status(503).json({ error: 'Service temporarily unavailable. Retry shortly.' });
+    return;
+  }
+
   const headers: Record<string, string> = {};
   for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = req.headers[name];
@@ -41,10 +67,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const priorChain = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'] : '';
   const chain = [priorChain, remote].filter(Boolean).join(', ');
   if (chain) headers['x-forwarded-for'] = chain;
-
-  // A client disconnect detaches the turn server-side (it still finishes), so aborting here is safe.
-  const controller = new AbortController();
-  res.on('close', () => controller.abort());
 
   let upstream: Response;
   try {

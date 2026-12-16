@@ -48,6 +48,17 @@ describe('resolveContractAuth', () => {
     expect(verifyJwtToken).toHaveBeenCalledWith('b4m_live_key', { requireApiAccess: true });
   });
 
+  it('forwards the browser session option to the JWT verifier', async () => {
+    verifyApiKey.mockRejectedValueOnce(new Error('Invalid or expired API key'));
+
+    await resolveContractAuth(headers, chatContract, { allowBrowserSession: true });
+
+    expect(verifyJwtToken).toHaveBeenCalledWith('b4m_live_key', {
+      requireApiAccess: true,
+      allowBrowserSession: true,
+    });
+  });
+
   it('surfaces a forbidden key owner over the JWT failure when both fail', async () => {
     const forbidden = new ForbiddenError('Account suspended');
     verifyApiKey.mockRejectedValueOnce(forbidden);
