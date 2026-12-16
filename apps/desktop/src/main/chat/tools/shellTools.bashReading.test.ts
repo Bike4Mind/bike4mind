@@ -18,7 +18,7 @@ vi.mock('./userPath', async importOriginal => ({
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
 
-// A backtick substitution, an arithmetic expansion or a line continuation in an unquoted here-doc body is misread by
+// A backtick substitution, a `<<-` substitution, an arithmetic expansion or a line continuation in an unquoted here-doc body is misread by
 // the parse, so such a command is unreadable; a quoted one stays literal.
 describe('reading shell text as bash does', () => {
   let base: string;
@@ -176,5 +176,67 @@ describe('reading shell text as bash does', () => {
         expect(await scan(command)).not.toBeNull();
       }
     );
+  });
+
+  describe('a command substitution on a tab-indented here-doc line, or in a <<- body', () => {
+    it.each([
+      'cat <<-EOF\n\t$(git push --force)\n\tEOF',
+      'cat <<-EOF\n\t$(git push --force)\nEOF',
+      'cat <<EOF\n\t$(git push --force)\nEOF',
+      'cat <<EOF\n\t\t$(git push --force)\nEOF',
+      'cat <<EOF\n \t$(git push --force)\nEOF',
+      'cat <<EOF\nfirst\n\t$(git push --force)\nEOF',
+      'cat <<-EOF\n  \t$(git push --force)\n\tEOF',
+      'cat <<-EOF\n\t \t$(git push --force)\n\tEOF',
+      'cat <<- EOF\n\t$(git push --force)\n\tEOF',
+      'cat <<-EOF\n\t`git push --force`\n\tEOF',
+      'cat <<-EOF\n\t$(( 1 + 2 ))\n\tEOF',
+      'cat <<-A <<-B\n\tplain\n\tA\n\t$(git push --force)\n\tB',
+      'cat <<-A <<-B\n\t$(git push --force)\n\tA\n\tplain\n\tB',
+      'cat <<-OUT\n\t$(cat <<-IN\n\t\tinner\n\tIN\n\t)\n\tOUT',
+      'git commit -F - <<-EOF\n\t$(git push --force)\n\tEOF',
+    ])('is read as unreadable, and Bash(cat:*) does not cover %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each([
+      "cat <<-'EOF'\n\t$(git push --force)\n\tEOF",
+      'cat <<-"EOF"\n\t$(git push --force)\n\tEOF',
+      'cat <<-\\EOF\n\t$(git push --force)\n\tEOF',
+      "cat <<-'EOF'\n\t`git push --force`\n\t$(( 1 + 2 ))\n\tEOF",
+      'cat <<-EOF\n\tno substitution here\n\tEOF',
+      'cat <<-EOF\n\tcosts $5 and $HOME and ${HOME}\n\tEOF',
+      'cat <<-EOF\n\tan escaped \\$(not run) here\n\tEOF',
+      'cat <<-EOF\n\tEOF',
+    ])('keeps reading a body bash does not run: %j', async command => {
+      expect(await scan(command)).not.toBeNull();
+      const prompt = await shellApproval('bash_execute', { command }, context);
+      expect(prompt.reasonCodes ?? []).not.toContain('unreadable');
+    });
+
+    it('still surfaces a substitution the parse does read, under << and <<-', async () => {
+      for (const command of [
+        'cat <<EOF\n$(git push --force)\nEOF',
+        'cat <<EOF\n\tx $(git push --force)\nEOF',
+        'cat <<-EOF\n\tx $(git push --force)\n\tEOF',
+        'cat <<-EOF\nx $(git push --force)\nEOF',
+        'cat <<-EOF > notes.txt\n\tsee $(git push --force) here\n\tEOF',
+        'cat <<-EOF\n\tx ${HOME:-$(git push --force)}\n\tEOF',
+      ]) {
+        const prompt = await shellApproval('bash_execute', { command }, context);
+        expect(prompt.reasonCodes ?? []).not.toContain('unreadable');
+        expect(prompt.reasonCodes ?? []).toContain('force-push');
+      }
+    });
+
+    it('matches bash: it runs the substitution under <<- and <<, and keeps a quoted body literal', () => {
+      const run = (script: string) => execFileSync('bash', ['-c', script], { encoding: 'utf8' });
+      expect(run('cat <<-EOF\n\t$(echo ran)\n\tEOF')).toBe('ran\n');
+      expect(run('cat <<EOF\n$(echo ran)\nEOF')).toBe('ran\n');
+      expect(run("cat <<-'EOF'\n\t$(echo ran)\n\tEOF")).toBe('$(echo ran)\n');
+      expect(run('cat <<-"EOF"\n\t$(echo ran)\n\tEOF')).toBe('$(echo ran)\n');
+      expect(run('cat <<-\\EOF\n\t$(echo ran)\n\tEOF')).toBe('$(echo ran)\n');
+    });
   });
 });
