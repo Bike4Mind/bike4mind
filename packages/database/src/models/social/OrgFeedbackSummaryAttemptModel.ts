@@ -140,6 +140,10 @@ export class OrgFeedbackSummaryAttemptStore {
     };
   }
 
+  /**
+   * An OperationDeadlineError means "outcome unknown", not "did not happen": a commit already in flight
+   * when the deadline passes can still land. Callers re-read state or retry the revision-guarded write.
+   */
   private transaction<T>(work: (session: mongoose.mongo.ClientSession) => Promise<T>): Promise<T> {
     return withinDeadline(maxTimeMS, async expired => {
       const session = await mongoose.connection.startSession();

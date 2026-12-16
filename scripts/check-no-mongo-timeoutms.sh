@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when non-test TypeScript uses the MongoDB driver's client-side operation timeout
+# Fails when non-test TypeScript or JavaScript uses the MongoDB driver's client-side operation timeout
 # (`timeoutMS`, `timeoutMode`). Runs from repo-guards.sh (CI, `pnpm verify`, pre-push) and the
 # husky pre-commit, which passes --staged to check the index instead of the working tree.
 #
@@ -17,7 +17,7 @@ esac
 
 rc=0
 matches=$(git grep ${source_args[@]+"${source_args[@]}"} -nwE 'timeoutMS|timeoutMode' -- \
-  '*.ts' '*.tsx' '*.mts' '*.cts' \
+  '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.jsx' '*.mjs' '*.cjs' \
   ':(exclude,glob)**/*.test.*' ':(exclude,glob)**/*.spec.*' \
   ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/__test__/**') || rc=$?
 if [ "$rc" -gt 1 ]; then

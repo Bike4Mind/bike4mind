@@ -7,7 +7,8 @@ export class OperationDeadlineError extends Error {
 
 /**
  * Rejects once `ms` elapses without interrupting the driver operation, which runs on to its own
- * maxTimeMS or socket timeout. Multi-step work checks `expired` before starting its next step.
+ * maxTimeMS or socket timeout, so a write may still land after this rejects (the race absorbs a late
+ * rejection). Multi-step work checks `expired` before starting its next step.
  */
 export async function withinDeadline<T>(ms: number, operation: (expired: () => boolean) => Promise<T>): Promise<T> {
   let expired = false;
