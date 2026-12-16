@@ -180,6 +180,27 @@ describe('approveMcpConfirmation', () => {
     expect(settled.status).toBe('approved');
   });
 
+  it('judges key trust on the owner before the admin role is withheld, as apiKeyAuth does', async () => {
+    const admin = { id: OWNER, isAdmin: true };
+    m.findUser.mockResolvedValue(admin);
+    m.withholdAdminRole.mockImplementationOnce((user: { isAdmin: boolean }) => {
+      user.isAdmin = false;
+    });
+    let adminAtTrustCheck: boolean | undefined;
+    m.untrustedLimits.mockImplementationOnce(async (user: { isAdmin: boolean }) => {
+      adminAtTrustCheck = user.isAdmin;
+      return { rateLimit: {}, ownerUntrusted: false };
+    });
+    rows(row(), row({ status: 'approved', result: { public_id: 'pg1' } }));
+    m.repo.claim.mockResolvedValue(row({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(adminAtTrustCheck).toBe(true);
+    expect(m.withholdAdminRole).toHaveBeenCalledWith(admin);
+    expect(admin.isAdmin).toBe(false);
+  });
+
   it('answers an action already decided with 409 action_already_resolved, running nothing', async () => {
     rows(row(), row({ status: 'approved' }));
     m.repo.claim.mockResolvedValue(null);

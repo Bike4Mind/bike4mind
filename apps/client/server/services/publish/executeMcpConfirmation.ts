@@ -197,6 +197,13 @@ async function loadKeyActor(doc: McpConfirmation) {
   // Checked on the narrowed grant, as apiKeyAuth checks the route's scopes, so a key that lost paid standing
   // cannot replay an action (an agent run) its route would now refuse.
   if (!requiredScopes(doc).some(scope => grant.scopes.includes(scope))) throw credentialRevoked();
+  // The limits apiKeyAuth puts on this key's requests, so a replayed run is admitted as the route's would be.
+  // Judged before the admin role is withheld, as apiKeyAuth does: trust is about the account, not the key.
+  const { ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(user, {
+    rateLimit: key.rateLimit!,
+    billingOwnerType: key.billingOwnerType,
+    oauthExchangeClientId: key.oauthExchangeClientId,
+  });
   if (!apiKeyGrantsAdmin(grant.scopes)) withholdAdminRole(user);
   const credential: PublicationCredential = {
     billingOrganizationId: apiKeyBillingOrgId(key),
@@ -204,12 +211,6 @@ async function loadKeyActor(doc: McpConfirmation) {
     exposureCeiling: grant.exposureCeiling,
     confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
   };
-  // The limits apiKeyAuth puts on this key's requests, so a replayed run is admitted as the route's would be.
-  const { ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(user, {
-    rateLimit: key.rateLimit!,
-    billingOwnerType: key.billingOwnerType,
-    oauthExchangeClientId: key.oauthExchangeClientId,
-  });
   return {
     user,
     credential,
