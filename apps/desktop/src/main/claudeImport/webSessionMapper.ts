@@ -185,10 +185,9 @@ export function webReplyOfQuest(questId: string, quest: Json, createdAt: string)
 }
 
 /**
- * A live frame's quest as its reply message, merged onto the copy already stored. A streaming
- * frame leaves out the tool steps (StatusManager's optimized payload sends no
- * `promptMeta.functionCalls`), so rows a re-read already stored are kept until the settled read
- * replaces them; so is media a frame leaves out, and what viewing it already downloaded.
+ * A live frame's quest as its reply message, merged onto the copy already stored. Streaming frames
+ * leave out the tool steps (StatusManager's optimized payload), so their rows normally join at the
+ * settled read; a part the stored copy has and a frame lacks is kept, as is a downloaded image.
  */
 export function webLiveReplyMessage(
   questId: string,
