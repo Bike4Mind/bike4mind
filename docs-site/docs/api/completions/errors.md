@@ -83,6 +83,7 @@ A 429 body for the request and token limits may also carry `limit` (the limit th
 | 404 with `run_not_found` | No. Resend without `run`, or use a run you created. On `GET /api/v1/completion-runs/{runId}/usage`, read a run you created. |
 | 422 with `run_budget_exhausted` | After the run's running requests finish, or after you raise the run budget. |
 | 409 with `usage_recording_unconfirmed` | No. Do not resend the completion. |
+| 426 with `upgrade_required` | No. Upgrade the client named in `X-Client-Name` to `minimum_version` or later. |
 | 429 | Yes. Wait `Retry-After` seconds if it is there, else a growing delay. See [Account-level limits](#account-level-limits) for the `errorCode` values. |
 | 500, 503 | Yes, with exponential backoff. A 503 with `errorCode: "provider_not_configured"` means the model's provider is unavailable here; try later or another model. |
 

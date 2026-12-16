@@ -234,6 +234,7 @@ for (let round = 0; round < 5; round += 1) {
       content: JSON.stringify(localTools[call.name](JSON.parse(call.arguments ?? '{}'))),
     })),
   });
+  if (round === 4) throw new Error('Tool loop did not finish in 5 rounds');
 }
 ```
 

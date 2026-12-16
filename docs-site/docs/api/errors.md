@@ -42,8 +42,10 @@ Branch on the HTTP status first, then on `errorCode`:
 | `405` | Use a method named in the `Allow` header. |
 | `409` | The request conflicts with the current state, such as too many agent runs in progress. Read `error` before you try again. |
 | `413` | Send less: the request body, or on an audio endpoint the output, is too large. |
+| `426` | Do not retry. Upgrade the client named in `X-Client-Name` to `minimum_version` or later. The body has `errorCode: "upgrade_required"` and `client_name`. |
 | `429` | Wait, then retry. See [Rate limits](#rate-limits). |
 | `500`, `502`, `503`, `504` | Retry with a growing delay, if repeating the request is safe: see [Retry without repeating work](#retry-without-repeating-work). Honor `Retry-After` if it is there. Read `error` first, because some of these fail the same way again, such as a `502` from a function that raised an error. |
+| `504` with `errorCode: "request_timeout"` | Do not repeat the request: the work already started, and a repeat starts it again and times out the same way. See [Retry without repeating work](#retry-without-repeating-work). |
 
 Completions have their own codes and stream behavior, covered in [Completions errors](./completions/errors.md).
 
@@ -119,6 +121,8 @@ After a `5xx` or a dropped connection, a request that creates something may alre
 
 - **Image, video, music and scene jobs** accept an `Idempotency-Key` header of 1 to 255 printable ASCII characters. Send the same key and body again and you get the original job back, not a second one. The same key with a different body returns `422` with `errorCode: "idempotency_key_reused"`. For image jobs, changing `count` or `organization_id` starts new jobs, which are charged.
 - **Agent runs**: after a `502` from `POST /api/v1/agent-executions`, read `error`. If it names an execution whose dispatch could not be confirmed, which can happen on a self-hosted instance, check that run first. Otherwise the run did not start, so you can send it again.
+- **Chat turns**: a `504` with `errorCode: "request_timeout"` from `POST /api/chat` with `wait=true` means the turn ran past the deadline and was ended. Sending it again starts a new turn. Read `quest_id`, and send long turns without `wait`.
+- **Speech and sound effects**: a `504` with `errorCode: "request_timeout"` may still produce the clip, and a retry generates a new one. The endpoint's `504` description in the API reference says which case applies.
 - **Transcriptions**: after a `504`, do not retry with the same `file_key`. Upload again, with shorter audio.
 
 For other endpoints, check whether the first request worked before you send a second.
