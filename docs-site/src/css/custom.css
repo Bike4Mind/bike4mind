@@ -13,6 +13,12 @@
   --docs-surface: #f6f6f7;
   --docs-background: #fff;
 
+  --docs-code-text: #3f3f46;
+  --docs-code-keyword: #3d5a80;
+  --docs-code-string: #4a6b57;
+  --docs-code-value: #7d5a3c;
+  --docs-code-deleted: #9b4a4a;
+
   --ifm-color-primary: #0b6bcb;
   --ifm-color-primary-dark: #0a60b7;
   --ifm-color-primary-darker: #0959aa;
@@ -44,11 +50,17 @@
 /* Infima sets its dark surfaces on html[data-theme='dark'], so a bare [data-theme='dark'] loses. */
 html[data-theme='dark'] {
   --docs-ink: #f4f4f5;
-  --docs-text: #c4c4cc;
-  --docs-muted: #94949e;
-  --docs-line: #242428;
-  --docs-surface: #18181b;
-  --docs-background: #0e0e10;
+  --docs-text: #cdcdd4;
+  --docs-muted: #a1a1ab;
+  --docs-line: #34343a;
+  --docs-surface: #27272b;
+  --docs-background: #1c1c1f;
+
+  --docs-code-text: #d4d4da;
+  --docs-code-keyword: #a3bbd8;
+  --docs-code-string: #a8c4b0;
+  --docs-code-value: #d3b795;
+  --docs-code-deleted: #dba3a3;
 
   --ifm-color-primary: #5ba1f0;
   --ifm-color-primary-dark: #3b82f6;
