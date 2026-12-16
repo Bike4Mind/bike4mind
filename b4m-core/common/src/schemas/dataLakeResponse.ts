@@ -109,6 +109,8 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManage: true,
   status: true,
   origin: true,
+  ownerKind: true,
+  releasedAt: true,
   systemPrompt: true,
   requiredPassageTokenTarget: true,
   isOwn: true,

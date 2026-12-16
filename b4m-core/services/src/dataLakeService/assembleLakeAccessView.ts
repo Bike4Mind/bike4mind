@@ -16,7 +16,7 @@ import type {
   LakeGrantStatus,
   LakeSupersessionPressure,
 } from '@bike4mind/common';
-import { orgAclRowConfersMembership } from '@bike4mind/common';
+import { isUnreleasedPlatformLake, orgAclRowConfersMembership } from '@bike4mind/common';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
 
 /** Default cap on audit events read for the history aggregation - see `historyTruncated`. */
@@ -40,9 +40,14 @@ export function classifyGrantStatus(expiresAt: Date | null | undefined, now: Dat
  * org, public) so the export is deterministic. Holder counts are enriched later, only where cheap.
  */
 export function deriveAccessChannels(
-  lake: Pick<IDataLakeDocument, 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'>
+  lake: Pick<
+    IDataLakeDocument,
+    'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic' | 'ownerKind' | 'releasedAt'
+  >
 ): LakeAccessChannel[] {
   const channels: LakeAccessChannel[] = [];
+  // Every gate-based read path is denied until release, so none of them is live yet.
+  if (isUnreleasedPlatformLake(lake)) return channels;
   if (lake.requiredUserTag) channels.push({ kind: 'tag', value: lake.requiredUserTag });
   if (lake.requiredEntitlement) channels.push({ kind: 'entitlement', value: lake.requiredEntitlement });
   const orgId = normalizeId(lake.organizationId);
@@ -238,7 +243,14 @@ export const userDisplayName = (u: { name?: string; username?: string } | undefi
 export async function assembleLakeAccessView(
   lake: Pick<
     IDataLakeDocument,
-    'id' | 'name' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'id'
+    | 'name'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
+    | 'ownerKind'
+    | 'releasedAt'
   >,
   { db, historyLimit = LAKE_ACCESS_VIEW_HISTORY_LIMIT, now = new Date() }: AssembleLakeAccessViewAdapters
 ): Promise<LakeAccessViewWithAdminBypass> {

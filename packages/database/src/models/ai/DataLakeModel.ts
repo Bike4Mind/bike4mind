@@ -322,6 +322,17 @@ const GATELESS = {
 };
 
 /**
+ * Excludes a platform lake that has not been released. `releasedAt: null` also matches a document
+ * with the field absent, and `$nor` also keeps a document with no `ownerKind`, so legacy lakes pass.
+ * Applied to every arm that reaches a lake by a gate, an org or isPublic; never to the manage arms
+ * (creator/owner, org admin) or to explicit grants, which stay the only way into a Private platform
+ * lake. Mirror of `isUnreleasedPlatformLake` in @bike4mind/common.
+ */
+const unreleasedPlatformExclusion: Record<string, unknown> = {
+  $nor: [{ ownerKind: 'platform', releasedAt: null }],
+};
+
+/**
  * Mongo mirror of the in-memory `lakeMatchesAccess` any-of: the lake has NO gate (BOTH
  * requiredUserTag and requiredEntitlement blank), OR the caller holds the required tag, OR the
  * caller holds the required entitlement. Requiring BOTH blank for the gate-less arm is what
@@ -499,12 +510,12 @@ export const buildAccessibleQuery = (
   // requirement constraint is still ANDed as defense in depth, so a gate added after publishing
   // keeps holding while a normal (gate-less) public lake passes via requirementConstraint's
   // both-blank arm.
-  const publicArm = { $and: [{ isPublic: true }, requirement] };
+  const publicArm = { $and: [{ isPublic: true }, requirement, unreleasedPlatformExclusion] };
 
   // Non-owner arms: the org/gate arm always applies; the public arm only in browse/read views
   // (dropped for management views via includePublic - see the note at the top of this method).
   const nonOwnerArms: [FindAccessibleArm, Record<string, unknown>][] = [
-    ['orgGate', { $and: [orgConstraint, requirement, notPrivate] }],
+    ['orgGate', { $and: [orgConstraint, requirement, notPrivate, unreleasedPlatformExclusion] }],
   ];
   if (includePublic) nonOwnerArms.unshift(['public', publicArm]);
 
@@ -756,13 +767,17 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         ? { $or: [{ organizationId: null }, { organizationId: '' }, { organizationId: { $in: memberOrgIds } }] }
         : { $or: [{ organizationId: null }, { organizationId: '' }] };
 
-    const accessArms: Record<string, unknown>[] = [{ $and: [orgConstraint, { $or: nonOwnerArms }] }];
+    const accessArms: Record<string, unknown>[] = [
+      { $and: [orgConstraint, { $or: nonOwnerArms }, unreleasedPlatformExclusion] },
+    ];
 
     // Public arm (mirrors findAccessible): an isPublic lake is reachable app-wide - it bypasses
     // the org prerequisite AND Private-by-default. The requirement gate is STILL enforced
     // (both-blank OR held tag OR held key), so a gate added after publishing keeps holding; a
     // normal public lake is gate-less and matches the both-blank sub-arm.
-    accessArms.push({ $and: [{ isPublic: true }, requirementConstraint(userTags, entitlementKeys)] });
+    accessArms.push({
+      $and: [{ isPublic: true }, requirementConstraint(userTags, entitlementKeys), unreleasedPlatformExclusion],
+    });
 
     // Explicit USER-grant arm (mirrors findAccessible's, #1668): a lake the caller holds an active
     // user-principal grant on is reachable by that grant alone - the grant IS the authorization, so
@@ -894,6 +909,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         status: 'active',
         datalakeTag: { $in: opts.restrictToTags },
         ...(visibleToCaller ? { $or: visibleToCaller } : {}),
+        $and: [unreleasedPlatformExclusion],
         $nor: reachArms,
       });
     }
@@ -917,6 +933,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       status: 'active',
       $and: [
         { $or: visibilityArms },
+        unreleasedPlatformExclusion,
         { $nor: [requirementConstraint(userTags, entitlementKeys)] },
         ...(userId ? [{ $or: ownerExemptionArms }] : []),
         ...(grantedLakeIds.length > 0 ? [{ _id: { $nin: grantedLakeIds } }] : []),
@@ -1064,7 +1081,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         supersededOwnLakeIds.length > 0
           ? { createdByUserId: viewer.userId, _id: { $nin: supersededOwnLakeIds } }
           : { createdByUserId: viewer.userId },
-        requirementConstraint(viewer.userTags, viewer.entitlementKeys),
+        { $and: [requirementConstraint(viewer.userTags, viewer.entitlementKeys), unreleasedPlatformExclusion] },
       ];
       if (grantedLakeIds.length > 0) reachArms.push({ _id: { $in: grantedLakeIds } });
       // The org-principal half carries the granting-org conjunct the user half does not, same rule
