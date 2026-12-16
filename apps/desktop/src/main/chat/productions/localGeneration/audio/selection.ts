@@ -1,0 +1,73 @@
+import type { AudioAsset, MusicAsset, SfxAsset } from './manifest';
+import { SFX_KINDS } from './manifest';
+
+export type PromptTags = {
+  moods: string[];
+  tempoBpm?: number;
+  tempoBand?: 'slow' | 'medium' | 'fast';
+  sfxKind?: (typeof SFX_KINDS)[number];
+};
+
+const BANDS = { slow: [0, 90], medium: [90, 120], fast: [120, Infinity] } as const;
+
+function bandOf(bpm: number): 'slow' | 'medium' | 'fast' {
+  return bpm < BANDS.slow[1] ? 'slow' : bpm < BANDS.medium[1] ? 'medium' : 'fast';
+}
+
+/** Reads `mood:calm`, `tempo:fast` or `tempo:96`, and `kind:whoosh` tokens out of a prompt. */
+export function parsePromptTags(prompt: string | undefined): PromptTags {
+  const tags: PromptTags = { moods: [] };
+  for (const match of (prompt ?? '').toLowerCase().matchAll(/\b(mood|tempo|kind|bpm):([a-z0-9-]+)/g)) {
+    const [, key, value] = match;
+    if (key === 'mood') tags.moods.push(value);
+    else if (key === 'kind' && (SFX_KINDS as readonly string[]).includes(value))
+      tags.sfxKind = value as PromptTags['sfxKind'];
+    else if (key === 'tempo' || key === 'bpm') {
+      if (value === 'slow' || value === 'medium' || value === 'fast') tags.tempoBand = value;
+      else if (/^\d+$/.test(value)) tags.tempoBpm = Number(value);
+    }
+  }
+  return tags;
+}
+
+const CUE_TOLERANCE_SECONDS = 0.25;
+
+function cueAlignment(asset: MusicAsset, cuts: readonly number[]): number {
+  const cues = asset.cuePointsSeconds ?? [];
+  return cuts.filter(cut => cues.some(cue => Math.abs(cue - cut) <= CUE_TOLERANCE_SECONDS)).length;
+}
+
+function scoreMusic(asset: MusicAsset, tags: PromptTags, cuts: readonly number[]): number {
+  let score = tags.moods.filter(mood => asset.moods.includes(mood)).length * 4;
+  if (tags.tempoBand && bandOf(asset.tempoBpm) === tags.tempoBand) score += 2;
+  if (tags.tempoBpm !== undefined) score += Math.max(0, 2 - Math.abs(asset.tempoBpm - tags.tempoBpm) / 20);
+  // Cue alignment only breaks ties between beds the tags rate equally.
+  return score + Math.min(cueAlignment(asset, cuts), 3) * 0.1;
+}
+
+function scoreSfx(asset: SfxAsset, tags: PromptTags): number {
+  let score = tags.sfxKind && asset.sfxKind === tags.sfxKind ? 4 : 0;
+  score += tags.moods.filter(mood => asset.moods?.includes(mood)).length;
+  return score;
+}
+
+/** Best-scoring asset of `kind`, ties broken by id so a pick is repeatable. Undefined when none of that kind exists. */
+export function selectAsset(
+  assets: readonly AudioAsset[],
+  kind: 'music' | 'sfx',
+  tags: PromptTags,
+  cuts: readonly number[] = []
+): AudioAsset | undefined {
+  const candidates = assets.filter(asset => asset.kind === kind);
+  // A requested sound-effect kind is a requirement, not a preference.
+  const pool =
+    kind === 'sfx' && tags.sfxKind
+      ? candidates.filter(asset => asset.kind === 'sfx' && asset.sfxKind === tags.sfxKind)
+      : candidates;
+  let best: { asset: AudioAsset; score: number } | undefined;
+  for (const asset of pool) {
+    const score = asset.kind === 'music' ? scoreMusic(asset, tags, cuts) : scoreSfx(asset, tags);
+    if (!best || score > best.score || (score === best.score && asset.id < best.asset.id)) best = { asset, score };
+  }
+  return best?.asset;
+}

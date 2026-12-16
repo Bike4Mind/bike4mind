@@ -1,0 +1,207 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createAudioLibrary } from './library';
+import { parseAudioManifest, type AudioManifest } from './manifest';
+import { createMusicGenerator } from './MusicGenerator';
+import { parsePromptTags, selectAsset } from './selection';
+import { createSoundEffectsGenerator } from './SoundEffectsGenerator';
+import { decodeWav, durationOf, encodeWav, trimWithFadeOut, type PcmAudio } from './wav';
+
+const RATE = 1000;
+
+function tone(seconds: number, value = 10000): PcmAudio {
+  return { sampleRate: RATE, channels: 1, samples: new Int16Array(Math.round(seconds * RATE)).fill(value) };
+}
+
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+function asset(id: string, bytes: Uint8Array, extra: Record<string, unknown>) {
+  return {
+    id,
+    file: `${id}.wav`,
+    url: `https://example.invalid/${id}.wav`,
+    sha256: sha(bytes),
+    license: 'CC0-1.0',
+    sourceUrl: `https://example.invalid/source/${id}`,
+    author: 'Test',
+    durationSeconds: 1,
+    ...extra,
+  };
+}
+
+const bedBytes = encodeWav(tone(3));
+const calmBytes = encodeWav(tone(4, 5000));
+const whooshBytes = encodeWav(tone(0.5));
+const hitBytes = encodeWav(tone(0.25));
+const files: Record<string, Uint8Array> = {
+  'bed-upbeat': bedBytes,
+  'bed-calm': calmBytes,
+  'fx-whoosh': whooshBytes,
+  'fx-hit': hitBytes,
+};
+
+function makeManifest(): AudioManifest {
+  return parseAudioManifest({
+    version: 1,
+    assets: [
+      asset('bed-upbeat', bedBytes, {
+        kind: 'music',
+        moods: ['upbeat', 'energetic'],
+        tempoBpm: 128,
+        cuePointsSeconds: [1, 2],
+      }),
+      asset('bed-calm', calmBytes, { kind: 'music', moods: ['calm'], tempoBpm: 70 }),
+      asset('fx-whoosh', whooshBytes, { kind: 'sfx', sfxKind: 'whoosh' }),
+      asset('fx-hit', hitBytes, { kind: 'sfx', sfxKind: 'hit' }),
+    ],
+  });
+}
+
+let dir: string;
+let workDir: string;
+let downloads: string[];
+
+const fakeFetch = (async (url: string) => {
+  downloads.push(url);
+  const id = /\/([^/]+)\.wav$/.exec(url)![1];
+  return new Response(files[id] as unknown as ConstructorParameters<typeof Response>[0], { status: 200 });
+}) as unknown as typeof fetch;
+
+const makeLibrary = (manifest = makeManifest()) =>
+  createAudioLibrary({ manifest, resolveDir: async () => dir, fetchImpl: fakeFetch });
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'audio-lib-'));
+  workDir = await mkdtemp(join(tmpdir(), 'audio-work-'));
+  downloads = [];
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+  await rm(workDir, { recursive: true, force: true });
+});
+
+const request = (over: Record<string, unknown> = {}) => ({
+  productionId: 'p1',
+  step: 'music' as const,
+  durationSeconds: 2,
+  aspectRatio: '16:9',
+  workDir,
+  signal: new AbortController().signal,
+  ...over,
+});
+
+describe('tag selection', () => {
+  it('parses mood, tempo and kind tokens', () => {
+    expect(parsePromptTags('mood:calm mood:warm tempo:fast kind:riser')).toEqual({
+      moods: ['calm', 'warm'],
+      tempoBand: 'fast',
+      sfxKind: 'riser',
+    });
+    expect(parsePromptTags('tempo:96').tempoBpm).toBe(96);
+    expect(parsePromptTags(undefined)).toEqual({ moods: [] });
+  });
+
+  it('picks the music bed that matches mood and tempo', () => {
+    const { assets } = makeManifest();
+    expect(selectAsset(assets, 'music', parsePromptTags('mood:calm'))?.id).toBe('bed-calm');
+    expect(selectAsset(assets, 'music', parsePromptTags('mood:energetic tempo:fast'))?.id).toBe('bed-upbeat');
+  });
+
+  it('breaks ties by cue alignment, then by id', () => {
+    const { assets } = makeManifest();
+    expect(selectAsset(assets, 'music', parsePromptTags(''), [1.1, 2])?.id).toBe('bed-upbeat');
+    expect(selectAsset(assets, 'music', parsePromptTags(''))?.id).toBe('bed-calm');
+  });
+
+  it('treats a requested effect kind as a requirement', () => {
+    const { assets } = makeManifest();
+    expect(selectAsset(assets, 'sfx', parsePromptTags('kind:hit'))?.id).toBe('fx-hit');
+    expect(selectAsset(assets, 'sfx', parsePromptTags('kind:riser'))).toBeUndefined();
+  });
+
+  it('rejects duplicate ids and non-CC0 licences', () => {
+    const m = makeManifest();
+    expect(() => parseAudioManifest({ ...m, assets: [m.assets[0], m.assets[0]] })).toThrow(/Duplicate/);
+    expect(() => parseAudioManifest({ version: 1, assets: [{ ...m.assets[0], license: 'CC-BY-4.0' }] })).toThrow();
+  });
+});
+
+describe('trimming', () => {
+  it('cuts to length and fades to silence', () => {
+    const out = trimWithFadeOut(tone(3), 2, { fadeOutSeconds: 0.5, loop: false });
+    expect(durationOf(out)).toBe(2);
+    expect(out.samples[0]).toBe(10000);
+    expect(out.samples[out.samples.length - 1]).toBe(0);
+    expect(out.samples[1000]).toBe(10000);
+  });
+
+  it('loops a short bed to fill the requested length', () => {
+    expect(durationOf(trimWithFadeOut(tone(1), 2.5, { fadeOutSeconds: 0.2, loop: true }))).toBe(2.5);
+    expect(durationOf(trimWithFadeOut(tone(1), 2.5, { fadeOutSeconds: 0.2, loop: false }))).toBe(1);
+  });
+
+  it('round-trips through WAV encoding', () => {
+    const decoded = decodeWav(encodeWav(tone(0.1, -123)));
+    expect(decoded.sampleRate).toBe(RATE);
+    expect(decoded.samples[5]).toBe(-123);
+  });
+});
+
+describe('probe and generation', () => {
+  it('reports unavailable for an empty library', async () => {
+    const empty = createAudioLibrary({
+      manifest: parseAudioManifest({ version: 1, assets: [] }),
+      resolveDir: async () => dir,
+    });
+    expect((await createMusicGenerator(empty).probe()).available).toBe(false);
+    expect((await createSoundEffectsGenerator(empty).probe()).available).toBe(false);
+  });
+
+  it('reports unavailable until the files are downloaded', async () => {
+    const library = makeLibrary();
+    const generator = createMusicGenerator(library);
+    expect(await generator.probe()).toMatchObject({ available: false });
+    await writeFile(join(dir, 'bed-upbeat.wav'), bedBytes);
+    await writeFile(join(dir, 'bed-calm.wav'), calmBytes);
+    expect(await generator.probe()).toEqual({ available: true });
+  });
+
+  it('downloads on first use, verifies the checksum, and trims with the measured length', async () => {
+    const generator = createMusicGenerator(makeLibrary());
+    const result = await generator.generate(request({ prompt: 'mood:calm', durationSeconds: 2 }));
+    expect(downloads).toEqual(['https://example.invalid/bed-calm.wav']);
+    expect(result.mimeType).toBe('audio/wav');
+    expect(result.durationSeconds).toBe(2);
+    expect(durationOf(decodeWav(await readFile(result.path)))).toBe(2);
+  });
+
+  it('rejects a download that fails its checksum', async () => {
+    const bad = createAudioLibrary({
+      manifest: makeManifest(),
+      resolveDir: async () => dir,
+      fetchImpl: (async () => new Response(new Uint8Array([1, 2, 3]))) as unknown as typeof fetch,
+    });
+    await expect(createMusicGenerator(bad).generate(request({ prompt: 'mood:calm' }))).rejects.toThrow(/checksum/);
+  });
+
+  it('copies the matching sound effect', async () => {
+    const result = await createSoundEffectsGenerator(makeLibrary()).generate(
+      request({ step: 'soundEffects', prompt: 'kind:hit', shotId: 's1' })
+    );
+    expect(result.durationSeconds).toBe(0.25);
+    expect(result.path).toContain('fx-hit');
+  });
+
+  it('stops when the signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      createMusicGenerator(makeLibrary()).generate(request({ signal: controller.signal }))
+    ).rejects.toThrow();
+    expect(downloads).toEqual([]);
+  });
+});
