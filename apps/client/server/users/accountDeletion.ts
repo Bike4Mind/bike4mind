@@ -163,6 +163,11 @@ async function lockDownAccount(
   deletion: IUserDeletion,
   { actorUserId, recordInTransaction }: Pick<ScheduleAccountDeletionInput, 'actorUserId' | 'recordInTransaction'>
 ): Promise<{ email: string | null; subscriptions: AccountSubscriptionCancellation }> {
+  // Every path stamps through here; the loaded id catches spellings the raw-string check misses.
+  const target = await User.findById(userId, { _id: 1 }).lean<{ _id: unknown }>();
+  if (target && String(target._id) === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new ForbiddenError('The platform lakes system user cannot be deleted.');
+  }
   let integrationGrants: UserIntegrationGrants | null = null;
   const stamped = await commitWithSessionEnd(
     req,
