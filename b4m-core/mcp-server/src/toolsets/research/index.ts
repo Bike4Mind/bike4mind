@@ -81,7 +81,8 @@ export const createResearchConfig = defineTool({
   title: 'Create a research config',
   description:
     'Saves what a lake researches: a query plus the rules for what a run proposes. Nothing a run finds enters the ' +
-    'lake directly unless auto_admit_trusted admits it; the rest become proposals for a person. ' +
+    'lake directly unless auto_admit_trusted admits it, which this key cannot turn on; the rest become proposals for ' +
+    'a person. ' +
     `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
@@ -134,7 +135,8 @@ export const moveResearchSite = defineTool({
   title: 'Move a research site',
   description:
     "Puts one site on a config's trusted (Always use), review (Ask me) or blocked (Never use) list, or on none; it " +
-    'leaves whichever list held it. Refused when the list is full or a blocked entry already covers the site. ' +
+    'leaves whichever list held it. Refused when the list is full, a blocked entry already covers the site, or the ' +
+    'site would go on the trusted list of a config that auto-admits. ' +
     `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,

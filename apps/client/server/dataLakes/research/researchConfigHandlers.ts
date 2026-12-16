@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchManage';
 import { ResearchLeversInput, ResearchScheduleInput } from '@server/dataLakes/researchConfigInput';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 
 /*
  * Config handler bodies shared by the SPA routes and the public v1 routes. The caller resolves the
@@ -41,6 +42,23 @@ export const MoveResearchSiteInput = z.object({
   domain: z.string().trim().min(1).max(2048),
   list: z.enum(['trusted', 'review', 'blocked', 'none']),
 });
+
+/**
+ * An auto-admitting config puts pages into the lake with no reviewer, so an MCP key may not widen one:
+ * not turn auto-admit on, nor change its trusted sites or cap while it is on (see mcpKeyLakeJoin.ts).
+ */
+async function refuseMcpKeyAutoAdmitWidening(
+  req: Request,
+  lakeId: string,
+  configId: string | null,
+  change: { turnsOn: boolean; touchesTrust: boolean }
+): Promise<void> {
+  if (!req.apiKeyInfo?.exposureCeiling) return;
+  if (change.turnsOn) refuseMcpKeyLakeJoin(req.apiKeyInfo);
+  if (!change.touchesTrust || !configId) return;
+  const stored = await dataLakeResearchConfigRepository.findByIdInLake(configId, lakeId);
+  if (stored?.autoAdmitTrusted) refuseMcpKeyLakeJoin(req.apiKeyInfo);
+}
 
 const db = {
   dataLakeResearchConfigs: dataLakeResearchConfigRepository,
@@ -86,6 +104,10 @@ export async function createLakeResearchConfig(
   return withTransaction(async () => {
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
+    await refuseMcpKeyAutoAdmitWidening(req, lake.id, null, {
+      turnsOn: input.autoAdmitTrusted === true,
+      touchesTrust: false,
+    });
 
     const created = await dataLakeResearchService.createResearchConfig(lake, actor, grants, input, {
       db,
@@ -107,6 +129,11 @@ export async function updateLakeResearchConfig(
   return withTransaction(async () => {
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
+    await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, {
+      turnsOn: input.autoAdmitTrusted === true,
+      touchesTrust:
+        input.trustedDomains !== undefined || input.allowedDomains !== undefined || input.maxAutoAdmits !== undefined,
+    });
 
     // Only a pause-only body skips the lever validation, so a config saved before a limit
     // tightened can still be stopped. A mixed body is a full edit.
@@ -153,6 +180,10 @@ export async function moveLakeResearchSite(
   return withTransaction(async () => {
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
+    await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, {
+      turnsOn: false,
+      touchesTrust: input.list === 'trusted',
+    });
 
     const result = await dataLakeResearchService.moveResearchSite(configId, lake, input, actor, grants, {
       db,

@@ -66,6 +66,7 @@ export async function gateMcpKeyLakeAdd(input: {
   logger: Logger;
 }): Promise<void> {
   const { lake, grants } = await assertOwnedLake(input.lakeIdOrSlug, input.ctx, input.userId, input.logger);
+  dataLakeService.assertLakeWritable(lake);
   const audience = lakeAudience(lake, grants, input.userId);
   if (!audience) return;
   const fileId = fileIdOrNotFound(input.rawFileId);

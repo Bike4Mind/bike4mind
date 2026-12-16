@@ -621,6 +621,53 @@ describe('move a research site', () => {
   });
 });
 
+describe('an MCP key and auto-admit', () => {
+  const mcp = { apiKey: true, mcp: true } as const;
+  const patch = (body: unknown, opts: Partial<CallOptions> = mcp) =>
+    call(configOne, { method: 'PATCH', query: { config_id: CFG }, body, ...opts });
+  const move = (list: string) =>
+    call(configSites, { method: 'POST', query: { config_id: CFG }, body: { domain: 'example.com', list }, ...mcp });
+
+  beforeEach(() => {
+    h.createConfig.mockResolvedValue(configDoc(CFG));
+    h.updateConfig.mockResolvedValue(configDoc(CFG));
+    h.moveSite.mockResolvedValue(configDoc(CFG));
+  });
+
+  it('refuses turning auto-admit on, on create and update, before any write', async () => {
+    h.store.configs.push(configDoc(CFG));
+    const create = await call(configsIndex, {
+      method: 'POST',
+      body: { name: 'n', query: 'q', auto_admit_trusted: true },
+      ...mcp,
+    });
+    expect(create.status).toBe(403);
+    expect(create.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
+    expect((await patch({ auto_admit_trusted: true })).status).toBe(403);
+    expect(h.createConfig).not.toHaveBeenCalled();
+    expect(h.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses widening the trusted sites or the cap of a config that auto-admits', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
+    expect((await patch({ trusted_domains: ['example.com'] })).status).toBe(403);
+    expect((await patch({ max_auto_admits: 5 })).status).toBe(403);
+    expect((await move('trusted')).status).toBe(403);
+    expect(h.updateConfig).not.toHaveBeenCalled();
+    expect(h.moveSite).not.toHaveBeenCalled();
+
+    expect((await move('blocked')).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: false })).status).toBe(200);
+  });
+
+  it('still lets it edit trust on a config that does not auto-admit, and a plain key turn auto-admit on', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: false }));
+    expect((await patch({ trusted_domains: ['example.com'] })).status).toBe(200);
+    expect((await move('trusted')).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: true }, { apiKey: true })).status).toBe(200);
+  });
+});
+
 describe('runs', () => {
   beforeEach(() => {
     h.startRun.mockImplementation(async () => {

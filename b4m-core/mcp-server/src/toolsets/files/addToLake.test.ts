@@ -25,8 +25,9 @@ describe('add_to_lake', () => {
       addDataLakeFile: () => json(200, { lake_id: LAKE, file_count: 1 }),
       getDataLakeFile: () => json(200, file('ready')),
     });
-    const res = await call({ lake_id: LAKE, file_id: FILE }, { transport });
-    expect(transport.call).toHaveBeenCalledWith('addDataLakeFile', { params: { id: LAKE, file_id: FILE } });
+    const signal = new AbortController().signal;
+    const res = await call({ lake_id: LAKE, file_id: FILE }, { transport, signal });
+    expect(transport.call).toHaveBeenCalledWith('addDataLakeFile', { params: { id: LAKE, file_id: FILE }, signal });
     expect(res.structuredContent).toMatchObject({
       status: 'done',
       result: { lake_id: LAKE, file_id: FILE, ingestion_status: 'ready', chunk_count: 3 },
@@ -64,6 +65,7 @@ describe('add_to_lake', () => {
 
   it('uploads inline content with the create-only headers, then adds it', async () => {
     const blobs = mockBlobs();
+    const signal = new AbortController().signal;
     const transport = routed({
       createFileUpload: () => json(201, { id: FILE, upload_url: 'https://storage.example.com/k?sig=1' }),
       addDataLakeFile: () => json(200, {}),
@@ -71,11 +73,13 @@ describe('add_to_lake', () => {
     });
     const res = await call(
       { lake_id: LAKE, content: '# hi', file_name: 'notes.md', mime_type: 'text/markdown' },
-      { transport, blobs }
+      { transport, blobs, signal }
     );
     expect(transport.call).toHaveBeenCalledWith('createFileUpload', {
       body: { file_name: 'notes.md', mime_type: 'text/markdown', file_size: 4 },
+      signal,
     });
+    expect(transport.call).toHaveBeenCalledWith('addDataLakeFile', { params: { id: LAKE, file_id: FILE }, signal });
     expect(blobs.puts).toEqual([
       {
         url: 'https://storage.example.com/k?sig=1',

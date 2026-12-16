@@ -41,6 +41,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({ seriali
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 
 import handler from '../apply-taxonomy';
+import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
 const makeRes = () => {
   const json = vi.fn();
@@ -92,6 +93,19 @@ describe('POST /api/data-lakes/batches/[batchId]/apply-taxonomy', () => {
       expect.objectContaining({ serializeClaim: h.serializeLakeClaim })
     );
     expect(json).toHaveBeenCalledWith({ success: true, filesUpdated: 3, unchanged: 1, skipped: 2 });
+  });
+
+  it('refuses an MCP key before the service runs; a plain key still applies', async () => {
+    const mcpReq = Object.assign(req('b1', { tags: [] }), { apiKeyInfo: { keyId: 'k1', exposureCeiling: 'private' } });
+    await expect(
+      (handler as (req: unknown, res: unknown) => Promise<void>)(mcpReq, makeRes().res)
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(h.toAccessContext).not.toHaveBeenCalled();
+    expect(h.applyTaxonomySuggestions).not.toHaveBeenCalled();
+
+    const keyReq = Object.assign(req('b1', { tags: [] }), { apiKeyInfo: { keyId: 'k1' } });
+    await (handler as (req: unknown, res: unknown) => Promise<void>)(keyReq, makeRes().res);
+    expect(h.applyTaxonomySuggestions).toHaveBeenCalled();
   });
 
   it('passes the caller identity through for the service to authorize', async () => {

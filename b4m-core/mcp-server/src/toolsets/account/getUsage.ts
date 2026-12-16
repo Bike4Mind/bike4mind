@@ -6,6 +6,8 @@ import { httpFailure, nextCursor } from '../http';
 
 const SCOPE = ApiKeyScope.ME_READ;
 /** Pages of 100 rows read per call: 2,000 transactions. A busier window comes back `truncated`. */
+const CANCELLED_NOTE = 'The read was cancelled before every page was counted.';
+
 export const USAGE_MAX_PAGES = 20;
 const SOURCES = [...COMPLETION_SOURCES, 'unknown'] as const;
 type Source = (typeof SOURCES)[number];
@@ -56,7 +58,7 @@ export const getUsage = defineTool({
         break;
       }
       if (ctx.signal?.aborted) {
-        note = 'The read was cancelled before every page was counted.';
+        note = CANCELLED_NOTE;
         break;
       }
       let res;
@@ -67,7 +69,9 @@ export const getUsage = defineTool({
         });
       } catch (error) {
         if (page === 0) throw error;
-        note = `A later page could not be read (${error instanceof Error ? error.message : String(error)}).`;
+        note = ctx.signal?.aborted
+          ? CANCELLED_NOTE
+          : `A later page could not be read (${error instanceof Error ? error.message : String(error)}).`;
         break;
       }
       if (res.status !== 200) {

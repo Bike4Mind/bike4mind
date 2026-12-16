@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   findRemoval: vi.fn(),
   ownerIds: vi.fn(),
   featureOn: vi.fn(),
+  assertWritable: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -29,6 +30,7 @@ vi.mock('@bike4mind/services', () => ({
     assertLakeAccessWithGrants: m.assertAccess,
     isEffectiveOwner: m.isOwner,
     resolveEffectiveOwnerIds: m.ownerIds,
+    assertLakeWritable: m.assertWritable,
   },
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toMemberAccessContext: m.memberCtx }));
@@ -124,6 +126,19 @@ describe('gateMcpKeyLakeAdd', () => {
     m.keyExists.mockResolvedValue(null);
     m.assertAccess.mockResolvedValue({ lake: lake({ organizationId: 'org-1' }), grants: [] });
     await expect(gate()).rejects.toMatchObject({ statusCode: 403, message: CONNECTOR_SHARED_LAKE_ADD_REFUSED });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("gives a read-only lake the direct add's error, parking nothing", async () => {
+    m.assertAccess.mockResolvedValue({ lake: lake({ isPublic: true }), grants: [] });
+    m.assertWritable.mockImplementationOnce(() => {
+      throw Object.assign(new Error('This data lake is built into the platform and is read-only'), {
+        statusCode: 400,
+      });
+    });
+    await expect(gate()).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.assertWritable).toHaveBeenCalledWith(lake({ isPublic: true }));
+    expect(m.findFile).not.toHaveBeenCalled();
     expect(m.createConfirmation).not.toHaveBeenCalled();
   });
 

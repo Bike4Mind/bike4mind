@@ -98,6 +98,31 @@ describe('get_usage', () => {
     expect(result).toMatchObject({ total_credits: 3, truncated: true, note: expect.stringMatching(/cancelled/) });
   });
 
+  it.each([
+    ['cancelled', true, /cancelled/],
+    ['not cancelled', false, /later page could not be read \(socket hang up\)/],
+  ])('keeps the partial sums when a later page throws (%s)', async (_label, abort, note) => {
+    const controller = new AbortController();
+    const transport = mockTransport(async (_op, req) => {
+      if (!req?.query?.cursor)
+        return json(200, { data: [row(-5, 'mcp', '2026-12-15T00:00:00.000Z')], next_cursor: 'c2' });
+      if (abort) controller.abort();
+      throw new Error('socket hang up');
+    });
+    const res = await call(transport, {}, controller.signal);
+    expect(res.isError).toBeFalsy();
+    expect(resultOf(res)).toMatchObject({ total_credits: 5, truncated: true, note: expect.stringMatching(note) });
+  });
+
+  it('is an error when the first page throws', async () => {
+    const res = await call(
+      mockTransport(async () => {
+        throw new Error('socket hang up');
+      })
+    );
+    expect(res.isError).toBe(true);
+  });
+
   it('names the scope on a refusal', async () => {
     const res = await call(
       mockTransport(async () => json(403, { error: 'Missing scope', required_scopes: ['me:read'] }))
