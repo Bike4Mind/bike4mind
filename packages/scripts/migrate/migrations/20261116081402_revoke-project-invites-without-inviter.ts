@@ -1,3 +1,4 @@
+import { InviteType } from '@bike4mind/common';
 import { Invite } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
@@ -16,7 +17,7 @@ import { type MigrationFile } from './index';
  * Idempotent: a closed row no longer matches the filter.
  */
 const LEGACY_PROJECT_INVITE_FILTER = {
-  type: 'Project',
+  type: InviteType.Project,
   inviterId: { $in: [null, ''] },
   revokedAt: null,
   remaining: { $gt: 0 },

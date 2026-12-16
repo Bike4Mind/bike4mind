@@ -66,7 +66,8 @@ const migration: MigrationFile = {
   down: async () => {
     const sessions = Session.collection.find({ 'chatHistory._id': { $exists: true } });
     // Remove all the quests we created
-    await Quest.deleteMany({ sessionId: { $id: sessions.map(s => s._id) } });
+    const sessionIds = await Session.collection.distinct('_id', { 'chatHistory._id': { $exists: true } });
+    await Quest.deleteMany({ sessionId: { $in: sessionIds.map(id => String(id)) } });
 
     // Remove the _id from all the chatHistory items
     for await (const session of sessions) {
