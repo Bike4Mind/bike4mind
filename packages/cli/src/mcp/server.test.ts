@@ -96,6 +96,7 @@ describe('buildMcpServer', () => {
         "get_artifact",
         "get_live_artifact",
         "get_skill",
+        "get_usage",
         "list_artifacts",
         "list_lakes",
         "list_live_artifact_comments",
