@@ -24,9 +24,7 @@ The install page is `/integrations/slack/install?workspaceId=<id>`. It needs the
 
 ### Step 2: Authorize in Slack
 
-1. Slack shows its authorization page, with a warning that the app is "not approved by Slack". The install page explains this is normal for apps not listed in Slack's Marketplace.
-2. Review the permissions requested.
-3. Click **Allow**.
+1. Approve the install on Slack's authorization page. The install page notes that Slack shows a warning that the app is "not approved by Slack", which it calls normal for private apps not listed in Slack's public Marketplace, and that it is safe to click "Allow".
 
 The install page recommends that a Slack workspace admin performs the installation.
 
@@ -36,7 +34,7 @@ After authorization you are redirected to a page titled "Installation Complete!"
 
 ## Using the Bot
 
-Add the bot to the channels where you want to use it. Slack sends an app mention only for a conversation the app is part of ([Slack: app_mention event](https://docs.slack.dev/reference/events/app_mention)).
+Add the bot to the channels where you want to use it. If the app is mentioned in a conversation it is not part of and is not invited to, Slack sends no event ([Slack: app_mention event](https://docs.slack.dev/reference/events/app_mention)).
 
 Once it is in a channel, mention an agent to start chatting:
 
@@ -51,43 +49,35 @@ In a channel the bot processes app mentions and messages that start with an agen
 ### Viewing Connected Workspaces
 
 1. Open **Admin**, then **Platform > Slack workspaces**.
-2. The table shows, for each workspace:
-   - Workspace name
+2. The table lists only active workspaces. For each one it shows:
+   - Workspace
    - Team ID
    - App ID
    - Bot name
-   - Installation date
-   - Status (**Active** or **Inactive**)
-   - Manifest status
+   - Installed (the installation date)
+   - Status
+   - Manifest (the app manifest status)
 
 ### Deactivating a Workspace
 
 1. Open **Admin**, then **Platform > Slack workspaces**.
 2. Find the workspace in the table.
 3. Open the row's **More actions** (...) menu and choose **Deactivate workspace**.
-4. Pick or write a reason (it is not stored yet) and click **Deactivate workspace**.
+4. Pick or write a reason and click **Deactivate workspace**. The reason is required by the dialog but is not sent to the server.
 
-Once deactivated:
-- The bot stops replying in that workspace.
-- You can reconnect the workspace by reinstalling it through OAuth.
-
-### Reactivating a Workspace
-
-1. Open the workspace's **More actions** (...) menu and choose **Reinstall in Slack**, or use `/integrations/slack/install?workspaceId=<id>`.
-2. Complete the OAuth flow again.
-3. The workspace is marked active again and its bot token is replaced with the new one.
+Once deactivated, the bot stops replying in that workspace, and the workspace no longer appears in the table.
 
 ## Troubleshooting
 
 ### Bot Not Responding
 
-1. **Check workspace status**: In **Platform > Slack workspaces**, verify the workspace is **Active**.
-2. **Verify the bot is in the channel**: Slack sends no mention event for a conversation the app is not part of.
+1. **Check workspace status**: In **Platform > Slack workspaces**, verify the workspace is listed. Deactivated workspaces are not shown.
+2. **Verify the bot is in the channel**: Slack sends no mention event for a conversation the app is not part of and is not invited to.
 3. **Check for mentions**: in channels, the bot responds to app mentions and to messages that start with an agent name.
 
 ### Reinstallation Required
 
-If the bot token becomes invalid, for example because the app was reinstalled in Slack, reinstall through OAuth with **Reinstall in Slack**.
+For an active, installed workspace, open the row's **More actions** (...) menu and choose **Reinstall in Slack** to run the OAuth flow again. A completed reinstall stores the new bot token.
 
 ## Security Notes
 

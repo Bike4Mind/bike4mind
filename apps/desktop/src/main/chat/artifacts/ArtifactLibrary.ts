@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
+import { ARTIFACT_VIEW_TREND_DAYS } from '@bike4mind/common';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 import type {
@@ -55,6 +56,7 @@ const MAX_PAGE_SIZE = 100;
 const DEFAULT_PAGE_SIZE = 50;
 
 const SIGNED_OUT = 'Sign in to see your artifacts.';
+const ACCOUNT_CHANGED = 'Your account changed while loading. Refresh to see your artifacts.';
 
 /** The renderer's query, checked here because IPC arguments are untrusted. */
 const listQuerySchema = z
@@ -62,12 +64,14 @@ const listQuerySchema = z
     offset: z.number().int().min(0).optional(),
     limit: z.number().int().min(1).max(MAX_PAGE_SIZE).optional(),
     search: z.string().max(200).optional(),
-    type: z.string().max(50).optional(),
+    type: z.union([z.string().max(50), z.array(z.string().max(50)).min(1).max(20)]).optional(),
     origin: z.enum(['desktop', 'web']).optional(),
     sortBy: z.enum(['updatedAt', 'createdAt', 'title', 'type']).optional(),
     sortOrder: z.enum(['asc', 'desc']).optional(),
     liveStatus: z.enum(['live', 'notPublished']).optional(),
-    access: z.enum(ACCESS_LEVELS).optional(),
+    access: z
+      .union([z.enum(ACCESS_LEVELS), z.array(z.enum(ACCESS_LEVELS)).min(1).max(ACCESS_LEVELS.length)])
+      .optional(),
     facets: z.boolean().optional(),
   })
   .optional();
@@ -100,11 +104,37 @@ export interface ArtifactLibraryFiles {
  * the place can render rather than exceptions (see ChatArtifactLibrary.error).
  */
 export class ArtifactLibrary {
+  /**
+   * Signed thumbnail links by artifact id, from the latest list that carried each. The renderer asks
+   * by id and never names a URL, so this cannot be used to fetch an arbitrary address. They belong
+   * to `scope`, the account and environment that listed them, and are dropped when it changes.
+   */
+  private readonly thumbnailUrls = new Map<string, string>();
+  private scope: string | null = null;
+  /** Rises with every scope change, so work begun before one is caught even if the same account returns. */
+  private scopeEpoch = 0;
+
   constructor(
     private readonly getApiClient: () => AuthenticatedApiClient | null,
+    /** The signed-in account and environment as one key; null while either is unknown. */
+    private readonly getScope: () => string | null,
     private readonly logger: { debug(message: string): void },
     private readonly files?: ArtifactLibraryFiles
   ) {}
+
+  /**
+   * Follow the auth scope: drops the thumbnail links when it changed, and returns the current epoch.
+   * Main calls it on every auth change; each read calls it too, so neither depends on the other.
+   */
+  syncScope(): number {
+    const scope = this.getScope();
+    if (scope !== this.scope) {
+      this.scope = scope;
+      this.scopeEpoch += 1;
+      this.thumbnailUrls.clear();
+    }
+    return this.scopeEpoch;
+  }
 
   async list(rawQuery?: unknown): Promise<ChatArtifactLibrary> {
     const parsed = listQuerySchema.safeParse(rawQuery);
@@ -113,10 +143,13 @@ export class ArtifactLibrary {
 
     const api = this.getApiClient();
     if (!api) return { artifacts: [], total: 0, hasMore: false, error: SIGNED_OUT };
+    const epoch = this.syncScope();
 
     try {
       const response = await api.getAxiosInstance().get(ARTIFACTS_ENDPOINT, { params: toListParams(query) });
+      if (this.syncScope() !== epoch) return { artifacts: [], total: 0, hasMore: false, error: ACCOUNT_CHANGED };
       const library = toLibrary(response.data, response.config?.baseURL ?? api.getAxiosInstance().defaults.baseURL);
+      this.rememberThumbnails(response.data);
       // A server older than `excludeTags` ignores it and answers with every row, so the Web origin
       // is also enforced on the page itself; its total is then the unfiltered one.
       return query.origin === 'web'
@@ -326,7 +359,55 @@ export class ArtifactLibrary {
       return { error };
     }
   }
+
+  /**
+   * The live page's thumbnail as a data: URL. Read here because the renderer's policy admits no
+   * remote image. The link is signed, so no account credential is sent with it. Null on any
+   * failure, or when the account or environment changed meanwhile: the caller draws the content
+   * preview instead.
+   */
+  async readThumbnail(rawId: unknown): Promise<string | null> {
+    const id = idSchema.safeParse(rawId);
+    const epoch = this.syncScope();
+    const url = id.success ? this.thumbnailUrls.get(id.data) : undefined;
+    if (!url) return null;
+    try {
+      const response = await fetch(url, {
+        credentials: 'omit',
+        redirect: 'error',
+        signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS),
+      });
+      const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+      const declared = Number(response.headers.get('content-length') ?? 0);
+      if (!response.ok || !THUMBNAIL_TYPES.includes(type) || declared > MAX_THUMBNAIL_BYTES) return null;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length > MAX_THUMBNAIL_BYTES || this.syncScope() !== epoch) return null;
+      return `data:${type};base64,${bytes.toString('base64')}`;
+    } catch (err) {
+      // The message only: the URL carries the signature.
+      this.logger.debug(`ARTIFACTS: thumbnail of ${rawId} failed: ${err instanceof Error ? err.name : 'unknown'}`);
+      return null;
+    }
+  }
+
+  private rememberThumbnails(data: unknown): void {
+    // With no identified account there is nobody to keep the links for.
+    if (this.scope === null) return;
+    const rows = asRecord(data)?.artifacts;
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      const parsed = summarySchema.safeParse(row);
+      if (!parsed.success) continue;
+      const url = parsed.data.live?.thumbnailUrl;
+      if (url && /^https?:\/\//i.test(url)) this.thumbnailUrls.set(parsed.data.id, url);
+      else this.thumbnailUrls.delete(parsed.data.id);
+    }
+  }
 }
+
+const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
+const THUMBNAIL_TIMEOUT_MS = 15_000;
+const THUMBNAIL_TYPES: readonly string[] = ['image/webp', 'image/png', 'image/jpeg'];
 
 function toListParams(query: ChatArtifactListQuery): Record<string, unknown> {
   const search = query.search?.trim();
@@ -336,12 +417,17 @@ function toListParams(query: ChatArtifactListQuery): Record<string, unknown> {
     sortBy: query.sortBy ?? 'updatedAt',
     sortOrder: query.sortOrder ?? (query.sortBy === 'title' || query.sortBy === 'type' ? 'asc' : 'desc'),
     ...(search ? { search } : {}),
-    ...(query.type ? { type: query.type } : {}),
+    ...(query.type ? { type: singleOrMany(query.type) } : {}),
     ...originFilterParams(query.origin),
     ...(query.liveStatus ? { liveStatus: query.liveStatus } : {}),
-    ...(query.access ? { access: query.access } : {}),
+    ...(query.access ? { access: singleOrMany(query.access) } : {}),
     ...(query.facets ? { facets: true } : {}),
   };
+}
+
+/** One value goes as a plain param, as before multi-select, so an older server still reads it. */
+function singleOrMany<T>(value: T | T[]): T | T[] {
+  return Array.isArray(value) && value.length === 1 ? value[0] : value;
 }
 
 function originFilterParams(origin: ChatArtifactCountsQuery['origin']): Record<string, unknown> {
@@ -394,6 +480,9 @@ const summarySchema = z.object({
       gateKind: z.enum(['passphrase', 'domain']).nullable().catch(null),
       access: z.enum(ACCESS_LEVELS).catch('private'),
       viewCount: z.number().catch(0),
+      viewsLast7Days: z.array(z.number()).optional().catch(undefined),
+      lastViewedAt: z.string().nullable().optional().catch(undefined),
+      thumbnailUrl: z.string().nullable().optional().catch(undefined),
       liveCount: z.number().catch(1),
       publishedAt: z.string().nullable().optional().catch(undefined),
     })
@@ -466,9 +555,20 @@ function toLive(
     gateKind: live.gateKind,
     access: live.access,
     viewCount: live.viewCount,
+    viewsLast7Days: toViewTrend(live.viewsLast7Days),
+    lastViewedAt: live.lastViewedAt ?? null,
+    ...(live.thumbnailUrl ? { hasThumbnail: true } : {}),
     liveCount: Math.max(1, live.liveCount),
     ...(live.publishedAt ? { publishedAt: live.publishedAt } : {}),
   };
+}
+
+/** Always seven days, oldest first: a short or missing series is zero-filled at the old end. */
+function toViewTrend(days: number[] | undefined): number[] {
+  const recent = (days ?? [])
+    .slice(-ARTIFACT_VIEW_TREND_DAYS)
+    .map(count => (Number.isFinite(count) ? Math.max(0, count) : 0));
+  return [...Array<number>(ARTIFACT_VIEW_TREND_DAYS - recent.length).fill(0), ...recent];
 }
 
 function toAbsoluteUrl(baseUrl: string | undefined, path: string): string {

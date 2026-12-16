@@ -9,6 +9,8 @@ export interface ArtifactThumbnailProps {
   thumbnailUrl?: string;
   /** Square size in px, or 'fill' to take the parent's whole box (the parent clips the corners). */
   size?: number | 'fill';
+  /** The generated cover's letter size in px; see ArtifactCover. */
+  letterSize?: number;
   /** Lands on the frame in both states, so one selector finds the slot whatever it is showing. The
    *  image itself is `<testid>-image`. */
   'data-testid'?: string;
@@ -27,6 +29,7 @@ export function ArtifactThumbnail({
   title,
   thumbnailUrl,
   size = 28,
+  letterSize,
   'data-testid': testId,
 }: ArtifactThumbnailProps) {
   // Remember WHICH url failed rather than a boolean, so a new thumbnailUrl for the same artifact
@@ -34,7 +37,7 @@ export function ArtifactThumbnail({
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   if (!thumbnailUrl || failedUrl === thumbnailUrl) {
-    return <ArtifactCover publicId={publicId} title={title} size={size} data-testid={testId} />;
+    return <ArtifactCover publicId={publicId} title={title} size={size} letterSize={letterSize} data-testid={testId} />;
   }
 
   const fill = size === 'fill';

@@ -703,6 +703,12 @@ export interface ChatArtifactLive {
   gateKind: 'passphrase' | 'domain' | null;
   access: ChatArtifactAccessLevel;
   viewCount: number;
+  /** Views on each of the last 7 UTC days, oldest first; zeros from a server that predates it. */
+  viewsLast7Days: number[];
+  /** ISO time of the last counted view; null when none was recorded or the server predates it. */
+  lastViewedAt: string | null;
+  /** Whether `readArtifactThumbnail` has a picture to ask for. The signed link itself stays in main. */
+  hasThumbnail?: boolean;
   /** How many live pages link back to the artifact (one may be published under several slugs). */
   liveCount: number;
   publishedAt?: string;
@@ -745,12 +751,14 @@ export interface ChatArtifactListQuery {
   offset?: number;
   limit?: number;
   search?: string;
-  type?: string;
+  /** Several match any of them. */
+  type?: string | string[];
   origin?: ChatArtifactOrigin;
   sortBy?: ChatArtifactSortBy;
   sortOrder?: 'asc' | 'desc';
   liveStatus?: ChatArtifactLiveStatus;
-  access?: ChatArtifactAccessLevel;
+  /** Several match any of them. */
+  access?: ChatArtifactAccessLevel | ChatArtifactAccessLevel[];
   /** Ask for `facets` on the answer. The renderer sets it on the first page of a query only. */
   facets?: boolean;
 }

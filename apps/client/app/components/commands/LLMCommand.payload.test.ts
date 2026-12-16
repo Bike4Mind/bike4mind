@@ -49,6 +49,9 @@ const llmRequestBody = () => {
   return call[1] as Record<string, unknown> & { params?: Record<string, unknown> };
 };
 
+// The composer defaults to turns; these suites cover the legacy /api/ai/llm path unless a block opts back in.
+beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
+
 describe('handleLLMCommand - skipAutoOffers on the wire', () => {
   beforeEach(() => {
     post.mockReset();

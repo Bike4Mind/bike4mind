@@ -12,7 +12,7 @@ tags: [research, tools, experimental]
 
 The Research Engine adds a **Research** button to the file browser. It opens a manager where you create research agents and give them tasks that scrape web pages or run deep research.
 
-> **Availability:** An administrator controls whether the Research Engine is available. If the toggle shows "Disabled by administrator," contact your administrator.
+> **Availability:** An administrator controls whether the Research Engine is available. If the toggle shows "Disabled by administrator", contact your administrator.
 
 ---
 
@@ -29,7 +29,7 @@ Once enabled, a **Research** button appears in the toolbar of the file browser.
 
 Select **Research** to open the research agent manager. The list on the left shows your agents, newest first.
 
-- Select **Create New Agent**, enter an **Agent Name** and an **Agent Description**, and save.
+- Select **Create New Agent**, enter an **Agent Name** and an **Agent Description**, and select **Create Agent**.
 - Select an agent to see its description, creation date, and task counts (**Total Tasks**, **Completed**, **In Progress**).
 - Use the edit icon beside the agent name to change it, or **Delete Agent** to remove it.
 
@@ -52,12 +52,12 @@ The web tools in a notebook's tools panel are separate from this toggle:
 - **Web Fetch** - fetch and process content from specific URLs.
 - **Deep Research** - comprehensive research from multiple sources. It is shown only when your administrator has enabled it.
 
-See [Smart Tools](./smart-tools.md) for the tools you can turn on in a notebook.
+See [Smart Tools](./smart-tools.md) for more about notebook tools.
 
 ---
 
 ## Related Features
 
-- [Smart Tools](./smart-tools.md) - The tools you can turn on in a notebook
+- [Smart Tools](./smart-tools.md) - More about notebook tools
 - [Notebooks](./notebooks.md) - Where you use the web tools
 - [Profile & Settings](./profile-settings.md) - Where you enable this feature
