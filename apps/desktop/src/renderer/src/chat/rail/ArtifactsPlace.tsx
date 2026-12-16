@@ -9,6 +9,7 @@ import Stack from '@mui/joy/Stack';
 import ToggleButtonGroup from '@mui/joy/ToggleButtonGroup';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
+import { ARTIFACT_VIEW_TREND_DAYS } from '@bike4mind/common';
 import type { AuthState } from '@shared/auth';
 import type {
   ChatArtifactLive,
@@ -325,7 +326,7 @@ export function ArtifactsMain({
         access: visibility,
         gateKind: null,
         viewCount: previous?.viewCount ?? 0,
-        viewsLast7Days: previous?.viewsLast7Days ?? [0, 0, 0, 0, 0, 0, 0],
+        viewsLast7Days: previous?.viewsLast7Days ?? Array<number>(ARTIFACT_VIEW_TREND_DAYS).fill(0),
         lastViewedAt: previous?.lastViewedAt ?? null,
         liveCount: previous?.liveCount ?? 1,
         ...(previous?.hasThumbnail ? { hasThumbnail: true } : {}),

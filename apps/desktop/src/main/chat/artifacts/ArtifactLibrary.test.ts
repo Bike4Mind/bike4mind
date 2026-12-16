@@ -263,6 +263,81 @@ describe('ArtifactLibrary', () => {
       }
     });
 
+    describe('readThumbnail errors', () => {
+      const url = 'https://bucket.example.test/t.webp?sig=secret';
+      const MAX = 5 * 1024 * 1024;
+      let fetchMock: ReturnType<typeof vi.fn>;
+      let debug: ReturnType<typeof vi.fn>;
+
+      beforeEach(async () => {
+        debug = vi.fn();
+        library = new ArtifactLibrary(
+          () => apiClient,
+          () => scope,
+          { debug },
+          { writeFile }
+        );
+        get.mockResolvedValue({ data: { artifacts: [row({ id: 'a', live: { ...live, thumbnailUrl: url } })] } });
+        fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        await library.list();
+      });
+
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it('refuses a declared length over the cap without reading the body', async () => {
+        const response = new Response(new Uint8Array([1]), {
+          headers: { 'content-type': 'image/webp', 'content-length': String(MAX + 1) },
+        });
+        const arrayBuffer = vi.spyOn(response, 'arrayBuffer');
+        fetchMock.mockResolvedValue(response);
+
+        expect(await library.readThumbnail('a')).toBeNull();
+        expect(arrayBuffer).not.toHaveBeenCalled();
+      });
+
+      it('refuses a body over the cap when no length was declared', async () => {
+        fetchMock.mockResolvedValue(
+          new Response(new Uint8Array(MAX + 1), { headers: { 'content-type': 'image/png' } })
+        );
+
+        expect(await library.readThumbnail('a')).toBeNull();
+      });
+
+      it('returns null on a non-ok response', async () => {
+        fetchMock.mockResolvedValue(new Response('nope', { status: 404, headers: { 'content-type': 'image/webp' } }));
+
+        expect(await library.readThumbnail('a')).toBeNull();
+      });
+
+      it('returns null when the fetch rejects, logging the error name and never the signed link', async () => {
+        fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
+
+        expect(await library.readThumbnail('a')).toBeNull();
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining('TimeoutError'));
+        expect(JSON.stringify(debug.mock.calls)).not.toContain('sig=secret');
+      });
+
+      it('never fetches for an id that is not a bounded string', async () => {
+        expect(await library.readThumbnail(42)).toBeNull();
+        expect(await library.readThumbnail('x'.repeat(201))).toBeNull();
+        expect(await library.readThumbnail('')).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('does not remember a link that is not http(s)', async () => {
+        get.mockResolvedValue({
+          data: { artifacts: [row({ id: 'f', live: { ...live, thumbnailUrl: 'file:///etc/passwd' } })] },
+        });
+        await library.list();
+
+        expect(await library.readThumbnail('f')).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+    });
+
     describe('thumbnails across a session change', () => {
       const url = 'https://bucket.example.test/t.webp?sig=1';
       const listed = { data: { artifacts: [row({ id: 'a', live: { ...live, thumbnailUrl: url } })] } };

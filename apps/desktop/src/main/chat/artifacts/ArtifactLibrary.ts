@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
+import { ARTIFACT_VIEW_TREND_DAYS } from '@bike4mind/common';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 import type {
@@ -562,12 +563,12 @@ function toLive(
   };
 }
 
-const VIEW_TREND_DAYS = 7;
-
 /** Always seven days, oldest first: a short or missing series is zero-filled at the old end. */
 function toViewTrend(days: number[] | undefined): number[] {
-  const recent = (days ?? []).slice(-VIEW_TREND_DAYS).map(count => (Number.isFinite(count) ? Math.max(0, count) : 0));
-  return [...Array<number>(VIEW_TREND_DAYS - recent.length).fill(0), ...recent];
+  const recent = (days ?? [])
+    .slice(-ARTIFACT_VIEW_TREND_DAYS)
+    .map(count => (Number.isFinite(count) ? Math.max(0, count) : 0));
+  return [...Array<number>(ARTIFACT_VIEW_TREND_DAYS - recent.length).fill(0), ...recent];
 }
 
 function toAbsoluteUrl(baseUrl: string | undefined, path: string): string {
