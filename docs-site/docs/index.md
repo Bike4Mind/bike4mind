@@ -34,9 +34,9 @@ Short end-to-end tutorials, each building one small working result: question you
 **[Tutorials](./tutorials/index.md)**
 
 ### What's new
-Where to read the release notes for the web app, Desktop and CLI.
+Recent changes to the web app, Desktop and CLI.
 
-**[What's new](./getting-started/whats-new.md)**
+**[What's new](./getting-started/whats-new.mdx)**
 
 ### Self-Hosting
 Run the open core on your own hardware with Docker Compose, or deploy to your own AWS account.
