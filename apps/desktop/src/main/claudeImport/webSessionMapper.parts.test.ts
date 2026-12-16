@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@shared/chat';
 import { needsWebImport } from './WebSessionSync';
-import { carryWebParts, mapQuests, readNotebook, webReplyMessage } from './webSessionMapper';
+import { carryWebParts, mapQuests, readNotebook, webLiveReplyMessage, webReplyMessage } from './webSessionMapper';
 import { stripCitationMarkers } from '@shared/webCitations';
 import { presentWebReply, webMediaOf } from './webReplyParts';
 
@@ -219,5 +219,58 @@ describe('re-mirroring after the parts were added', () => {
     const tag = notebook.version.slice(notebook.version.lastIndexOf('|'));
     expect(needsWebImport(notebook, { sessionId: 's1', version: `v2|${AT}${tag}`, status: 'imported' })).toBe(true);
     expect(needsWebImport(notebook, { sessionId: 's1', version: notebook.version, status: 'imported' })).toBe(false);
+  });
+});
+
+describe('webLiveReplyMessage', () => {
+  /** A quest as both a streaming frame and the chat route would carry it. */
+  const quest = {
+    id: 'q1',
+    type: 'message',
+    prompt: 'Draw a cat',
+    status: 'running',
+    updatedAt: AT,
+    reply: `Here it is.\n${HTML_ARTIFACT}`,
+    images: ['cat.png'],
+    videos: ['cat.mp4'],
+    promptMeta: { functionCalls: [{ name: 'image_generation', parameters: { prompt: 'cat' }, returnValue: 'ok' }] },
+  };
+
+  it('maps a frame exactly as the sync maps the same quest', () => {
+    expect(webLiveReplyMessage('q1', quest, AT, undefined)).toEqual(reply(quest));
+  });
+
+  it('shows the same parts live as the settled reply, only the streaming presentation aside', () => {
+    const live = webLiveReplyMessage('q1', quest, AT, undefined)!;
+    const settled = reply({ ...quest, status: 'done' });
+    expect(live.toolCalls).toEqual(settled.toolCalls);
+    expect(live.web).toEqual(settled.web);
+    expect(live.artifacts).toEqual(settled.artifacts);
+    expect(live.rounds).toEqual(settled.rounds);
+  });
+
+  it('keeps tool rows and media a re-read stored when the frame leaves them out', () => {
+    const stored = reply(quest);
+    const frame = { id: 'q1', sessionId: 'nb1', status: 'running', reply: 'Here it is, with more.' };
+    const live = webLiveReplyMessage('q1', frame, '2026-02-01T00:00:00.000Z', stored)!;
+    expect(live.content).toBe('Here it is, with more.');
+    expect(live.toolCalls).toEqual(stored.toolCalls);
+    expect(live.rounds?.[0]).toEqual(stored.rounds?.[0]);
+    expect(live.web).toEqual(stored.web);
+    expect(live.createdAt).toBe(stored.createdAt);
+  });
+
+  it('keeps a local copy viewing already downloaded', () => {
+    const stored = reply(quest);
+    stored.web!.media![0] = { ...stored.web!.media![0], mediaUrl: 'b4m-media://media/s/cat.png', byteLength: 3 };
+    const live = webLiveReplyMessage('q1', { ...quest, reply: 'Here it is. More.' }, AT, stored)!;
+    expect(live.web?.media?.[0]).toMatchObject({ key: 'cat.png', mediaUrl: 'b4m-media://media/s/cat.png' });
+  });
+
+  it('shows generated media before any text, and nothing for an empty frame', () => {
+    expect(webLiveReplyMessage('q1', { status: 'running', images: ['cat.png'] }, AT, undefined)?.web?.media).toEqual([
+      webMediaOf('cat.png'),
+    ]);
+    expect(webLiveReplyMessage('q1', { status: 'running', reply: '' }, AT, undefined)).toBeNull();
   });
 });

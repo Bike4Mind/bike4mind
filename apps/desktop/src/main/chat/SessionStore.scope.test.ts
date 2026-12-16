@@ -586,3 +586,48 @@ describe('workspace owners', () => {
     });
   });
 });
+
+describe('SessionStore.putWebParts', () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const media = [{ key: 'a.png', kind: 'image' as const, mimeType: 'image/png' }];
+
+  async function storeWithReply(): Promise<SessionStore> {
+    const store = new SessionStore(await mkdtemp(join(tmpdir(), 'store-web-parts-')), 'default');
+    await store.putImported({
+      id: 'bw-nb1',
+      title: 'Web',
+      model: 'm',
+      createdAt: at,
+      updatedAt: at,
+      mode: 'chat',
+      approvalMode: 'ask',
+      reasoningEffort: 'default',
+      importOrigin: { kind: 'b4m-web', sourceId: 'nb1', importedAt: at, sourceUpdatedAt: at },
+      messages: [
+        { id: 'bw-q1-p', role: 'user', content: 'Draw a cat', createdAt: at, web: { questId: 'q1' } },
+        { id: 'bw-q1-r', role: 'assistant', content: 'Here', createdAt: at, web: { questId: 'q1', media } },
+      ],
+    });
+    return store;
+  }
+
+  it('records what viewing resolved, without moving the chat in the list', async () => {
+    const store = await storeWithReply();
+    const resolved = { questId: 'q1', media: [{ ...media[0], mediaUrl: 'b4m-media://media/bw-nb1/x.png' }] };
+    expect(await store.putWebParts('bw-nb1', 'bw-q1-r', resolved)).not.toBeNull();
+    const session = (await store.get('bw-nb1'))!;
+    expect(session.messages.find(message => message.id === 'bw-q1-r')?.web).toEqual(resolved);
+    expect(session.updatedAt).toBe(at);
+  });
+
+  it('refuses parts of another quest, a message with no web parts and an unknown chat', async () => {
+    const store = await storeWithReply();
+    expect(await store.putWebParts('bw-nb1', 'bw-q1-r', { questId: 'q2', media })).toBeNull();
+    expect(await store.putWebParts('bw-nb1', 'bw-q9-r', { questId: 'q1' })).toBeNull();
+    expect(await store.putWebParts('bw-missing', 'bw-q1-r', { questId: 'q1' })).toBeNull();
+    expect((await store.get('bw-nb1'))!.messages.find(message => message.id === 'bw-q1-r')?.web).toEqual({
+      questId: 'q1',
+      media,
+    });
+  });
+});

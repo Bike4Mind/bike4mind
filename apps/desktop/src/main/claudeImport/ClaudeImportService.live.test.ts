@@ -10,7 +10,14 @@ import { ClaudeImportService, type LiveApi } from './ClaudeImportService';
 import type { LiveSocket } from './WebLiveSocket';
 import { webSessionId } from './WebSessionSync';
 
-type Quest = { id: string; prompt: string; reply?: string; status?: string };
+type Quest = {
+  id: string;
+  prompt: string;
+  reply?: string;
+  status?: string;
+  images?: string[];
+  promptMeta?: { functionCalls?: Array<Record<string, unknown>> };
+};
 
 const ACCOUNT: SessionScope = { environmentUrl: 'https://web.test', accountId: 'account-a' };
 const SESSION_ID = webSessionId('nb1', importScopeTag(sessionScopeKey(ACCOUNT)));
@@ -143,6 +150,40 @@ describe('ClaudeImportService live updates', () => {
       expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:Pastel de nata'])
     );
     await vi.waitFor(async () => expect((await store.get(SESSION_ID))?.importOrigin?.runningSince).toBeUndefined());
+  });
+
+  it('shows tool rows and generated images while a reply streams, the same as once it settles', async () => {
+    const web = fakeWeb([{ id: 'q1', prompt: 'Where to?', reply: 'Lisbon', status: 'done' }]);
+    const { store, service, sockets } = await setup(web);
+    await service.watchWebChat(SESSION_ID);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].open();
+
+    // The server has run a tool when the turn is first seen: the re-read brings its row in.
+    const functionCalls = [{ name: 'image_generation', parameters: { prompt: 'a tram' }, returnValue: 'done' }];
+    web.quests.push({ id: 'q2', prompt: 'Draw it', status: 'running', promptMeta: { functionCalls } });
+    web.touch();
+    sockets[0].push({ id: 'q2', prompt: 'Draw it', status: 'running' });
+    const reply = async () => (await store.get(SESSION_ID))?.messages.find(message => message.id.endsWith('q2-r'));
+    await vi.waitFor(async () => expect((await reply())?.toolCalls).toHaveLength(1));
+
+    // Streaming frames carry the image and the text so far, never the tool steps.
+    sockets[0].push({ id: 'q2', prompt: 'Draw it', status: 'running', images: ['tram.png'], reply: 'Here is' });
+    await vi.waitFor(async () => expect((await reply())?.content).toBe('Here is'));
+    const live = (await reply())!;
+    expect(live.toolCalls?.map(call => call.name)).toEqual(['image_generation']);
+    expect(live.web?.media).toEqual([{ key: 'tram.png', kind: 'image', mimeType: 'image/png' }]);
+    expect((await store.get(SESSION_ID))?.importOrigin?.runningSince).toBeDefined();
+
+    Object.assign(web.quests[1], { images: ['tram.png'], reply: 'Here is', status: 'done' });
+    web.touch();
+    sockets[0].push({ id: 'q2', prompt: 'Draw it', status: 'done', images: ['tram.png'], reply: 'Here is' });
+    await vi.waitFor(async () => expect((await store.get(SESSION_ID))?.importOrigin?.runningSince).toBeUndefined());
+    const settled = (await reply())!;
+    expect(settled.toolCalls).toEqual(live.toolCalls);
+    expect(settled.rounds).toEqual(live.rounds);
+    expect(settled.web).toEqual(live.web);
+    expect(settled.content).toBe(live.content);
   });
 
   it('catches up once when the socket reopens', async () => {

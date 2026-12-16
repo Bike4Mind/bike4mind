@@ -667,8 +667,8 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
     },
     watchWebChat: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.claudeImportWatchWebChat, sessionId),
-    resolveWebParts: (sessionId: string, messageId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.claudeImportResolveWebParts, sessionId, messageId),
+    resolveWebParts: (sessionId: string, messageId: string, retry?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.claudeImportResolveWebParts, sessionId, messageId, retry === true),
     openWebPart: (sessionId: string, messageId: string, ref: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.claudeImportOpenWebPart, sessionId, messageId, ref),
     onSessionUpdated: listener => {

@@ -1570,8 +1570,15 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
-    /** Fetches the files and media of one mirrored web message that are not local yet; see main/claudeImport/webParts. */
-    resolveWebParts(sessionId: string, messageId: string): Promise<import('./chat').ChatWebPartsResult>;
+    /**
+     * Fetches the files and media of one mirrored web message that are not local yet; see
+     * main/claudeImport/webParts. An item that failed lately waits out a backoff unless `retry`.
+     */
+    resolveWebParts(
+      sessionId: string,
+      messageId: string,
+      retry?: boolean
+    ): Promise<import('./chat').ChatWebPartsResult>;
     /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
     openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;
