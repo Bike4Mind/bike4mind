@@ -36,7 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }
-  // Append, never replace: the service's IP block list reads the chain and the socket is this hop.
+  // Append, never replace: keeps any chain a front proxy already set. The service may ignore it and use this hop's address.
   const remote = req.socket.remoteAddress;
   const priorChain = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'] : '';
   const chain = [priorChain, remote].filter(Boolean).join(', ');
