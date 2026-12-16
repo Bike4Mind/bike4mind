@@ -1,5 +1,6 @@
 import { api } from '@client/app/contexts/ApiContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
+import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type {
   IChatHistoryItemDocument,
   ISessionDocument,
@@ -165,13 +166,18 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
   }
 }
 
-export type ComposerTurnResult = { session: ISessionDocument; quest: IChatHistoryItemDocument };
+/** `streamingStarted`: the session was already marked streaming before the POST, so the caller must not restart it. */
+export type ComposerTurnResult = {
+  session: ISessionDocument;
+  quest: IChatHistoryItemDocument;
+  streamingStarted: true;
+};
 
 /**
  * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
  * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
- * budget for the whole sequence.
+ * budget for the whole sequence. The quest is a running stub (id, session, status) built from the turn event.
  */
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
@@ -197,10 +203,16 @@ export async function sendComposerTurn(
     createdSessionId = session.id;
   }
 
+  // The answer can finish before this call resolves, so the real session is marked streaming before
+  // the POST rather than after the response, where a finished turn would leave it streaming for good.
+  const streaming = useStreamingState.getState();
+  streaming.startStreaming(session.id);
+
   let started: TurnStarted;
   try {
     started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
   } catch (error) {
+    streaming.resetStreaming(session.id);
     // A 4xx is a refusal from before the turn was created, and /api/ai/llm creates the session only
     // after its gates pass, so drop the empty one rather than leave it in the sidebar. A 5xx, timeout or
     // network error may follow a quest that already exists, so those keep the session.
@@ -210,8 +222,8 @@ export async function sendComposerTurn(
     }
     throw error;
   }
-  const { data: quest } = await api.get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, {
-    timeout: remainingMs(),
-  });
-  return { session, quest };
+  // A stub, not a quest read: a read here can return a running snapshot after the stream has already
+  // finished the quest. The stream frames carry the full document.
+  const quest = { id: started.questId, sessionId: started.sessionId, status: 'running' } as IChatHistoryItemDocument;
+  return { session, quest, streamingStarted: true };
 }
