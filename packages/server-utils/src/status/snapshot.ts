@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import {
   checkFileSize,
   INCIDENT_STATUSES,
@@ -145,7 +145,7 @@ export interface SnapshotInputs {
   notice: 'offline' | null;
 }
 
-type IncidentFilter = FilterQuery<StatusIncidentDoc>;
+type IncidentFilter = QueryFilter<StatusIncidentDoc>;
 
 /** Writers' clocks differ slightly from this one, so the window opens a little before the last run. */
 const changedAfter = (since: Date) => ({ $gt: new Date(since.getTime() - CHANGE_OVERLAP_MS) });

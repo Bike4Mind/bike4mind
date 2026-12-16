@@ -329,14 +329,16 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
    * own listing. Admin grants have no Stripe subscription and are left out.
    */
   async findNonTerminalStripeRows(): Promise<ReconciliationSubscriptionRow[]> {
+    // Legacy rows carry no source or an empty one, which SubscriptionSource does not type.
+    const legacyStripe: Record<string, unknown> = {
+      source: { $in: [null, ''] },
+      subscriptionId: { $not: /^admin_granted_/ },
+    };
     const rows = await this.model
       .find({
         status: { $nin: [...TERMINAL_SUBSCRIPTION_STATUSES] },
         subscriptionId: { $exists: true, $nin: ['', null] },
-        $or: [
-          { source: SubscriptionSource.Stripe },
-          { source: { $in: [null, ''] }, subscriptionId: { $not: /^admin_granted_/ } },
-        ],
+        $or: [{ source: SubscriptionSource.Stripe }, legacyStripe],
       })
       .select(
         'ownerType ownerId subscriptionId source status priceId quantity periodEndsAt cancelAtPeriodEnd unitAmount updatedAt'
@@ -663,7 +665,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   flipAdminGrantToStripe(adminGrantId: string, data: Partial<ISubscription>): Promise<ISubscription | null> {
     return this.model
       .findOneAndUpdate(
-        { _id: new mongoose.Types.ObjectId(adminGrantId), source: 'admin_grant' },
+        { _id: new mongoose.Types.ObjectId(adminGrantId), source: SubscriptionSource.AdminGrant },
         { $set: data },
         { new: true }
       )

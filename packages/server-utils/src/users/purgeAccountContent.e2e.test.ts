@@ -16,6 +16,7 @@ import {
   AppIdSchema,
   ConcurrencyConflictError,
   computeAppBundleHash,
+  FeedbackStatus,
   type AppBundleContent,
 } from '@bike4mind/common';
 import {
@@ -555,7 +556,7 @@ describe('permanent personal-content purge', () => {
       email: 'reporter@example.test',
       deletion: { purgeStartedAt },
     });
-    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: 'New' });
+    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: FeedbackStatus.New });
     await FeedbackAiModel.create({
       feedbackId: report.id,
       inputHash: 'hash',
