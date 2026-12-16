@@ -5,6 +5,8 @@ import {
   processUrlsFromPrompt,
   processFabFilesServer,
   fetchAndConvertFabFiles,
+  isOverloadedError,
+  shouldTriggerFallback,
 } from '@bike4mind/utils';
 import { getLlmByModel, getAvailableModels, type CompletionInfo } from '@bike4mind/llm-adapters';
 import { ChatModels, ModelBackend, type IMessage } from '@bike4mind/common';
@@ -167,7 +169,10 @@ describe('ChatCompletionProcess live tool steps', () => {
     vi.mocked(fetchAndConvertFabFiles).mockResolvedValue({ files: [], missingIds: [] } as never);
   });
 
-  const runTurn = async (stream: (cb: StreamCallback) => Promise<void>) => {
+  const runTurn = async (
+    stream: (cb: StreamCallback) => Promise<void>,
+    onFrames?: (getFrames: () => unknown[]) => void
+  ) => {
     const session = { id: 'session1', agentIds: [], userId: 'user1' };
     const quest = {
       id: 'quest1',
@@ -245,6 +250,7 @@ describe('ChatCompletionProcess live tool steps', () => {
         if (action.quest) frames.push(structuredClone(action.quest));
       }),
     };
+    onFrames?.(() => [...frames]);
     (service as unknown as { statusManager: StatusManager }).statusManager = new StatusManager(
       sender as never,
       logger as never,
@@ -319,5 +325,51 @@ describe('ChatCompletionProcess live tool steps', () => {
     expect(last?.promptMeta?.functionCalls).toEqual([
       { id: 't1', name: 'web_search', parameters: {}, success: true, returnValue: '5 results' },
     ]);
+  });
+
+  it('drops the failed attempt steps before waiting out an overload retry', async () => {
+    vi.mocked(isOverloadedError).mockReturnValue(true);
+    vi.mocked(shouldTriggerFallback).mockReturnValue(true);
+    const realSetTimeout = globalThis.setTimeout;
+    const sentBeforeDelay: unknown[][] = [];
+    let captureFrames: (() => unknown[]) | undefined;
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms && ms >= 1000) {
+        sentBeforeDelay.push(captureFrames?.() ?? []);
+        return realSetTimeout(fn, 0);
+      }
+      return realSetTimeout(fn, ms);
+    }) as unknown as typeof setTimeout);
+    let attempt = 0;
+    try {
+      await runTurn(
+        async cb => {
+          attempt++;
+          if (attempt === 1) {
+            await cb([], { toolsUsed: [], toolStarted: { id: 'stale1', name: 'stale_tool' } });
+            await frameGap();
+            throw new Error('Overloaded');
+          }
+          await cb(['Recovered'], {});
+        },
+        getFrames => {
+          captureFrames = getFrames;
+        }
+      );
+
+      expect(attempt).toBe(2);
+      expect(sentBeforeDelay).toHaveLength(1);
+      const atDelay = sentBeforeDelay[0] as Array<{ promptMeta?: { functionCalls?: Array<Record<string, unknown>> } }>;
+      const isStale = (frame: (typeof atDelay)[number]) =>
+        JSON.stringify(frame.promptMeta?.functionCalls ?? []).includes('stale');
+      const lastStale = atDelay.map(isStale).lastIndexOf(true);
+      expect(lastStale).toBeGreaterThan(-1);
+      expect(atDelay.length).toBeGreaterThan(lastStale + 1);
+      expect(atDelay.slice(lastStale + 1).every(frame => !isStale(frame))).toBe(true);
+    } finally {
+      timerSpy.mockRestore();
+      vi.mocked(isOverloadedError).mockReturnValue(false);
+      vi.mocked(shouldTriggerFallback).mockReturnValue(false);
+    }
   });
 });

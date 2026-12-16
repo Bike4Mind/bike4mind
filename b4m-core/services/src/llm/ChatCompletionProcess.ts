@@ -6446,6 +6446,7 @@ export class ChatCompletionProcess {
                   `🔄 [Overload Retry] ${currentModel.id} overloaded, retrying in ${totalDelay}ms (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`
                 );
 
+                liveToolSteps.reset();
                 this.sendStatusUpdate(
                   quest,
                   `AI service is busy, retrying... (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`,
@@ -6476,6 +6477,7 @@ export class ChatCompletionProcess {
                 `🔄 [Timeout Retry] ${currentModel.id} request timeout, retrying once in ${TIMEOUT_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, TIMEOUT_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6506,6 +6508,7 @@ export class ChatCompletionProcess {
                 `🔄 [Stream Idle Retry] ${currentModel.id} stream stalled mid-response, retrying once in ${STREAM_IDLE_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, STREAM_IDLE_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6528,6 +6531,7 @@ export class ChatCompletionProcess {
                 `[Empty Stream Retry] ${currentModel.id} stream ended without a finish reason, retrying once in ${EMPTY_STREAM_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, EMPTY_STREAM_RETRY_DELAY_MS + jitter, currentModel.id);
@@ -6550,6 +6554,7 @@ export class ChatCompletionProcess {
                 `[Hidden Reasoning Retry] ${currentModel.id} returned only hidden reasoning, retrying once in ${HIDDEN_REASONING_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'The model returned no answer, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(
@@ -6702,6 +6707,7 @@ export class ChatCompletionProcess {
                 `📤 [Fallback] Added fallback info to quest data for consistent streaming: ${fallbackInfo.primaryModel} → ${fallbackInfo.fallbackModel}`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, `Trying alternative model: ${currentModel.id}...`, { statusAt: new Date() });
 
               // Clear previous replies for retry
