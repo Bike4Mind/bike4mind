@@ -247,7 +247,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
           <Chip
             color="success"
             data-testid="bug-report-modal-attached-chip"
-            sx={{ height: 'auto', maxWidth: '100%', py: 0.5, whiteSpace: 'normal' }}
+            sx={{ maxWidth: '100%', py: 0.5, whiteSpace: 'normal' }}
             slotProps={{ label: { sx: { whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } } }}
           >
             <Typography level="body-md">
