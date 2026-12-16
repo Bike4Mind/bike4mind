@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
@@ -9,7 +10,22 @@ import {
 import { BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION } from '../../schemas/billingOrganization';
 import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema } from '../../schemas/chat';
 import { NeedsConfirmationResponseSchema } from '../../schemas/mcpConfirmations';
-import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, ORG_TOOL_NOT_ALLOWED_ERROR_CODE } from '../../apiErrorCodes';
+import {
+  ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+  BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
+  ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+} from '../../apiErrorCodes';
+
+const AgentExecutionStartForbiddenErrorSchema = BillingOrganizationForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([
+      ...BillingOrganizationForbiddenErrorSchema.shape.errorCode.unwrap().options,
+      ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+    ])
+    .optional(),
+  trustReason: z.enum(['email_unverified', 'not_yet_trusted', 'paid_standing_required']).optional(),
+  trustedAfter: z.iso.datetime().optional(),
+});
 
 /**
  * Contracts for the agent-executor (ReAct) pipeline over REST.
@@ -73,8 +89,9 @@ export const startAgentExecutionContract = defineEndpoint({
         `names any organization but its own (\`errorCode: ${BILLING_ORGANIZATION_MISMATCH_ERROR_CODE}\`), ` +
         'or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed ' +
         `organization does not allow (\`errorCode: ${ORG_TOOL_NOT_ALLOWED_ERROR_CODE}\`), or an MCP key named ` +
-        '`delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool.',
-      schema: BillingOrganizationForbiddenErrorSchema,
+        '`delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool, ' +
+        'or the account does not meet the outbound-action trust requirements.',
+      schema: AgentExecutionStartForbiddenErrorSchema,
     },
     404: {
       description:
@@ -92,8 +109,13 @@ export const startAgentExecutionContract = defineEndpoint({
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
     502: {
-      description: 'The executor could not be dispatched. The run did not start, so a retry is safe.',
-      schema: ApiErrorSchema,
+      description:
+        'The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before ' +
+        'starting another run.',
+      schema: ApiErrorSchema.extend({
+        dispatch_unconfirmed: z.literal(true).optional(),
+        execution_id: z.string().optional(),
+      }),
     },
   },
   codeSample: {

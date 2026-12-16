@@ -123,42 +123,58 @@ describe('agents toolset', () => {
   });
 
   it.each<[string, Partial<Record<OperationName, () => TransportResponse>>, RegExp]>([
-    [
-      'a confirmation with no id',
-      { startAgentExecution: () => json(202, { status: 'needs_confirmation' }) },
-      /no confirmation id/,
-    ],
     ['a 404', { startAgentExecution: () => json(404, { error: 'nope' }) }, /Check notebook_id/],
     ['the in-flight cap', { startAgentExecution: () => json(409, { error: 'too many' }) }, /stop one \(stop_job\)/],
     ['another refusal', { startAgentExecution: () => json(403, { error: 'Org says no' }) }, /Org says no/],
-    [
-      'a start with no run id',
-      { startAgentExecution: () => json(202, { status: 'pending' }) },
-      /its id was not returned/,
-    ],
     [
       'a failed run',
       { startAgentExecution: accepted, getAgentExecution: () => json(200, run({ status: 'failed', error: 'boom' })) },
       /boom/,
     ],
+  ])('run_agent identifies the new notebook after %s', async (_, routes, why) => {
+    const transport = routed({ createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }), ...routes });
+    const text = resultText(await call(transport, 'run_agent', { message: 'go' }));
+    expect(text).toMatch(why);
+    expect(text).toContain(`The notebook ${NOTEBOOK} was created for this run`);
+  });
+
+  it.each<[string, () => TransportResponse, RegExp]>([
+    [
+      'a confirmation with no details',
+      () => json(202, { status: 'needs_confirmation' }),
+      /did not return the confirmation details/,
+    ],
+    ['a start with no execution ID', () => json(202, { status: 'pending' }), /did not return its execution ID/],
+    ['an unavailable upstream', () => json(502, {}), /did not confirm whether the agent run began/],
     [
       'a network throw',
-      {
-        startAgentExecution: () => {
-          throw new Error('socket hang up');
-        },
+      () => {
+        throw new Error('socket hang up');
       },
-      /run_agent failed: socket hang up/,
+      /The agent run may have started/,
     ],
-  ])(
-    'run_agent names the notebook it created when the start then meets %s, so a retry reuses it',
-    async (_, routes, why) => {
-      const transport = routed({ createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }), ...routes });
-      const text = resultText(await call(transport, 'run_agent', { message: 'go' }));
+  ])('run_agent directs the caller to the notebook after %s', async (_, startAgentExecution, why) => {
+    for (const notebook_id of [undefined, NOTEBOOK]) {
+      const transport = routed({ createSession: () => json(200, { id: NOTEBOOK }), startAgentExecution });
+      const result = await call(transport, 'run_agent', { message: 'go', notebook_id });
+      expect(result.isError).toBe(true);
+      const text = resultText(result);
       expect(text).toMatch(why);
-      expect(text).toMatch(new RegExp(`notebook ${NOTEBOOK} was created[\\s\\S]*notebook_id`));
+      expect(text).toContain(`Check notebook ${NOTEBOOK} in the app before starting another run.`);
+      expect(text).not.toMatch(/try again|retry/i);
+      expect(transport.call.mock.calls.filter(([op]) => op === 'startAgentExecution')).toHaveLength(1);
     }
-  );
+  });
+
+  it('run_agent gives callers the pollable execution ID when dispatch is unconfirmed', async () => {
+    const transport = routed({
+      startAgentExecution: () => json(502, { dispatch_unconfirmed: true, execution_id: RUN }),
+    });
+    const res = await call(transport, 'run_agent', { message: 'go', notebook_id: NOTEBOOK });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toContain(`Check agent_run:${RUN} with wait_for_job`);
+    expect(transport.call).toHaveBeenCalledTimes(1);
+  });
 
   it('run_agent names no notebook it did not create', async () => {
     const given = routed({ startAgentExecution: () => json(409, { error: 'too many' }) });

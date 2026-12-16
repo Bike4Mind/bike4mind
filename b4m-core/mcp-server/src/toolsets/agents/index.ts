@@ -1,5 +1,4 @@
 import { ApiKeyScope } from '@bike4mind/common';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { WAIT_BUDGET_SECONDS } from '../../context';
 import { isObjectId, objectIdSchema } from '../../ids';
@@ -8,6 +7,7 @@ import { budgetSeconds, pollJobs } from '../../jobs/tools';
 import { inlineBudgetMs, settleInline, startRefusal } from '../../refusal';
 import { CURSOR_HINT, envelope, fail, needsConfirmation, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
+import type { TransportResponse } from '../../transport/types';
 import { httpFailure, isScopeRefusal, nextCursor, str, strings, strOrNull } from '../http';
 
 const agentSchema = z.object({
@@ -98,20 +98,27 @@ export const runAgent = defineTool({
       }
       const s = (created.json ?? {}) as Record<string, unknown>;
       sessionId = str(s.id) || str(s._id);
-      if (!isObjectId(sessionId)) return fail('The notebook was created but its id was not returned. Try again.');
+      if (!isObjectId(sessionId)) {
+        return fail(
+          'The server did not return an ID for the new notebook. Check your notebooks before starting another run.'
+        );
+      }
     }
-    // A retry without notebook_id would leave another empty notebook behind, so every failure names this one.
     const createdNotebook = notebook_id ? null : sessionId;
-    const failRun = (result: CallToolResult): CallToolResult => {
+    const withCreatedNotebook = (result: ReturnType<typeof fail>): ReturnType<typeof fail> => {
       const [first] = result.content;
       if (!createdNotebook || !result.isError || first?.type !== 'text') return result;
       return fail(
-        `${first.text} The notebook ${createdNotebook} was created for this run: pass it as notebook_id to retry.`
+        `${first.text} The notebook ${createdNotebook} was created for this run: use it as notebook_id for any follow-up.`
       );
     };
 
+    const startUnconfirmed = (message: string) =>
+      fail(`${message} Check notebook ${sessionId} in the app before starting another run.`);
+
+    let res: TransportResponse;
     try {
-      const res = await ctx.transport.call('startAgentExecution', {
+      res = await ctx.transport.call('startAgentExecution', {
         body: {
           session_id: sessionId,
           message,
@@ -121,44 +128,60 @@ export const runAgent = defineTool({
           ...(max_iterations ? { max_iterations } : {}),
         },
       });
-      const body = (res.json ?? {}) as {
-        status?: unknown;
-        id?: unknown;
-        confirmation_id?: unknown;
-        confirm_url?: unknown;
-      };
-      if (res.status === 202 && body.status === 'needs_confirmation') {
-        if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
-          return failRun(fail('The server asked for confirmation but sent no confirmation id. Try again.'));
-        }
-        return needsConfirmation(`confirmation:${body.confirmation_id}`, body.confirm_url, { notebook_id: sessionId });
-      }
-      if (res.status === 404) {
-        return failRun(fail('No notebook or organization with that id that you own. Check notebook_id.'));
-      }
-      if (res.status === 409) {
-        return failRun(
-          fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
-        );
-      }
-      if (res.status !== 202) return failRun(startRefusal(res, ctx, 'run the agent'));
-      if (!isObjectId(body.id)) {
-        return failRun(fail('The run was started but its id was not returned. Try again shortly.'));
-      }
-      const id = body.id;
-
-      const [status] = await pollJobs(
-        [{ kind: agentRunJob, id }],
-        inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
-        ctx
+    } catch {
+      return startUnconfirmed(
+        'The connection ended before the start response arrived. The agent run may have started.'
       );
-      const waiting = (status.state === 'pending' && status.result) || {};
-      return failRun(settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting }));
-    } catch (error) {
-      // A network or abort throw would otherwise reach register.ts's catch, which cannot name the notebook.
-      if (!createdNotebook) throw error;
-      return failRun(fail(`run_agent failed: ${error instanceof Error ? error.message : String(error)}`));
     }
+
+    const body = (res.json ?? {}) as {
+      status?: unknown;
+      id?: unknown;
+      confirmation_id?: unknown;
+      confirm_url?: unknown;
+      dispatch_unconfirmed?: unknown;
+      execution_id?: unknown;
+    };
+    if (res.status === 202 && body.status === 'needs_confirmation') {
+      if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
+        return startUnconfirmed('The server asked for approval but did not return the confirmation details.');
+      }
+      return needsConfirmation(`confirmation:${body.confirmation_id}`, body.confirm_url, { notebook_id: sessionId });
+    }
+    if (res.status === 404) {
+      return withCreatedNotebook(fail('No notebook or organization with that id that you own. Check notebook_id.'));
+    }
+    if (res.status === 409) {
+      return withCreatedNotebook(
+        fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
+      );
+    }
+    if (res.status === 502 && body.dispatch_unconfirmed === true && isObjectId(body.execution_id)) {
+      return fail(
+        `The agent run may have started in notebook ${sessionId}. Check agent_run:${body.execution_id} with ` +
+          'wait_for_job before starting another run.'
+      );
+    }
+    if (res.status !== 202) {
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
+        return withCreatedNotebook(startRefusal(res, ctx, 'run the agent'));
+      }
+      return startUnconfirmed('The start response did not confirm whether the agent run began.');
+    }
+    if (!isObjectId(body.id)) {
+      return startUnconfirmed('The server accepted the agent run but did not return its execution ID.');
+    }
+    const id = body.id;
+
+    const [status] = await pollJobs(
+      [{ kind: agentRunJob, id }],
+      inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
+      ctx
+    );
+    const waiting = (status.state === 'pending' && status.result) || {};
+    return withCreatedNotebook(
+      settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting })
+    );
   },
 });
 

@@ -84,7 +84,8 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
     refuseNeverGrantedTools(mcpPolicy.refused);
     if (mcpPolicy.needsApproval.length > 0) {
       await requestAgentRunConfirmation({
-        userId: req.user.id,
+        user: req.user,
+        request: req,
         apiKeyInfo: req.apiKeyInfo,
         body,
         model,

@@ -515,14 +515,14 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Get a pending publish action
+     * Get an action awaiting confirmation
      * @description Reports whether the owner approved, denied or has yet to answer the action. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between.
      */
     get: operations['getMcpConfirmation'];
     put?: never;
     post?: never;
     /**
-     * Withdraw a pending publish action
+     * Withdraw an action awaiting confirmation
      * @description Cancels an action nobody answered yet; it never runs.
      */
     delete: operations['withdrawMcpConfirmation'];
@@ -4618,7 +4618,11 @@ export interface components {
       request_id?: string;
       /** @enum {string} */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed'
+        | 'account_trust_required';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -4635,6 +4639,17 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @enum {string} */
+      trustReason?: 'email_unverified' | 'not_yet_trusted' | 'paid_standing_required';
+      /** Format: date-time */
+      trustedAfter?: string;
+    };
+    startAgentExecutionResponse502: {
+      error: string;
+      request_id?: string;
+      /** @enum {boolean} */
+      dispatch_unconfirmed?: true;
+      execution_id?: string;
     };
     /**
      * @example {
@@ -22552,7 +22567,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool. */
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool, or the account does not meet the outbound-action trust requirements. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22703,7 +22718,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The executor could not be dispatched. The run did not start, so a retry is safe. */
+      /** @description The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before starting another run. */
       502: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -22723,7 +22738,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['startAgentExecutionResponse502'];
         };
       };
     };
@@ -27247,7 +27262,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27350,7 +27365,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

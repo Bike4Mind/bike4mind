@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { HTTPError } from '@bike4mind/common';
+import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, HTTPError } from '@bike4mind/common';
 import { MCP_CONFIRMATION_OPERATIONS } from '@bike4mind/database/models/content/McpConfirmationModel';
 
 const m = vi.hoisted(() => ({
@@ -121,6 +121,9 @@ const freshKey = {
   scopes: ['artifacts:publish'],
   exposureCeiling: 'private',
 };
+const keyAccess = (keyId = 'key-1', scopes: ApiKeyScope[] = [ApiKeyScope.ARTIFACTS_PUBLISH]) => ({
+  apiKeyInfo: { keyId, scopes, explicitScopeOnly: true },
+});
 
 /** Makes findById return each row in turn, then the last one forever. */
 function rows(...docs: Row[]) {
@@ -581,7 +584,7 @@ describe('approveMcpConfirmation for an agent run', () => {
     explicitScopeOnly: true,
   };
 
-  it('starts the frozen run as the key, past no publish gate, and records the run', async () => {
+  it('checks current outbound trust and starts the frozen run as the key', async () => {
     m.validateById.mockResolvedValue(chatKey);
     m.replayAgentRun.mockResolvedValue({ execution_id: 'run-1', session_id: 'sess-1' });
     rows(runRow());
@@ -590,6 +593,7 @@ describe('approveMcpConfirmation for an agent run', () => {
     await approveMcpConfirmation(ID, OWNER, logger);
 
     expect(m.assertAiAccess).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }));
+    expect(m.assertOutbound).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }));
     expect(m.replayAgentRun).toHaveBeenCalledWith(
       OWNER,
       params,
@@ -603,10 +607,27 @@ describe('approveMcpConfirmation for an agent run', () => {
       },
       logger
     );
-    expect(m.assertOutbound).not.toHaveBeenCalled();
     expect(m.repo.settle).toHaveBeenCalledWith(ID, {
       status: 'approved',
       result: { execution_id: 'run-1', session_id: 'sess-1' },
+    });
+  });
+
+  it('records a current outbound trust refusal and starts no run', async () => {
+    m.validateById.mockResolvedValue(chatKey);
+    m.assertOutbound.mockRejectedValueOnce(
+      new HTTPError(403, 'Verify your email', { errorCode: ACCOUNT_TRUST_REQUIRED_ERROR_CODE })
+    );
+    rows(runRow());
+    m.repo.claim.mockResolvedValue(runRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.replayAgentRun).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, {
+      status: 'failed',
+      errorCode: ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+      error: 'Verify your email',
     });
   });
 
@@ -675,11 +696,33 @@ describe('approveMcpConfirmation for an agent run', () => {
 });
 
 describe('loadMcpConfirmation', () => {
+  it.each([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE])(
+    'lets the requesting key with %s poll an agent run',
+    async scope => {
+      rows(row({ operation: 'startAgentExecution', status: 'approved', result: { execution_id: 'run-1' } }));
+
+      await expect(loadMcpConfirmation(ID, keyAccess('key-1', [scope]))).resolves.toMatchObject({
+        status: 'approved',
+        result: { execution_id: 'run-1' },
+      });
+    }
+  );
+
+  it.each([
+    ['startAgentExecution', ApiKeyScope.ARTIFACTS_PUBLISH],
+    ['updateSettings', ApiKeyScope.AI_CHAT],
+  ])('rejects an unrelated scope for %s before settling a stale action', async (operation, scope) => {
+    rows(row({ operation, expiresAt: new Date(0) }));
+
+    await expect(loadMcpConfirmation(ID, keyAccess('key-1', [scope]))).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.repo.expireIfDue).not.toHaveBeenCalled();
+  });
+
   it('settles an action stuck executing as failed with outcome_unknown, without a refund', async () => {
     rows(row({ status: 'executing' }));
     m.repo.failIfStuck.mockResolvedValue(row({ status: 'failed', errorCode: 'outcome_unknown' }));
 
-    const doc = await loadMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+    const doc = await loadMcpConfirmation(ID, keyAccess());
 
     expect(m.repo.failIfStuck).toHaveBeenCalledWith(ID);
     expect(doc).toMatchObject({ status: 'failed', errorCode: 'outcome_unknown' });
@@ -717,11 +760,30 @@ describe('denyMcpConfirmation', () => {
 });
 
 describe('withdrawMcpConfirmation', () => {
+  it('withdraws an agent-run confirmation for the requesting AI key', async () => {
+    rows(row({ operation: 'startAgentExecution', allowanceActionId: null }));
+    m.repo.withdraw.mockResolvedValue(
+      row({ operation: 'startAgentExecution', status: 'withdrawn', allowanceActionId: null })
+    );
+
+    const doc = await withdrawMcpConfirmation(ID, keyAccess('key-1', [ApiKeyScope.AI_CHAT]));
+
+    expect(m.repo.withdraw).toHaveBeenCalledWith(ID, { credentialKeyId: 'key-1' });
+    expect(doc.status).toBe('withdrawn');
+  });
+
+  it('refuses withdrawal when the requesting key lacks the operation scope', async () => {
+    rows(row({ operation: 'startAgentExecution' }));
+
+    await expect(withdrawMcpConfirmation(ID, keyAccess())).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.repo.withdraw).not.toHaveBeenCalled();
+  });
+
   it('withdraws for the key that asked for it', async () => {
     rows(row());
     m.repo.withdraw.mockResolvedValue(row({ status: 'withdrawn' }));
 
-    const doc = await withdrawMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+    const doc = await withdrawMcpConfirmation(ID, keyAccess());
 
     expect(m.repo.withdraw).toHaveBeenCalledWith(ID, { credentialKeyId: 'key-1' });
     expect(doc.status).toBe('withdrawn');
@@ -734,7 +796,7 @@ describe('withdrawMcpConfirmation', () => {
     m.repo.withdraw.mockResolvedValue(row({ _id: 'c2', operation: 'finalize', status: 'withdrawn' }));
     m.repo.allowanceInUse.mockResolvedValue(true);
 
-    await withdrawMcpConfirmation('c2', { credentialKeyId: 'key-1' });
+    await withdrawMcpConfirmation('c2', keyAccess());
 
     expect(m.repo.allowanceInUse).toHaveBeenCalledWith(OWNER, 'action-1', 'c2');
     expect(m.refund).not.toHaveBeenCalled();
@@ -751,7 +813,7 @@ describe('withdrawMcpConfirmation', () => {
     m.repo.withdraw.mockImplementation(async (id: string) => ((status[id] = 'withdrawn'), sibling(id)));
     m.repo.decline.mockImplementation(async (id: string) => ((status[id] = 'declined'), sibling(id)));
 
-    await withdrawMcpConfirmation('c2', { credentialKeyId: 'key-1' });
+    await withdrawMcpConfirmation('c2', keyAccess());
     expect(m.repo.allowanceInUse).toHaveBeenCalledWith(OWNER, 'action-1', 'c2');
     expect(m.refund).not.toHaveBeenCalled();
 
@@ -772,7 +834,7 @@ describe('withdrawMcpConfirmation', () => {
   it('hides the action from another key as a 404', async () => {
     rows(row());
 
-    await expect(withdrawMcpConfirmation(ID, { credentialKeyId: 'key-2' })).rejects.toMatchObject({
+    await expect(withdrawMcpConfirmation(ID, keyAccess('key-2'))).rejects.toMatchObject({
       statusCode: 404,
     });
     expect(m.repo.withdraw).not.toHaveBeenCalled();
@@ -791,7 +853,7 @@ describe('finalize hold refunds', () => {
       async () => {
         rows(hold());
         m.repo.withdraw.mockResolvedValue(hold({ status: 'withdrawn' }));
-        await withdrawMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+        await withdrawMcpConfirmation(ID, keyAccess());
       },
     ],
     [
@@ -807,7 +869,7 @@ describe('finalize hold refunds', () => {
       async () => {
         rows(hold({ expiresAt: new Date(Date.now() - 1) }), hold({ status: 'expired' }));
         m.repo.expireIfDue.mockResolvedValue(hold({ status: 'expired' }));
-        await loadMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+        await loadMcpConfirmation(ID, keyAccess());
       },
     ],
     [

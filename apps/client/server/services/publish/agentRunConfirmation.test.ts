@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   keyExists: vi.fn(),
   start: vi.fn(),
   resolveRunOrg: vi.fn(),
+  assertOutboundActionAllowed: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
@@ -17,6 +18,9 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ UserApiKey: { exists: m.keyExists } }));
 vi.mock('./publishedPageUrl', () => ({ absolutePublishUrl: (path: string) => `https://app.test${path}` }));
+vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
+  assertOutboundActionAllowed: m.assertOutboundActionAllowed,
+}));
 vi.mock('@server/utils/startAgentExecution', () => ({
   startAgentExecution: m.start,
   resolveRunOrg: m.resolveRunOrg,
@@ -49,6 +53,7 @@ beforeEach(() => {
   m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-16T01:00:00Z') });
   m.start.mockResolvedValue({ ok: true, executionId: 'run-1' });
   m.resolveRunOrg.mockResolvedValue({ ok: true, organizationId: undefined });
+  m.assertOutboundActionAllowed.mockResolvedValue(undefined);
 });
 
 describe('mcpAgentRunToolPolicy', () => {
@@ -84,7 +89,7 @@ describe('mcpAgentRunToolPolicy', () => {
 describe('requestAgentRunConfirmation', () => {
   const request = (over: Record<string, unknown> = {}) =>
     requestAgentRunConfirmation({
-      userId: 'owner-1',
+      user: { id: 'owner-1', isAdmin: false, emailVerified: true, lastCreditsPurchasedAt: null },
       apiKeyInfo: { keyId: KEY, scopes: ['ai:chat'] },
       body: body(),
       model: 'model-1',
@@ -119,6 +124,7 @@ describe('requestAgentRunConfirmation', () => {
       statusCode: 403,
     });
     expect(m.createConfirmation).not.toHaveBeenCalled();
+    expect(m.assertOutboundActionAllowed).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a notebook the owner does not own', async () => {

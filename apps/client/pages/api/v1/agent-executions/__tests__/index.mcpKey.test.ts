@@ -9,12 +9,14 @@ const {
   mockStartAgentExecution,
   mockResolveDefaultChatModel,
   mockResolveCallerDefaultModel,
+  mockAssertOutboundActionAllowed,
 } = vi.hoisted(() => ({
   mockResolveDefaultChatModel: vi.fn(),
   mockResolveCallerDefaultModel: vi.fn(async (model: string) => model),
   captured: {} as { handler?: Handler },
   mockAdmitRequestCompletion: vi.fn(),
   mockStartAgentExecution: vi.fn(),
+  mockAssertOutboundActionAllowed: vi.fn(),
 }));
 const db = vi.hoisted(() => ({ create: vi.fn(), findSession: vi.fn(), keyExists: vi.fn() }));
 
@@ -38,6 +40,9 @@ vi.mock('@server/utils/callerModelList', () => ({
 vi.mock('@bike4mind/utils', () => ({ getSettingsMap: async () => ({}), getSettingsValue: () => 'claude-opus-5' }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
+vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
+  assertOutboundActionAllowed: mockAssertOutboundActionAllowed,
+}));
 vi.mock('@server/utils/startAgentExecution', () => ({
   startAgentExecution: (...a: unknown[]) => mockStartAgentExecution(...a),
   resolveRunOrg: async () => ({ ok: true, organizationId: undefined }),
@@ -58,7 +63,8 @@ vi.mock('@server/services/publish/publishedPageUrl', () => ({
 }));
 
 import '../index';
-import { MEDIA_GENERATION_TOOL_NAMES } from '@bike4mind/common';
+import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, MEDIA_GENERATION_TOOL_NAMES } from '@bike4mind/common';
+import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import { CONNECTOR_AGENT_RUN_REFUSED, MCP_APPROVABLE_AGENT_TOOLS } from '@server/services/publish/agentRunConfirmation';
 
@@ -83,6 +89,7 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStartAgentExecution.mockResolvedValue({ ok: true, executionId: 'exec-1' });
+    mockAssertOutboundActionAllowed.mockResolvedValue(undefined);
     db.keyExists.mockResolvedValue({ _id: KEY });
     db.findSession.mockResolvedValue({ id: SESSION });
     db.create.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-16T01:00:00Z') });
@@ -100,9 +107,25 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
     expect(mockStartAgentExecution).not.toHaveBeenCalled();
   });
 
+  it('does not park a confirmation when the account cannot use outbound actions', async () => {
+    mockAssertOutboundActionAllowed.mockRejectedValueOnce(
+      new ForbiddenError('Verify your email', { errorCode: ACCOUNT_TRUST_REQUIRED_ERROR_CODE })
+    );
+    const req = request(mcpKey, ['web_fetch']);
+
+    await expect(captured.handler!(req, response())).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: ACCOUNT_TRUST_REQUIRED_ERROR_CODE },
+    });
+    expect(mockAssertOutboundActionAllowed).toHaveBeenCalledWith(req.user, req);
+    expect(db.create).not.toHaveBeenCalled();
+    expect(mockStartAgentExecution).not.toHaveBeenCalled();
+  });
+
   it('starts a run without outbound tools at once, denying them all and isolating user integrations', async () => {
     await captured.handler!(request(mcpKey, ['math_evaluate']), response());
     expect(db.create).not.toHaveBeenCalled();
+    expect(mockAssertOutboundActionAllowed).not.toHaveBeenCalled();
     expect(startInput()).toMatchObject({ disableUserIntegrations: true, enabledTools: ['math_evaluate'] });
     expect(startInput().deniedTools).toEqual(expect.arrayContaining(['web_fetch', 'web_search', 'delegate_to_agent']));
   });
@@ -115,6 +138,21 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
     expect(mockStartAgentExecution).not.toHaveBeenCalled();
   });
 
+  it('returns the existing run id when dispatch could not be confirmed', async () => {
+    mockStartAgentExecution.mockResolvedValueOnce({
+      ok: false,
+      reason: 'dispatch_failed',
+      message: 'Agent execution dispatch could not be confirmed',
+      dispatchUnconfirmed: true,
+      executionId: '84b7f0c2a1b2c3d4e5f60720',
+    });
+
+    await expect(captured.handler!(request(mcpKey, ['math_evaluate']), response())).rejects.toMatchObject({
+      statusCode: 502,
+      additionalInfo: { dispatch_unconfirmed: true, execution_id: '84b7f0c2a1b2c3d4e5f60720' },
+    });
+  });
+
   describe('dispatched in-process by the hosted endpoint for a connector', () => {
     const connector = { keyId: 'grant-1', scopes: ['ai:chat'], oauthExchangeClientId: 'client-1' };
     const inProcess = (tools?: string[]) => {
@@ -123,11 +161,15 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
       return req;
     };
 
-    it('refuses a run naming an outbound tool, parking no confirmation', async () => {
+    it('refuses an outbound connector run before checking outbound trust', async () => {
+      mockAssertOutboundActionAllowed.mockRejectedValue(
+        new ForbiddenError('Verify your email', { errorCode: ACCOUNT_TRUST_REQUIRED_ERROR_CODE })
+      );
       await expect(captured.handler!(inProcess(['web_fetch']), response())).rejects.toMatchObject({
         statusCode: 403,
         message: CONNECTOR_AGENT_RUN_REFUSED,
       });
+      expect(mockAssertOutboundActionAllowed).not.toHaveBeenCalled();
       expect(db.create).not.toHaveBeenCalled();
       expect(mockStartAgentExecution).not.toHaveBeenCalled();
     });
