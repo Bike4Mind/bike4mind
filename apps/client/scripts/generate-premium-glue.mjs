@@ -2618,13 +2618,37 @@ function getExpectedInfraOverlayDirs() {
   return [...new Set(matches.map(m => m[1]))];
 }
 
+// File-name stem of an overlay's glue: b4mContributions.infraGlueName when set, else its directory.
+// The name is interpolated into a path and an import, so it is held to a narrow charset.
+const INFRA_GLUE_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+function infraGlueNameOf(pkg) {
+  const declared = pkg.contributions.infraGlueName;
+  if (declared === undefined) return pkg.dir;
+  if (typeof declared !== 'string' || !INFRA_GLUE_NAME_RE.test(declared)) {
+    throw new Error(
+      `[codegen] invalid infraGlueName from package "${pkg.name}": ` +
+        `${JSON.stringify(declared)} must be lowercase [a-z0-9] words joined by single hyphens`
+    );
+  }
+  return declared;
+}
+
 function generateInfraGlue(packages) {
   ensureDir(INFRA_GENERATED_DIR);
 
-  // Build a map of dir -> package for present overlays that declare infra.
+  // Build a map of glue name -> package for present overlays that declare infra.
   const presentByDir = new Map();
   for (const pkg of packages) {
-    if (pkg.contributions.infra) presentByDir.set(pkg.dir, pkg);
+    if (!pkg.contributions.infra) continue;
+    const glueName = infraGlueNameOf(pkg);
+    const prior = presentByDir.get(glueName);
+    if (prior) {
+      throw new Error(
+        `[codegen] infra glue name "${glueName}" is claimed by both "${prior.name}" and "${pkg.name}"`
+      );
+    }
+    presentByDir.set(glueName, pkg);
   }
 
   // Ensure every dir imported by sst.config.ts has a glue file, whether the
@@ -2636,7 +2660,7 @@ function generateInfraGlue(packages) {
 
     if (presentByDir.has(dir)) {
       // Relative path from infra/premium-generated/ up to the overlay source.
-      const relSource = `../../packages/premium/${dir}/src/infra`;
+      const relSource = `../../packages/premium/${presentByDir.get(dir).dir}/src/infra`;
       writeFile(
         outPath,
         `${GENERATED_BANNER}
@@ -2662,13 +2686,13 @@ export function contributeInfra(_params: Record<string, unknown>): void {}
     }
   }
 
-  // Warn for any overlay that declares infra contributions but whose dir is not
-  // imported in sst.config.ts - its infra would be silently skipped otherwise.
-  for (const [dir] of presentByDir) {
+  // An overlay that declares infra but is not imported by sst.config.ts would have its infra
+  // skipped, and the next deploy would remove what it had created.
+  for (const [dir, pkg] of presentByDir) {
     if (!expectedDirs.includes(dir)) {
-      console.warn(
-        `[codegen] WARNING: packages/premium/${dir} declares b4mContributions.infra ` +
-          `but sst.config.ts has no matching import — infra contributions will not be wired. ` +
+      throw new Error(
+        `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra ` +
+          `but sst.config.ts has no matching import, so its infra would not be wired. ` +
           `Add: await import('./infra/premium-generated/${dir}-infra.generated')`
       );
     }

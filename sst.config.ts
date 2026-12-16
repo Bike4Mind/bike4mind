@@ -302,7 +302,7 @@ export default $config({
     // moves between core and the package. The cluster wiring is always threaded; the
     // package decides whether it needs it.
     const { contributeInfra: contributeOptiInfra } =
-      await import('./infra/premium-generated/optihashi-infra.generated');
+      await import('./infra/premium-generated/overlay-a-infra.generated');
     const optiInfraContext = {
       lambdaVpc,
       allSecrets,
