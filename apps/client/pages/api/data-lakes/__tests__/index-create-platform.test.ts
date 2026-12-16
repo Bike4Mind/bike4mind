@@ -124,9 +124,16 @@ describe('POST /api/data-lakes - platform lake', () => {
     expect(h.createDataLake.mock.calls[0][3]).toBe('org-1');
   });
 
-  it('runs the create inside a transaction', async () => {
+  it('runs a platform create inside a transaction', async () => {
     h.toAccessContext.mockResolvedValue({ isAdmin: true });
     await post({ ownerKind: 'platform' });
     expect(h.withTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a personal lake outside a transaction, even by an admin', async () => {
+    h.toAccessContext.mockResolvedValue({ isAdmin: true });
+    await post({});
+    expect(h.withTransaction).not.toHaveBeenCalled();
+    expect(h.createDataLake).toHaveBeenCalledTimes(1);
   });
 });

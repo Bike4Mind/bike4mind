@@ -150,8 +150,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
       params.ownerKind === 'platform' ? undefined : await resolveActiveOrg(req, params.organizationId);
     await assertLakePlanAllowed(req, organizationId);
 
-    // One transaction so a failed principal grant rolls the lake row back instead of leaving an ownerless draft.
-    const dataLake = await withTransaction(() =>
+    const create = () =>
       createDataLake(
         userId,
         params,
@@ -167,8 +166,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         organizationId,
         lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),
         { isAdmin, ...(params.ownerKind ? { ownerKind: params.ownerKind } : {}) }
-      )
-    );
+      );
+    // A platform lake must not be left ownerless, so its principal grant rolls the row back on failure.
+    // Personal and org creates keep the best-effort owner-grant seed.
+    const dataLake = params.ownerKind === 'platform' ? await withTransaction(create) : await create();
 
     return respond(res, dataLakeResponseSchema, dataLake, 201);
   });
