@@ -1064,29 +1064,6 @@ curl -N -X POST \\
       questStatus: `curl -X GET \\
   -H "Authorization: Bearer ${sampleApiKey}" \\
   ${origin}/api/v1/quests/quest_123`,
-      aiChat: `curl -X POST \\
-  -H "Authorization: Bearer ${sampleApiKey}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "sessionId": "your_session_id_here",
-    "message": "Hello! Can you help me with my project?",
-    "params": {
-      "model": "gpt-4o-mini",
-      "temperature": 0.7,
-      "max_tokens": 500,
-      "stream": false
-    },
-    "historyCount": 10,
-    "fabFileIds": [],
-    "messageFileIds": [],
-    "promptMeta": {
-      "session": {
-        "id": "your_session_id_here",
-        "name": "Your Session Name"
-      }
-    }
-  }' \\
-  ${origin}/api/ai/llm`,
     },
     javascript: {
       listSessions: `const response = await fetch('${origin}/api/sessions', {
@@ -1146,23 +1123,6 @@ const sessionId = result.sessionId;`,
   }
 });
 const quest = await response.json();`,
-      aiChat: `const response = await fetch('${origin}/api/ai/llm', {
-  method: 'POST',
-  headers: {
-    Authorization: 'Bearer ${sampleApiKey}',
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    sessionId: 'your_session_id',
-    message: 'Hello! How can you help me today?',
-    params: {
-      model: 'gpt-4o-mini',
-      temperature: 0.7,
-      max_tokens: 1000
-    }
-  })
-});
-const aiResponse = await response.json();`,
     },
     python: {
       listSessions: `import requests
@@ -1228,25 +1188,6 @@ headers = {
 
 response = requests.get('${origin}/api/v1/quests/quest_123', headers=headers)
 quest = response.json()`,
-      aiChat: `import requests
-
-headers = {
-    'Authorization': 'Bearer ${sampleApiKey}',
-    'Content-Type': 'application/json'
-}
-
-data = {
-    'sessionId': 'your_session_id',
-    'message': 'Hello! How can you help me today?',
-    'params': {
-        'model': 'gpt-4o-mini',
-        'temperature': 0.7,
-        'max_tokens': 1000
-    }
-}
-
-response = requests.post('${origin}/api/ai/llm', headers=headers, json=data)
-ai_response = response.json()`,
     },
   };
 
@@ -1533,22 +1474,6 @@ ai_response = response.json()`,
                       <code>/api/v1/quests/:id</code>
                     </td>
                     <td>Check quest status and retrieve results</td>
-                    <td>
-                      <Chip size="sm" variant="soft">
-                        ai:chat
-                      </Chip>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>
-                      <Chip size="sm" color="success">
-                        POST
-                      </Chip>
-                    </td>
-                    <td>
-                      <code>/api/ai/llm</code>
-                    </td>
-                    <td>Send AI chat message (advanced)</td>
                     <td>
                       <Chip size="sm" variant="soft">
                         ai:chat
