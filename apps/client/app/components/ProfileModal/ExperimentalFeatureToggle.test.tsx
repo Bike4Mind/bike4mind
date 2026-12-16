@@ -15,6 +15,8 @@ let userSettingsState: {
   updatePreferences: typeof updatePreferences;
 };
 
+let currentUserState: { id: string; isAdmin: boolean };
+
 let serverSettingsState: { data: Array<{ settingName: string; settingValue: string }>; isLoading: boolean };
 
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
@@ -22,7 +24,7 @@ vi.mock('@client/app/contexts/UserSettingsContext', () => ({
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: () => ({ currentUser: { id: 'user-1', isAdmin: false } }),
+  useUser: () => ({ currentUser: currentUserState }),
 }));
 
 vi.mock('@client/app/hooks/data/settings', () => ({
@@ -56,6 +58,7 @@ const withAdminTelemetry = (enabled: boolean) => {
 
 beforeEach(() => {
   updatePreferences.mockReset();
+  currentUserState = { id: 'user-1', isAdmin: false };
   userSettingsState = {
     settings: { contextTelemetryLevel: 'basic', agentModeDefault: 'off', experimentalFeatures: {} },
     updatePreferences,
@@ -271,5 +274,14 @@ describe('ExperimentalFeatureToggle beta feature switches', () => {
       'data-testid',
       'experimental-feature-toggle-enableRapidReply'
     );
+  });
+
+  it('names the admin-only switches after their feature', () => {
+    currentUserState = { id: 'user-1', isAdmin: true };
+    renderToggle();
+
+    for (const title of ['Hearth', 'Lattice', 'Mementos', 'Private Model Hub', 'Mementos V2 (ledger)']) {
+      expect(screen.getByRole('switch', { name: title })).toBeInTheDocument();
+    }
   });
 });
