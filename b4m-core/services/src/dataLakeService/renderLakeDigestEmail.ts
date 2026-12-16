@@ -1,4 +1,4 @@
-import { LAKE_DIGEST_UNSUBSCRIBE_PATH } from '@bike4mind/common';
+import { LAKE_DIGEST_ONE_CLICK_UNSUBSCRIBE_API_PATH, LAKE_DIGEST_UNSUBSCRIBE_PATH } from '@bike4mind/common';
 import { escapeHtml, wrapEmail } from '../notificationEmail';
 
 /** Files listed per lake before the section says "and N more". */
@@ -29,6 +29,15 @@ export interface LakeDigestEmailInput {
   unsubscribeAllToken: string;
 }
 
+export interface LakeDigestEmail {
+  subject: string;
+  html: string;
+  headers: {
+    'List-Unsubscribe': string;
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click';
+  };
+}
+
 const MAX_NAMES_CHARS = 200;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -40,7 +49,7 @@ const trimmed = (value: string) => (value.length > MAX_NAMES_CHARS ? `${value.sl
  * interpolated value is escaped. Spend, drop reasons and amounts never appear here: an email can
  * be forwarded.
  */
-export function renderLakeDigestEmail(input: LakeDigestEmailInput): { subject: string; html: string } {
+export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEmail {
   const base = input.appUrl.replace(/\/+$/, '');
   const unsubscribeUrl = (token: string) => `${base}${LAKE_DIGEST_UNSUBSCRIBE_PATH}#token=${encodeURIComponent(token)}`;
 
@@ -87,5 +96,10 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): { subject: s
   return {
     subject: plural(input.sections.length, 'data lake has', 'data lakes have') + ' new files',
     html: wrapEmail(`<p>Here is what was added to your data lakes.</p>${sections.join('')}`, footer),
+    // The mail client's Unsubscribe button stops every lake digest, like the footer link.
+    headers: {
+      'List-Unsubscribe': `<${base}${LAKE_DIGEST_ONE_CLICK_UNSUBSCRIBE_API_PATH}?token=${encodeURIComponent(input.unsubscribeAllToken)}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
   };
 }

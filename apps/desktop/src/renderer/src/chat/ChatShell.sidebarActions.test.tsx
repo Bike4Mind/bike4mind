@@ -10,6 +10,7 @@ import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { clearLastSession } from './lastSession';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { isMac } from './platform';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -349,6 +350,38 @@ describe('deleting the open session from the sidebar', () => {
       expect(document.querySelectorAll('[data-testid="chat-session-item"]')).toHaveLength(1);
       expect(el('chat-session-item').textContent).toContain(OPEN.title);
     });
+  });
+});
+
+describe('bulk deleting from the sidebar', () => {
+  const OTHER: ChatSessionSummary = { ...OPEN, id: 'other-1', title: 'Other thread' };
+  const primary = isMac ? { metaKey: true } : { ctrlKey: true };
+  const rowOf = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="chat-session-item"][data-session-id="${id}"]`)!;
+
+  it('confirms once, deletes every selected session and closes the open one', async () => {
+    nestedSessions = [OTHER];
+    await openSession();
+    for (const id of [OPEN.id, OTHER.id]) {
+      await act(async () => {
+        rowOf(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
+      });
+    }
+    await act(async () =>
+      rowOf(OTHER.id).closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.click()
+    );
+    await act(async () => el('chat-bulk-delete-btn').click());
+    expect(el('bulk-delete-dialog').textContent).toContain('2 conversations');
+    expect(deleteSession).not.toHaveBeenCalled();
+
+    await act(async () => el('bulk-delete-confirm-btn').click());
+    await act(async () => undefined);
+    expect(deleteSession).toHaveBeenCalledTimes(2);
+    expect(deleteSession).toHaveBeenCalledWith(OPEN.id, false);
+    expect(deleteSession).toHaveBeenCalledWith(OTHER.id, false);
+    expect(inspectWorktreeRemoval).not.toHaveBeenCalled();
+    expect(query('chat-session-item')).toBeNull();
+    expect(query('chat-session-title')).toBeNull();
   });
 });
 

@@ -6,6 +6,5 @@
 apps/client/next.config.mjs
 apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
-infra/__tests__/ecsSecretsWiring.test.ts
 infra/toolRuntimeAssets.ts
 sst.config.ts

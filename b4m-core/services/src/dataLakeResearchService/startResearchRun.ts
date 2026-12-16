@@ -38,7 +38,8 @@ import { normalizeResearchLevers } from './researchLevers';
 
 /** Who started the run: a person pressing Run, or the scheduler with nobody behind it. */
 export type ResearchRunStarter =
-  { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[] } | { trigger: 'periodic' };
+  | { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[]; apiKeyId?: string | null }
+  | { trigger: 'periodic' };
 
 type ResearchRunRefusalReason = Exclude<
   ResearchScheduleSkipReason,
@@ -269,6 +270,7 @@ export async function startResearchRun(
     // How THIS run started, not the config's trigger: Run now on a scheduled config is still on-demand.
     trigger: starter.trigger,
     startedByUserId: starter.trigger === 'on_demand' ? starter.actor.userId : null,
+    apiKeyId: starter.trigger === 'on_demand' ? (starter.apiKeyId ?? null) : null,
     startedAt: null,
     completedAt: null,
   });

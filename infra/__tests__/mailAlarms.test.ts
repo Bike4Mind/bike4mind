@@ -82,16 +82,16 @@ describe('mail send failure alarm', () => {
     });
   });
 
-  it.each(['dev', 'production'])('creates resources on %s', async stage => {
+  it.each(['production'])('creates resources on %s', async stage => {
     await load(stage);
     expect(resources.filter).toHaveBeenCalledTimes(1);
     expect(resources.alarm).toHaveBeenCalledTimes(1);
   });
 
-  it('skips unmonitored stages before resolving required resources', async () => {
+  it.each(['preview', 'dev'])('skips the unmonitored stage %s before resolving required resources', async stage => {
     resources.topic = undefined;
     resources.logGroup = undefined;
-    await load('preview');
+    await load(stage);
     expect(resources.filter).not.toHaveBeenCalled();
     expect(resources.alarm).not.toHaveBeenCalled();
   });

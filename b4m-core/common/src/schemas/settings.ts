@@ -4002,7 +4002,7 @@ export const settingsMap = {
   EnableRapidReplyDefault: makeBooleanSetting({
     key: 'EnableRapidReplyDefault',
     name: 'Rapid Reply: On by default for users',
-    defaultValue: false,
+    defaultValue: true,
     description: 'When enabled, Rapid Reply is active for users who have never explicitly toggled it.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,

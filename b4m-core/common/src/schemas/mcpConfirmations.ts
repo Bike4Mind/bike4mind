@@ -45,7 +45,8 @@ export const McpConfirmationResourceSchema = z.object({
   operation: z
     .string()
     .describe(
-      'The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook).'
+      'The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or ' +
+        '`startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`).'
     ),
   public_id: z.string().nullable(),
   summary: z

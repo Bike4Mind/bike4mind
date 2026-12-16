@@ -142,6 +142,20 @@ describe('proxiedRunFallback', () => {
     expect(proxiedRunFallback(evidence({ exitCode: null, watchStopped: true }, { connections: [] }))).toBeNull();
   });
 
+  it('falls back after a failed request sent without the login, and not after a 304 or an attached failure', () => {
+    const request = (attached: boolean, status: number) => ({
+      host: 'api.github.com',
+      method: 'GET',
+      shape: '/repos/{owner}/{repo}',
+      reason: attached ? ('read' as const) : ('out-of-scope' as const),
+      attached,
+      status,
+    });
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(false, 404)] }))).toBe('login-withheld');
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(false, 304)] }))).toBeNull();
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(true, 404)] }))).toBeNull();
+  });
+
   it('keeps a failure where every connection was allowed and nothing points at the route', () => {
     expect(proxiedRunFallback(evidence({ stderr: 'GraphQL: Could not find pull request 12' }))).toBeNull();
   });

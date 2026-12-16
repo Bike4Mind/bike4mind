@@ -3,6 +3,8 @@
  * a signed-in user. A connector is shown the consent screen on every authorization, even when a saved grant covers its
  * scopes, must use PKCE, and must name the MCP endpoint as its RFC 8707 resource; the code is bound to that resource.
  * The consent stores the exposure ceiling the user picked, which connectorGrantAuth enforces on every request.
+ * A requested credit-spending scope (MCP_CONNECTOR_SPENDING_SCOPES) is granted only when the user ticks it, and
+ * ticking one sets the grant's monthly spend cap (billing/keyMonthlySpendCap.ts enforces it at every charge point).
  */
 import type { Response } from 'express';
 import {
@@ -14,6 +16,7 @@ import {
   MCP_CONNECTOR_GRANT_SOURCE,
   MCP_OPT_IN_API_KEY_SCOPES,
   isMcpConnectorRequestableScope,
+  isMcpConnectorSpendingScope,
 } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
 import {
@@ -75,6 +78,10 @@ export async function authorizeConnector(
     codeChallenge?: string;
     consent?: boolean;
     exposureCeiling?: ApiKeyExposureCeiling;
+    /** The spending scopes the user ticked; any other requested spending scope is left out of the grant. */
+    spendingScopes?: string[];
+    /** The grant's monthly credit cap; required when spendingScopes opts into a scope. */
+    monthlySpendCap?: number;
   },
   logError: LogError
 ) {
@@ -146,9 +153,14 @@ export async function authorizeConnector(
   const ceilingOptions: readonly ApiKeyExposureCeiling[] =
     accessTier === 'nonSpending' ? ['private'] : API_KEY_EXPOSURE_CEILINGS;
 
+  const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
+  // Spending scopes the grant does not hold yet, or holds without a cap: each needs its own opt-in and cap.
+  const optInScopes = scopes.filter(
+    s => isMcpConnectorSpendingScope(s) && !(grant?.scopes.includes(s) && grant.monthlySpendCap)
+  );
+
   // Connectors always prompt: the user sees which client asks and what it gets, even with a saved grant.
   if (consent !== true) {
-    const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
     return res.json({
       consent_required: true,
       client_name: client.name,
@@ -158,8 +170,34 @@ export async function authorizeConnector(
       exposure_ceiling:
         grant?.exposureCeiling && ceilingOptions.includes(grant.exposureCeiling) ? grant.exposureCeiling : 'private',
       ceiling_options: ceilingOptions,
+      spending_scopes: optInScopes,
+      monthly_spend_cap: grant?.monthlySpendCap ?? null,
       iss,
     });
+  }
+
+  const optedIn = [...new Set(params.spendingScopes ?? [])];
+  const notOffered = optedIn.filter(s => !optInScopes.includes(s));
+  if (notOffered.length > 0) {
+    logError('invalid_request', 400);
+    return res.status(400).json({
+      error: 'invalid_request',
+      error_description: `spending_scopes names scope(s) this request does not offer: ${notOffered.join(' ')}`,
+      iss,
+    });
+  }
+  if (optedIn.length > 0 && params.monthlySpendCap === undefined) {
+    logError('invalid_request', 400);
+    return res.status(400).json({
+      error: 'invalid_request',
+      error_description: 'Set a monthly spend cap to allow credit spending',
+      iss,
+    });
+  }
+  const grantedScopes = scopes.filter(s => !optInScopes.includes(s) || optedIn.includes(s));
+  if (grantedScopes.length === 0) {
+    logError('invalid_request', 400);
+    return res.status(400).json({ error: 'invalid_request', error_description: 'Allow at least one permission', iss });
   }
 
   const requestedCeiling = params.exposureCeiling ?? 'private';
@@ -176,17 +214,18 @@ export async function authorizeConnector(
   await oauthGrantRepository.upsertGrant({
     userId,
     clientId: client.clientId,
-    scopes,
+    scopes: grantedScopes,
     source: MCP_CONNECTOR_GRANT_SOURCE,
     exposureCeiling: requestedCeiling,
     clientName: client.name,
+    ...(optedIn.length > 0 ? { monthlySpendCap: params.monthlySpendCap } : {}),
   });
 
   const code = await generateAuthCode({
     clientId: client.clientId,
     userId,
     redirectUri,
-    scopes,
+    scopes: grantedScopes,
     codeChallenge,
     resource,
   });

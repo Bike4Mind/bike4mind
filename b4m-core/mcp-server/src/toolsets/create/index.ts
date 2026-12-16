@@ -4,7 +4,7 @@ import {
   SOUND_EFFECTS_MAX_INPUT_CHARS,
   TTS_ABSOLUTE_MAX_INPUT_CHARS,
 } from '@bike4mind/common';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { WAIT_BUDGET_SECONDS, type ToolContext } from '../../context';
 import { isObjectId, objectIdSchema } from '../../ids';

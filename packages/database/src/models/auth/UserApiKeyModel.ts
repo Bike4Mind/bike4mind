@@ -81,6 +81,21 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     return Object.fromEntries(rows.map(row => [String(row._id), row.count]));
   }
 
+  /**
+   * The latest use of any key each user ever made, revoked and deleted keys included; users whose keys
+   * were never used are absent.
+   */
+  async lastUsedAtByUserIds(userIds: string[]): Promise<Record<string, Date>> {
+    if (userIds.length === 0) return {};
+    const rows = await this.model.aggregate<{ _id: string; lastUsedAt: Date | null }>([
+      { $match: { userId: { $in: userIds }, lastUsedAt: { $ne: null } } },
+      { $group: { _id: '$userId', lastUsedAt: { $max: '$lastUsedAt' } } },
+    ]);
+    return Object.fromEntries(
+      rows.flatMap(row => (row.lastUsedAt ? [[String(row._id), row.lastUsedAt] as const] : []))
+    );
+  }
+
   async findLegacyCandidatesPage({
     createdBefore,
     usedSince,

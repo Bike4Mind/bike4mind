@@ -1,5 +1,6 @@
 import { Quest, Session } from '@bike4mind/database';
 import {
+  BLOG_CONFIRMABLE_TOOLS,
   MCP_ACTION_REPLACED_ERROR_CODE,
   PENDING_ACTION_TTL_MS,
   type CustomConnectorPendingRef,
@@ -10,6 +11,7 @@ import {
   customMcpResultBody,
   customMcpResultText,
   customMcpToolId,
+  runBlogPendingAction,
   type CustomMcpToolCallResult,
 } from '@bike4mind/services/llm';
 import type { Logger } from '@bike4mind/observability';
@@ -198,6 +200,31 @@ export async function resolveMcpPendingAction({
       status: 403,
       body: { error: 'Only the person who asked for this action can confirm it. You can cancel it instead.' },
     };
+  }
+
+  // A built-in blog card (blog_publish / blog_edit). Before the MCP flag check: that flag is not about blogs.
+  if (BLOG_CONFIRMABLE_TOOLS.has(pendingAction.tool) && !pendingAction.customConnector) {
+    // Before the claim, so the action stays for a retry once the blog is connected again.
+    if (!user.blogIntegration) {
+      return { status: 400, body: { error: 'Blog integration not configured' } };
+    }
+    if (!(await claimPendingAction(questId, pendingAction.ts, 'approved'))) {
+      logger.warn('[MCP Pending Action] Pending action already claimed', { questId });
+      return { status: 409, body: { error: 'This action has already been processed.' }, reason: 'already_resolved' };
+    }
+    try {
+      const { message, url } = await runBlogPendingAction(user, pendingAction);
+      return { status: 200, body: { success: true, message, url } };
+    } catch (error) {
+      logger.error('[MCP Pending Action] Blog action failed', {
+        tool: pendingAction.tool,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return {
+        status: 200,
+        body: { success: false, message: 'Could not update the blog post. Please try again from your blog.' },
+      };
+    }
   }
 
   // A custom connector action never reaches the built-in routing below. The host call re-checks policy

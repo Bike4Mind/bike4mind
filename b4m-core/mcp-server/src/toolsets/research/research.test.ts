@@ -406,6 +406,7 @@ describe('research_run job', () => {
     expect(await researchRunJob.poll(`${LAKE}.${RUN}`, ctx, signal)).toEqual({
       state: 'failed',
       error: 'Research run not found.',
+      missing: true,
     });
     expect(transport.call).toHaveBeenCalledWith('getDataLakeResearchRun', {
       params: { id: LAKE, run_id: RUN },

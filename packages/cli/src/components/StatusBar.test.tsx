@@ -21,7 +21,7 @@ describe('StatusBar', () => {
 
     const { lastFrame } = render(<StatusBar isBashMode={false} model="claude" tokenUsage={100} />);
 
-    expect(lastFrame()).toContain('AUTO ACCEPT: Edits');
+    expect(lastFrame()).toContain('AUTO ACCEPT: file edits');
     expect(lastFrame()).not.toContain('PLAN MODE');
   });
 

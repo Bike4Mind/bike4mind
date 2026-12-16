@@ -1,11 +1,11 @@
 import { isAxiosError } from 'axios';
 import {
-  ErrorCode,
-  McpError,
+  ProtocolError,
+  ProtocolErrorCode,
   type GetPromptResult,
   type ListPromptsResult,
   type Prompt,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/server';
 import {
   BRIEFCASE_CATALOG_QUERIES,
   BriefcasePromptIdSchema,
@@ -83,7 +83,7 @@ async function getPrompt(
   args: Record<string, string> | undefined,
   now: Date
 ): Promise<GetPromptResult> {
-  const notFound = new McpError(ErrorCode.InvalidParams, `Prompt ${name} not found`);
+  const notFound = new ProtocolError(ProtocolErrorCode.InvalidParams, `Prompt ${name} not found`);
   const id = BriefcasePromptIdSchema.safeParse(name);
   if (!id.success) throw notFound;
 

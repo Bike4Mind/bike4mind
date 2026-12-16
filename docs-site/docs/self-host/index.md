@@ -2,6 +2,7 @@
 title: Self-Host Quickstart
 description: Clone the repository, configure .env.selfhost, start the Docker Compose stack, sign in, and make your first API call.
 sidebar_position: 1
+last_reviewed: 2026-12-16
 slug: /self-host
 ---
 
@@ -11,7 +12,7 @@ This page takes you from a fresh checkout to a running Bike4Mind instance on one
 
 The stack includes MongoDB, MinIO object storage, ElasticMQ queues, and Mailpit for sign-in emails. You use a cloud model provider or run a model locally with Ollama.
 
-For local chat or coding on your own computer, [Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) is the simpler setup. Use Ollama or add an OpenAI-compatible inference server under **Settings > Models > Model servers**. To browse Hugging Face and install models for Ollama, open **Models > Explore**.
+To use local models on your own computer without running this stack, you can also use [Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest). It works with Ollama or an OpenAI-compatible model server that you add under **Settings > Models > Model servers**. To search Hugging Face for GGUF models and pull them, open **Models** from the account menu and select **Explore**.
 
 ## Prerequisites
 
@@ -20,7 +21,7 @@ For local chat or coding on your own computer, [Bike4Mind Desktop](https://githu
 - Internet access on the first start for images, build dependencies, and any model downloads. Allow time and disk space for the local builds. The app image is published for amd64 and arm64, and Compose builds the supporting services from the checkout.
 - One provider key for chat, or enough additional RAM and disk for the [Ollama model](./configuration.md#local-models-with-ollama-no-api-keys) you choose.
 
-Use a trusted machine and network for the quickstart. The base stack publishes the app, WebSocket gateway, and completions API on all host interfaces. For an internet-facing host, follow the [security notes](./security.md#security-notes) before starting.
+Use a trusted machine and network for the quickstart. For a host that other machines can reach, follow the [security notes](./security.md#security-notes) before starting.
 
 ## 1. Get the compose files
 
@@ -43,7 +44,7 @@ Edit `.env.selfhost`:
 2. Set `B4M_BOOTSTRAP_ADMIN_EMAIL` to the email you use to sign in. For local testing, `admin@example.com` works with Mailpit.
 3. Set one model provider key, such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. For keyless local chat, follow [Local models with Ollama](./configuration.md#local-models-with-ollama-no-api-keys) before starting.
 
-The stack refuses to start until `SECRET_ENCRYPTION_KEY` is a valid 64-character hex key. If you use durable user memory, set a separate `MEMORY_KEY_SECRET` with the same generator. Keep a protected copy of your environment and keys for restores. The [environment template](https://github.com/bike4mind/bike4mind/blob/main/.env.selfhost.example) lists additional providers and integration settings, and the [configuration reference](./configuration.md) explains the main ones.
+The stack refuses to start until `SECRET_ENCRYPTION_KEY` is a valid 64-character hex key, unless you use the evaluation-only plaintext opt-out described in [Operations](./operations.md#rotating-the-encryption-key). If you use user memory, set a separate `MEMORY_KEY_SECRET` with the same generator. Keep a protected copy of your environment and keys for restores. The [environment template](https://github.com/bike4mind/bike4mind/blob/main/.env.selfhost.example) lists additional providers and integration settings, and the [configuration reference](./configuration.md) explains the main ones.
 
 ## 3. Bring up the stack
 
@@ -62,7 +63,7 @@ For bundled Ollama, use the `--profile ollama` command from [Local models with O
 2. Read the email at [localhost:8025](http://localhost:8025), enter the code, and complete the registration form.
 3. In a new chat, select a model from the provider you configured and send a test message.
 
-Bootstrap applies to email-code sign-in, not OAuth. If you leave the bootstrap email unset, the first account to register by email code becomes admin. After the first account exists, registration is invite-only until an admin enables open registration.
+Bootstrap applies to email-code sign-in, not OAuth. If you leave the bootstrap email unset, the first account to register by email code becomes admin. After the first account exists, a new account needs an invite unless an admin enables open registration or an enabled partner signup rule matches the email's domain.
 
 ## 5. Make your first API call
 
@@ -82,7 +83,7 @@ curl -fsSN http://localhost:8788/api/v1/turns \
   -d '{"session_id":"<session-id>","message":"Say hello in five words.","model":"<model-id>","prompt_mode":"raw","max_tokens":256}'
 ```
 
-The third command uses a plain prompt and returns a Server-Sent Events stream. In the default stack the `chatcompletion` service serves the turns endpoint on port 8788, while sessions and quests stay on port 3000. The reply arrives as `delta` events, and a single `settled` event ends the turn. Treat `"failed":true` in `settled`, or an `error` event, as a failure. If you close the connection early, the turn still finishes and is saved to the session. Read it back with `GET http://localhost:3000/api/v1/quests/<quest-id>`, using the `quest_id` from the `turn` event.
+The third command uses a plain prompt and returns a Server-Sent Events stream. In the default stack the `chatcompletion` service serves the turns endpoint on port 8788, while sessions and quests stay on port 3000. The reply arrives as `delta` events, each appending text to a reply slot, and a `replace` event rewrites a slot whole. A single `settled` event ends the turn. Treat `"failed":true` in `settled`, or an `error` event, as a failure. If you close the connection early, the turn still finishes and is saved to the session. Read it back with `GET http://localhost:3000/api/v1/quests/<quest-id>`, using the `quest_id` from the `turn` event.
 
 The standalone [streaming completions API](../api/completions/index.md) listens at `http://localhost:8788` in the base stack. If you remap `CHATCOMPLETION_HOST_PORT`, also set `CHAT_COMPLETION_PUBLIC_URL` to the new origin: the CLI discovers the completions endpoint from it.
 

@@ -286,6 +286,29 @@ describe('processSubagentDispatch tool deps', () => {
     }
   });
 
+  it.each([
+    { childFlag: true, loadsMcp: false },
+    { childFlag: false, loadsMcp: true },
+  ])(
+    "loads the user's MCP servers only when the child row does not disable integrations ($childFlag)",
+    async ({ childFlag, loadsMcp }) => {
+      const { adminSettingsRepository, agentExecutionRepository } = await import('@bike4mind/database');
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValue({
+        ...childDoc,
+        ...(childFlag && { disableUserIntegrations: true }),
+      } as never);
+      try {
+        await dispatchWithSession({ ...baseSession, disableUserIntegrations: false });
+
+        expect(
+          vi.mocked(adminSettingsRepository.getSettingsValue).mock.calls.some(([k]) => k === 'EnableMCPServer')
+        ).toBe(loadsMcp);
+      } finally {
+        vi.mocked(agentExecutionRepository.findById).mockResolvedValue(childDoc as never);
+      }
+    }
+  );
+
   it('passes an empty attachedFileIds when the session has no attached files', async () => {
     const deps = await dispatchWithSession(baseSession);
 

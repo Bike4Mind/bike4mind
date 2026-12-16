@@ -21,6 +21,11 @@ export function importedBadgeLabel(origin: ChatImportOrigin): string {
     : `Imported from ${source.name}${source.synced ? '. Kept in sync until you continue it here.' : '.'}`;
 }
 
+/** "Web" promises that messages sync both ways, which a local copy no longer does. */
+function copyOfWebChat(origin: ChatImportOrigin): boolean {
+  return origin.kind === 'b4m-web' && !!origin.forkedAt;
+}
+
 /** The row's "imported" marker, and whether it still follows its source. */
 export function ImportedBadge({ origin }: { origin: ChatImportOrigin }) {
   const source = SOURCE[origin.kind];
@@ -37,7 +42,7 @@ export function ImportedBadge({ origin }: { origin: ChatImportOrigin }) {
         data-import-kind={origin.kind}
         data-import-forked={origin.forkedAt ? 'true' : 'false'}
       >
-        {source.chip}
+        {copyOfWebChat(origin) ? 'Copy' : source.chip}
       </Chip>
     </Tooltip>
   );

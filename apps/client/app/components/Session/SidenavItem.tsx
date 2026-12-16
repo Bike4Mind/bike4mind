@@ -1,5 +1,6 @@
 import { useUser } from '@client/app/contexts/UserContext';
 import {
+  useSessionHasOnlyLowSignalPrompts,
   useAutoRenameSession,
   useCloneSession,
   useCopySessionAsMarkdown,
@@ -231,7 +232,10 @@ const SessionSidenavItem: FC<{
   const [sawPrompt, setSawPrompt] = useState(false);
   if (isPromptInFlight && !sawPrompt) setSawPrompt(true);
   const hasPrompt = isPromptInFlight || sawPrompt || !!session.lastUsedModel || (session.messageCount ?? 0) > 0;
-  const pendingTitleLabel = hasPrompt ? getPendingTitleLabel(session.name, session.firstCreated, now) : null;
+  const pendingWindowLabel = hasPrompt ? getPendingTitleLabel(session.name, session.firstCreated, now) : null;
+  // A notebook whose prompts are all greetings is not named until a later turn says something.
+  const namingSkipped = useSessionHasOnlyLowSignalPrompts(session.id, pendingWindowLabel != null);
+  const pendingTitleLabel = namingSkipped ? null : pendingWindowLabel;
   useEffect(() => {
     if (!pendingTitleLabel || !session.firstCreated) return;
     const closesIn = new Date(session.firstCreated).getTime() + AUTO_TITLE_PENDING_WINDOW_MS - Date.now();

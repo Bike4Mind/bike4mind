@@ -526,6 +526,19 @@ describe('assembleLakeAccessView', () => {
     });
   });
 
+  it('resolves space-principal grant names via db.spaces.findById', async () => {
+    const { adapters } = makeAdapters({
+      grants: [grant({ principalType: 'space', principalId: 's1', role: 'reader' })],
+    });
+    const findSpace = vi.fn().mockResolvedValue({ id: 's1', name: 'Research' });
+    const view = await assembleLakeAccessView(lakeDoc(), {
+      ...adapters,
+      db: { ...(adapters as { db: object }).db, spaces: { findById: findSpace } },
+    } as never);
+    expect(findSpace).toHaveBeenCalledWith('s1');
+    expect(view.grants[0]).toMatchObject({ principalType: 'space', principalName: 'Research' });
+  });
+
   it('aggregates history, marks truncation, and carries the window start when the read hits the cap', async () => {
     const older = new Date('2026-08-12T00:00:00Z');
     const middle = new Date('2026-08-13T00:00:00Z');

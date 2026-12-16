@@ -18,6 +18,17 @@ function makeContext(user: Record<string, unknown>, entitlementKeys?: string[], 
 }
 
 describe('buildToolAccessContext', () => {
+  it('resolves live Space ids from the Space membership adapter', async () => {
+    const { context } = makeContext({ tags: [] }, []);
+    const liveSpaceIdsForUser = vi.fn().mockResolvedValue(['s1']);
+    (context.db as Record<string, unknown>).spaceMembership = { liveSpaceIdsForUser };
+
+    const ctx = await buildToolAccessContext(context);
+
+    expect(ctx.spaceIds).toEqual(['s1']);
+    expect(liveSpaceIdsForUser).toHaveBeenCalledWith('u1');
+  });
+
   it('reads membership and administered orgs from the org ACL for a regular user', async () => {
     const { context, organizations } = makeContext({ tags: ['t1'], organizationId: 'stale-org' }, ['ent1']);
 
@@ -28,6 +39,7 @@ describe('buildToolAccessContext', () => {
       organizationIds: ['org1', 'org2'],
       entitlementKeys: ['ent1'],
       administeredOrgIds: ['org1'],
+      spaceIds: [],
     });
     expect(organizations.findMembershipOrgIds).toHaveBeenCalledWith('u1');
     expect(organizations.findIdsWithAdminRights).toHaveBeenCalledWith('u1');

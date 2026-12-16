@@ -7394,7 +7394,7 @@ const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
  * Whether a gh call only reads from github.com. Any other host is refused, whichever way it is
  * named: `--hostname`, a URL argument, or a `-R HOST/OWNER/REPO`.
  */
-function readOnlyGh(args: readonly string[]): boolean {
+export function readOnlyGh(args: readonly string[]): boolean {
   if (args.some(arg => /^--hostname(=|$)/.test(arg) || arg === '--web' || arg === '-w')) return false;
   if (args.some(arg => arg.includes('://') && !arg.startsWith('https://github.com/'))) return false;
   const repo = optionValue(args, ['-R', '--repo']);

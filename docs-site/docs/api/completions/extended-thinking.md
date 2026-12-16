@@ -1,495 +1,121 @@
 ---
 title: Extended Thinking
-description: Use Anthropic's extended thinking feature for complex reasoning tasks
+description: Ask a Claude model to reason before it answers, size the reasoning, and handle the thinking blocks that come back on tool turns.
 sidebar_position: 6
+last_reviewed: 2026-12-16
 ---
 
 # Extended Thinking
 
-Learn how to use Anthropic Claude's extended thinking feature to see the model's reasoning process for complex tasks.
+Ask a model that can think to reason before it answers, and keep the thinking blocks it returns when you continue a tool turn.
 
-## What is Extended Thinking?
+The request fields are listed in the [generated API reference](https://app.bike4mind.com/api/v1/docs) under `createCompletion`. This page covers how they behave.
 
-Extended thinking is an Anthropic Claude feature that allows the model to show its reasoning process before providing an answer. The model breaks down complex problems into steps and shows its work.
+## Check the model
 
-**When the model uses extended thinking:**
-- Mathematical problem solving
-- Code debugging and analysis
-- Complex logical reasoning
-- Multi-step planning tasks
-- Philosophical questions
+`GET /api/v1/models` describes each model:
 
-**Benefits:**
-- **Transparency:** See how the model reached its conclusion
-- **Accuracy:** Extended reasoning often leads to better answers
-- **Educational:** Learn the model's thought process
-- **Debugging:** Identify where reasoning may have gone wrong
+| Field | Meaning |
+| --- | --- |
+| `supports_thinking` | The model can think. On any other model the thinking fields are ignored. |
+| `reasoning_efforts` | The `reasoningEffort` levels the model acts on, lowest first. Empty when it ignores the option. |
+| `reasons_within_output_budget` | Reasoning tokens are spent inside `max_tokens` on every turn. |
 
-:::info Opt in per request
-Thinking defaults depend on the model: older Claude models require opt-in, while some adaptive Claude models reason by default. Send `options.thinking.enabled: true`, and optionally `options.thinking.budget_tokens` (integer; the in-app API reference lists the allowed range and default) and `options.reasoningEffort` (`none`, `minimal`, `low`, `medium`, `high` or `xhigh`). Models that cannot think ignore these fields. The in-app API reference lists the exact behavior per provider.
-:::
+## Turn thinking on
 
----
+Send these in `options`:
 
-## How It Works
-
-Models may expose these two components when thinking metadata is available:
-
-1. **Thinking blocks** - The model's internal reasoning and step-by-step analysis
-2. **Response text** - The final answer based on the thinking
-
-**Process:**
-
-```
-User asks complex question
-  ↓
-Model engages extended thinking
-  ├─ Breaks down the problem
-  ├─ Considers different approaches
-  ├─ Works through steps
-  └─ Arrives at conclusion
-  ↓
-Returns thinking + answer
-```
-
----
-
-## Response Format
-
-On an Anthropic tool turn, the `tool_use` event can include an optional `thinking` array. Ordinary content events do not guarantee readable thinking blocks:
-
-```typescript
+```json
 {
-  type: "tool_use";
-  text: string;                    // The final answer
-  thinking?: Array<{               // Optional thinking blocks
-    type: "thinking";
-    signature: string;
-    thinking: string;                  // Reasoning text
-  }>;
-  usage: {
-    inputTokens: number;
-    outputTokens: number;          // Includes thinking tokens
-  };
+  "options": {
+    "thinking": { "enabled": true },
+    "reasoningEffort": "high"
+  }
 }
 ```
 
-**Example response:**
+- `thinking.enabled` asks a model that can think to think on this turn.
+- `thinking.budget_tokens` is an integer from 1024 to 32000 (default 16000). It sizes thinking on older Claude models that think with a budget. Adaptive models take `reasoningEffort` instead.
+- `reasoningEffort` is one of `none`, `minimal`, `low`, `medium`, `high` or `xhigh`. On Claude, `minimal` maps to `low`, and `none` turns thinking off where the model allows it. Otherwise it runs at the lowest effort.
+- The OpenAI (reasoning models only), Kimi (K3 only), DeepSeek and Claude adapters act on `reasoningEffort`. Gemini, xAI and Ollama ignore it.
+- A request that sends neither field can still think: some adaptive Claude models think unasked, and the server runs them at `medium` effort.
+
+```bash
+curl -N -X POST https://app.bike4mind.com/api/ai/v1/completions \
+  -H "Authorization: Bearer $B4M_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "claude-sonnet-5",
+    "messages": [
+      { "role": "user", "content": "A farmer has 17 sheep, and all but 9 die. How many are left?" }
+    ],
+    "options": { "thinking": { "enabled": true }, "reasoningEffort": "high" }
+  }'
+```
+
+## Leave room for reasoning
+
+Reasoning tokens count as output tokens and, on models with `reasons_within_output_budget`, they are spent inside `max_tokens`.
+
+- Omit `max_tokens` to let the server size the ceiling for the model. This is the recommended setting for reasoning models.
+- A small `max_tokens` can be used up by reasoning alone. Depending on the provider, the stream then ends with an `error` event with `code: "output_budget_exhausted"`, or ends normally with little or no text and `stopReason: "max_tokens"`. Raise `max_tokens` or omit it, and do not retry it unchanged.
+- A final event with `stopReason: "max_tokens"` means the reply was cut off, even though `[DONE]` follows.
+- `usage.reasoningTokens`, when present, is a subset of `outputTokens`. It is not billed on top.
+
+## What comes back
+
+On Claude, OpenAI and Gemini models, `content` events carry only the answer. At the `raw` level described below, some other models, such as DeepSeek, Kimi and xAI, stream reasoning inside `<think>...</think>` in `text`. Strip it before you show or store the answer.
+
+Thinking blocks arrive in a different place. On a Claude model through the direct Anthropic API, the `tool_use` event of a tool turn carries them in an optional `thinking` array:
 
 ```json
 {
   "type": "tool_use",
-  "text": "The answer is 9 sheep. The phrase 'all but 9 die' means that 9 survived.",
+  "text": "",
+  "tools": [{ "name": "get_weather", "arguments": "{\"location\":\"Paris\"}", "id": "toolu_01ABC123" }],
   "thinking": [
-    {
-      "type": "thinking",
-      "signature": "provider-signature",
-      "thinking": "This is a word problem that requires careful reading. Let me parse it:\n- Total sheep: 17\n- 'all but 9 die' means: everyone except 9 died\n- So 9 survived\n- The answer is 9 remaining sheep"
-    }
+    { "type": "thinking", "thinking": "I need the weather first.", "signature": "<signature>" }
   ],
-  "usage": {
-    "inputTokens": 28,
-    "outputTokens": 95
-  }
+  "usage": { "inputTokens": 120, "outputTokens": 65 }
 }
 ```
 
----
+Blocks of type `redacted_thinking` carry opaque `data` instead of text. Some other providers put a plain string in the array instead of a block.
 
-## Example Request & Response
+How much reasoning an account sees depends on its thinking visibility level, which an administrator sets for free and paid accounts (the defaults are `summary` and `raw`):
 
-### Request
+- `raw` shows reasoning as the provider sent it.
+- `summary` shows it only from models whose provider returns a summary instead of the raw trace (Claude 4 and later). For models that would stream a raw trace, the API does not request reasoning. OpenAI and Gemini models can still reason, but return no reasoning text.
+- `none` hides all reasoning text.
 
-```bash
-curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer $B4M_API_KEY" \
-  -H "Content-Type: application/json" \
-  --no-buffer \
-  -d '{
-    "model": "claude-sonnet-5",
-    "messages": [
-      {
-        "role": "user",
-        "content": "A farmer has 17 sheep, and all but 9 die. How many are left?"
-      }
-    ],
-    "max_tokens": 4000,
-    "options": { "thinking": { "enabled": true, "budget_tokens": 2048 } }
-  }'
-```
+On Claude 4 and later, a tool turn still returns its thinking blocks at every level, because they must be echoed back.
 
-### Response
+## Continue a tool turn
 
-The stream carries answer text as `content` events. Thinking metadata is optional and is primarily used to preserve signed blocks on tool turns. A response may contain no readable `thinking` field even when the model reasons.
+When a `tool_use` event carries thinking blocks, put the blocks first in the assistant message of your next request, unchanged, with their signatures. Do not rebuild them from text. Keep only entries that are objects with a `type`, and leave out bare strings: spliced into `content`, a string becomes text the model appears to have said aloud.
 
-```
-data: {"type":"content","text":"9 sheep are left.","usage":{"inputTokens":28,"outputTokens":95},"stopReason":"end_turn"}
-
-data: [DONE]
-```
-
----
-
-## Displaying Thinking to Users
-
-These display examples apply only to readable `thinking` blocks. A `redacted_thinking` block is opaque. Preserve all raw blocks, including signatures, when echoing an assistant tool turn; see [tool continuation](./tools.md#step-4-send-tool-result-back). Do not rebuild the blocks from displayed text.
-
-The final event's `stopReason: "max_tokens"` means the answer was truncated even if `[DONE]` follows; increase or omit `max_tokens` to allow enough room for reasoning and answer text.
-
-You have three options for handling thinking blocks in your UI:
-
-### Option 1: Show Thinking
-
-Display the reasoning process to users. **Best for:** Educational apps, research tools, debugging.
-
-```javascript
-function displayResponse(event) {
-  // Display the answer
-  console.log('Answer:', event.text);
-
-  // Display thinking process
-  if (event.thinking && event.thinking.length > 0) {
-    console.log('\nReasoning process:');
-    event.thinking.filter(block => block.type === 'thinking').forEach((block, index) => {
-      console.log(`\nStep ${index + 1}:`);
-      console.log(block.thinking);
-    });
-  }
+```json
+{
+  "role": "assistant",
+  "content": [
+    { "type": "thinking", "thinking": "I need the weather first.", "signature": "<signature>" },
+    { "type": "tool_use", "id": "toolu_01ABC123", "name": "get_weather", "input": { "location": "Paris" } }
+  ]
 }
 ```
 
-### Option 2: Hide Thinking
+The [tools guide](./tools.md#step-4-send-tool-result-back) shows the whole loop.
 
-Only show the final answer. **Best for:** Clean UX, simple applications, casual use.
+## Structured output and thinking
 
-```javascript
-function displayResponse(event) {
-  // Only display the answer
-  console.log('Answer:', event.text);
+With a `json_schema` `response_format` on the direct Anthropic API, models with adaptive thinking serve the schema through native structured outputs, so thinking can run within `max_tokens`. Older Claude models that think with a budget use a forced tool, which cannot run alongside thinking, and ignore the thinking request. A schema that native structured outputs cannot express, or a request whose documents ask for citations, also keeps the forced tool. The `reasoningEffort` description in the reference has the details.
 
-  // Thinking is available but not displayed
-}
-```
+## Long thinking gaps
 
-### Option 3: Collapsible Thinking
+While the model thinks, no tokens may stream for a while. The server sends an SSE comment line, `: keep-alive`, every 10 seconds. It has no `data:` prefix, so skip it when you parse the stream.
 
-Show answer first with option to view reasoning. **Best for:** Most applications, balanced approach.
+## Next steps
 
-```jsx
-function ResponseComponent({ event }) {
-  const [showThinking, setShowThinking] = useState(false);
-
-  return (
-    <div>
-      <div className="answer">{event.text}</div>
-
-      {event.thinking && event.thinking.length > 0 && (
-        <div>
-          <button onClick={() => setShowThinking(!showThinking)}>
-            {showThinking ? 'Hide' : 'Show'} reasoning
-          </button>
-
-          {showThinking && (
-            <div className="thinking">
-              {event.thinking.filter(block => block.type === 'thinking').map((block, i) => (
-                <div key={i} className="thinking-block">
-                  {block.thinking}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-```
-
----
-
-## Token Usage and Costs
-
-:::warning Important
-Thinking blocks count toward token usage and costs. Extended thinking can significantly increase output tokens for complex reasoning tasks.
-:::
-
-**Example token usage:**
-
-```
-Simple question without thinking:   50 output tokens
-Same question with thinking:       200 output tokens
-```
-
-Thinking tokens count within output tokens. `usage` counters and `credits.used`, when present, are cumulative for the completion; use the last reported values rather than adding every event. `reasoningTokens`, when reported, is a subset of `outputTokens`, not an additional charge.
-
-**Recommendations:**
-
-1. **Budget accordingly** - Account for increased token usage when using models with extended thinking
-2. **Set `max_tokens`** - Limit total output to control costs
-3. **Monitor usage** - Track token consumption for optimization
-4. **Use when valuable** - Extended thinking is most valuable for complex reasoning tasks
-
----
-
-## When to Use Extended Thinking
-
-### Excellent Use Cases
-
-✅ **Mathematical problems**
-```
-User: "If f(x) = 2x + 3 and g(x) = x^2, what is f(g(3))?"
-
-Model thinks: "First evaluate g(3) = 3^2 = 9, then f(9) = 2(9) + 3 = 21"
-```
-
-✅ **Code debugging**
-```
-User: "Why is this Python code not working?"
-
-Model thinks: "Let me analyze the code... The issue is on line 5 where..."
-```
-
-✅ **Logic puzzles**
-```
-User: "Three people are wearing different colored hats..."
-
-Model thinks: "Let me work through the possibilities systematically..."
-```
-
-✅ **Multi-step planning**
-```
-User: "Plan a trip from NYC to Tokyo with 2 stops"
-
-Model thinks: "I need to consider: flights, layovers, costs, time zones..."
-```
-
-### Less Valuable Use Cases
-
-❌ **Simple factual questions**
-```
-User: "What's the capital of France?"
-(No complex reasoning needed - "Paris" is sufficient)
-```
-
-❌ **Creative writing**
-```
-User: "Write a short story"
-(Thinking process not useful for creative output)
-```
-
-❌ **Quick responses**
-```
-User: "Hello!"
-(No reasoning needed for greetings)
-```
-
----
-
-## Supported Models
-
-Extended thinking is available on supported Anthropic Claude models; a Claude name alone does not establish support. Call `GET /api/v1/models` for the model ids available to you.
-
-Check the model's capabilities in the API reference rather than inferring support from its name.
-
----
-
-## Parsing Thinking in Code
-
-### JavaScript Example
-
-```javascript
-async function streamWithThinking(messages) {
-  const response = await fetch('https://app.bike4mind.com/api/ai/v1/completions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${process.env.B4M_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'claude-sonnet-5',
-      messages: messages,
-      max_tokens: 4000,
-      options: { thinking: { enabled: true, budget_tokens: 2048 } },
-    })
-  });
-
-  // Parse SSE stream...
-
-  function handleEvent(event) {
-    if (event.type === 'content') {
-      // Display answer
-      console.log('Answer:', event.text);
-
-      // Check for thinking
-      if (event.thinking && event.thinking.length > 0) {
-        console.log('\nThinking process:');
-        event.thinking.filter(block => block.type === 'thinking').forEach((block, index) => {
-          console.log(`\n[Thought ${index + 1}]`);
-          console.log(block.thinking);
-        });
-      }
-
-      // Display token usage
-      if (event.usage) {
-        console.log('\nToken usage:');
-        console.log(`  Input: ${event.usage.inputTokens}`);
-        console.log(`  Output: ${event.usage.outputTokens}`);
-      }
-    }
-  }
-}
-```
-
-### Python Example
-
-```python
-def handle_event(event):
-    if event.get('type') == 'content':
-        # Display answer
-        print(f"Answer: {event['text']}")
-
-        # Check for thinking
-        if 'thinking' in event and len(event['thinking']) > 0:
-            print("\nThinking process:")
-            for i, block in enumerate(event['thinking'], 1):
-                print(f"\n[Thought {i}]")
-                if block.get('type') == 'thinking':
-                    print(block['thinking'])
-
-        # Display token usage
-        if 'usage' in event:
-            usage = event['usage']
-            print("\nToken usage:")
-            print(f"  Input: {usage.get('inputTokens', 0)}")
-            print(f"  Output: {usage.get('outputTokens', 0)}")
-```
-
----
-
-## Best Practices
-
-### 1. Inform Users
-
-Let users know when thinking is shown:
-
-```jsx
-<div className="response">
-  <div className="answer">{event.text}</div>
-
-  {event.thinking && (
-    <div className="thinking-section">
-      <span className="thinking-label">
-        💭 Reasoning process
-      </span>
-      <div className="thinking-content">
-        {event.thinking.filter(block => block.type === 'thinking').map(block => block.thinking).join('\n')}
-      </div>
-    </div>
-  )}
-</div>
-```
-
-### 2. Budget for Tokens
-
-Account for increased token usage:
-
-```javascript
-// Without thinking estimate
-const estimatedTokens = 100;
-
-// With thinking estimate (2-5x multiplier)
-const estimatedWithThinking = estimatedTokens * 3;
-
-// Send as the top-level max_tokens field
-const max_tokens = estimatedWithThinking;
-```
-
-### 3. Use for Complex Tasks
-
-Reserve extended thinking for tasks that benefit from reasoning:
-
-```javascript
-function shouldUseExtendedThinking(userQuery) {
-  const indicators = [
-    'calculate',
-    'solve',
-    'analyze',
-    'debug',
-    'compare',
-    'evaluate',
-    'plan',
-  ];
-
-  return indicators.some(word =>
-    userQuery.toLowerCase().includes(word)
-  );
-}
-```
-
-### 4. Consider UX
-
-Decide based on your application:
-
-- **Educational apps:** Show thinking by default
-- **Consumer apps:** Hide thinking by default
-- **Developer tools:** Make thinking toggleable
-
-### 5. Monitor Costs
-
-Track token usage to optimize costs:
-
-```javascript
-let totalOutputTokens = 0;
-let thinkingTokens = 0;
-
-function trackTokenUsage(event) {
-  if (event.usage && event.usage.outputTokens) {
-    totalOutputTokens = event.usage.outputTokens;
-
-    // Estimate thinking tokens (rough approximation)
-    if (event.thinking && event.thinking.length > 0) {
-      const thinkingText = event.thinking.filter(block => block.type === 'thinking').map(b => b.thinking).join('');
-      thinkingTokens = event.usage.reasoningTokens ?? Math.floor(thinkingText.length / 4);
-    }
-
-    console.log(`Total output tokens: ${totalOutputTokens}`);
-    console.log(`Thinking tokens (est): ${thinkingTokens}`);
-    console.log(`Percentage: ${(thinkingTokens / totalOutputTokens * 100).toFixed(1)}%`);
-  }
-}
-```
-
----
-
-## Troubleshooting
-
-### Thinking Not Appearing
-
-**Possible causes:**
-1. **Not enabled** - On opt-in models, the request did not set `options.thinking.enabled: true`
-2. **Wrong model** - The model cannot think, so the fields are ignored
-3. **No exposed blocks** - Not every response returns readable thinking metadata
-
-**Solutions:**
-- Send `options.thinking.enabled: true` and use a model that can think (`claude-sonnet-5`, etc.)
-- Try a more complex query that requires reasoning
-
-### Too Much Thinking
-
-**Possible causes:**
-1. **Complex queries** - Model is being thorough
-2. **Large token budget** - The model can spend more of its output budget reasoning
-
-**Solutions:**
-- Lower `options.thinking.budget_tokens` and set a reasonable `max_tokens`
-- Simplify your queries if possible
-- Accept that complex problems require more thinking
-
----
-
-## Next Steps
-
-- **[Tools & Function Calling](./tools.md)** - Use tools with extended thinking
-- **[Code Examples](./examples/javascript.md)** - See complete implementations
-- **[Error Handling](./errors.md)** - Handle response parsing
-- **[Best Practices](./best-practices.md)** - Optimize token usage
+- [Tools & Function Calling](./tools.md) - The tool loop in full
+- [Streaming](./streaming.md) - Event types and the settled event
+- [Error Handling](./errors.md) - Stream error codes

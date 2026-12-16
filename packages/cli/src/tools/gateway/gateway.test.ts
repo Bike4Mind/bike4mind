@@ -139,6 +139,57 @@ describe('wrapToolWithPermission: _sandboxCleanup guard (criterion 3)', () => {
   });
 });
 
+describe('wrapToolWithPermission: auto-accept scope', () => {
+  it.each(['normal', 'auto-accept'] as const)(
+    'refuses a disabled or denied tool in %s mode without prompting or running it',
+    async mode => {
+      useCliStore.getState().setInteractionMode(mode);
+      const toolFn = vi.fn(async () => 'ran');
+      const prompt = vi.fn().mockResolvedValue({ action: 'allow-once' });
+      // A trust entry for the same tool must not revive it.
+      const pm = new PermissionManager(new ToolCatalog(), ['web_fetch'], ['web_fetch']);
+      const wrapped = wrap(tool('web_fetch', toolFn), prompt, pm);
+
+      expect(await wrapped.toolFn({ url: 'https://example.com' })).toMatch(/"web_fetch" is disabled/);
+      expect(prompt).not.toHaveBeenCalled();
+      expect(toolFn).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['git_push', 'skill', 'kill_background_shell'])(
+    'still prompts for the prompt_always tool %s under auto-accept',
+    async toolName => {
+      useCliStore.getState().setInteractionMode('auto-accept');
+      const toolFn = vi.fn(async () => 'ran');
+      const prompt = vi.fn().mockResolvedValue({ action: 'deny' });
+      const wrapped = wrap(tool(toolName, toolFn), prompt, new PermissionManager(new ToolCatalog(), [], []));
+
+      await expect(wrapped.toolFn({})).rejects.toThrow(PermissionDeniedError);
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(toolFn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('still prompts for an MCP tool under auto-accept', async () => {
+    useCliStore.getState().setInteractionMode('auto-accept');
+    const prompt = vi.fn().mockResolvedValue({ action: 'allow-once' });
+    const mcp = { ...tool('github__create_issue'), _isMcpTool: true } as ICompletionOptionTools;
+    const wrapped = wrap(mcp, prompt, new PermissionManager(new ToolCatalog(), [], []));
+
+    expect(await wrapped.toolFn({})).toBe('ok');
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('auto-accepts a prompt_default tool that has no rule', async () => {
+    useCliStore.getState().setInteractionMode('auto-accept');
+    const prompt = vi.fn();
+    const wrapped = wrap(tool('web_fetch'), prompt, new PermissionManager(new ToolCatalog(), [], []));
+
+    expect(await wrapped.toolFn({ url: 'https://example.com' })).toBe('ok');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+});
+
 describe('wrapToolWithPermission: write_shell_stdin force-prompt (criterion 6)', () => {
   it('forces the permission prompt for `rm -rf ~` even under auto-accept', async () => {
     useCliStore.getState().setInteractionMode('auto-accept');
@@ -165,10 +216,11 @@ describe('wrapToolWithPermission: write_shell_stdin force-prompt (criterion 6)',
     expect(prompt).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves a benign stdin on its normal (auto-accepted) path - tightening only', async () => {
-    useCliStore.getState().setInteractionMode('auto-accept');
+  it('leaves a benign stdin on its session-trusted path - tightening only', async () => {
+    const pm = new PermissionManager(new ToolCatalog(), [], []);
+    pm.trustToolForSession('write_shell_stdin');
     const prompt = vi.fn().mockResolvedValue({ action: 'allow-once' });
-    const wrapped = wrap(tool('write_shell_stdin'), prompt, new PermissionManager(new ToolCatalog(), [], []));
+    const wrapped = wrap(tool('write_shell_stdin'), prompt, pm);
 
     await wrapped.toolFn({ chars: 'ls -la' });
 
@@ -657,16 +709,18 @@ describe('session bookkeeping and delegation tools', () => {
     }
   );
 
-  it('prompts for one the project has denied', async () => {
-    const prompt = vi.fn().mockResolvedValue({ action: 'deny' });
+  it('refuses one the project has denied, without a prompt', async () => {
+    const prompt = vi.fn().mockResolvedValue({ action: 'allow-once' });
+    const toolFn = vi.fn(async () => 'ran');
     const wrapped = wrap(
-      tool('agent_delegate'),
+      tool('agent_delegate', toolFn),
       prompt,
       new PermissionManager(new ToolCatalog(), [], ['agent_delegate'])
     );
 
-    await expect(wrapped.toolFn({})).rejects.toThrow();
-    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(await wrapped.toolFn({})).toMatch(/"agent_delegate" is disabled/);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(toolFn).not.toHaveBeenCalled();
   });
 });
 
@@ -885,14 +939,14 @@ describe('peer send exact-payload approval', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('preserves an explicit tool denial and does not reach the send gate', async () => {
+  it('refuses a denied tool without a prompt and does not reach the send gate', async () => {
     await setLiveMode('normal');
     const approve = vi.fn(async () => true);
     const { send, definition } = peerTool(approve);
-    const prompt = vi.fn().mockResolvedValue({ action: 'deny' });
+    const prompt = vi.fn().mockResolvedValue({ action: 'allow-once' });
     const wrapped = wrap(definition, prompt, new PermissionManager(new ToolCatalog(), [], ['peer_send']));
-    await expect(wrapped.toolFn({ target: 'peer', text: 'blocked' })).rejects.toThrow();
-    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(await wrapped.toolFn({ target: 'peer', text: 'blocked' })).toMatch(/"peer_send" is disabled/);
+    expect(prompt).not.toHaveBeenCalled();
     expect(approve).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });

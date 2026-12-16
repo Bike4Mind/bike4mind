@@ -63,14 +63,15 @@ abstract class BaseRepository<T extends IMongoDocument> implements IBaseReposito
   }
 
   async find(filter: Record<string, unknown>, options: Record<string, unknown> = {}) {
-    // Separate projection from query options (skip, limit, sort)
-    const { skip, limit, sort, ...projection } = options;
+    // Separate projection from query options (skip, limit, sort, collation)
+    const { skip, limit, sort, collation, ...projection } = options;
 
     let query = this.model.find(filter, Object.keys(projection).length > 0 ? projection : undefined);
 
     if (skip !== undefined) query = query.skip(Number(skip));
     if (limit !== undefined) query = query.limit(Number(limit));
     if (sort) query = query.sort(sort as any);
+    if (collation) query = query.collation(collation as mongoose.mongo.CollationOptions);
 
     return (await query).map(d => d.toObject());
   }

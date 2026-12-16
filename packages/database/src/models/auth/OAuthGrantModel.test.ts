@@ -260,6 +260,46 @@ describe('OAuthGrantModel monthly spend meter and cap', () => {
     expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', 75)).toBe(false);
     expect(await oauthGrantRepository.findSpendState('s3', 'c3')).toBeNull();
   });
+
+  it('meters and reads an active grant by its id, as an MCP connector request names it', async () => {
+    const created = await oauthGrantRepository.upsertGrant({
+      userId: 's4',
+      clientId: 'c4',
+      scopes: ['ai:chat'],
+      source: 'mcp-connector',
+      monthlySpendCap: 200,
+    });
+    const grantId = String(created?.id);
+    await oauthGrantRepository.incrementMonthlySpendById(grantId, 5, '2026-12');
+    await oauthGrantRepository.incrementMonthlySpendById(grantId, 7, '2026-12');
+
+    expect(await oauthGrantRepository.findSpendStateById(grantId)).toEqual({
+      monthlySpendCap: 200,
+      monthSpend: { period: '2026-12', credits: 12 },
+    });
+    // The (user, client) reads see the same meter: one grant, one meter.
+    expect((await oauthGrantRepository.findSpendState('s4', 'c4'))?.monthSpend?.credits).toBe(12);
+
+    await oauthGrantRepository.revoke('s4', 'c4');
+    expect(await oauthGrantRepository.findSpendStateById(grantId)).toBeNull();
+  });
+
+  it('reads nothing for an id that is not an ObjectId', async () => {
+    expect(await oauthGrantRepository.findSpendStateById('key-1')).toBeNull();
+    await expect(oauthGrantRepository.incrementMonthlySpendById('key-1', 5, '2026-12')).resolves.toBeUndefined();
+  });
+
+  it('a consent that passes no cap keeps the stored one', async () => {
+    await oauthGrantRepository.upsertGrant({
+      userId: 's5',
+      clientId: 'c5',
+      scopes: ['ai:chat'],
+      source: 'x',
+      monthlySpendCap: 40,
+    });
+    await oauthGrantRepository.upsertGrant({ userId: 's5', clientId: 'c5', scopes: ['me:read'], source: 'x' });
+    expect((await oauthGrantRepository.findSpendState('s5', 'c5'))?.monthlySpendCap).toBe(40);
+  });
 });
 
 describe('OAuthGrantModel connector consent details', () => {

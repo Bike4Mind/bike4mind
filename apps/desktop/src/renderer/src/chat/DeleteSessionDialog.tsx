@@ -25,6 +25,7 @@ export function DeleteSessionDialog({
   nested = [],
   inspectWorktrees = true,
   defaultRemoveWorktree = true,
+  webChat = false,
   onDelete,
   onClose,
 }: {
@@ -38,6 +39,11 @@ export function DeleteSessionDialog({
    */
   inspectWorktrees?: boolean;
   defaultRemoveWorktree?: boolean;
+  /**
+   * A Bike4Mind web chat (synced, or a local copy of one): deleting only removes it from this
+   * computer, and the next sync does not bring it back (WebSessionSync).
+   */
+  webChat?: boolean;
   onDelete: (
     sessionId: string,
     removeWorktree: boolean,
@@ -122,17 +128,22 @@ export function DeleteSessionDialog({
   const nestedWorktrees = inspections?.nested ?? [];
   const anyRemovable = shown?.removable === true || nestedWorktrees.some(entry => entry.inspection.removable);
   const nestedCount = nested.length;
+  const removeWebChat = webChat && nestedCount === 0;
 
   return (
     <Modal open onClose={onClose}>
       <ModalDialog data-testid="delete-session-dialog" sx={{ maxWidth: 520 }}>
-        <DialogTitle>{nestedCount > 0 ? 'Delete session?' : 'Delete conversation?'}</DialogTitle>
+        <DialogTitle>
+          {removeWebChat ? 'Remove this chat?' : nestedCount > 0 ? 'Delete session?' : 'Delete conversation?'}
+        </DialogTitle>
         <DialogContent data-testid="delete-session-message">
           {nestedCount > 0
             ? `"${title}" has ${nestedCount === 1 ? 'a nested session' : `${nestedCount} nested sessions`}. ` +
               `Delete only this session and ${nestedCount === 1 ? 'the nested one moves' : 'they move'} to the ` +
               'top level. Deleted sessions are permanently removed.'
-            : 'This permanently deletes the conversation.'}
+            : removeWebChat
+              ? "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
+              : 'This permanently deletes the conversation.'}
         </DialogContent>
         {(shown || nestedWorktrees.length > 0) && (
           <>
@@ -183,7 +194,7 @@ export function DeleteSessionDialog({
             onClick={() => confirm('alone')}
             data-testid="delete-session-confirm-btn"
           >
-            {nestedCount > 0 ? 'Delete this session' : 'Delete'}
+            {removeWebChat ? 'Remove' : nestedCount > 0 ? 'Delete this session' : 'Delete'}
           </Button>
           {nestedCount > 0 && (
             <Button
