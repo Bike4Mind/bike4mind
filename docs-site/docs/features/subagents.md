@@ -20,7 +20,7 @@ The main agent delegates to a subagent with the `agent_delegate` tool. The CLI s
 | `plan` | `claude-opus-4-6` | Task breakdown and implementation planning |
 | `review` | `claude-sonnet-5-5` | Code quality analysis and review |
 | `test` | `claude-sonnet-5-5` | Run and analyze test suites, identify failures, suggest fixes |
-| `general-purpose` | `claude-haiku-4-5-20251001` | General-purpose agent for executing tasks with full tool access |
+| `general-purpose` | Your session's model | General-purpose agent for executing tasks with full tool access |
 | `coordinator` | `claude-opus-4-6` | Decomposes complex tasks into subtasks with dependencies for parallel agent execution |
 
 You can also define your own agents. See [Custom agents](#custom-agents).
@@ -162,7 +162,7 @@ You have $MAX_ITERATIONS iterations (thoroughness: $THOROUGHNESS).
 | Field | Description |
 |-------|-------------|
 | `description` | Required. Short description shown to the main agent |
-| `model` | A model alias (such as `opus`, `sonnet`, `haiku`) or a full model ID. Without it, the agent uses `claude-haiku-4-5-20251001` |
+| `model` | A model alias (such as `opus`, `sonnet`, `haiku`) or a full model ID. Without it, the agent inherits the model of the agent that started it through a skill, otherwise your session's model |
 | `allowed-tools` | Tools the agent may use. If omitted, all tools are allowed except denied ones. Supports `*` wildcards, such as `mcp__github__*` |
 | `denied-tools` | Tools the agent may not use. Denied tools take precedence over allowed tools |
 | `skills` | Skills the agent may use |
