@@ -39,8 +39,8 @@ def sentence(text):
 def user_entry(subject, labels=()):
     """Return {category, text} for a user-visible change, else None.
 
-    Any scope counts: callers pass only commits that touch what Desktop ships (visible_commits in
-    desktop_release_version.py), and a cross-cutting change such as feat(artifacts) is one of them.
+    Any scope counts: callers pass only Desktop-scoped commits or ones that change the app itself
+    (note_subjects in desktop_release_version.py), so a cross-cutting feat(artifacts) is listed.
     """
     if SKIP_LABEL in labels:
         return None

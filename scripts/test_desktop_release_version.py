@@ -434,6 +434,13 @@ import { client } from '@bike4mind/mcp';""",
         self.assertIn('- Visual refresh for web and Desktop.', whats_new)
         self.assertNotIn('No user-facing changes in this version.', notes)
 
+    def test_shared_only_feature_is_listed_but_not_announced(self):
+        self.shared_baseline()
+        self.commit('feat(utils): shared scanner option', 'b4m-core/utils/src/value.ts')
+        notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
+        self.assertIn('feat(utils): shared scanner option', notes.split('<details>')[1])
+        self.assertIn('No user-facing changes in this version.', notes.split('<details>')[0])
+
     def test_notes_without_previous_release_scan_head_once(self):
         self.shared_baseline()
         with patch('desktop_release_version.shared_note_inputs', wraps=shared_note_inputs) as scan:
