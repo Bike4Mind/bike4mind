@@ -21,6 +21,7 @@ import { artifactWriteTools } from './toolsets/artifactsWrite';
 import { createTools } from './toolsets/create';
 import { fileTools } from './toolsets/files';
 import { functionTools } from './toolsets/functions';
+import { functionAuthorTools } from './toolsets/functionsAuthor';
 import { notebookAdminTools } from './toolsets/notebookAdmin';
 import { projectTools } from './toolsets/projects';
 import { researchTools } from './toolsets/research';
@@ -40,6 +41,7 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...createTools,
   ...fileTools,
   ...functionTools,
+  ...functionAuthorTools,
   ...notebookAdminTools,
   ...projectTools,
   ...researchTools,

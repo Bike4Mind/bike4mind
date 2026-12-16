@@ -55,6 +55,7 @@ const HIDDEN_TOOLS = [
   { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'get_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'get_skill', toolset: 'skills', scope: 'skills:write' },
+  { name: 'get_usage', toolset: 'account', scope: 'me:read' },
   { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
   { name: 'list_live_artifact_comments', toolset: 'live_artifacts', scope: 'artifacts:publish' },
@@ -83,7 +84,11 @@ describe('whoami over an in-memory MCP client', () => {
     expect(names).toEqual(expect.arrayContaining(['list_files', 'get_file', 'whoami']));
     expect(names).not.toContain('upload_file');
     const { credential } = await call(ctx);
-    expect(credential.hidden_tools).toEqual([{ name: 'upload_file', toolset: 'files', scope: 'files:write' }]);
+    expect(credential.hidden_tools).toEqual([
+      { name: 'add_to_lake', toolset: 'files', scope: 'datalake:write' },
+      { name: 'get_usage', toolset: 'account', scope: 'me:read' },
+      { name: 'upload_file', toolset: 'files', scope: 'files:write' },
+    ]);
     expect(credential.available_toolsets.map(t => t.id)).not.toContain('files');
     expect(credential.available_toolsets.map(t => t.id)).toContain('research');
   });
@@ -120,7 +125,7 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposure_ceiling: 'organization',
         expires_at: null,
-        hidden_tools: HIDDEN_TOOLS,
+        hidden_tools: HIDDEN_TOOLS.filter(t => t.name !== 'get_usage'),
         available_toolsets: AVAILABLE,
       },
       account: {

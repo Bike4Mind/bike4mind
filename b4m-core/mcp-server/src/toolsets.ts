@@ -22,9 +22,18 @@ export const TOOLSETS = {
     description:
       "Read a notebook's details (notebooks:read); create, rename, clone and delete notebooks (notebooks:write; an MCP key deletes one notebook at a time, each approved by the owner; a connector cannot delete).",
   },
-  files: { description: 'List and read your files (files:read), and upload new ones (files:write).' },
+  files: {
+    description:
+      'List and read your files (files:read), upload new ones (files:write), and add files to a data lake you own ' +
+      "(datalake:write); an add to a lake others can read waits for the owner's approval.",
+  },
   projects: { description: 'List and read projects (projects:read), and create them (projects:write).' },
   functions: { description: 'List and call your live functions. Needs functions:invoke.' },
+  functions_author: {
+    description:
+      "Write, test, promote and share your own functions. Needs functions:author; a delete waits for the owner's " +
+      'approval, and a connector cannot delete.',
+  },
   research: {
     description:
       'Data lake research: read configs, runs, proposals and history (datalake:read, :write or :query); ' +
