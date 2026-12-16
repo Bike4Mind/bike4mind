@@ -6,14 +6,14 @@
  * therefore invisible to the bundler and has to be listed here explicitly:
  *
  *  - `tiktoken` reads `tiktoken_bg.wasm` from the bundle root.
- *  - `highs` (premium overlay) resolves `highs.wasm` through its emscripten `locateFile`,
- *    which under Node returns a path next to the loader script, i.e. `/var/task/highs.wasm`.
- *    Without the copy the solver aborts with `ENOENT ... /var/task/highs.wasm`, so agent mode
- *    and the Slack quest path silently lose the solver while the chat path keeps it.
+ *  - premium overlays declare their own binaries in `b4mContributions.runtimeAssets` (target
+ *    `lambda`), resolved by apps/client/scripts/premium-packages.mjs. A missing copy surfaces
+ *    as an `ENOENT ... /var/task/<file>` on first use in agent mode and the Slack quest path,
+ *    while the chat path keeps working.
  *
  * The other compute surfaces are already covered by different mechanisms and need nothing
  * here: the ChatCompletion Fargate image and the Next.js server both carry real node_modules,
- * and the browser is served `apps/client/public/highs.wasm` by the postinstall copy.
+ * and the browser gets the `public` target assets from the client's postinstall copy.
  *
  * `infra/__tests__/toolRuntimeAssets.test.ts` fails the build if a Lambda whose handler can
  * reach the premium tool map stops using this list.
@@ -21,7 +21,7 @@
 
 import path from 'path';
 
-import { resolveHighsWasm, isOptihashiOverlayPresent } from '../apps/client/scripts/resolve-highs-wasm.mjs';
+import { resolveRuntimeAssets } from '../apps/client/scripts/premium-packages.mjs';
 
 /** An `sst.aws.Function` `copyFiles` entry. */
 export type RuntimeAsset = { from: string; to: string };
@@ -33,37 +33,29 @@ const TIKTOKEN_ASSET: RuntimeAsset = {
 };
 
 /**
- * The asset list for a given `highs.wasm` location. Split out from `toolRuntimeAssets()` so
- * both branches stay testable on a checkout where the overlay - and therefore highs - is absent.
+ * The asset list for a set of resolved overlay assets. Split out from `toolRuntimeAssets()` so
+ * it stays testable on a checkout with no overlay hydrated.
  *
  * `appRoot` must be the same root SST resolves `copyFiles` against, since it does
  * `path.join($cli.paths.root, entry.from)`: an absolute `from` would be joined onto the root
  * rather than replacing it, so every entry has to be relative to it.
  */
-export function buildToolRuntimeAssets(highsWasmPath: string | null, appRoot: string): RuntimeAsset[] {
-  if (!highsWasmPath) return [TIKTOKEN_ASSET];
-  return [TIKTOKEN_ASSET, { from: path.relative(appRoot, highsWasmPath), to: 'highs.wasm' }];
+export function buildToolRuntimeAssets(assets: { source: string; to: string }[], appRoot: string): RuntimeAsset[] {
+  return [TIKTOKEN_ASSET, ...assets.map(asset => ({ from: path.relative(appRoot, asset.source), to: asset.to }))];
 }
 
 /**
  * `copyFiles` for a Lambda that can execute the tool set.
  *
- * The highs entry stays conditional on purpose: `highs` ships with the premium overlay, and
- * SST `stat()`s every `copyFiles` source, so an unconditional entry would fail `sst deploy`
- * outright on an open-core build.
+ * Overlay entries exist only when the overlay is hydrated and its package resolves: SST
+ * `stat()`s every `copyFiles` source, so an unconditional entry would fail `sst deploy`
+ * outright on an open-core build. A hydrated overlay whose asset does not resolve is warned
+ * about by the resolver at synth time.
  *
  * `appRoot` defaults to `$cli.paths.root` - read at call time, so tests can pass a root
  * without the SST global existing. Deriving it from `import.meta.url` instead would be wrong
  * the moment SST bundles the config.
  */
 export function toolRuntimeAssets(appRoot: string = $cli.paths.root): RuntimeAsset[] {
-  const highsWasm = resolveHighsWasm(appRoot);
-  if (!highsWasm && isOptihashiOverlayPresent(appRoot)) {
-    // A hydrated overlay whose highs did not resolve is a misconfiguration, not open-core:
-    // the deploy would succeed and the solver would ENOENT on first use. Say so at synth time.
-    console.warn(
-      '[toolRuntimeAssets] optihashi overlay present but highs did not resolve - the highs solver will ENOENT in AgentExecutor and SlackQuestProcessor'
-    );
-  }
-  return buildToolRuntimeAssets(highsWasm, appRoot);
+  return buildToolRuntimeAssets(resolveRuntimeAssets(appRoot, 'lambda').resolved, appRoot);
 }

@@ -20,7 +20,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { buildToolRuntimeAssets, toolRuntimeAssets } from '../toolRuntimeAssets';
-import { resolveHighsWasm } from '../../apps/client/scripts/resolve-highs-wasm.mjs';
+import { resolveRuntimeAssets } from '../../apps/client/scripts/premium-packages.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const INFRA_DIR = path.join(REPO_ROOT, 'infra');
@@ -324,37 +324,41 @@ const handlerDeclarations = readdirSync(INFRA_DIR)
   .flatMap(findHandlerDeclarations);
 
 describe('buildToolRuntimeAssets', () => {
-  const HIGHS_WASM = path.join(REPO_ROOT, 'node_modules/.pnpm/node_modules/highs/build/highs.wasm');
+  const FIXTURE_ASSET = {
+    source: path.join(REPO_ROOT, 'node_modules/.pnpm/node_modules/fakepkg/build/x.wasm'),
+    to: 'x.wasm',
+  };
+  const resolvedLambdaAssets = () => resolveRuntimeAssets(REPO_ROOT, 'lambda').resolved;
 
-  it('always copies the tiktoken binary', () => {
-    expect(buildToolRuntimeAssets(null, REPO_ROOT)).toEqual([
+  it('copies only the tiktoken binary when no overlay asset resolves', () => {
+    expect(buildToolRuntimeAssets([], REPO_ROOT)).toEqual([
       { from: 'apps/client/node_modules/tiktoken/tiktoken_bg.wasm', to: 'tiktoken_bg.wasm' },
     ]);
   });
 
-  it('copies highs.wasm to the bundle root, where the emscripten glue looks for it', () => {
-    expect(buildToolRuntimeAssets(HIGHS_WASM, REPO_ROOT)).toContainEqual({
-      from: 'node_modules/.pnpm/node_modules/highs/build/highs.wasm',
-      to: 'highs.wasm',
+  it('copies an overlay asset to the bundle root under its declared name', () => {
+    expect(buildToolRuntimeAssets([FIXTURE_ASSET], REPO_ROOT)).toContainEqual({
+      from: 'node_modules/.pnpm/node_modules/fakepkg/build/x.wasm',
+      to: 'x.wasm',
     });
   });
 
   it('emits app-root-relative sources, since SST joins `from` onto the app root', () => {
-    for (const asset of buildToolRuntimeAssets(HIGHS_WASM, REPO_ROOT)) {
+    for (const asset of buildToolRuntimeAssets([FIXTURE_ASSET], REPO_ROOT)) {
       expect(path.isAbsolute(asset.from)).toBe(false);
     }
   });
 
-  it('names a source that exists whenever highs resolves in this checkout', () => {
+  it('names a source that exists for every asset that resolves in this checkout', () => {
     // SST stat()s every copyFiles source, so a path that does not exist fails the deploy.
-    for (const asset of buildToolRuntimeAssets(resolveHighsWasm(REPO_ROOT), REPO_ROOT)) {
+    for (const asset of buildToolRuntimeAssets(resolvedLambdaAssets(), REPO_ROOT)) {
       expect(existsSync(path.join(REPO_ROOT, asset.from))).toBe(true);
     }
   });
 
   it('feeds the real resolver through to the list infra actually ships', () => {
     // The wiring between resolver and list, which the pure builder above cannot cover.
-    expect(toolRuntimeAssets(REPO_ROOT)).toEqual(buildToolRuntimeAssets(resolveHighsWasm(REPO_ROOT), REPO_ROOT));
+    expect(toolRuntimeAssets(REPO_ROOT)).toEqual(buildToolRuntimeAssets(resolvedLambdaAssets(), REPO_ROOT));
   });
 });
 
