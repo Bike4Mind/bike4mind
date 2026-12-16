@@ -107,11 +107,13 @@ describe('ConfigStore.untrustTool', () => {
     await writeGlobal([TOOL], await trustedFolder());
     await writeLocal([TOOL]);
 
-    const result = await new ConfigStore(globalConfigPath).untrustTool(TOOL);
+    const store = new ConfigStore(globalConfigPath);
+    const result = await store.untrustTool(TOOL);
 
     expect(result).toEqual({ global: true, projectLocal: true });
     expect((await readJson(globalConfigPath)).trustedTools).toEqual([]);
     expect((await readJson(localConfigPath)).trustedTools).toEqual([]);
+    expect((await store.load()).trustedTools).not.toContain(TOOL);
     expect(await promptsOnRestart(TOOL)).toBe(true);
   });
 
@@ -144,7 +146,19 @@ describe('ConfigStore.untrustTool', () => {
     await fs.writeFile(localConfigPath, '{ not json');
 
     await expect(new ConfigStore(globalConfigPath).untrustTool(TOOL)).rejects.toThrow(
-      /Could not update .*\.bike4mind\/local\.json: it is not valid JSON/
+      /^Removed 'web_search' from the global trusted list, but: Could not update .*\.bike4mind\/local\.json: it is not valid JSON/
     );
+    expect((await readJson(globalConfigPath)).trustedTools).toEqual([]);
+  });
+
+  it('reports the global removal while the global config fails validation', async () => {
+    await fs.writeFile(globalConfigPath, JSON.stringify({ preferences: { theme: 'sepia' }, trustedTools: [TOOL] }), {
+      mode: 0o600,
+    });
+
+    const result = await new ConfigStore(globalConfigPath).untrustTool(TOOL);
+
+    expect(result).toEqual({ global: true, projectLocal: false });
+    expect((await readJson(globalConfigPath)).trustedTools).toEqual([]);
   });
 });

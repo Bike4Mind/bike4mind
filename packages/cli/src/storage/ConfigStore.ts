@@ -2205,8 +2205,14 @@ export class ConfigStore {
   async untrustTool(toolName: string): Promise<UntrustToolResult> {
     await this.load();
     const global = await this.untrustToolGlobally(toolName);
-    const projectLocal = await this.untrustToolInProjectLocal(toolName);
-    return { global, projectLocal };
+    try {
+      const projectLocal = await this.untrustToolInProjectLocal(toolName);
+      return { global, projectLocal };
+    } catch (error) {
+      if (!global) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Removed '${toolName}' from the global trusted list, but: ${reason}`, { cause: error });
+    }
   }
 
   private async untrustToolGlobally(toolName: string): Promise<boolean> {
@@ -2218,7 +2224,10 @@ export class ConfigStore {
     };
     untrust(g);
     const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
-    if (!(await this.patchInFallback(untrust, revoke))) await this.save();
+    // While the global file fails validation the snapshot is the defaults, so only the raw patch knows whether the
+    // file held the tool; patchInFallback returns true only when it removed something.
+    if (await this.patchInFallback(untrust, revoke)) return true;
+    await this.save();
     return wasTrusted;
   }
 
