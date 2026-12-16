@@ -197,6 +197,17 @@ describe('ChatService model selection', () => {
       await vi.waitUntil(async () => (await engineOf(id)) === localBackend('ollama'), { timeout: 2000, interval: 5 });
     });
 
+    it('still sends the turn when the engine cannot be recorded', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, 'gpt-4o');
+      await store.setEngine(id, localBackend('ollama'));
+      vi.spyOn(store, 'setEngine').mockRejectedValueOnce(new Error('disk full'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(() => turnRequest(post), { timeout: 2000, interval: 5 });
+    });
+
     it('clears a recorded engine when a turn runs on a hosted model', async () => {
       const { id } = await service.createSession();
       await service.setSessionModel(id, 'gpt-4o');
