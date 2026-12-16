@@ -124,3 +124,51 @@ describe('blog_publish saves drafts only', () => {
     expect(toolSchema.parameters.properties).not.toHaveProperty('status');
   });
 });
+
+describe('blog_publish publish card', () => {
+  const requestConfirmation = vi.fn(async () => {});
+  const logger = { warn: vi.fn() };
+  const sessionCtx = () => ({
+    user: user('https://blog.example.com'),
+    authOrigin: 'session',
+    requestConfirmation,
+    logger,
+  });
+  const run = (ctx: Record<string, unknown>) =>
+    blogPublishTool.implementation(ctx as never, undefined).toolFn({ title: 'Hello', content: 'World', tags: ['a'] });
+
+  beforeEach(() => {
+    requestConfirmation.mockReset();
+    requestConfirmation.mockResolvedValue(undefined);
+  });
+
+  it('saves a draft, then raises a Publish card for that post', async () => {
+    const result = await run(sessionCtx());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).status).toBe('draft');
+    expect(requestConfirmation).toHaveBeenCalledTimes(1);
+    expect(requestConfirmation).toHaveBeenCalledWith({
+      tool: 'blog_publish',
+      params: { postId: 'abc123', title: 'Hello', preview: 'World', tags: ['a'] },
+      ts: expect.any(Number),
+    });
+    expect(result).toContain('Publish this post?');
+  });
+
+  it.each([
+    ['an API key run', { authOrigin: 'apiKey' }],
+    ['an internal run', { authOrigin: 'internal' }],
+    ['a Slack turn', { slackDestination: { workspaceId: 'w', channelId: 'c', threadTs: 't' } }],
+    ['a run with no card callback', { requestConfirmation: undefined }],
+  ])('saves a draft only, with no card, in %s', async (_label, extra) => {
+    const result = await run({ ...sessionCtx(), ...extra });
+    expect(requestConfirmation).not.toHaveBeenCalled();
+    expect(result).toContain('It is not published yet');
+  });
+
+  it('falls back to the draft reply when the card cannot be saved', async () => {
+    requestConfirmation.mockRejectedValueOnce(new Error('db down'));
+    const result = await run(sessionCtx());
+    expect(result).toContain('It is not published yet');
+    expect(logger.warn).toHaveBeenCalled();
+  });
+});

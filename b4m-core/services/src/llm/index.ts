@@ -42,6 +42,7 @@ export {
 } from '../completionCreditBudget';
 export { buildToolUsageEvent, recordToolUsageEvent } from './tools/ToolBuilder';
 export { buildSubagentUsageMeta, type SubagentUsageMeta } from './tools/implementation/delegateToAgent';
+export { runBlogPendingAction } from './tools/implementation/blogPendingAction';
 export * from './systemPromptDisclosure';
 export * from './toolAvailability';
 export * from './recentGeneratedImagesNote';

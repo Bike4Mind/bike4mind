@@ -1,7 +1,8 @@
-import { ToolDefinition } from '../../base/types';
+import { ToolContext, ToolDefinition } from '../../base/types';
 import { IUserDocument } from '@bike4mind/common';
 import { guardedFetch } from '../webfetch/guardedFetch';
 import { resolveBlogApiKey } from '../blogIntegration';
+import { canAskBlogConfirm } from '../blogPendingAction';
 
 interface BlogEditParams {
   postId: string;
@@ -9,11 +10,12 @@ interface BlogEditParams {
   content?: string;
   summary?: string;
   tags?: string[];
-  status?: 'draft';
+  status?: 'draft' | 'published';
   publishedAt?: number; // Unix timestamp in milliseconds
 }
 
-async function editBlogPost(user: IUserDocument, params: BlogEditParams): Promise<string> {
+async function editBlogPost(context: ToolContext, params: BlogEditParams): Promise<string> {
+  const user: IUserDocument = context.user;
   // Check user's blog integration settings
 
   if (!user?.blogIntegration) {
@@ -22,11 +24,23 @@ async function editBlogPost(user: IUserDocument, params: BlogEditParams): Promis
     );
   }
 
-  // Publishing stays a user action; chat can only unpublish.
-  if (params.status !== undefined && params.status !== 'draft') {
-    throw new Error(
-      'blog_edit cannot publish a post. It can only set status to "draft"; ask the user to publish it from their blog.'
+  if (params.status !== undefined && params.status !== 'draft' && params.status !== 'published') {
+    throw new Error('blog_edit status must be "draft" or "published".');
+  }
+
+  // We cannot tell whether a post is live, so every change except unpublishing waits for the user's click.
+  if (params.status !== 'draft') {
+    if (!canAskBlogConfirm(context)) {
+      throw new Error(
+        'This change needs the user to click Update, which this run cannot show. Ask the user to make it from Bike4Mind chat in the app or in their blog.'
+      );
+    }
+    const { postId, title, content, summary, tags, status, publishedAt } = params;
+    const actionParams = Object.fromEntries(
+      Object.entries({ postId, title, content, summary, tags, status, publishedAt }).filter(([, v]) => v !== undefined)
     );
+    await context.requestConfirmation!({ tool: 'blog_edit', params: actionParams, ts: Date.now() });
+    return 'Nothing changed yet. An "Update this blog post?" card is shown below; the change happens only if the user clicks Update.';
   }
 
   const { baseUrl } = user.blogIntegration;
@@ -84,12 +98,12 @@ export const blogEditTool: ToolDefinition = {
   implementation: context => ({
     toolFn: async value => {
       const params = value as BlogEditParams;
-      return editBlogPost(context.user, params);
+      return editBlogPost(context, params);
     },
     toolSchema: {
       name: 'blog_edit',
       description:
-        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, unpublish it (mark it as draft), or modify any post fields. Only provide the fields that need to be edited.",
+        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, publish or unpublish it, or modify any post fields. Only provide the fields that need to be edited. Unpublishing (status draft) happens at once; every other change waits for the user to click Update on a card in the app chat.",
       parameters: {
         type: 'object',
         properties: {
@@ -117,8 +131,8 @@ export const blogEditTool: ToolDefinition = {
           status: {
             type: 'string',
             description:
-              'Optional: set to "draft" to unpublish or hide a post. Publishing is not possible from chat; the user publishes from their blog.',
-            enum: ['draft'],
+              'Optional: "draft" unpublishes or hides the post right away. "published" makes it live once the user clicks Update.',
+            enum: ['draft', 'published'],
           },
           publishedAt: {
             type: 'number',
