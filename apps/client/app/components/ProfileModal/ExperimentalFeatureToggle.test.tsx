@@ -259,3 +259,17 @@ describe('ExperimentalFeatureToggle telemetry deletion outcome', () => {
     expect(screen.queryByTestId('telemetry-deletion-incomplete')).toBeNull();
   });
 });
+
+describe('ExperimentalFeatureToggle beta feature switches', () => {
+  it('names each switch after the feature it controls', () => {
+    renderToggle();
+
+    for (const title of ['Agents', 'Agent Mode', 'Artifacts', 'Rapid Reply', 'Research Engine', 'Research Mode']) {
+      expect(screen.getByRole('switch', { name: title })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('switch', { name: 'Rapid Reply' })).toHaveAttribute(
+      'data-testid',
+      'experimental-feature-toggle-enableRapidReply'
+    );
+  });
+});
