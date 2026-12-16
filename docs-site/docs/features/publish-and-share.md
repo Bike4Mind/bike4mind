@@ -35,7 +35,7 @@ Ask for the entry and all its sibling React files in the same reply. Each siblin
 
 Open **Share** on the entry artifact's card or in its side panel, choose the audience, and create the share link. The entry and the files it imports publish together as one interactive page.
 
-To pick up edits to the entry or its existing siblings, use **Refresh from source** on the page in your **Live Artifacts** tab (in your profile). If you add or rename an imported file, publish again from the entry card so the new file set is included.
+To pick up edits to the entry or its existing siblings, use **Refresh from source** on the page in the **Live** filter on the **Artifacts** page. If you add or rename an imported file, publish again from the entry card so the new file set is included.
 
 ## Visibility - who can see it
 
@@ -50,7 +50,7 @@ Every published item has a visibility tier. They form an ordered ladder from mos
 
 In the share dialog these appear as **Private**, **Team** (organization, offered when you are working in your organization) and **Anyone with the link** (public). A private, project or organization page can also be opened by anyone you send a private share link to.
 
-Defaults depend on where you publish (your **user** space defaults to _private_; an **organization** space defaults to _organization_). You can change an item's visibility any time from your **Live Artifacts** tab - making a private item public, or taking a public one back to private.
+Defaults depend on where you publish (your **user** space defaults to _private_; an **organization** space defaults to _organization_). You can change an item's visibility any time from the **Live** filter on the **Artifacts** page - making a private item public, or taking a public one back to private.
 
 On an **organization** space, you manage the pages you publish there (edit, share, restore, delete) only while you are a member of that organization, and the organization's owner and managers can manage them too. If you leave the organization, you lose control of the pages you published into it.
 
@@ -105,7 +105,7 @@ window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' },
 - Views of a public bundle page served from the shared cache are reported by the page itself, so visitors whose browser does not run the page's script are not counted, and neither are you while you are signed in in that browser.
 - Other views are counted when the page opens. Pages that require sign-in leave you out. A public reply or file page, a share link and an embed open without your sign-in, so your own visits there count.
 - Link-preview crawlers are never counted.
-- You see views, image saves, searches and the top places on the page's card in the **Live Artifacts** tab (image saves and searches appear once they are above zero). Counts are totals; nothing about the visitor is stored.
+- You see views, image saves, searches and the top places on the page's card in the **Live** filter on the **Artifacts** page (image saves and searches appear once they are above zero). Counts are totals; nothing about the visitor is stored.
 
 ## Safety notes
 
@@ -150,7 +150,7 @@ The URL is absolute, for example `https://app.example.com/p/u/<userId>/<slug>`. 
 
 ### The `artifacts:publish` scope
 
-- A key without `artifacts:publish` needs it added. Creating a key with **Full access** includes it.
+- A key without `artifacts:publish` needs it added. Creating a key with **Full access** includes it, but a key created earlier with **Full access** does not.
 - The scope covers the three v1 routes above. It also applies when you call these web app routes with an API key: `POST /api/publish/artifact/upload-url`, `POST /api/publish/artifact/finalize`, `GET /api/publish/artifacts` and `/api/publish/artifacts/<id>`. Existing keys keep working on those routes for now; add `artifacts:publish` to any key you publish with.
 - The scope does not let a key read your stored artifacts. Add `notebooks:read` as well if the same key also lists or fetches artifacts through `/api/v1/artifacts`.
 

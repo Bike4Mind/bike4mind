@@ -56,11 +56,11 @@ When publishing, pick the visibility that fits:
 | Something only a project team sees    | **project** (API only: publish with `tier` set to `project`) |
 | A private draft only you can open     | **private** (the default for your user space, except on the v1 publish route, which defaults to public) |
 
-Change your mind later from your **Live Artifacts** tab - bump a private draft to public when it's ready, or pull a public page back to private.
+Change your mind later from the **Live** filter on the **Artifacts** page - bump a private draft to public when it's ready, or pull a public page back to private.
 
 ### 6. Update or take something down
 
-From your **Live Artifacts** tab (in your profile) you can change visibility, or select **Delete** to unpublish. To change the title or description, use the `PATCH` call in recipe 10. Deleting stops the page from serving (an ungated public page can keep serving from the edge cache until the purge completes) and frees the slug to reuse.
+From the **Live** filter on the **Artifacts** page you can change visibility, or select **Delete** to unpublish. To change the title or description, use the `PATCH` call in recipe 10. Deleting stops the page from serving (an ungated public page can keep serving from the edge cache until the purge completes) and frees the slug to reuse.
 
 ---
 
@@ -175,7 +175,7 @@ Handle these answers in a script:
 
 | Status | What to do                                                                                                                  |
 | ------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `403`  | The key lacks the `artifacts:publish` scope: add it to the key or create a new key with it. The same status is returned when your organization does not allow public links. |
+| `403`  | The key lacks the `artifacts:publish` scope: add it to the key or create a new key with it (keys created earlier with **Full access** do not have it). The same status is returned when your organization does not allow public links. |
 | `404`  | The artifact is not yours, or it has no page to refresh. Check the id.                                                      |
 | `409`  | On publish, the artifact already has a page or the slug is taken: republish, or pick another slug. On republish, reload and retry. |
 | `422`  | Read `violations` for what the page failed on, or fix the body (for example a gate without `visibility: "public"`).         |
