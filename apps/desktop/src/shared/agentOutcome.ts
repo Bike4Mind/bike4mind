@@ -64,6 +64,14 @@ export function snippetOf(text: string, max: number = SNIPPET_MAX): string {
   return `${collapsed.slice(0, Math.max(0, max - 3))}...`;
 }
 
+/** The model the last assistant reply ran on, which can differ from the session's selected model. */
+export function lastRanModelOf(messages: readonly ChatMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'assistant') return messages[index].model || undefined;
+  }
+  return undefined;
+}
+
 /**
  * A session's sidebar and roster summary. The one place it is built, shared by main's SessionStore
  * and the renderer's own push after a send, so neither drops the derived fields.
@@ -72,6 +80,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
   const { messages, spawnSuggestions: _suggestions, ...summary } = session;
   const lastAssistant = [...messages].reverse().find(message => message.role === 'assistant');
   const lastSnippet = lastAssistant ? snippetOf(plainText(closingText(lastAssistant))) : '';
+  const lastModel = lastRanModelOf(messages);
   const totalUsdCost = sumUsage(messages, 'usdCost');
   const totalCredits = sumUsage(messages, 'creditsUsed');
   const githubRefs = mentionedRefs(messages);
@@ -80,6 +89,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
   return {
     ...summary,
     messageCount: messages.length,
+    ...(lastModel ? { lastModel } : {}),
     ...(lastAssistant ? { lastOutcome: classifyMessagesOutcome(messages) } : {}),
     ...(lastSnippet ? { lastSnippet } : {}),
     ...(totalUsdCost !== undefined ? { totalUsdCost } : {}),
