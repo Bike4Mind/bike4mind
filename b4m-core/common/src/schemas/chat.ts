@@ -151,7 +151,7 @@ export const SimplifiedChatRequestSchema = z.object({
   // reach every reader of the quest. Server-authored blocks stay redacted even here.
   includeSystemPrompt: z.boolean().optional(),
   // Caller-supplied system-prompt text. No SPA control authors this, but it is not exclusive to
-  // this route: /api/ai/llm spreads its body into the same invoke params, so the browser-facing
+  // this route: the turns route carries it into the same invoke params, so the browser-facing
   // path reaches the field too.
   //
   // Rendered as a defended, deference-postured block appended after every other system-prompt
