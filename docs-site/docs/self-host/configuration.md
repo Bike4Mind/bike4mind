@@ -2,7 +2,6 @@
 title: Self-Host Configuration Reference
 description: The core .env.selfhost settings, bundled backend services, local models with Ollama, and the optional Compose profiles.
 sidebar_position: 2
-last_reviewed: 2026-12-16
 ---
 
 # Self-Host Configuration Reference
@@ -18,7 +17,7 @@ Start with [`.env.selfhost.example`](https://github.com/bike4mind/bike4mind/blob
 | `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. It also defaults the **Enforce Credits** admin setting to off, so requests do not need credits. |
 | `MONGODB_URI` | MongoDB connection string. The app requires a replica set for transactions. |
 | `JWT_SECRET`, `SESSION_SECRET` | Signing keys. Generate each separately with `openssl rand -hex 32`. |
-| `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start (the evaluation-only `B4M_ALLOW_PLAINTEXT_SECRETS=true` opt-out is the exception; see [Operations](./operations.md#rotating-the-encryption-key)). Keep a protected copy with your backups. |
+| `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start. For an evaluation install only, `B4M_ALLOW_PLAINTEXT_SECRETS=true` lets the stack start with a warning and keeps stored secrets unencrypted; keep the template's placeholder key in place, because an empty key still stops startup. `SECRET_ENCRYPTION_KEY_PREVIOUS`, when set, must be 64 hex characters or `not-configured`, with or without the opt-out. See [Operations](./operations.md#rotating-the-encryption-key). Keep a protected copy with your backups. |
 | `CHAT_COMPLETION_INTERNAL_SECRET`, `INTERNAL_WS_SECRET`, `INTERNAL_S3_WEBHOOK_SECRET` | Shared secrets for internal service calls. Generate each separately. |
 | `APP_URL` | Exact browser origin: scheme, host, and optional port. Leave out the path and trailing slash. |
 | `APP_HOST_PORT` | Optional. Serves the app on a different host port (default `3000`). Services still reach each other on their internal ports. If you change it, update `APP_URL` to match. |
@@ -70,14 +69,14 @@ Add `--profile NAME` to the Compose start command for each bundled service you e
 | Profile | What to configure |
 | --- | --- |
 | `search` | Set `SEARXNG_BASE_URL=http://searxng:8080` for SearXNG. If you also configured SerpAPI, set the **Web Search Provider** admin setting to `searxng` to lead with SearXNG, because `auto` leads with SerpAPI. With both configured, the other provider is the backup. |
-| `imagegen` | Set `IMAGE_GEN_BASE_URL=http://imagegen:7860` and choose a checkpoint in `IMAGE_GEN_PULL_MODELS`. SD.Next supports local text-to-image. The local image service has no edit path, so image edits use a cloud provider. For NVIDIA, add [the image GPU override](https://github.com/bike4mind/bike4mind/blob/main/compose.imagegen-gpu.yaml). |
-| `opensearch` | Set `OPENSEARCH_ENDPOINT` and `B4M_SELF_HOST_OPENSEARCH=true` for kNN Data Lake retrieval. Only chunks vectorized after both are set get indexed. Without OpenSearch, or if it is unreachable, retrieval uses the bounded brute-force scan. |
+| `imagegen` | Set `IMAGE_GEN_BASE_URL=http://imagegen:7860` and choose a checkpoint in `IMAGE_GEN_PULL_MODELS`. SD.Next supports local text-to-image. The local image service generates images but does not edit them; image edits need a cloud image provider. For NVIDIA, add [the image GPU override](https://github.com/bike4mind/bike4mind/blob/main/compose.imagegen-gpu.yaml). |
+| `opensearch` | Set `OPENSEARCH_ENDPOINT` and `B4M_SELF_HOST_OPENSEARCH=true` for kNN Data Lake retrieval. Only chunks vectorized after both are set get indexed. Without OpenSearch, or when an OpenSearch query fails, retrieval scores the stored chunk vectors directly instead. |
 | `agent-executor` | Set `AGENT_EXECUTOR_SERVICE=http://agentexecutor:8080` and a generated `AGENT_EXECUTOR_INTERNAL_SECRET`. Without `AGENT_EXECUTOR_SERVICE`, agent execution is unavailable and the rest of the app is unaffected. |
 | `render` | Starts the Studio video export worker. Without it, an export waits until its deadline and its held credits are returned. |
 
 ### Offline RAG
 
-Pull `qwen3-embedding:0.6b` and turn on **Enable Auto Chunk and Vector** and **Enable Data Lakes** in the admin settings. In the **AI** settings category, confirm that **Default Embedding Model** points at the local embedder. Upload a file to a data lake, wait for it to be chunked and embedded, then test retrieval from chat. OpenAI, Voyage AI, and Amazon Bedrock embedding models are also options. Changing the default affects new vectors: existing files keep their old vectors until you reprocess them.
+Pull `qwen3-embedding:0.6b`, confirm that **Enable Auto Chunk and Vector** is on (it is by default), and turn on **Enable Data Lakes** in the admin settings. In the **AI** settings category, confirm that **Default Embedding Model** points at the local embedder. Upload a file to a data lake, wait for it to be chunked and embedded, then test retrieval from chat. OpenAI, Voyage AI, and Amazon Bedrock embedding models are also options. Changing the default affects new vectors: existing files keep their old vectors until you reprocess them.
 
 ### GitHub repository data lakes
 

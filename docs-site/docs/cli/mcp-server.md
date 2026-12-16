@@ -25,7 +25,7 @@ b4m mcp serve --toolsets all         # every toolset
 | `--token <token>` | Bearer token required by `--http`. Overrides `B4M_MCP_TOKEN`. |
 | `--api-key <key>` | Bike4Mind API key. Overrides `B4M_API_KEY` and the stored login. |
 | `--api-url <url>` | Bike4Mind API URL. Overrides the configured backend. |
-| `--toolsets <list>` | Comma-separated toolset ids, `all` or `default`. Ids are case-insensitive. An unknown id is an error raised before the server starts. |
+| `--toolsets <list>` | Toolset ids separated by commas or spaces, `all` or `default`. Ids are case-insensitive. An unknown id is an error raised before the server starts. |
 | `--local` | Serve only the local model tools. See [Local model tools only](#local-model-tools-only). |
 
 ## Transports
@@ -37,7 +37,7 @@ The local model tools are offered over stdio only.
 
 ## Authentication and endpoint
 
-At startup the server reads your key's scopes and, for a stored login, your role from `GET /api/v1/me`. If that call fails or takes longer than 5 seconds, a key's tool list is not narrowed by scope. Tool calls then reach the API with the same credential.
+At startup the server reads your key's scopes and, for a stored login, your role from `GET /api/v1/me`. If that call fails or takes longer than 5 seconds, or the key's scope list is empty, the key's tool list is not narrowed by scope. Each call is still checked against the key's scopes by the API. Tool calls then reach the API with the same credential.
 
 - **Auth:** `--api-key`, then the `B4M_API_KEY` environment variable, then the stored login from `/login`.
 - **Endpoint:** the `B4M_API_URL` environment variable, then `--api-url`, then the CLI's configured backend. With none of these, the server exits with `No API endpoint configured`. A value that is not an `http://` or `https://` URL is an error.
@@ -77,7 +77,7 @@ The CLI adds its own tools. They belong to no toolset: they are served only when
 
 The table is not exhaustive: over stdio only, and only when the CLI's own tools are served, the server also adds any tools your Bike4Mind server advertises for your account at startup. If that lookup fails, none are added. One that has the same name as a tool already served is skipped.
 
-The scope column is the recommended key configuration. A key that holds a broader scope for the same area also lists the tool (for example `notebooks:write` admits `notebooks:read` tools, `datalake:write` and `datalake:query` admit `datalake:read` tools, and `bob:run` admits `bob:read` tools). `get_file` is also listed to a key with `ai:generate`.
+The scope column is the recommended key configuration. A key that holds a broader scope for the same area also lists the tool (for example `notebooks:write` admits `notebooks:read` tools, `datalake:write` and `datalake:query` admit `datalake:read` tools, and `bob:run` admits `bob:read` tools). A key with `admin:*` also lists the Bob tools. `get_file` is also listed to a key with `ai:generate`.
 
 `bob_read_site` and `bob_compare_sites` wait up to `waitSeconds` (default 600, at most 900). If Bob is still reading, the result carries a run id to pass to `get_bob_report` or `get_bob_comparison` later.
 

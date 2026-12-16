@@ -34,7 +34,7 @@ These flags choose which Bike4Mind server the CLI talks to. `--dev` and `--prod`
 | `--api-url <url>` | Set a custom server URL, clear the current sign-in, then exit. Only `http://` and `https://` URLs are accepted. |
 | `--reset-api` | Clear the custom server URL and the current sign-in, then exit. |
 
-After `b4m mcp serve`, `--local` is that command's own flag instead of the `--dev` alias, and `--api-url <url>` points only that server at a backend without changing your saved config or exiting. See [Serve Bike4Mind as an MCP server](./mcp-server.md).
+After `b4m mcp serve`, `--local` is that command's own flag instead of the `--dev` alias. With any `b4m mcp` command, `--api-url` and `--reset-api` do not change your saved config or exit; `b4m mcp serve --api-url <url>` points only that server at a backend. See [Serve Bike4Mind as an MCP server](./mcp-server.md).
 
 ## Session flags
 
@@ -90,14 +90,14 @@ b4m -p "Fix the failing test" --output-format stream-json
 | Flag | Effect |
 |------|--------|
 | `-p`, `--prompt <query>` | Run a single query and exit. |
-| `--output-format <format>` | `text` (default), `json` or `stream-json`. |
+| `--output-format <format>` | `text` (default), `json` or `stream-json`. `json` also applies to [`b4m models`](./model-commands.md). |
 | `--dangerously-skip-permissions` | Allow every tool permission prompt. Use with care. |
 | `--permission-policy <file>` | Decide permission prompts from a JSON policy file. |
 
 The output formats:
 
 - `text` prints the final answer.
-- `json` prints one JSON object with the answer (`result`), the agent's `steps`, `tokenUsage`, `iterations` and `toolCalls`.
+- `json` prints one JSON object with the answer (`result`), the agent's `steps`, `tokenUsage`, `iterations` and `toolCalls`, plus `schemaVersion` and `runId`. When the run fails, it prints one object with `schemaVersion`, `runId` and `error` (the message) instead, and exits with code 1.
 - `stream-json` prints one JSON line per event as it happens (`thought`, `action`, `observation`), then a `result` line. A failure prints an `error` line. Every tool call that needs permission prints a `permission_request` line (`toolName`, `risk`, `kind`), then a `permission_decision` line (`toolName`, `action`, `reason`, `risk`, `kind`) with the decision headless mode made. Every line also carries `schemaVersion` and a `runId` shared by the whole run.
 
 With `text` or `json`, a denied permission prints a warning on standard error instead.

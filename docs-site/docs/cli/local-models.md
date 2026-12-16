@@ -28,11 +28,13 @@ On startup you'll see a line like this one (the CLI prints it after an emoji):
 Self-hosted Ollama: 2 model(s) added to picker
 ```
 
+The count is `0` when the host has no models or cannot be reached; a warning line says which.
+
 Open the model picker (`/model`) to see both B4M cloud models and Ollama models listed together. Select any model to switch; you can switch mid-session.
 
-Without `--ollama-host`, the CLI uses `B4M_OLLAMA_HOST`, then the host saved by `b4m models`. With neither, an interactive session, a signed-out `b4m -p` and a signed-out ACP session look for an Ollama at `127.0.0.1:11434` and add its models when it has any. A host without a scheme gets `http://`, and one without a port gets 11434.
+Without `--ollama-host`, the CLI uses `B4M_OLLAMA_HOST`, then the host saved by `b4m models`. With neither, an interactive session, a signed-out `b4m -p` and a signed-out ACP session look for an Ollama at `127.0.0.1:11434` and add its models when it has any. A host without a scheme (such as `gpu-box`) gets `http://` and, when it has no port, port 11434. A full URL with a scheme is used as given, so `https://user:password@ollama.example.com` connects on port 443.
 
-If the Ollama you set (with the flag, `B4M_OLLAMA_HOST` or `b4m models`) cannot be reached and other models are available, startup goes on with them and warns `Ollama at <host> is unreachable: <reason>`. If it has no models, the warning is `No models found in Ollama at <host>. Pull one with: ollama pull qwen3.5`. When you are signed in and no other model is available either, startup stops with `No models available from server, and Ollama at <host> is unreachable: <reason>`.
+If the Ollama you set (with the flag, `B4M_OLLAMA_HOST` or `b4m models`) cannot be reached and other models are available, startup goes on with them and warns `Ollama at <host> is unreachable: <reason>`. If it has no models, the warning is `No models found in Ollama at <host>. Pull one with: ollama pull qwen3.5`. When you are signed in and no other model is available either, startup stops: with `No models available from server, and Ollama at <host> is unreachable: <reason>` when it cannot be reached, or with `No models available from server or Ollama at <host>.` and a pull hint when it answers with no models. Signed out, the CLI explains that no local model was found instead (see [Chat without signing in](#chat-without-signing-in)).
 
 ### Examples
 
@@ -64,11 +66,13 @@ ollama pull qwen3.5
 b4m
 ```
 
-When you are signed out and a local model is available (on Ollama or on a model server saved in Desktop), the CLI starts a local session and prints:
+When you are signed out, or your saved sign-in has expired or cannot be checked, and a local model is available (on Ollama or on a model server saved in Desktop), the CLI starts a local session and prints:
 
 ```text
 Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.
 ```
+
+An expired sign-in adds `Your Bike4Mind sign-in expired; chatting with local models. Run /login to sign in again.` A sign-in that cannot be checked (for example, no network) adds a line naming the reason; the saved sign-in is kept and checked again the next time you start `b4m`.
 
 The session lists only local models, and `/usage` answers that it needs you to be signed in. Run `/login` to use Bike4Mind cloud models. Finish or stop the current reply with Esc first, or the CLI says `Finish or stop the current reply (Esc) before running /login.` If you cancel the sign-in, or it fails, you stay in the local session (`Still signed out; chatting with local models. Run /login to try again.`). See [Getting started](./getting-started.md) for the sign-in steps.
 

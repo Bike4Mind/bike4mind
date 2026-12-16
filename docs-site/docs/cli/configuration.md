@@ -2,7 +2,6 @@
 title: Configuration
 description: Where the B4M CLI keeps its configuration, how it signs in and picks a server, and how tool trust, context files, history and debug logs work.
 sidebar_position: 4
-last_reviewed: 2026-12-16
 ---
 
 # Configuration
@@ -18,7 +17,7 @@ Your global configuration is stored in `~/.bike4mind/config.json`. A project can
 - Windows: `%USERPROFILE%\.bike4mind\config.json`
 
 **Permissions:**
-- The CLI writes the file with mode `0600`. When it loads a file with any other mode, it prints `Config file has insecure permissions` and sets it back to `0600`.
+- On macOS and Linux, the CLI writes the file with mode `0600`. When it loads a file with any other mode, it prints `Config file has insecure permissions` and sets it back to `0600`.
 - The file holds your sign-in tokens and any secrets you put in it, such as MCP server `env` values.
 
 ### View Current Configuration
@@ -73,7 +72,7 @@ A trimmed example: the real file also has required `preferences` and `tools` obj
 
 You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
-If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` When the server rejected your saved sign-in, it prints `Your session has expired. Let's re-authenticate.` instead. On a fresh install of a package with a built-in default server, or when no server is configured, it first asks you to pick a server (see [How the CLI picks a server](#how-the-cli-picks-a-server)). If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` When the server rejected your saved sign-in, it prints `Your session has expired. Let's re-authenticate.` instead, and when the sign-in could not be checked (for example, no network), it prints `Could not check your Bike4Mind sign-in (<reason>). Sign in to continue, or restart b4m to try again.` On a fresh install of a package with a built-in default server, or when no server is configured, it first asks you to pick a server (see [How the CLI picks a server](#how-the-cli-picks-a-server)). If a local model is available, it starts a local session instead, in all three cases, and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.` (see [Chat without signing in](./local-models.md#chat-without-signing-in)).
 
 Sign-in uses the OAuth device flow:
 
@@ -90,7 +89,7 @@ The CLI saves the tokens under `auth` in `~/.bike4mind/config.json` (`accessToke
 
 - `/whoami` shows the signed-in user ID, whether the token is still valid, and when it expires.
 - `/logout` clears the sign-in and prints `Successfully logged out`.
-- At startup, an expired access token is refreshed, waiting up to 10 seconds. If the server rejects the refresh, you are signed out: run `/login` again. If the refresh cannot finish (for example, no network), the CLI keeps the tokens and tries again next run.
+- At startup, an expired access token is refreshed, waiting up to 10 seconds. If the server rejects the refresh, you are signed out: run `/login` again. If the refresh cannot finish (for example, no network), the CLI keeps the tokens and tries again next run; meanwhile the session runs signed out, on local models when one is available, otherwise by asking you to sign in.
 
 ---
 
@@ -123,7 +122,7 @@ When you are signed in, the startup banner shows the server as `API Environment:
 
 A bare `b4m` reopens the server you last chose.
 
-- `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. When there is no unexpired saved sign-in for that server, the CLI prints `Not logged in here yet` and you run `/login`.
+- `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. When the saved sign-in for that server is missing or past its expiry time, the CLI prints `Not logged in here yet`. An expired sign-in that the server still accepts is refreshed at the next startup without asking (see [Tokens](#tokens)); run `/login` when the CLI asks you to sign in.
 - `--api-url` and `--reset-api` clear the current sign-in, print what they did, and exit. Run `b4m` again and sign in.
 - `/set-api` and `/reset-api` also clear the current sign-in. Restart the CLI, then run `/login`.
 
@@ -221,7 +220,7 @@ Tools in the `trustedTools` array run without asking, unless they are in the "Al
 /untrust file_read
 ```
 
-`/trust <tool>` asks `Where should this rule be saved?`: project settings (local) in `.bike4mind/local.json`, project settings (team-wide) in `.bike4mind/config.json`, or user settings in `~/.bike4mind/config.json`. The two project choices work only in a trusted folder. The team-wide choice trusts the tool for the current session and adds it to `tools.enabled`, which the CLI does not read as trust at the next start; use the local or user choice to keep the trust. For a tool in the "Always asks" group, or a denied tool, it prints that the tool cannot be trusted. `/untrust <tool>` removes the tool from the session and from the list in `~/.bike4mind/config.json`; a trust saved in `.bike4mind/local.json` stays in that file.
+`/trust <tool>` asks `Where should this rule be saved?`: project settings (local) in `.bike4mind/local.json`, project settings (team-wide) in `.bike4mind/config.json`, or user settings in `~/.bike4mind/config.json`. The two project choices work only in a trusted folder. The team-wide choice trusts the tool for the current session and adds it to `tools.enabled`, which the CLI does not read as trust at the next start; use the local or user choice to keep the trust. For a tool in the "Always asks" group, or a denied tool, it prints that the tool cannot be trusted. `/untrust <tool>` removes the tool from the trusted tools and from the list in `~/.bike4mind/config.json`; a trust saved in `.bike4mind/local.json` stays in that file. An **Allow for this session** answer lasts until the session ends; restart the CLI to end it.
 
 ### Permission Prompt
 
@@ -259,7 +258,7 @@ The CLI looks for these files in the project root (priority order). The project 
 
 - The CLI loads the **first matching file** from each layer (global and project). Only one file from each layer is loaded.
 - When both layers have a file, the CLI uses both: the global file first, then the project file.
-- A project context file loads only when you trust the folder. In an interactive terminal, an untrusted folder that has one of these files, or other repo config the folder trust covers (`.bike4mind/`, `.mcp.json`, or agents, skills or commands under `.claude/`), shows the prompt `This project ships Bike4Mind config that can run code.` at startup. The default choice, `Not now`, keeps it unloaded for the session. Without an interactive terminal, or when a host application launches the CLI with host flags and a queued prompt, there is no prompt and the project layer stays unloaded. Run `/trust folder` to trust it later and `/untrust folder` to revoke it. `--no-project-config` skips the project layer.
+- A project context file loads only when you trust the folder. In an interactive terminal, an untrusted folder that has one of these files, or other repo config the folder trust covers (`config.json`, `local.json`, `agents` or `commands` in `.bike4mind/`, `.mcp.json`, or agents, skills or commands under `.claude/`), shows the prompt `This project ships Bike4Mind config that can run code.` at startup. The default choice, `Not now`, keeps it unloaded for the session. Without an interactive terminal, or when a host application launches the CLI with host flags and a queued prompt, there is no prompt and the project layer stays unloaded. Run `/trust folder` to trust it later and `/untrust folder` to revoke it. After `/trust folder`, project skills load right away; restart `b4m` to load the project context file, repo agents and MCP servers. `--no-project-config` skips the project layer.
 
 The startup log names the files it loaded, in lines like these (after an icon):
 

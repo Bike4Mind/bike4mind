@@ -12,7 +12,7 @@ This page covers the contributor workflow for running and changing the B4M CLI f
 ## Prerequisites
 
 - **Node.js 24 or higher** and **pnpm 10 or higher**. The root `package.json` `engines` field requires both, and the CLI package requires Node.js 24 or higher.
-- If you use corepack, run `corepack enable` from the repo root. The root `package.json` pins the exact pnpm version in its `packageManager` field. Node.js ships corepack up to, but not including, version 25; on Node.js 25 or later you install corepack separately.
+- If you use corepack, run `corepack enable` from the repo root. The root `package.json` pins the exact pnpm version in its `packageManager` field. Node.js ships corepack up to, but not including, version 25; on Node.js 25 or later you install corepack separately, for example with `npm install -g corepack`.
 
 ## Native dependencies
 
@@ -40,7 +40,7 @@ The `b4m` and `bike4mind` commands both run `packages/cli/bin/bike4mind-cli.mjs`
 - Otherwise, if `packages/cli/dist/index.mjs` does not exist but `packages/cli/src/index.tsx` does, it runs source.
 - Otherwise it runs the built bundle `dist/index.mjs`.
 
-In source mode the bin registers `tsx` and imports `src/index.tsx`, and it prints `Running from TypeScript source (no dist build)`. It also sets `B4M_SOURCE_MODE=1`. Because `tsx` reads `src/` on every start, you do not rebuild the CLI between edits to its own source.
+In source mode the bin registers `tsx` and imports `src/index.tsx`, and it sets `B4M_SOURCE_MODE=1`. An interactive session also prints `Running from TypeScript source (no dist build)`; `b4m -p` and subcommands such as `b4m models` do not. Because `tsx` reads `src/` on every start, you do not rebuild the CLI between edits to its own source.
 
 ## Quick start
 

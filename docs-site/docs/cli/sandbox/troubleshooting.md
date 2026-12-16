@@ -36,8 +36,8 @@ Common problems with the [CLI sandbox](./index.md), with their causes and fixes.
 
 **Solution:**
 
-1. When the command exits with an error and its output contains "Operation not permitted" or a line starting with `sandbox-exec:` or `bwrap:`, the CLI asks whether to run it again outside the sandbox. Approve only if you have reviewed the command: it then runs with full system access. The question is not asked for commands started in the background, when `allowUnsandboxedCommands` is `false`, or in headless mode unless you pass `--dangerously-skip-permissions`; in those cases the agent receives the sandbox error.
-2. For a write, run the command from the directory it needs to write in, or add that directory with `/add-dir` and run the command there.
+1. When the command exits with an error and its output contains "Operation not permitted" or a line starting with `sandbox-exec:` or `bwrap:`, the CLI asks whether to run it again outside the sandbox: **Retry once without sandbox**, **Allow this command unsandboxed for the session**, or **Deny**. Approve only if you have reviewed the command, because the retry runs it without the sandbox's restrictions. A session approval covers the same command in the same directory, so the question is not asked again for it; a high-risk command is asked about every time. The question is not asked for commands started in the background or with `yield_time_ms`, or when `allowUnsandboxedCommands` is `false`; the agent receives the sandbox error instead. In headless mode the retry is declined unless you pass `--dangerously-skip-permissions`, which approves it.
+2. For a write, run the command from the directory it needs to write in, or add that directory with `/add-dir` and run the command there. Writes to `/tmp` also work: on macOS `/tmp`, `/private/tmp` and your temp directory (`$TMPDIR`) are writable, and with `writeOnlyToWorkingDir: false` writes are allowed everywhere except the protected paths; on Linux each command gets its own empty `/tmp`, discarded when it ends. See [What the sandbox restricts](./index.md#what-the-sandbox-restricts).
 3. On Linux, a read outside your home directory, the working directory and the system directories needs an `allowedReadPaths` entry. On macOS, reads are blocked only for denied paths, and an `allowedReadPaths` entry cannot override a denied path on either platform.
 
 ## Private registry authentication fails
@@ -119,21 +119,19 @@ Network access stays off until the proxy is running.
 **Cause and solution:**
 
 - With `allowUnsandboxedCommands: false`, excluded commands are blocked with "Command '`<name>`' is excluded from sandboxing and unsandboxed commands are not allowed". Set `allowUnsandboxedCommands` to `true` in your global config to run them unsandboxed with the normal permission prompt. A project or local config cannot set it to `true`.
-- The command is matched on its first word only, so `cd app && docker compose up` runs inside the sandbox, where container engine sockets are blocked. Run `docker` as the first word, or, on macOS, set `allowContainerSockets: true` in your global config. On Linux the sandbox does not mount `/run` or `/var/run`, so the system Docker socket is not reachable from inside it either way.
+- The command is matched on its first word only, after any leading `NAME=value` assignments and with any directory path removed (so `FOO=1 /usr/bin/docker ps` matches `docker`). `cd app && docker compose up` therefore runs inside the sandbox, where container engine sockets are blocked. Run `docker` as the first word, or, on macOS, set `allowContainerSockets: true` in your global config. On Linux the sandbox does not mount `/run` or `/var/run`, so the system Docker socket is not reachable from inside it either way.
 
 ## Violations not showing
 
 **Symptoms:** `/sandbox:violations` prints "No sandbox violations recorded." although a command was restricted.
 
-**Cause:** The CLI records a violation only when:
+**Cause:** The CLI records a violation when:
 
 - the network proxy blocks a domain;
 - the CLI blocks a command before it runs; or
 - the command's output contains a `sandbox-exec: deny(...)` line or a line starting with `bwrap:`.
 
-A file access that fails with an ordinary error message, such as "Operation not permitted" or "No such file or directory", is not recorded.
-
-**Solution:** Check the status with `/sandbox`, then look at the command's own error output. Violations are stored in `~/.bike4mind/violations.jsonl`.
+**Solution:** Check the status with `/sandbox`, then look at the command's own error output, such as "Operation not permitted" or "No such file or directory". Violations are stored in `~/.bike4mind/violations.jsonl`.
 
 ## Commands feel slower
 
