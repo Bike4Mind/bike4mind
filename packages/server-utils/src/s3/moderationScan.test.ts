@@ -63,7 +63,8 @@ describe('recordLandedObject', () => {
     await recordLandedObject('ff1', 'uploads/f.png', logger);
     expect(h.updateOne).toHaveBeenCalledWith(
       { _id: 'ff1', moderationETag: 'etag-b', moderationRevision: null },
-      expect.any(Array)
+      expect.any(Array),
+      { updatePipeline: true }
     );
     expect(h.updateOne.mock.calls[0][1][0].$set.moderationETag).toBe('etag-c');
   });
@@ -92,7 +93,8 @@ describe('recordLandedObject', () => {
     await expect(recordLandedObject('ff1', 'uploads/f.png', logger)).resolves.toBeUndefined();
     expect(h.updateOne).toHaveBeenLastCalledWith(
       { _id: 'ff1', moderationETag: 'etag-b', moderationRevision: 1 },
-      expect.any(Array)
+      expect.any(Array),
+      { updatePipeline: true }
     );
     expect((logger as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalledTimes(1);
     expect((logger as { error: ReturnType<typeof vi.fn> }).error).not.toHaveBeenCalled();
