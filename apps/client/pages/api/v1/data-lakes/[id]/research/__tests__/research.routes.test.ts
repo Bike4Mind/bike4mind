@@ -15,6 +15,7 @@ import {
   NotFoundError,
   TooManyRequestsError,
   isZodError,
+  spendCapExceededError,
   decideDataLakeProposalContract,
   deleteDataLakeResearchConfigContract,
   getDataLakeConfigHistoryContract,
@@ -53,6 +54,7 @@ const h = vi.hoisted(() => ({
   startRun: vi.fn(),
   enqueue: vi.fn(),
   admit: vi.fn(),
+  assertCap: vi.fn(),
   approve: vi.fn(),
   decline: vi.fn(),
   restore: vi.fn(),
@@ -121,6 +123,8 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/queueResearchRun', () => ({ queueResearchRun: h.enqueue }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: h.admit }));
+vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap: h.assertCap }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({
   serializeLakeClaim: async (fn: () => Promise<unknown>) => fn(),
@@ -294,18 +298,20 @@ interface CallOptions {
   method?: string;
   query?: Record<string, string>;
   body?: unknown;
-  apiKey?: boolean;
+  /** true for key `k1`, or the id of the key or connector grant the request authenticates as. */
+  apiKey?: boolean | string;
 }
 
 type AnyHandler = (req: unknown, res: unknown) => Promise<unknown>;
 
 async function call(handler: unknown, { method = 'GET', query = {}, body, apiKey = false }: CallOptions) {
+  const keyId = typeof apiKey === 'string' ? apiKey : 'k1';
   const { req, res } = createMocks({ method: method as 'GET', query: { id: LAKE_ID, ...query }, body: body as object });
   Object.assign(req, {
     user: { id: 'u1', name: 'Casey' },
     logger,
     headers: {},
-    ...(apiKey ? { apiKeyInfo: { keyId: 'k1', ownerUntrusted: true } } : {}),
+    ...(apiKey ? { apiKeyInfo: { keyId, ownerUntrusted: true } } : {}),
   });
   try {
     await (handler as AnyHandler)(req, res);
@@ -330,6 +336,7 @@ beforeEach(() => {
   h.store.runs = [];
   h.store.proposals = [];
   h.admit.mockResolvedValue({ release: async () => {} });
+  h.assertCap.mockResolvedValue(undefined);
   h.enqueue.mockResolvedValue(undefined);
   h.listConfigs.mockResolvedValue([]);
   h.listRuns.mockResolvedValue([]);
@@ -654,6 +661,36 @@ describe('runs', () => {
     const res = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: true });
     expect(res.status).toBe(429);
     expect(h.admit).toHaveBeenCalledWith(expect.anything(), { holdSlot: false });
+    expect(h.startRun).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('checks the key spend cap and records the key on the run it starts', async () => {
+    const res = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: true });
+    expect(res.status).toBe(202);
+    expect(h.assertCap).toHaveBeenCalledWith('k1', expect.anything());
+    expect(h.startRun.mock.calls[0][2]).toMatchObject({ trigger: 'on_demand', apiKeyId: 'k1' });
+  });
+
+  it('records no key on a run started without one', async () => {
+    await call(runsIndex, { method: 'POST', body: { config_id: CFG } });
+    expect(h.assertCap).toHaveBeenCalledWith(undefined, expect.anything());
+    expect(h.startRun.mock.calls[0][2]).toMatchObject({ apiKeyId: null });
+  });
+
+  it.each([
+    ['an API key', 'k1'],
+    ['a connector grant', 'grant-1'],
+  ])('answers 422 spend_cap_exceeded for %s over its monthly cap, before any run row is written', async (_, id) => {
+    h.assertCap.mockImplementation(async (keyId: string | undefined) => {
+      if (keyId === id) throw spendCapExceededError('Monthly spend cap reached');
+    });
+    const res = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: id });
+    expect(res.status).toBe(422);
+    expect((res.thrown as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode).toBe(
+      'spend_cap_exceeded'
+    );
+    expect(h.assertCap).toHaveBeenCalledWith(id, expect.anything());
     expect(h.startRun).not.toHaveBeenCalled();
     expect(h.enqueue).not.toHaveBeenCalled();
   });

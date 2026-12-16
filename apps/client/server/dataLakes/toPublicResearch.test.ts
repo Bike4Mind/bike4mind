@@ -197,6 +197,12 @@ describe('toPublicRun', () => {
   it('publishes no user id', () => {
     expect(JSON.stringify(toPublicRun(run()))).not.toContain(USER_ID);
   });
+
+  it('publishes no key id', () => {
+    const json = JSON.stringify(toPublicRun(run({ apiKeyId: 'key-secret-id' })));
+    expect(json).not.toContain('key-secret-id');
+    expect(json).not.toMatch(/api_?key/i);
+  });
 });
 
 describe('toPublicConfig', () => {

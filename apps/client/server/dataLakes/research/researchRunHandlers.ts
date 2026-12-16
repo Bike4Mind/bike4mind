@@ -16,6 +16,8 @@ import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchMa
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { queueResearchRun } from '@bike4mind/server-utils/dataLakes/queueResearchRun';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 
 /*
  * Run handler bodies shared by the SPA routes and the public v1 routes. Inputs arrive as thunks so
@@ -69,11 +71,13 @@ export async function startLakeResearchRun(
     }
 
     await admitRequestCompletion(req, { holdSlot: false });
+    // A read only, so safe to re-run on retry. Before the row is written, so a refused start leaves nothing.
+    await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
 
     const started = await dataLakeResearchService.startResearchRun(
       configId,
       lake,
-      { trigger: 'on_demand', actor, grants },
+      { trigger: 'on_demand', actor, grants, apiKeyId: req.apiKeyInfo?.keyId ?? null },
       {
         db: {
           dataLakeResearchConfigs: dataLakeResearchConfigRepository,
