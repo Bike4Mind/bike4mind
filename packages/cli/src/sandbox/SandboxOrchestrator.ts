@@ -96,8 +96,9 @@ export class SandboxOrchestrator {
           type: 'blocked',
           reason:
             'no sandbox runtime is available on this platform (Seatbelt on macOS, bubblewrap on Linux) ' +
-            'and unsandboxed commands are not allowed. Install a sandbox runtime, or set ' +
-            'allowUnsandboxedCommands to true to run commands without the sandbox',
+            'and unsandboxed commands are not allowed. Runtimes exist only for macOS and Linux: install one, ' +
+            'or set allowUnsandboxedCommands to true (a repo config may force it to false) to run commands ' +
+            'without the sandbox',
         };
       }
       return {
