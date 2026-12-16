@@ -49,7 +49,7 @@ export function withDirectorContext(
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
   const folderLine = linkedFolder
-    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. Read it for ideas for the shots.`
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
     : '';
   return {
     ...message,
