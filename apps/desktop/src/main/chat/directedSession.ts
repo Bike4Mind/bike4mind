@@ -39,16 +39,19 @@ export const DIRECT_ONE_TURN_RULE =
 
 /**
  * The system message with the director context appended to its per-session tail, after everything sessions share,
- * so the cached prefix is untouched. Unchanged for an undirected session.
+ * so the cached prefix is untouched. Unchanged for an undirected session. `projectKit` (projectKit.ts) is added for
+ * a production linked to a project folder.
  */
 export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
-  briefing: StudioDirectorBriefing | undefined
+  briefing: StudioDirectorBriefing | undefined,
+  projectKit?: string
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const kit = projectKit ? `\n\n${projectKit}` : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${kit}`,
   };
 }

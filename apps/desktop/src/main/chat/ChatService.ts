@@ -262,6 +262,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { loadProjectKit } from './productions/projectKit';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -5981,9 +5982,12 @@ export class ChatService {
         );
       }
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const directorBriefing = production
-        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
-        : undefined;
+      const [directorBriefing, projectKit] = production
+        ? await Promise.all([
+            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line)),
+          ])
+        : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6304,14 +6308,16 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          projectKit
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              projectKit
             )
           : systemMessage()
       );

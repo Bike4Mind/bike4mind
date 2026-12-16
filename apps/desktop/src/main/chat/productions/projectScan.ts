@@ -1,0 +1,512 @@
+import { constants } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
+
+/**
+ * Reads a linked project folder for a Studio production with plain code and no model call: a short fixed list of
+ * files (package.json, README, index.html, the theme stylesheets, the Tailwind config) and the logo's path. Nothing
+ * outside that list is opened, so build output, lock files, tests, `.env` and key material are never read. The
+ * result feeds the Brief's pre-fill (registerProductions.ts) and Direct's project kit (projectKit.ts).
+ */
+
+export interface ProjectScan {
+  folder: string;
+  name?: string;
+  tagline?: string;
+  summary?: string;
+  /** Headline and button text from the page, to quote verbatim on screen. */
+  copy: string[];
+  /** #rrggbb, brand-named variables first. */
+  colors: string[];
+  fontFamily?: string;
+  /** The logo's real path, inside `folder`. */
+  logoPath?: string;
+  /** A static index.html that can be loaded for screenshots. */
+  pagePath?: string;
+}
+
+const MAX_TEXT_BYTES = 256 * 1024;
+const SUMMARY_MAX = 600;
+const TEXT_MAX = 160;
+const COPY_MAX = 6;
+const COLORS_MAX = 8;
+
+const SKIP_DIRECTORIES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'target',
+  'vendor',
+  'coverage',
+  '.git',
+  '.next',
+  '.nuxt',
+  '.output',
+  '.svelte-kit',
+  '.turbo',
+  '.cache',
+  '.vercel',
+  '.netlify',
+  'test',
+  'tests',
+  '__tests__',
+  '__mocks__',
+  'e2e',
+  'spec',
+  'fixtures',
+]);
+
+const SKIP_FILES = [
+  /^\.env/i,
+  /^\.(npmrc|netrc|pypirc|htpasswd|git-credentials)$/i,
+  /\.(pem|key|p8|p12|pfx|crt|cer|der|jks|keystore|asc|gpg|kdbx)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)/i,
+  /(secret|credential|passw|private[-_]?key)/i,
+  /\.lock$/i,
+  /\.lockb$/i,
+  /^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$/i,
+  /\.(test|spec)\.[a-z0-9]+$/i,
+  /\.min\.(js|css)$/i,
+  /\.map$/i,
+];
+
+/** Whether a folder-relative path may be read at all: no build output, tests, lock files or key material. */
+export function isScannablePath(relativePath: string): boolean {
+  const parts = relativePath.split(/[\\/]+/).filter(part => part && part !== '.');
+  if (!parts.length || parts.includes('..')) return false;
+  if (parts.slice(0, -1).some(part => SKIP_DIRECTORIES.has(part.toLowerCase()))) return false;
+  const name = parts[parts.length - 1]!;
+  return !SKIP_FILES.some(rule => rule.test(name));
+}
+
+/** True when `path` is strictly inside `root`; both must already be real paths. */
+export function isInsideFolder(root: string, path: string): boolean {
+  const fromRoot = relative(root, path);
+  return fromRoot !== '' && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
+}
+
+const globToRegExp = (glob: string): string =>
+  glob
+    .split('**')
+    .map(part =>
+      part
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]')
+    )
+    .join('.*');
+
+/**
+ * A conservative .gitignore reading: every non-negated pattern hides what it names. Ignored files are often local
+ * secrets, so over-matching is the safe side.
+ */
+export function gitignoreMatcher(text: string): (relativePath: string) => boolean {
+  const rules: RegExp[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('!')) continue;
+    line = line.replace(/\/+$/, '');
+    const anchored = line.startsWith('/') || line.slice(0, -1).includes('/');
+    line = line.replace(/^\/+/, '');
+    if (!line) continue;
+    rules.push(new RegExp(`${anchored ? '^' : '(^|/)'}${globToRegExp(line)}(/.*)?$`));
+  }
+  return relativePath => {
+    const path = relativePath.split(sep).join('/');
+    return rules.some(rule => rule.test(path));
+  };
+}
+
+const SECRET_LINE = /(api[_-]?key|secret|token|passw|bearer|authorization|private[_-]?key)\s*[:=]/i;
+const LONG_TOKEN = /[A-Za-z0-9_+/=-]{32,}/;
+const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/i;
+
+/** One line of plain text, or undefined when it is empty or looks like a credential or personal data. */
+export function cleanText(value: string | undefined, max = TEXT_MAX): string | undefined {
+  if (!value) return undefined;
+  const text = value
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text || SECRET_LINE.test(text) || LONG_TOKEN.test(text) || EMAIL.test(text)) return undefined;
+  return text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text;
+}
+
+export function parsePackageJson(text: string): { name?: string; description?: string } {
+  try {
+    const parsed = JSON.parse(text) as { name?: unknown; description?: unknown };
+    const name = typeof parsed.name === 'string' ? parsed.name.replace(/^@[^/]+\//, '') : undefined;
+    const description = typeof parsed.description === 'string' ? parsed.description : undefined;
+    return { name: cleanText(name, 80), description: cleanText(description, SUMMARY_MAX) };
+  } catch {
+    return {};
+  }
+}
+
+/** The README's first heading and first prose paragraph; badges, code, lists and links' targets are dropped. */
+export function parseReadme(text: string): { title?: string; summary?: string } {
+  const withoutCode = text.replace(/```[\s\S]*?```/g, '\n\n').replace(/<!--[\s\S]*?-->/g, '');
+  const title = cleanText(/^#\s+(.+)$/m.exec(withoutCode)?.[1]?.replace(/[*_`]/g, ''), 80);
+  for (const block of withoutCode.split(/\n\s*\n/)) {
+    const lines = block
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line && !/^(#|[-*+>|]|\d+\.|!\[|\[!\[|<)/.test(line));
+    if (!lines.length) continue;
+    const prose = lines
+      .join(' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[*_`]/g, '');
+    const summary = cleanText(prose, SUMMARY_MAX);
+    if (summary && summary.length >= 20) return { title, summary };
+  }
+  return { title };
+}
+
+const attribute = (tag: string, name: string): string | undefined =>
+  new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i')
+    .exec(tag)
+    ?.slice(2)
+    .find(value => value !== undefined);
+
+function metaContent(html: string, key: string): string | undefined {
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    if ((attribute(tag, 'name') ?? attribute(tag, 'property'))?.toLowerCase() === key) return attribute(tag, 'content');
+  }
+  return undefined;
+}
+
+export interface PageFacts {
+  title?: string;
+  description?: string;
+  headline?: string;
+  ctas: string[];
+  ogImage?: string;
+  icon?: string;
+  stylesheets: string[];
+}
+
+export function parseHtml(html: string): PageFacts {
+  const body = html.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '');
+  const ctas: string[] = [];
+  for (const match of body.matchAll(/<(button|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    const isCta = match[1]!.toLowerCase() === 'button' || /class\s*=\s*["'][^"']*\b(btn|button|cta)/i.test(match[2]!);
+    const text = isCta ? cleanText(match[3], 40) : undefined;
+    if (text && text.length > 1 && !ctas.includes(text)) ctas.push(text);
+    if (ctas.length >= 4) break;
+  }
+  const links = html.match(/<link\b[^>]*>/gi) ?? [];
+  const linkHref = (rel: RegExp) => {
+    const tag = links.find(link => rel.test(attribute(link, 'rel') ?? ''));
+    return tag ? attribute(tag, 'href') : undefined;
+  };
+  return {
+    title: cleanText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1], 80),
+    description: cleanText(metaContent(html, 'description') ?? metaContent(html, 'og:description'), SUMMARY_MAX),
+    headline: cleanText(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(body)?.[1]),
+    ctas,
+    ogImage: metaContent(html, 'og:image'),
+    icon: linkHref(/(^|\s)(apple-touch-icon|icon)(\s|$)/i),
+    stylesheets: links
+      .filter(link => /(^|\s)stylesheet(\s|$)/i.test(attribute(link, 'rel') ?? ''))
+      .map(link => attribute(link, 'href'))
+      .filter((href): href is string => !!href)
+      .slice(0, 3),
+  };
+}
+
+const GENERIC_FONTS = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+  'ui-sans-serif',
+  'ui-serif',
+  'ui-monospace',
+  'ui-rounded',
+  '-apple-system',
+  'blinkmacsystemfont',
+  'inherit',
+  'initial',
+  'unset',
+]);
+
+/** The first named family in a CSS font list, skipping generic families and var() references. */
+export function firstFontFamily(value: string): string | undefined {
+  for (const raw of value.split(',')) {
+    const family = raw
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
+    if (!family || family.includes('(') || GENERIC_FONTS.has(family.toLowerCase())) continue;
+    return /^[\w .-]{1,100}$/.test(family) ? family : undefined;
+  }
+  return undefined;
+}
+
+function hexColor(value: string): string | undefined {
+  const hex = /#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\b/i.exec(value)?.[1];
+  if (hex) {
+    const six = hex.length === 3 ? [...hex].map(digit => digit + digit).join('') : hex.slice(0, 6);
+    return `#${six.toLowerCase()}`;
+  }
+  const rgb = /rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/i.exec(value);
+  if (!rgb) return undefined;
+  const channels = rgb.slice(1, 4).map(Number);
+  if (channels.some(channel => channel > 255)) return undefined;
+  return `#${channels.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+const BRAND_NAME = /(brand|primary|accent|secondary|highlight|main)/i;
+const NEUTRAL = new Set(['#ffffff', '#000000']);
+
+/** Brand-named colours first, then the rest in file order, with plain white and black last. */
+function rankColors(entries: Array<{ name: string; color: string }>): string[] {
+  const ordered = [
+    ...entries.filter(entry => BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
+    ...entries.filter(entry => !BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
+    ...entries.filter(entry => NEUTRAL.has(entry.color)),
+  ];
+  return [...new Set(ordered.map(entry => entry.color))].slice(0, COLORS_MAX);
+}
+
+/** Colours and the font from a stylesheet's `:root` / `@theme` variables and its body font. */
+export function parseCssTheme(css: string): { colors: string[]; fontFamily?: string } {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const colors: Array<{ name: string; color: string }> = [];
+  let fontFamily: string | undefined;
+  for (const block of text.matchAll(/(?::root|@theme)\b[^{]*\{([^}]*)\}/g)) {
+    for (const declaration of block[1]!.matchAll(/--([\w-]+)\s*:\s*([^;]+);?/g)) {
+      const [name, value] = [declaration[1]!, declaration[2]!];
+      if (/font/i.test(name)) fontFamily ??= firstFontFamily(value);
+      const color = hexColor(value);
+      if (color) colors.push({ name, color });
+    }
+  }
+  if (!fontFamily) {
+    const body = /(?:^|[\s,}])(?:html|body|:root)\s*\{[^}]*?font-family\s*:\s*([^;}]+)/.exec(text);
+    if (body) fontFamily = firstFontFamily(body[1]!);
+  }
+  return { colors: rankColors(colors), ...(fontFamily ? { fontFamily } : {}) };
+}
+
+/** Hex colours keyed by name and the first sans or display family from a Tailwind config. */
+export function parseTailwindConfig(source: string): { colors: string[]; fontFamily?: string } {
+  const colors: Array<{ name: string; color: string }> = [];
+  for (const match of source.matchAll(/['"]?([\w-]+)['"]?\s*:\s*['"](#[0-9a-fA-F]{3,8})['"]/g)) {
+    const color = hexColor(match[2]!);
+    if (color) colors.push({ name: match[1]!, color });
+  }
+  const fonts = /fontFamily\s*:\s*\{([\s\S]*?)\}/.exec(source)?.[1];
+  const family = fonts ? /\[\s*['"]([^'"]+)['"]/.exec(fonts)?.[1] : undefined;
+  const fontFamily = family ? firstFontFamily(family) : undefined;
+  return { colors: rankColors(colors), ...(fontFamily ? { fontFamily } : {}) };
+}
+
+const README_NAMES = ['README.md', 'readme.md', 'Readme.md', 'README', 'README.txt'];
+const PAGE_NAMES = ['index.html', 'public/index.html', 'src/index.html', 'static/index.html'];
+const STYLESHEETS = [
+  'src/index.css',
+  'src/styles.css',
+  'src/style.css',
+  'src/global.css',
+  'src/globals.css',
+  'src/app/globals.css',
+  'app/globals.css',
+  'styles/globals.css',
+  'src/styles/globals.css',
+  'src/theme.css',
+  'styles.css',
+  'style.css',
+  'css/style.css',
+  'public/styles.css',
+];
+const TAILWIND_CONFIGS = ['tailwind.config.js', 'tailwind.config.ts', 'tailwind.config.cjs', 'tailwind.config.mjs'];
+const LOGO_NAMES = [
+  'public/logo',
+  'assets/logo',
+  'src/assets/logo',
+  'static/logo',
+  'images/logo',
+  'public/images/logo',
+];
+const LOGO_EXTENSIONS = ['.png', '.webp', '.jpg', '.jpeg'];
+
+/** The folder's files, read only through the skip rules and only from inside the folder. */
+class FolderReader {
+  private constructor(
+    readonly root: string,
+    private readonly ignored: (relativePath: string) => boolean
+  ) {}
+
+  static async open(folder: string): Promise<FolderReader> {
+    const root = await realpath(folder);
+    const bare = new FolderReader(root, () => false);
+    const gitignore = await bare.text('.gitignore');
+    return new FolderReader(root, gitignore ? gitignoreMatcher(gitignore) : () => false);
+  }
+
+  /** The real path of a readable regular file, or null when a rule refuses it or it leaves the folder. */
+  async locate(relativePath: string): Promise<string | null> {
+    const normalized = posix.normalize(relativePath.replace(/\\/g, '/')).replace(/^\/+/, '');
+    if (!isScannablePath(normalized) || this.ignored(normalized)) return null;
+    let path: string;
+    try {
+      path = await realpath(join(this.root, normalized));
+    } catch {
+      return null;
+    }
+    // A symlink may point at a refused name or out of the folder, so the rules run again on where it lands.
+    if (!isInsideFolder(this.root, path)) return null;
+    const landed = relative(this.root, path);
+    if (!isScannablePath(landed) || this.ignored(landed)) return null;
+    return path;
+  }
+
+  async text(relativePath: string): Promise<string | null> {
+    const path = await this.locate(relativePath);
+    if (!path) return null;
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > MAX_TEXT_BYTES) return null;
+        const bytes = await file.readFile();
+        return bytes.length > MAX_TEXT_BYTES ? null : bytes.toString('utf8');
+      } finally {
+        await file.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async first(names: readonly string[]): Promise<{ name: string; text: string } | null> {
+    for (const name of names) {
+      const text = await this.text(name);
+      if (text !== null) return { name, text };
+    }
+    return null;
+  }
+
+  async isFile(relativePath: string): Promise<string | null> {
+    const path = await this.locate(relativePath);
+    if (!path) return null;
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        return (await file.stat()).isFile() ? path : null;
+      } finally {
+        await file.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Folder-relative candidates for a page reference: `/logo.png` is served from `public/` in most setups. */
+function pageReference(pageName: string, reference: string | undefined): string[] {
+  if (!reference || /^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//')) return [];
+  const clean = reference.split(/[?#]/)[0]!;
+  if (!clean) return [];
+  if (clean.startsWith('/')) return [`public${clean}`, clean.slice(1)];
+  return [posix.join(posix.dirname(pageName), clean)];
+}
+
+async function findLogo(reader: FolderReader, pageName: string | undefined, page: PageFacts | undefined) {
+  const candidates = [
+    ...LOGO_NAMES.flatMap(name => LOGO_EXTENSIONS.map(extension => `${name}${extension}`)),
+    ...(pageName && page ? [...pageReference(pageName, page.icon), ...pageReference(pageName, page.ogImage)] : []),
+    'public/favicon.png',
+    'public/apple-touch-icon.png',
+  ];
+  for (const candidate of candidates) {
+    if (!LOGO_EXTENSIONS.some(extension => candidate.toLowerCase().endsWith(extension))) continue;
+    const path = await reader.isFile(candidate);
+    if (path) return path;
+  }
+  return undefined;
+}
+
+/** Scans `folder` with the fixed read list. Never throws for a missing file; throws only when the folder is gone. */
+export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
+  const reader = await FolderReader.open(folder);
+  const [pkgText, readme, page, tailwind] = await Promise.all([
+    reader.text('package.json'),
+    reader.first(README_NAMES),
+    reader.first(PAGE_NAMES),
+    reader.first(TAILWIND_CONFIGS),
+  ]);
+  const pkg = pkgText ? parsePackageJson(pkgText) : {};
+  const readmeFacts = readme ? parseReadme(readme.text) : {};
+  const pageFacts = page ? parseHtml(page.text) : undefined;
+
+  const linkedSheets = page ? pageFacts!.stylesheets.flatMap(href => pageReference(page.name, href)) : [];
+  const sheets = (
+    await Promise.all([...new Set([...linkedSheets, ...STYLESHEETS])].map(name => reader.text(name)))
+  ).filter((text): text is string => text !== null);
+  const themes = [...sheets.map(parseCssTheme), ...(tailwind ? [parseTailwindConfig(tailwind.text)] : [])];
+  const colors = [...new Set(themes.flatMap(theme => theme.colors))].slice(0, COLORS_MAX);
+  const fontFamily = themes.find(theme => theme.fontFamily)?.fontFamily;
+
+  const name = readmeFacts.title ?? pageFacts?.title ?? pkg.name ?? cleanText(basename(reader.root), 80);
+  const tagline = pageFacts?.description ?? pkg.description;
+  const summary = cleanText(
+    [pkg.description, readmeFacts.summary].filter((part, index, all) => part && all.indexOf(part) === index).join(' '),
+    SUMMARY_MAX
+  );
+  const copy = [pageFacts?.headline, ...(pageFacts?.ctas ?? [])]
+    .filter((line): line is string => !!line)
+    .filter((line, index, all) => all.indexOf(line) === index)
+    .slice(0, COPY_MAX);
+  const logoPath = await findLogo(reader, page?.name, pageFacts);
+  const pagePath = page ? ((await reader.locate(page.name)) ?? undefined) : undefined;
+
+  return {
+    folder: reader.root,
+    ...(name ? { name } : {}),
+    ...(tagline ? { tagline: cleanText(tagline) } : {}),
+    ...(summary ? { summary } : {}),
+    copy,
+    colors,
+    ...(fontFamily ? { fontFamily } : {}),
+    ...(logoPath ? { logoPath } : {}),
+    ...(pagePath ? { pagePath } : {}),
+  };
+}
+
+const CACHE_MS = 60_000;
+const CACHE_MAX = 16;
+const cache = new Map<string, { at: number; scan: Promise<ProjectScan> }>();
+
+/**
+ * The scan, reused for a minute per folder: Direct reads the kit on every turn, and a turn should not re-read the
+ * project each time. A failed scan is not kept.
+ */
+export function scanProjectFolderCached(folder: string, now = Date.now()): Promise<ProjectScan> {
+  const hit = cache.get(folder);
+  if (hit && now - hit.at < CACHE_MS) return hit.scan;
+  const scan = scanProjectFolder(folder);
+  cache.delete(folder);
+  cache.set(folder, { at: now, scan });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+  scan.catch(() => {
+    if (cache.get(folder)?.scan === scan) cache.delete(folder);
+  });
+  return scan;
+}
+
+export function clearProjectScanCache(): void {
+  cache.clear();
+}
