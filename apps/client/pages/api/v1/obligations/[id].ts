@@ -6,6 +6,7 @@
  * POST /api/v1/data-lakes/{id}/files/{file_id}, and the obligation update commits in that transaction,
  * so a refused or failed filing leaves the obligation unconfirmed.
  */
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { ForbiddenError, getObligationContract, updateObligationContract } from '@bike4mind/common';
 import { obligationDayToDate, obligationRepository, type ObligationUpdate } from '@bike4mind/database';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
@@ -84,6 +85,7 @@ const updateRoute = nextRouteForContract(updateObligationContract, {
 
   let updated;
   if (fileInto && ctx) {
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
     const { extra } = await addFileToWritableLake({
       lakeIdOrSlug: fileInto,
       ctx,

@@ -287,7 +287,8 @@ export const decideResearchProposal = defineTool({
   title: 'Decide a research proposal',
   description:
     'approve admits a pending proposal into the lake as a file; decline rejects it (optional reason); restore ' +
-    `returns a declined one to pending. ${HISTORY_NOTE} Decide only what the user asked for. ${UNTRUSTED_NOTE}`,
+    'returns a declined one to pending. An MCP key cannot approve (it adds a file to the lake outside add_to_lake): ' +
+    `the user approves in the app. ${HISTORY_NOTE} Decide only what the user asked for. ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -354,7 +355,8 @@ export const undoLakeChange = defineTool({
   description:
     'Undoes one History row (event_id from get_lake_config_history, undoable true): a setting change, a config ' +
     'create or delete, a proposal decision, or a file add or remove. Refused when a later change touched the same ' +
-    'item. An undo can turn a wider trust setting back on. The undo is itself recorded. ' +
+    'item. An MCP key cannot undo a file removal (it adds the file back outside add_to_lake). An undo can turn a ' +
+    'wider trust setting back on. The undo is itself recorded. ' +
     `${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,

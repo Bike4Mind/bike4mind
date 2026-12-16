@@ -1,4 +1,4 @@
-import type { AccessContext } from '@bike4mind/common';
+import type { AccessContext, IDataLakeDocument } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
 import { mcpConfirmationRepository } from '@bike4mind/database/models/content/McpConfirmationModel';
 import { fabFileRepository, lakeMembershipRemovalRepository } from '@bike4mind/database';
@@ -34,7 +34,7 @@ async function assertOwnedLake(lakeIdOrSlug: string, ctx: AccessContext, userId:
  * removal record) or a cold add of a file the caller or a co-owner of the lake owns.
  */
 async function loadAddableFile(
-  lake: Parameters<typeof dataLakeService.resolveEffectiveOwnerIds>[0],
+  lake: IDataLakeDocument,
   grants: Parameters<typeof dataLakeService.resolveEffectiveOwnerIds>[1],
   fileId: string,
   userId: string

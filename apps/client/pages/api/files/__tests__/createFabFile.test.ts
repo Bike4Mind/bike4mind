@@ -6,6 +6,7 @@ import {
   createModalVideoSchema,
 } from '@bike4mind/common';
 import { deploymentMediaOrigins } from '@server/utils/deploymentMediaOrigins';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils/settings';
 
 const h = vi.hoisted(() => ({
@@ -340,6 +341,20 @@ describe('POST /api/files/createFabFile - data-lake tags', () => {
     });
 
     expect(h.fabFileCreate).toHaveBeenCalled();
+  });
+
+  it('refuses an MCP key a tagged or batched create, and still creates an untagged file', async () => {
+    const mcp = { apiKeyInfo: { keyId: 'k', scopes: ['files:write', 'datalake:write'], exposureCeiling: 'private' } };
+    await expect(run(body({ tags: [{ name: 'acme:legal', strength: 1 }] }), makeRes().res, mcp)).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    await expect(run(body({ batchId: 'b1' }), makeRes().res, mcp)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.fabFileCreate).not.toHaveBeenCalled();
+    expect(h.batchFindById).not.toHaveBeenCalled();
+
+    await run(body(), makeRes().res, mcp);
+    expect(h.fabFileCreate).toHaveBeenCalledTimes(1);
   });
 
   it('does not gate a tag matching no lake the caller owns', async () => {

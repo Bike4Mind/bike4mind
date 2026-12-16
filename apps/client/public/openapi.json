@@ -10039,6 +10039,10 @@
               "title": {
                 "type": "string"
               },
+              "subject": {
+                "type": "string",
+                "description": "With `addDataLakeFile`: the name of the file the action adds."
+              },
               "from": {
                 "type": "string"
               },
@@ -10122,6 +10126,10 @@
             "properties": {
               "title": {
                 "type": "string"
+              },
+              "subject": {
+                "type": "string",
+                "description": "With `addDataLakeFile`: the name of the file the action adds."
               },
               "from": {
                 "type": "string"
@@ -10229,6 +10237,10 @@
               "title": {
                 "type": "string"
               },
+              "subject": {
+                "type": "string",
+                "description": "With `addDataLakeFile`: the name of the file the action adds."
+              },
               "from": {
                 "type": "string"
               },
@@ -10334,6 +10346,10 @@
             "properties": {
               "title": {
                 "type": "string"
+              },
+              "subject": {
+                "type": "string",
+                "description": "With `addDataLakeFile`: the name of the file the action adds."
               },
               "from": {
                 "type": "string"

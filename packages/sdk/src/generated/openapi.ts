@@ -7731,6 +7731,8 @@ export interface components {
       /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7754,6 +7756,8 @@ export interface components {
       /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7788,6 +7792,8 @@ export interface components {
       /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7822,6 +7828,8 @@ export interface components {
       /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };

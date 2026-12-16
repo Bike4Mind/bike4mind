@@ -31,6 +31,7 @@ import {
   moveDataLakeResearchSiteContract,
 } from '@bike4mind/common';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 
 const h = vi.hoisted(() => ({
   rateLimitOptions: [] as Array<{ bucket?: string }>,
@@ -300,18 +301,20 @@ interface CallOptions {
   body?: unknown;
   /** true for key `k1`, or the id of the key or connector grant the request authenticates as. */
   apiKey?: boolean | string;
+  /** Marks the key as an MCP key or connector (an exposure ceiling). */
+  mcp?: boolean;
 }
 
 type AnyHandler = (req: unknown, res: unknown) => Promise<unknown>;
 
-async function call(handler: unknown, { method = 'GET', query = {}, body, apiKey = false }: CallOptions) {
+async function call(handler: unknown, { method = 'GET', query = {}, body, apiKey = false, mcp = false }: CallOptions) {
   const keyId = typeof apiKey === 'string' ? apiKey : 'k1';
   const { req, res } = createMocks({ method: method as 'GET', query: { id: LAKE_ID, ...query }, body: body as object });
   Object.assign(req, {
     user: { id: 'u1', name: 'Casey' },
     logger,
     headers: {},
-    ...(apiKey ? { apiKeyInfo: { keyId, ownerUntrusted: true } } : {}),
+    ...(apiKey ? { apiKeyInfo: { keyId, ownerUntrusted: true, ...(mcp ? { exposureCeiling: 'private' } : {}) } } : {}),
   });
   try {
     await (handler as AnyHandler)(req, res);
@@ -764,6 +767,30 @@ describe('proposals', () => {
         data: { status: 'approved', admitted_file_id: 'f1' },
         file: { id: 'f1', file_name: 'report.txt' },
       });
+    });
+
+    it('refuses an MCP key approve before the admission, and still lets it decline', async () => {
+      const approve = await call(proposalOne, {
+        method: 'POST',
+        query: { proposal_id: PROP },
+        body: { decision: 'approve' },
+        apiKey: true,
+        mcp: true,
+      });
+      expect(approve.status).toBe(403);
+      expect(approve.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
+      expect(h.approve).not.toHaveBeenCalled();
+
+      h.decline.mockResolvedValue(proposalDoc(PROP, { status: 'declined' }));
+      const decline = await call(proposalOne, {
+        method: 'POST',
+        query: { proposal_id: PROP },
+        body: { decision: 'decline' },
+        apiKey: true,
+        mcp: true,
+      });
+      expect(decline.status).toBe(200);
+      expect(h.decline).toHaveBeenCalledTimes(1);
     });
 
     it('declines with a reason, file null', async () => {

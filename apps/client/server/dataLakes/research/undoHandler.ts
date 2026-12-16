@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { dataLakeResearchService, dataLakeService } from '@bike4mind/services';
 import {
   withTransaction,
@@ -103,7 +104,10 @@ export async function undoLakeConfigChangeHandler(
           ),
         removeFile: (fabFileId, audit) =>
           dataLakeService.removeFileFromDataLake(actor, lake.id, fabFileId, membership, audit),
-        addFile: (fabFileId, audit) => dataLakeService.addFileToDataLake(actor, lake.id, fabFileId, membership, audit),
+        addFile: (fabFileId, audit) => {
+          refuseMcpKeyLakeJoin(req.apiKeyInfo);
+          return dataLakeService.addFileToDataLake(actor, lake.id, fabFileId, membership, audit);
+        },
       },
     });
 
