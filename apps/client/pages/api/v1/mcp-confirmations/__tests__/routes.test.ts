@@ -30,6 +30,7 @@ vi.mock('@server/middlewares/dispatchByMethod', () => ({
     (routes: Record<string, (req: unknown, res: unknown) => unknown>) => (req: { method: string }, res: unknown) =>
       routes[req.method](req, res),
 }));
+vi.mock('@bike4mind/server-utils/auth/sideAppRefusal', () => ({ recordSideAppRefusal: vi.fn() }));
 vi.mock('@server/middlewares/perUserRateLimit', () => ({ perUserRateLimit: () => vi.fn() }));
 vi.mock('@server/services/publish/executeMcpConfirmation', () => svc);
 
@@ -94,6 +95,15 @@ describe('/api/v1/mcp-confirmations/[id]', () => {
 
     expect(svc.loadMcpConfirmation).toHaveBeenCalledWith(ID, { apiKeyInfo });
     expect(svc.withdrawMcpConfirmation).toHaveBeenCalledWith(ID, { apiKeyInfo });
+  });
+
+  it.each(['GET', 'DELETE'])('refuses a connected-app key on %s before loading or withdrawing', async method => {
+    const apiKeyInfo = { keyId: 'key-1', scopes: ['ai:generate'], oauthExchangeClientId: 'connected-app' };
+    const res = await call(index, method, { apiKeyInfo });
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(svc.loadMcpConfirmation).not.toHaveBeenCalled();
+    expect(svc.withdrawMcpConfirmation).not.toHaveBeenCalled();
   });
 
   it('a session polls and withdraws by its user', async () => {
