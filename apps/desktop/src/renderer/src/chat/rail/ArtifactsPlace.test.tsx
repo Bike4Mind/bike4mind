@@ -655,6 +655,23 @@ describe('the gallery', () => {
     expect(vi.mocked(api.readArtifact).mock.calls.map(([id]) => id)).toEqual(['b']);
   });
 
+  it('never shows one account the thumbnail cached for another', async () => {
+    const page = rows(liveRow('a', 'public', { hasThumbnail: true }));
+    const api = fakeApi([page, page]);
+    vi.mocked(api.readArtifactThumbnail)
+      .mockResolvedValueOnce('data:image/webp;base64,AA')
+      .mockResolvedValue('data:image/webp;base64,BB');
+    await mount(main(api));
+    await flush();
+
+    await rerender(main(api, { accountKey: 'other' }));
+    await flush();
+
+    expect(all('artifacts-place-preview')[0].querySelector('img')?.getAttribute('src')).toBe(
+      'data:image/webp;base64,BB'
+    );
+  });
+
   it('draws skeleton cards while the first page loads', async () => {
     const api = fakeApi();
     api.listArtifacts.mockImplementation(() => new Promise(() => {}));

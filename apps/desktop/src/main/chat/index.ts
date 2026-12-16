@@ -66,7 +66,7 @@ import {
 } from '@shared/ipc';
 import type { McpMutationResult, McpServerInput, McpServersState } from '@shared/mcp';
 import { NO_SKILLS } from '@shared/skills';
-import type { AuthService } from '../auth';
+import { onAuthStateChanged, type AuthService } from '../auth';
 import { createMainLogger } from '../logger';
 import { LocalContextPreference } from './LocalContextPreference';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
@@ -385,9 +385,14 @@ export function registerChat(
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
-  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), logger, {
+  const accountScopeKey = () => {
+    const scope = sessionScopeFor(auth.getState());
+    return scope ? sessionScopeKey(scope) : null;
+  };
+  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
     writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
+  onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
   const localSizing = localContextSizing({
@@ -1416,10 +1421,7 @@ export function registerChat(
     userData,
     store,
     attachments,
-    scopeKey: () => {
-      const scope = sessionScopeFor(auth.getState());
-      return scope ? sessionScopeKey(scope) : null;
-    },
+    scopeKey: accountScopeKey,
     pickModel: () => service.modelForNewSession().catch(() => undefined),
     webChatModels: async () => {
       const catalog = await service.listWebChatModels().catch(() => null);

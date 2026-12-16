@@ -1,6 +1,6 @@
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { AxiosError } from 'axios';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArtifactLibrary, downloadFileName } from './ArtifactLibrary';
 
 /** An axios rejection as the library sees it: `isAxiosError` keys on the flag, not the class. */
@@ -22,6 +22,7 @@ describe('ArtifactLibrary', () => {
   let writeFile: ReturnType<typeof vi.fn<(path: string, content: string) => Promise<void>>>;
   let apiClient: AuthenticatedApiClient | null;
   let library: ArtifactLibrary;
+  let scope: string | null;
 
   beforeEach(() => {
     get = vi.fn();
@@ -32,7 +33,13 @@ describe('ArtifactLibrary', () => {
     apiClient = {
       getAxiosInstance: () => ({ get, put, patch, delete: del, defaults: { baseURL: 'https://app.example.test' } }),
     } as unknown as AuthenticatedApiClient;
-    library = new ArtifactLibrary(() => apiClient, { debug: vi.fn() }, { writeFile });
+    scope = 'prod-account-a';
+    library = new ArtifactLibrary(
+      () => apiClient,
+      () => scope,
+      { debug: vi.fn() },
+      { writeFile }
+    );
   });
 
   describe('list', () => {
@@ -254,6 +261,72 @@ describe('ArtifactLibrary', () => {
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+
+    describe('thumbnails across a session change', () => {
+      const url = 'https://bucket.example.test/t.webp?sig=1';
+      const listed = { data: { artifacts: [row({ id: 'a', live: { ...live, thumbnailUrl: url } })] } };
+      const image = () => new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/webp' } });
+      let fetchMock: ReturnType<typeof vi.fn<() => Promise<Response>>>;
+
+      beforeEach(() => {
+        get.mockResolvedValue(listed);
+        fetchMock = vi.fn(async () => image());
+        vi.stubGlobal('fetch', fetchMock);
+      });
+      afterEach(() => vi.unstubAllGlobals());
+
+      it.each([
+        ['another account', 'prod-account-b'],
+        ['another environment', 'staging-account-a'],
+        ['a sign-out', null],
+      ])('drops cached links on %s', async (_label, next) => {
+        await library.list();
+        scope = next;
+
+        expect(await library.readThumbnail('a')).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('does not bring cached links back when the same account returns', async () => {
+        await library.list();
+        scope = null;
+        library.syncScope();
+        scope = 'prod-account-a';
+
+        expect(await library.readThumbnail('a')).toBeNull();
+        await library.list();
+        expect(await library.readThumbnail('a')).toBe('data:image/webp;base64,AQI=');
+      });
+
+      it('discards an image still loading when the session changes', async () => {
+        await library.list();
+        let finish = (_response: Response) => {};
+        fetchMock.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+        const reading = library.readThumbnail('a');
+        scope = 'prod-account-b';
+        finish(image());
+
+        expect(await reading).toBeNull();
+      });
+
+      it.each([
+        ['a switch', ['prod-account-b']],
+        ['a sign-out and back in', [null, 'prod-account-a']],
+      ])('discards a list still loading across %s, rows and links both', async (_label, steps) => {
+        let finish = (_response: unknown) => {};
+        get.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+        const listing = library.list();
+        for (const step of steps) {
+          scope = step;
+          library.syncScope();
+        }
+        finish(listed);
+
+        expect(await listing).toMatchObject({ artifacts: [], error: expect.stringContaining('account changed') });
+        expect(await library.readThumbnail('a')).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
     });
 
     it('sends several types or access levels as a list, and one as a plain value', async () => {

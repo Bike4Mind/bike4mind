@@ -55,6 +55,7 @@ const MAX_PAGE_SIZE = 100;
 const DEFAULT_PAGE_SIZE = 50;
 
 const SIGNED_OUT = 'Sign in to see your artifacts.';
+const ACCOUNT_CHANGED = 'Your account changed while loading. Refresh to see your artifacts.';
 
 /** The renderer's query, checked here because IPC arguments are untrusted. */
 const listQuerySchema = z
@@ -104,15 +105,35 @@ export interface ArtifactLibraryFiles {
 export class ArtifactLibrary {
   /**
    * Signed thumbnail links by artifact id, from the latest list that carried each. The renderer asks
-   * by id and never names a URL, so this cannot be used to fetch an arbitrary address.
+   * by id and never names a URL, so this cannot be used to fetch an arbitrary address. They belong
+   * to `scope`, the account and environment that listed them, and are dropped when it changes.
    */
   private readonly thumbnailUrls = new Map<string, string>();
+  private scope: string | null = null;
+  /** Rises with every scope change, so work begun before one is caught even if the same account returns. */
+  private scopeEpoch = 0;
 
   constructor(
     private readonly getApiClient: () => AuthenticatedApiClient | null,
+    /** The signed-in account and environment as one key; null while either is unknown. */
+    private readonly getScope: () => string | null,
     private readonly logger: { debug(message: string): void },
     private readonly files?: ArtifactLibraryFiles
   ) {}
+
+  /**
+   * Follow the auth scope: drops the thumbnail links when it changed, and returns the current epoch.
+   * Main calls it on every auth change; each read calls it too, so neither depends on the other.
+   */
+  syncScope(): number {
+    const scope = this.getScope();
+    if (scope !== this.scope) {
+      this.scope = scope;
+      this.scopeEpoch += 1;
+      this.thumbnailUrls.clear();
+    }
+    return this.scopeEpoch;
+  }
 
   async list(rawQuery?: unknown): Promise<ChatArtifactLibrary> {
     const parsed = listQuerySchema.safeParse(rawQuery);
@@ -121,9 +142,11 @@ export class ArtifactLibrary {
 
     const api = this.getApiClient();
     if (!api) return { artifacts: [], total: 0, hasMore: false, error: SIGNED_OUT };
+    const epoch = this.syncScope();
 
     try {
       const response = await api.getAxiosInstance().get(ARTIFACTS_ENDPOINT, { params: toListParams(query) });
+      if (this.syncScope() !== epoch) return { artifacts: [], total: 0, hasMore: false, error: ACCOUNT_CHANGED };
       const library = toLibrary(response.data, response.config?.baseURL ?? api.getAxiosInstance().defaults.baseURL);
       this.rememberThumbnails(response.data);
       // A server older than `excludeTags` ignores it and answers with every row, so the Web origin
@@ -339,10 +362,12 @@ export class ArtifactLibrary {
   /**
    * The live page's thumbnail as a data: URL. Read here because the renderer's policy admits no
    * remote image. The link is signed, so no account credential is sent with it. Null on any
-   * failure: the caller draws the content preview instead.
+   * failure, or when the account or environment changed meanwhile: the caller draws the content
+   * preview instead.
    */
   async readThumbnail(rawId: unknown): Promise<string | null> {
     const id = idSchema.safeParse(rawId);
+    const epoch = this.syncScope();
     const url = id.success ? this.thumbnailUrls.get(id.data) : undefined;
     if (!url) return null;
     try {
@@ -355,7 +380,7 @@ export class ArtifactLibrary {
       const declared = Number(response.headers.get('content-length') ?? 0);
       if (!response.ok || !THUMBNAIL_TYPES.includes(type) || declared > MAX_THUMBNAIL_BYTES) return null;
       const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > MAX_THUMBNAIL_BYTES) return null;
+      if (bytes.length > MAX_THUMBNAIL_BYTES || this.syncScope() !== epoch) return null;
       return `data:${type};base64,${bytes.toString('base64')}`;
     } catch (err) {
       // The message only: the URL carries the signature.
@@ -365,6 +390,8 @@ export class ArtifactLibrary {
   }
 
   private rememberThumbnails(data: unknown): void {
+    // With no identified account there is nobody to keep the links for.
+    if (this.scope === null) return;
     const rows = asRecord(data)?.artifacts;
     if (!Array.isArray(rows)) return;
     for (const row of rows) {
