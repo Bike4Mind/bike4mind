@@ -410,6 +410,7 @@ describe('BugReportModal', () => {
     const chipStyle = window.getComputedStyle(chip);
     expect(chipStyle.whiteSpace).toBe('normal');
     expect(chipStyle.maxWidth).toBe('100%');
+    expect(chipStyle.flexShrink).toBe('0');
 
     const label = chip.querySelector('[class*="MuiChip-label"]');
     if (!label) throw new Error('Expected the chip label element');
