@@ -195,7 +195,8 @@ vi.mock('@bike4mind/database', async () => ({
   },
   callableFunctionResultRepository: {
     createQueued: async (row: Record<string, unknown>) => {
-      h.results.set(row.callId as string, { ...row, state: 'queued', createdAt: new Date() });
+      const now = new Date();
+      h.results.set(row.callId as string, { ...row, state: 'queued', createdAt: now, updatedAt: now });
       return row;
     },
     finish: async (callId: string, end: Record<string, unknown>) => {
@@ -214,7 +215,7 @@ vi.mock('@bike4mind/database', async () => ({
       const doc = h.results.get(callId);
       if (!doc || doc.callerUserId !== callerUserId || doc.state === 'finished') return null;
       const { input: _input, ...rest } = doc;
-      const cancelled = { ...rest, state: 'finished', outcome: 'cancelled' };
+      const cancelled = { ...rest, state: 'finished', outcome: 'cancelled', updatedAt: new Date() };
       h.results.set(callId, cancelled);
       return cancelled;
     },
@@ -1372,17 +1373,49 @@ describe('async invoke and poll', () => {
     expect((await asyncInvoke()).status).toBe(202);
   });
 
-  it('polls queued, running, then the output and stamp', async () => {
+  it('polls queued, running, then the output and stamp with the call lifecycle timestamps', async () => {
     const callId = (await asyncInvoke()).body.call_id as string;
-    expect((await poll(callId)).body).toEqual({ call_id: callId, status: 'queued' });
-    h.results.set(callId, { ...h.results.get(callId), state: 'running' });
-    expect((await poll(callId)).body).toEqual({ call_id: callId, status: 'running' });
+    const createdAt = new Date();
+    const created_at = createdAt.toISOString();
+    h.results.set(callId, { ...h.results.get(callId), createdAt, updatedAt: createdAt });
+    expect((await poll(callId)).body).toEqual({
+      call_id: callId,
+      status: 'queued',
+      created_at,
+      updated_at: created_at,
+    });
+
+    const runningAt = new Date(createdAt.getTime() + 1_000);
+    h.results.set(callId, { ...h.results.get(callId), state: 'running', updatedAt: runningAt });
+    expect((await poll(callId)).body).toEqual({
+      call_id: callId,
+      status: 'running',
+      created_at,
+      updated_at: runningAt.toISOString(),
+    });
+
+    const finishedAt = new Date(runningAt.getTime() + 1_000);
     const stamp = { function_id: LIVE_ID, surface: 'rest' };
     const outputs = { deflection: 2 };
-    h.results.set(callId, { ...h.results.get(callId), state: 'finished', outcome: 'ok', outputs, stamp });
+    h.results.set(callId, {
+      ...h.results.get(callId),
+      state: 'finished',
+      outcome: 'ok',
+      outputs,
+      stamp,
+      updatedAt: finishedAt,
+    });
     const done = await poll(callId);
     expect(done.status).toBe(200);
-    expect(done.body).toEqual({ call_id: callId, status: 'finished', outcome: 'ok', output: outputs, stamp });
+    expect(done.body).toEqual({
+      call_id: callId,
+      status: 'finished',
+      outcome: 'ok',
+      output: outputs,
+      stamp,
+      created_at,
+      updated_at: finishedAt.toISOString(),
+    });
   });
 
   it('polls a call that ran out of time as finished with outcome timeout', async () => {
@@ -1476,7 +1509,10 @@ describe('async invoke and poll', () => {
         expect(res).toEqual({ status: 200, body: CANCELLED(callId) });
         expect(h.results.get(callId)?.input).toBeUndefined();
         expect(h.calls[0]).toMatchObject({ outcome: 'cancelled' });
-        expect(await poll(callId)).toEqual({ status: 200, body: CANCELLED(callId) });
+        expect(await poll(callId)).toEqual({
+          status: 200,
+          body: { ...CANCELLED(callId), created_at: expect.any(String), updated_at: expect.any(String) },
+        });
       }
     );
 

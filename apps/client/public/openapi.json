@@ -47511,7 +47511,7 @@
               "running",
               "finished"
             ],
-            "description": "`queued` and `running` carry nothing else; poll again. `finished` carries how the call ended."
+            "description": "`queued` and `running` indicate an active call; poll again. `finished` carries how the call ended."
           },
           "outcome": {
             "type": "string",
@@ -47703,6 +47703,16 @@
                 "message"
               ]
             }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call was created."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call record last changed."
           }
         },
         "required": [

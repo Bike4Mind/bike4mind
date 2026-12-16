@@ -20246,7 +20246,7 @@ export interface components {
     getFunctionCallResponse200: {
       call_id: string;
       /**
-       * @description `queued` and `running` carry nothing else; poll again. `finished` carries how the call ended.
+       * @description `queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.
        * @enum {string}
        */
       status: 'queued' | 'running' | 'finished';
@@ -20311,6 +20311,16 @@ export interface components {
         path: string;
         message: string;
       }[];
+      /**
+       * Format: date-time
+       * @description When the call was created.
+       */
+      created_at?: string;
+      /**
+       * Format: date-time
+       * @description When the call record last changed.
+       */
+      updated_at?: string;
     };
     cancelFunctionCallResponse200: {
       call_id: string;

@@ -1,9 +1,8 @@
 // Test-only: an in-memory publish backend behind ApiTransport and BlobClient, so the tool tests run the real
 // upload, keep and verify logic end to end. Not exported from the package.
 import { createHash } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { vi } from 'vitest';
 import type { ToolContext } from '../../../context';
 import { registerBike4MindTools } from '../../../register';

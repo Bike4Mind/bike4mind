@@ -117,6 +117,20 @@ by the transport's wait budget) and returns the job only if it has not settled.
 `poll` returns `failed` only for a definitive answer and throws on a transient one (408, 425, 429, 5xx), so the job
 stays pending.
 
+### MCP Tasks (protocol 2026-07-28)
+
+`createJobTasksExtension(ctx)` (`src/jobs/tasks.ts`) serves jobs through the
+[`io.modelcontextprotocol/tasks`](https://modelcontextprotocol.github.io/ext-tasks/) extension on the hosted
+2026-07-28 endpoint. When a client declares the extension and a tool returns a pending job, one bounded status
+read confirms the job and its timestamps. The task id is the existing job string. If the read cannot confirm them,
+the tool returns its ordinary job envelope. A `needs_confirmation` result keeps its envelope so the model can
+relay the `confirm_url`.
+
+Clients declare the extension on `tasks/get` and `tasks/cancel` as well. Polling reads the job's stored lifecycle
+timestamps. A cancelled job reports `cancelled`; other settled jobs carry the tool's own result as `completed`,
+including tool errors. A successful cancellation request is acknowledged even when the job had already finished.
+A refusal from the job is `-32602`; a timeout or upstream failure during cancellation is `-32603`.
+
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
 scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
