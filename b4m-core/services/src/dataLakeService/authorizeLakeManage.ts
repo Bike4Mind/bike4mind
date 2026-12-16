@@ -37,7 +37,7 @@ export async function loadActiveLakeGrants(
  * call site keeps its bespoke denial message.
  */
 export async function resolveCanManageLake(
-  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'organizationId'>,
+  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind' | 'organizationId'>,
   actor: ManageActor,
   adapters: GrantReadAdapter
 ): Promise<boolean> {

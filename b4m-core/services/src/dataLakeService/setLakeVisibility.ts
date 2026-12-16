@@ -13,6 +13,7 @@ import {
 import { BadRequestError, NotFoundError, normalizeId } from '@bike4mind/utils';
 import { canManageLake, isEffectiveOwner, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { findCollidingPrefixLakes } from './tagPrefixCollision';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -72,8 +73,11 @@ export const setLakeVisibility = async (
     throw new NotFoundError('Data lake not found');
   }
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to change the visibility of this data lake');
+  }
+  if (visibility === 'organization' && existing.ownerKind === 'platform') {
+    throw new BadRequestError('A platform lake belongs to no organization, so it cannot be shared to one.');
   }
   const exposes = visibility === 'organization' || visibility === 'public';
   // Exposing (org or public) targets the ACTOR's own scope, so only the OWNER may do it -

@@ -14,6 +14,7 @@ import type {
 } from '@bike4mind/common';
 import {
   DATA_LAKES,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   registryOverridingSlugs,
   DATA_LAKE_TRANSITIONAL_STATUSES,
   LAKE_ATTACHABLE_STATUSES,
@@ -221,7 +222,9 @@ type ResolvedOwner = { name: string; username?: string };
  * same reason).
  */
 const effectiveOwnerId = (dl: IDataLakeDocument, grants?: LakeGrant[]): string | undefined =>
-  resolveEffectiveOwnerIds(dl, grants).sort()[0];
+  resolveEffectiveOwnerIds(dl, grants)
+    .filter(id => id !== PLATFORM_LAKES_SYSTEM_USER_ID)
+    .sort()[0];
 
 /**
  * Batch-resolve effective-owner names (name || username, never email - the same PII rule as the
@@ -449,7 +452,7 @@ const toManageableConfig = (
  */
 const fallbackViewerFlags = (dl: DataLakeConfig, ctx: Pick<AccessContext, 'isAdmin'>) => {
   const { canManage, canRebuild, canManageSettings, isOwn } = describeLakeForViewer(
-    { id: dl.id, createdByUserId: '', organizationId: dl.organizationId },
+    { id: dl.id, createdByUserId: '', ownerKind: undefined, organizationId: dl.organizationId },
     { userId: '', isAdmin: ctx.isAdmin },
     []
   );

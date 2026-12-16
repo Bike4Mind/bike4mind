@@ -5,6 +5,7 @@ import {
   IScopedSetting,
   isCustomMcpEnabled,
   MIN_PASSAGE_TOKEN_TARGET,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   ScopeRef,
   SettingScope,
   SettingScopeLevel,
@@ -430,7 +431,7 @@ describe('resolveScopedSetting (integration, through the real settingsMap)', () 
 
 describe('scope builders', () => {
   it('scopeForLake: an org-owned lake is owned by the Organization', () => {
-    expect(scopeForLake({ id: 'l1', createdByUserId: 'u1', organizationId: 'o1' })).toEqual({
+    expect(scopeForLake({ id: 'l1', createdByUserId: 'u1', ownerKind: undefined, organizationId: 'o1' })).toEqual({
       organizationId: 'o1',
       owner: { id: 'o1', type: CreditHolderType.Organization },
       lakeId: 'l1',
@@ -438,7 +439,7 @@ describe('scope builders', () => {
   });
 
   it('scopeForLake: an org-less lake (empty string) is individually owned', () => {
-    expect(scopeForLake({ id: 'l1', createdByUserId: 'u1', organizationId: '' })).toEqual({
+    expect(scopeForLake({ id: 'l1', createdByUserId: 'u1', ownerKind: undefined, organizationId: '' })).toEqual({
       organizationId: undefined,
       owner: { id: 'u1', type: CreditHolderType.User },
       lakeId: 'l1',
@@ -483,7 +484,7 @@ describe('scope builders', () => {
   // make computeCandidateRefs warn on correct code.
   it('every builder populates the owner rung, and only scopeForLake carries a lakeId', () => {
     const built = [
-      scopeForLake({ id: 'l1', createdByUserId: 'u1', organizationId: 'o1' }),
+      scopeForLake({ id: 'l1', createdByUserId: 'u1', ownerKind: undefined, organizationId: 'o1' }),
       scopeForLake({ id: 'l1', createdByUserId: 'u1' }),
       scopeForFileOwner({ userId: 'u1', organizationId: 'o1' }),
       scopeForFileOwner({ userId: 'u1' }),
@@ -693,5 +694,17 @@ describe('strict security-setting reads', () => {
         readFailureMode: 'throw',
       })
     ).rejects.toThrow('settings table down');
+  });
+});
+
+describe('scopeForLake platform owner', () => {
+  it('is owned by the platform principal, never the stored creator', () => {
+    expect(scopeForLake({ id: 'l1', createdByUserId: 'u1', ownerKind: 'platform', organizationId: undefined })).toEqual(
+      {
+        organizationId: undefined,
+        owner: { id: PLATFORM_LAKES_SYSTEM_USER_ID, type: CreditHolderType.User },
+        lakeId: 'l1',
+      }
+    );
   });
 });

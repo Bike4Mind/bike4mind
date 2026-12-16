@@ -1747,6 +1747,12 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/transforms/batch` | POST | jwt+key | `admin:*`, `ai:generate` | - | no | - | 0 |
 | `/api/transforms/batch/[id]` | GET | jwt+key | `admin:*`, `ai:generate` | - | no | - | 0 |
 
+### turns-proxy
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/turns-proxy` | POST | handler | - | - | no | - | 0 |
+
 ### turnstile
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |

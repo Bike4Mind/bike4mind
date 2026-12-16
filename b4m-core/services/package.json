@@ -1010,6 +1010,26 @@
         "default": "./dist/dataLakeService/assertLakeAccess.cjs"
       }
     },
+    "./dataLakeService/classifyLakeAccess": {
+      "import": {
+        "types": "./dist/dataLakeService/classifyLakeAccess.d.mts",
+        "default": "./dist/dataLakeService/classifyLakeAccess.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/classifyLakeAccess.d.cts",
+        "default": "./dist/dataLakeService/classifyLakeAccess.cjs"
+      }
+    },
+    "./dataLakeService/lakeMemoryOwnerId": {
+      "import": {
+        "types": "./dist/dataLakeService/lakeMemoryOwnerId.d.mts",
+        "default": "./dist/dataLakeService/lakeMemoryOwnerId.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/lakeMemoryOwnerId.d.cts",
+        "default": "./dist/dataLakeService/lakeMemoryOwnerId.cjs"
+      }
+    },
     "./dataLakeService/authorizeLakeManage": {
       "import": {
         "types": "./dist/dataLakeService/authorizeLakeManage.d.mts",

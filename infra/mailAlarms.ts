@@ -1,6 +1,5 @@
 /**
  * Alarm on outbound email sends the mail transport rejects (sign-in codes included).
- * See infra/signup-code-send-alarm.md.
  */
 
 import { isMonitoredStage } from '@bike4mind/infra';

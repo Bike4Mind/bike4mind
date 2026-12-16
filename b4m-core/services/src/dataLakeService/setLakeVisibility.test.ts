@@ -57,3 +57,15 @@ describe('setLakeVisibility - registry lake keys stay org-scoped', () => {
     expect(db.dataLakes.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake1', organizationId: 'orgA' }));
   });
 });
+
+describe('setLakeVisibility - platform lakes carry no organization', () => {
+  it('refuses organization visibility, even for an admin', async () => {
+    const db = makeDb(lake({ ownerKind: 'platform', organizationId: undefined }));
+    await expect(
+      setLakeVisibility({ userId: 'admin', isAdmin: true, organizationId: 'orgA' }, 'lake1', 'organization', {
+        db,
+      } as never)
+    ).rejects.toThrow(/belongs to no organization/);
+    expect(db.dataLakes.update).not.toHaveBeenCalled();
+  });
+});

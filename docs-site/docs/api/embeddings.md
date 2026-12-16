@@ -10,6 +10,9 @@ You create text vectors with `POST /api/v1/embeddings` and discover the availabl
 `GET /api/v1/embedding-models`. Authenticate with an API key carrying `ai:generate`, or a JWT.
 Use your deployment's base URL; the hosted URL is `https://app.bike4mind.com/api/v1`.
 
+For every field, see **AI** in the [API reference](https://app.bike4mind.com/api/v1/docs). This page covers
+how the endpoints behave.
+
 ## Discover models
 
 ```bash
@@ -17,10 +20,9 @@ curl https://app.bike4mind.com/api/v1/embedding-models \
   -H 'Authorization: Bearer <your-api-key>'
 ```
 
-The `models` array lists the models registered for your resolved provider credentials. Each entry
-contains `id`, `display_name`, `provider`, `dimensions`, `max_input_tokens`, `supports_input_type`,
-and `pricing.usd_per_million_input_tokens`. A model with no published credit rate is left out, since
-the embeddings endpoint refuses it. The list is returned whole, without pagination.
+The `models` array lists the models registered for your resolved provider credentials, with each
+model's dimensions, input limit, task-hint support and price. A model with no published credit rate
+is left out, since the embeddings endpoint refuses it. The list is returned whole, without pagination.
 
 Dimensions have one of three forms:
 
@@ -42,11 +44,10 @@ curl https://app.bike4mind.com/api/v1/embeddings \
   -d '{"model":"text-embedding-3-small","input":["A quiet cycling route"],"dimensions":512}'
 ```
 
-The response follows the OpenAI embeddings shape: `object: "list"`, one entry in `data` per input,
-`model`, and `usage.prompt_tokens` / `usage.total_tokens`. Each entry has `object: "embedding"`,
-its input `index`, and an `embedding` array. Billing reserves credits before the provider call,
-refunds on provider failure and settles using provider-reported input tokens when available.
-For providers without a local tokenizer, the reservation includes an estimation margin.
+The response follows the OpenAI embeddings shape, with one entry in `data` per input. Billing
+reserves credits before the provider call, refunds on provider failure and settles using
+provider-reported input tokens when available. For providers without a local tokenizer, the
+reservation includes an estimation margin.
 
 ### OpenAI SDK
 
@@ -101,13 +102,5 @@ Each input must fit the selected model's `max_input_tokens`. A request accepts a
 1,536 dimensions permits at most 128 inputs. Split larger jobs into several requests.
 
 Errors use the shared Bike4Mind error envelope with an `error` message, rather than OpenAI's error
-body. See [Error Handling](./errors.md).
-
-| Status | Meaning                                                                                            |
-| ------ | -------------------------------------------------------------------------------------------------- |
-| `401`  | Invalid API credentials, or `provider_rejected` for a refused provider credential                  |
-| `403`  | Your API key lacks the required scope                                                              |
-| `422`  | Invalid input/model/dimensions, a limit was exceeded, no published rate, or `insufficient_credits` |
-| `429`  | Rate limit exceeded                                                                                |
-| `502`  | Provider request failed; reserved credits are refunded                                             |
-| `503`  | `provider_not_configured`: the requested provider is unavailable                                   |
+body. For each status code and `errorCode`, see
+`POST /api/v1/embeddings` in the [API reference](https://app.bike4mind.com/api/v1/docs).

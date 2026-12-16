@@ -5,6 +5,7 @@ import {
   lakeMatchesAccess,
   normalizeEntitlementKey,
   toDataLakeConfig,
+  isUnreleasedPlatformLake,
   type DataLakeMembershipScope,
   type IAdminSettingsRepository,
   type IDataLakeAccessGrantRepository,
@@ -726,6 +727,7 @@ export async function getDynamicDataLakeAccess(
   const isPublicOnlyReach = (dl: DataLakeConfig): boolean =>
     dynamicIds.has(dl.id) &&
     dl.isPublic === true &&
+    !isUnreleasedPlatformLake(dl) &&
     !ownedDynamicIds.has(dl.id) &&
     !grantedDynamicIds.has(dl.id) &&
     !(dl.organizationId && memberOrgIds.has(String(dl.organizationId))) &&

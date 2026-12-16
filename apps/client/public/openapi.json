@@ -23255,6 +23255,18 @@
             "exclusiveMinimum": 0,
             "maximum": 50
           },
+          "kbMaxSearches": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Knowledge-base searches allowed per completion. Absent uses the default of 3."
+          },
+          "kbMaxRetrieves": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Knowledge-base retrieves allowed per completion. Absent uses the default of 2."
+          },
           "autoNamePlaceholder": {
             "type": "string"
           },
@@ -25341,6 +25353,7 @@
                         "lake_inactive",
                         "spend_frozen",
                         "schedule_paused",
+                        "platform_budget_exhausted",
                         null
                       ],
                       "description": "Set when the outcome is `skipped`."
@@ -25665,6 +25678,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26148,6 +26162,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26464,6 +26479,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26934,6 +26950,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."

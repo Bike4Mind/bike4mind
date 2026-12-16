@@ -80,6 +80,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   ],
   'apps/workers/src/cron/creditLotSweep.ts': [['subtractCredits(', 'expiry of a stale credit lot, not metered spend']],
   'apps/workers/src/dataLakes/runLakeResearch.ts': [
+    ['recordOperationalUsage(', 'record-only under the platform principal (no debit)'],
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the run'],
   ],
   'apps/workers/src/emailIngestion/emailAnalyzer.ts': [

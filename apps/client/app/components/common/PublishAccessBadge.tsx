@@ -95,12 +95,19 @@ export function isPublishAccess(value: string): value is PublishAccess {
 }
 
 interface PublishAccessBadgeProps extends AccessSource {
+  /** Further live pages behind this one, shown as `+N`; omitted or 0 shows nothing. */
+  moreCount?: number;
   'data-testid'?: string;
 }
 
 /** One chip saying who can open the artifact. Icon and word are always both present, so the state
  *  never depends on color alone; a gate on a non-public page adds its icon after the word. */
-export function PublishAccessBadge({ visibility, gateKind, 'data-testid': testId }: PublishAccessBadgeProps) {
+export function PublishAccessBadge({
+  visibility,
+  gateKind,
+  moreCount = 0,
+  'data-testid': testId,
+}: PublishAccessBadgeProps) {
   const theme = useTheme();
   const mode = theme.palette.mode;
   const access = getPublishAccess({ visibility, gateKind });
@@ -124,7 +131,7 @@ export function PublishAccessBadge({ visibility, gateKind, 'data-testid': testId
         data-access={access}
         data-link-gate={linkGate}
       >
-        {label}
+        {moreCount > 0 ? `${label} +${moreCount}` : label}
       </Chip>
     </Tooltip>
   );

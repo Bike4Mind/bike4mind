@@ -3,6 +3,7 @@ import { UpdateDataLakeRequestInput, normalizeEntitlementKey } from '@bike4mind/
 import { secureParameters, BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, isEffectiveOwner, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { gateWriteWidensReadership } from './lakeGateWideningRule';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -37,6 +38,11 @@ export const updateDataLake = async (
   parameters: UpdateDataLakeParams,
   { db, logger }: UpdateDataLakeAdapters
 ): Promise<IDataLakeDocument> => {
+  // Defence in depth: the route's request schema does not accept this field, so it never arrives from a request.
+  // Checked on the raw input because the schema strips unknown keys. Only the platform endpoints set the budget.
+  if ((parameters as Record<string, unknown>).researchBudgetMonthlyUsd !== undefined) {
+    throw new BadRequestError('The research budget of a data lake cannot be changed here');
+  }
   const params = secureParameters(parameters, UpdateDataLakeRequestInput);
 
   const existing = await db.dataLakes.findById(dataLakeId);
@@ -51,6 +57,15 @@ export const updateDataLake = async (
   const grants = await loadActiveLakeGrants(existing, { db });
   if (!canManageLake(existing, actor, grants)) {
     throw new BadRequestError('You do not have permission to update this data lake');
+  }
+
+  // A platform lake's gates are the platform's to set: a curator manages content, not who may read it.
+  if (
+    isPlatformLake(existing) &&
+    !actor.isAdmin &&
+    (params.requiredUserTag != null || params.requiredEntitlement != null)
+  ) {
+    throw new BadRequestError('You do not have permission to change who can read this data lake');
   }
 
   // Mirror the setLakeVisibility guardrail from the other side so the "public => no gate"

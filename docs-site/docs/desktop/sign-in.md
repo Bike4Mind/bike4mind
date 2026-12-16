@@ -2,6 +2,7 @@
 title: Sign in to Desktop
 description: Sign in to Bike4Mind Desktop, connect to a self-hosted server, or use local models without an account
 sidebar_position: 3
+last_reviewed: 2026-12-16
 tags: [desktop, sign-in, self-hosted]
 ---
 
@@ -15,7 +16,7 @@ Desktop signs in to a Bike4Mind server through your browser. By default that ser
 2. Your browser opens a Bike4Mind page, and Desktop shows a code under **Your code**. Approve this device in the browser.
 3. If the browser does not open, visit the address Desktop shows and enter the code.
 
-Desktop stores your sign-in encrypted with your operating system's keychain. If no keychain is available, as on some Linux setups, Desktop says so: you stay signed in until you quit and sign in again next time. Credentials are never written to disk in plain text.
+Desktop stores your sign-in encrypted with your operating system's keychain. If no OS keychain is available, Desktop says so on the sign-in screen: your sign-in cannot be saved securely, you stay signed in until you quit, and you sign in again next time. It also says credentials are never written to disk in plain text.
 
 ### Accept policies or finish two-factor setup
 
@@ -36,6 +37,6 @@ Desktop keeps a separate sign-in for each server. Switching back to a server you
 
 ## Use local models without signing in
 
-On the signed-out screen, select **Use local models** to chat and code with models running in [Ollama](https://ollama.com/download) on your computer. You do not need a Bike4Mind account. If Ollama is not running, Desktop says "Ollama is not running on this computer" and offers **Start Ollama**. The **Models** screen also offers **Install Ollama**.
+On the signed-out screen, select **Use local models** to chat with models running in [Ollama](https://ollama.com/download) on your computer. You do not need a Bike4Mind account. If Ollama is not running, Desktop says "Ollama is not running on this computer" and offers **Start Ollama** when Desktop can start it. When Desktop cannot find Ollama, the **Models** screen offers **Install Ollama**, which opens the download page.
 
-See [Local models](./local-models.md) to find, download, and tune models. Sign in later from the account menu to add hosted models.
+See [Local models](./local-models.md) to find, download, and tune models. Sign in later from the account menu.

@@ -9,7 +9,7 @@ import type {
 } from '@bike4mind/common';
 import { BadRequestError, normalizeId } from '@bike4mind/utils';
 import { resolveEffectiveOwnerIds, type LakeGrant, type ManageActor } from './manageRule';
-import { assertLakeGrantable } from './assertLakeAccess';
+import { assertLakeGrantable, isPlatformLake } from './assertLakeAccess';
 import {
   isOrgOwnershipCandidate,
   resolveLakeTransferAuthority,
@@ -123,6 +123,9 @@ export async function authorizeLakeTransfer(
 ): Promise<LakeTransferAuthorization> {
   // Fallback lakes have no document and no createdByUserId to seed from - grants are refused.
   assertLakeGrantable(lake);
+  if (isPlatformLake(lake)) {
+    throw new BadRequestError('A platform data lake cannot be transferred');
+  }
 
   const lakeOrg = normalizeId(lake.organizationId);
   // Shared with the candidate listing behind the transfer picker, so the option set a manager is

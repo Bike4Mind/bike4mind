@@ -202,6 +202,8 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     citationStyle: { type: String, enum: ['named', 'indexed'], required: false },
     temperature: { type: Number, required: false },
     maxToolCalls: { type: Number, required: false, min: 1 },
+    kbMaxSearches: { type: Number, required: false, min: 1, max: 10 },
+    kbMaxRetrieves: { type: Number, required: false, min: 1, max: 10 },
     autoNamePlaceholder: { type: String, required: false },
     tutorial: {
       type: new Schema(

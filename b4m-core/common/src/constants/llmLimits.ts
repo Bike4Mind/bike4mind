@@ -12,6 +12,19 @@ export const MAX_THINKING_BUDGET_TOKENS = 32_000;
  */
 export const MAX_TOOL_CALLS_CEILING = 50;
 
+/** Per-completion caps on the knowledge-base tools; a session may override them within the bounds. */
+export const KB_TOOL_LIMIT_MIN = 1;
+export const KB_TOOL_LIMIT_MAX = 10;
+export const DEFAULT_KB_MAX_SEARCHES = 3;
+export const DEFAULT_KB_MAX_RETRIEVES = 2;
+
+/** The session's override when it is an integer within bounds, else the default. */
+export function resolveKbToolLimit(override: number | undefined, fallback: number): number {
+  return Number.isInteger(override) && override! >= KB_TOOL_LIMIT_MIN && override! <= KB_TOOL_LIMIT_MAX
+    ? (override as number)
+    : fallback;
+}
+
 /**
  * Deep Research ceilings, matching what the settings modal and research tasks offer. Bounded at
  * the request schemas and clamped in performDeepResearch, so no caller can run past them.

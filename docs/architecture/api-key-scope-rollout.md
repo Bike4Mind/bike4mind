@@ -130,13 +130,7 @@ an assert in this family has to follow:
   to protect, and it would do so from inside a route whose door said it was in a grace
   period.
 
-Hearth's own equivalent, `assertHearthWriteScope`, is a narrower cousin, not an instance
-of this pattern: it checks `hearth:write` directly rather than via `decideScopeGate`, so
-it does NOT honor `API_KEY_SCOPE_STAGING`, and it separately special-cases `admin:*`
-(`scopes.includes(ApiKeyScope.ADMIN)`) - something the data-lake asserts deliberately
-never do, since `admin:*` is excluded from this family's scopes precisely so it stays
-unstageable-but-absent rather than unstageable-and-listed. Build on `assertApiKeyScope`
-for a new family; do not copy Hearth's shape.
+Build on `assertApiKeyScope` for a new family.
 
 Do not list `admin:*` among a family's `requiredScopes` while it is rolling out. A route
 is in its grace period only while EVERY scope it accepts is staged, and `admin:*` can
@@ -222,11 +216,9 @@ everything. Two preconditions, both surfaced in the tool's own output:
 - **The window covered the full 90 days.** The 7- and 30-day options exist for a quick
   look, and a key that fires monthly or quarterly leaves no trace in them. An empty
   short-window run is an absence of evidence, and the tool labels it as one.
-- **The prefix is under the `baseApi` gate.** `ApiKeyUsageLog` has exactly one writer -
-  `apiKeyAuth`, on `baseApi`'s response hook. Routes served by `verifyApiKey` log
-  nothing, so a preflight over them can only ever return zero keys. The tool rejects a
-  prefix that sits entirely inside one of those surfaces, and names them when a broader
-  prefix merely contains one.
+- **The prefix is under the `baseApi` gate**, where the tool's evidence comes from. The tool rejects a
+  prefix that sits entirely outside it, and names the outside surfaces when a broader prefix merely
+  contains one.
 
 When both hold and the result is empty, there is no grandfathered population and the
 whole staging sequence below can be skipped: declare the gate and enforce in one step.
@@ -264,13 +256,9 @@ credential minted with that exact scope, or to an endpoint that shipped with its
 from the start, so nothing there was ever grandfathered. A contract route declaring a
 brand-new scope is a brand-new endpoint with no keys in circulation.
 
-The preflight inherits that same boundary, because its evidence comes from the
-`baseApi` gate's logging: `ApiKeyUsageLog` is written by `apiKeyAuth` and by nothing
-else, so `verifyApiKey`-served paths produce no rows at all. This matters more for the
-preflight than for staging - a missing staging path is a documented non-need, whereas a
-silent zero would read as a positive finding. It does not stay silent: the tool refuses
-a prefix under `/api/ai/v1` or `/api/embed` outright, rather than answering "no keys"
-to a question it cannot see.
+The preflight has that same boundary, because its evidence comes from the `baseApi` gate. The
+tool refuses a prefix under `/api/ai/v1` or `/api/embed` outright, rather than answering "no
+keys".
 
 ## The rollout
 

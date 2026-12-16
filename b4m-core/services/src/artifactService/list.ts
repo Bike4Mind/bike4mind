@@ -4,9 +4,13 @@ import {
   ArtifactLiveStatusFilterSchema,
   type ArtifactAccessLevel,
   type ArtifactListFacets,
+  type ArtifactListArtifactRow,
   type ArtifactListItem,
+  type ArtifactListPageRow,
   type ArtifactListResponse,
+  type ArtifactListSortBy,
   type ArtifactLiveState,
+  type ArtifactLiveStatusFilter,
   type IArtifactDocument,
   type IArtifactRepository,
 } from '@bike4mind/common';
@@ -32,6 +36,11 @@ const listArtifactsSchema = z.object({
   access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
   /** Also return the filter-chip counts. Off by default: they cost extra queries over the whole library. */
   facets: z.boolean().prefault(false),
+  /**
+   * Also return the owner's live pages that have no live artifact row (replies, files, orphaned
+   * bundles), and order every row live first. Off by default, so other callers keep the old list.
+   */
+  includePages: z.boolean().prefault(false),
   limit: z.number().min(1).max(100).prefault(20),
   offset: z.number().min(0).prefault(0),
   sortBy: ArtifactListSortBySchema.prefault('updatedAt'),
@@ -61,29 +70,71 @@ export type ArtifactSourceReader = {
   findProjectNames(userId: string, ids: string[]): Promise<Map<string, string | null>>;
 };
 
+/** What the merged library query narrows by. Filters are Mongo-shaped, as IArtifactRepository's are. */
+export type ArtifactLibraryQueryInput = {
+  ownerId: string;
+  /** The artifact rows' filter, without the type clause (which also narrows page rows). */
+  artifactFilter: Record<string, unknown>;
+  types?: string[];
+  /** The raw search text, for page rows; artifact rows search through `$text` in `artifactFilter`. */
+  search?: string;
+  liveStatus?: ArtifactLiveStatusFilter;
+  access?: ArtifactAccessLevel[];
+  /** False when an artifact-only filter is set, since a page row has none of those attributes. */
+  includePageRows: boolean;
+  sortBy: ArtifactListSortBy;
+  sortOrder: 'asc' | 'desc';
+  limit: number;
+  offset: number;
+  facets: boolean;
+};
+
+/** A merged-library row before its source is resolved. */
+export type ArtifactLibraryEntry =
+  | Omit<ArtifactListArtifactRow, 'sourceExists' | 'sourceName'>
+  | Omit<ArtifactListPageRow, 'sourceExists' | 'sourceName'>;
+
+/**
+ * The merged library: artifacts plus live pages with no live artifact row, ordered live first, in
+ * one database round trip for the page, its total and (when asked) its facets.
+ */
+export type ArtifactLibraryQuery = {
+  listLibrary(
+    input: ArtifactLibraryQueryInput
+  ): Promise<{ rows: ArtifactLibraryEntry[]; total: number; facets?: ArtifactListFacets }>;
+  /** Artifact counts per type over `filter`. One query. */
+  countArtifactsByType(filter: Record<string, unknown>): Promise<Record<string, number>>;
+};
+
 interface ListArtifactsAdapters {
   db: {
     artifacts: IArtifactRepository;
   };
   liveState: ArtifactLiveStateReader;
   sources: ArtifactSourceReader;
+  library: ArtifactLibraryQuery;
 }
 
 const ACCESS_LEVELS = ArtifactAccessLevelSchema.options;
+
+type ListArtifactsParams = z.output<typeof listArtifactsSchema>;
 
 /**
  * Lists a user's artifacts with filtering, database-side sort and paging, and each row's live
  * state and source liveness. Query count is constant per page: the page and its total, plus one
  * live-state lookup and at most two source lookups for the page's rows, plus one live-page index
- * read and two library-wide reads when a live filter or facets are asked for.
+ * read and three library-wide reads when a live filter or facets are asked for. With
+ * `includePages`, the page, total and facets are one library query instead.
  */
 export const list = async (
   userId: string,
   parameters: ListArtifactsParameters,
   adapters: ListArtifactsAdapters
 ): Promise<ArtifactListResponse> => {
-  const { db, liveState, sources } = adapters;
   const params = secureParameters(parameters, listArtifactsSchema);
+  if (params.includePages) return listWithPages(userId, params, adapters);
+
+  const { db, liveState, sources, library } = adapters;
   const { liveStatus, access, facets, limit, offset, sortBy, sortOrder } = params;
 
   const baseFilter = buildBaseFilter(userId, params);
@@ -98,11 +149,66 @@ export const list = async (
   const [artifacts, total, facetCounts] = await Promise.all([
     db.artifacts.find(filter, { sort, skip: offset, limit }),
     db.artifacts.count(filter),
-    facets ? countFacets(db.artifacts, baseFilter, livePublications) : Promise.resolve(undefined),
+    facets
+      ? countFacets(db.artifacts, library, baseFilter, withoutType(baseFilter), livePublications)
+      : Promise.resolve(undefined),
   ]);
 
   const items = await attachRowState(userId, artifacts, liveState, sources);
 
+  return toResponse(items, total, limit, offset, facetCounts);
+};
+
+/** Artifact-only attributes: a page row has none of them, so setting one leaves page rows out. */
+function hasArtifactOnlyFilter(params: ListArtifactsParams): boolean {
+  const { status, visibility, projectId, sessionId, identifier, tags, includeDeleted } = params;
+  return (
+    status !== undefined ||
+    visibility !== undefined ||
+    !!projectId ||
+    !!sessionId ||
+    identifier !== undefined ||
+    (tags?.length ?? 0) > 0 ||
+    includeDeleted
+  );
+}
+
+async function listWithPages(
+  userId: string,
+  params: ListArtifactsParams,
+  adapters: ListArtifactsAdapters
+): Promise<ArtifactListResponse> {
+  const { type, search, liveStatus, access, facets, limit, offset, sortBy, sortOrder } = params;
+  const {
+    rows,
+    total,
+    facets: facetCounts,
+  } = await adapters.library.listLibrary({
+    ownerId: userId,
+    artifactFilter: withoutType(buildBaseFilter(userId, params)),
+    types: type === undefined ? undefined : Array.isArray(type) ? type : [type],
+    search: search || undefined,
+    liveStatus,
+    access: access === undefined ? undefined : Array.isArray(access) ? access : [access],
+    includePageRows: !hasArtifactOnlyFilter(params),
+    sortBy,
+    sortOrder,
+    limit,
+    offset,
+    facets,
+  });
+
+  const items = await attachLibrarySources(userId, rows, adapters.sources);
+  return toResponse(items, total, limit, offset, facets ? facetCounts : undefined);
+}
+
+function toResponse(
+  items: ArtifactListItem[],
+  total: number,
+  limit: number,
+  offset: number,
+  facets: ArtifactListFacets | undefined
+): ArtifactListResponse {
   return {
     artifacts: items,
     pagination: {
@@ -111,11 +217,16 @@ export const list = async (
       offset,
       hasMore: offset + limit < total,
     },
-    ...(facetCounts ? { facets: facetCounts } : {}),
+    ...(facets ? { facets } : {}),
   };
-};
+}
 
-function buildBaseFilter(userId: string, params: z.output<typeof listArtifactsSchema>): Record<string, unknown> {
+function withoutType(filter: Record<string, unknown>): Record<string, unknown> {
+  const { type: _type, ...rest } = filter;
+  return rest;
+}
+
+function buildBaseFilter(userId: string, params: ListArtifactsParams): Record<string, unknown> {
   const { type, status, visibility, projectId, sessionId, identifier, tags, excludeTags, search, includeDeleted } =
     params;
   const filter: Record<string, unknown> = { userId };
@@ -158,14 +269,18 @@ function applyLiveFilter(
   return { ...baseFilter, id: { $in: uniqueArtifactIds(matching) } };
 }
 
+/** `byType` drops the type filter as well, so each type chip shows what selecting it would return. */
 async function countFacets(
   artifacts: IArtifactRepository,
+  library: ArtifactLibraryQuery,
   baseFilter: Record<string, unknown>,
+  untypedFilter: Record<string, unknown>,
   livePublications: ArtifactLivePublication[]
 ): Promise<ArtifactListFacets> {
-  const [all, liveRows] = await Promise.all([
+  const [all, liveRows, byType] = await Promise.all([
     artifacts.count(baseFilter),
     artifacts.find({ ...baseFilter, id: { $in: uniqueArtifactIds(livePublications) } }, { id: 1 }),
+    library.countArtifactsByType(untypedFilter),
   ]);
   const liveMatchIds = new Set(liveRows.map(row => row.id));
 
@@ -178,7 +293,7 @@ async function countFacets(
     number
   >;
 
-  return { all, live: liveMatchIds.size, notPublished: all - liveMatchIds.size, byAccess };
+  return { all, live: liveMatchIds.size, notPublished: all - liveMatchIds.size, byAccess, byType };
 }
 
 async function attachRowState(
@@ -219,10 +334,51 @@ async function attachRowState(
         : [null, null];
     return {
       ...artifact,
+      rowKind: 'artifact' as const,
       live: liveStates.get(artifact.id) ?? null,
       sourceExists: names && sourceId ? names.has(sourceId) : null,
       sourceName: names && sourceId ? (names.get(sourceId) ?? null) : null,
     };
+  });
+}
+
+/**
+ * Resolves the merged library's sources in at most one notebook and one project lookup: an
+ * artifact's notebook (or, with none, its project), and a reply page's notebook. Files and bundle
+ * pages have no source.
+ */
+async function attachLibrarySources(
+  userId: string,
+  rows: ArtifactLibraryEntry[],
+  sources: ArtifactSourceReader
+): Promise<ArtifactListItem[]> {
+  const sessionIdOf = (row: ArtifactLibraryEntry): string | undefined =>
+    row.rowKind === 'artifact'
+      ? row.sessionId || undefined
+      : row.page.source.kind === 'reply'
+        ? row.page.source.sessionId || undefined
+        : undefined;
+  const projectIdOf = (row: ArtifactLibraryEntry): string | undefined =>
+    row.rowKind === 'artifact' && !row.sessionId ? row.projectId || undefined : undefined;
+
+  const sessionIds = unique(rows.map(sessionIdOf).filter(isNonEmpty));
+  const projectIds = unique(rows.map(projectIdOf).filter(isNonEmpty));
+  const [sessionNames, projectNames] = await Promise.all([
+    sessionIds.length > 0 ? sources.findSessionNames(userId, sessionIds) : new Map<string, string | null>(),
+    projectIds.length > 0 ? sources.findProjectNames(userId, projectIds) : new Map<string, string | null>(),
+  ]);
+
+  return rows.map(row => {
+    const sessionId = sessionIdOf(row);
+    const projectId = projectIdOf(row);
+    const [names, sourceId] = sessionId
+      ? [sessionNames, sessionId]
+      : projectId
+        ? [projectNames, projectId]
+        : [null, null];
+    const sourceExists = names && sourceId ? names.has(sourceId) : null;
+    const sourceName = names && sourceId ? (names.get(sourceId) ?? null) : null;
+    return { ...row, sourceExists, sourceName };
   });
 }
 

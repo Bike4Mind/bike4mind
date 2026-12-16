@@ -323,8 +323,11 @@ export const isSubjectOwnedPersonalLake = (
   userId: string,
   organizationId: string | null | undefined,
   effectiveOwnerIds: readonly string[],
-  personalOrganizationIds: readonly string[]
+  personalOrganizationIds: readonly string[],
+  ownerKind: 'platform' | undefined
 ): boolean => {
+  // A platform lake belongs to the platform, whoever created or curated it.
+  if (ownerKind === 'platform') return false;
   if (organizationId) return personalOrganizationIds.includes(String(organizationId));
   return effectiveOwnerIds.length === 1 && effectiveOwnerIds[0] === userId;
 };
@@ -348,7 +351,16 @@ export async function purgePersonalLakeById(
       role: z.enum(['owner', 'curator', 'reader']),
     });
     await assertLease();
-    const lake = z.object({ createdByUserId: z.string(), datalakeTag: z.string().min(1) }).parse(record);
+    const lake = z
+      .object({
+        createdByUserId: z.string(),
+        datalakeTag: z.string().min(1),
+        ownerKind: z
+          .literal('platform')
+          .nullish()
+          .transform(kind => kind ?? undefined),
+      })
+      .parse(record);
     const dataLakeId = String(record._id);
     const grants = await grantsCollection
       .find(
@@ -365,7 +377,9 @@ export async function purgePersonalLakeById(
     );
     // Creator provenance cannot override a transfer. A co-owned/shared lake also has surviving
     // owners, so remove only this user's access later and leave its content and memory intact.
-    if (!isSubjectOwnedPersonalLake(userId, record.organizationId, owners, personalOrganizationIds)) return false;
+    if (!isSubjectOwnedPersonalLake(userId, record.organizationId, owners, personalOrganizationIds, lake.ownerKind)) {
+      return false;
+    }
     await assertLease();
     await lakes.updateOne({ _id: record._id }, { $currentDate: { updatedAt: true } }, { session });
     await memoryPrincipalKeyRepository.destroy('lake', lake.datalakeTag);

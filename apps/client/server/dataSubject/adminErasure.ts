@@ -1,5 +1,7 @@
 import {
+  ForbiddenError,
   NotFoundError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   assertCanActOnAdminTarget,
   type AdminErasurePreview,
   type AdminErasureState,
@@ -20,6 +22,9 @@ type AdminActor = Parameters<typeof assertCanActOnAdminTarget>[0];
 export async function findErasureTarget(actor: AdminActor, userId: unknown) {
   const user = typeof userId === 'string' && userId ? await userRepository.findById(userId) : null;
   if (!user) throw new NotFoundError('User not found');
+  if (String(user.id) === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new ForbiddenError('The platform lakes system user cannot be erased.');
+  }
   assertCanActOnAdminTarget(actor, user, 'erase the data of');
   return {
     user,

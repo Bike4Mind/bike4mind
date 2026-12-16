@@ -9,7 +9,6 @@ import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import CastleOutlinedIcon from '@mui/icons-material/CastleOutlined';
 import Diversity3OutlinedIcon from '@mui/icons-material/Diversity3Outlined';
-import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
 import FunctionsIcon from '@mui/icons-material/Functions';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
@@ -315,23 +314,6 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
       };
     }),
     {
-      // Live Artifacts (published shares) are the product's lead-gen surface -
-      // a first-class destination instead of Profile -> Live Artifacts (3 clicks deep).
-      key: 'published',
-      priority: 0,
-      label: t('sidenav.published', 'Live Artifacts'),
-      icon: (
-        <NavIcon>
-          <PublicOutlinedIcon sx={{ fontSize: '18px' }} />
-        </NavIcon>
-      ),
-      isActive: location.pathname === '/profile' && (location.search as { tab?: string }).tab === 'published',
-      onClick: () => {
-        closeOnMobile();
-        navigate({ to: '/profile', search: { tab: 'published' } });
-      },
-    },
-    {
       key: 'projects',
       priority: 3,
       label: t('projects.projects'),
@@ -368,9 +350,10 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         ]
       : []),
     {
-      // Everything the user saved as an artifact (notebook, project or API), published or not.
+      // Everything the user made or published, live pages first. It took over Live Artifacts, the
+      // product's lead-gen surface, so it keeps that row's top priority rather than folding into More.
       key: 'artifacts',
-      priority: 4,
+      priority: 0,
       label: t('sidenav.artifacts', 'Artifacts'),
       icon: (
         <NavIcon>
