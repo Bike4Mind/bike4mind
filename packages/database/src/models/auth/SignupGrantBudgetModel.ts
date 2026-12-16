@@ -78,7 +78,7 @@ export const signupGrantBudgetRepository: SignupGrantBudgetRepository = {
         const updated = await SignupGrantBudgetDayModel.findOneAndUpdate(
           { _id: day, spent: { $lte: headroom }, reservedIds: { $ne: transactionId } },
           { $inc: { spent: amount }, $addToSet: { reservedIds: transactionId } },
-          { upsert: true, new: true, ...detached }
+          { upsert: true, returnDocument: 'after', ...detached }
         ).lean();
         return updated ? { spent: updated.spent, fresh: true } : null;
       } catch (error) {

@@ -25,7 +25,7 @@ import { chargeStampedKnowledgeStorage, stampImportedKnowledgeRows } from './sto
 import { buildKnowledgeModerationDeps } from './knowledgeModerationDeps';
 import { withContext } from './utils';
 import { createOwnedArtifactSourceRefsGuard } from '../utils/artifactSourceRefsGuards';
-import type { ClientSession, FilterQuery } from 'mongoose';
+import type { ClientSession, CreateOptions, QueryFilter } from 'mongoose';
 import type {
   IArtifactContentDocument,
   IArtifactDocument,
@@ -90,7 +90,7 @@ export const createChatHistoryWrites = (session?: ClientSession) => {
       }));
       return Quest.bulkWrite(ops, { ...txn, skipValidation: true });
     },
-    deleteMany: async (filter: FilterQuery<IChatHistoryItemDocument>) => {
+    deleteMany: async (filter: QueryFilter<IChatHistoryItemDocument>) => {
       // Hard delete: the soft-delete default leaves the rows with their ids, so the replacement
       // insert in bulkCreate collides with the documents it supersedes.
       return Quest.deleteMany(filter, { ...txn, hardDelete: true });
@@ -107,7 +107,8 @@ export const createChatHistoryWrites = (session?: ClientSession) => {
  */
 const withSession = <T>(
   session: ClientSession | undefined,
-  model: { create: (docs: unknown[], options: Record<string, unknown>) => Promise<unknown[]> }
+  // Method syntax: each model's create takes its own document type, which this port does not name.
+  model: { create(docs: unknown[], options: CreateOptions): Promise<unknown[]> }
 ) => ({
   // Same presence-check hazard as createChatHistoryWrites: `{ session: undefined }` escapes the
   // transaction rather than being ignored, so the key has to be absent.

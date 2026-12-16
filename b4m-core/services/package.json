@@ -1315,7 +1315,7 @@
     "@vitest/coverage-v8": "^4.1.12",
     "@vitest/ui": "^4.1.12",
     "mailparser": "^3.12.4",
-    "mongoose": "^8.24.10",
+    "mongoose": "^9.13.6",
     "tsdown": "^0.22.3",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
@@ -1324,6 +1324,6 @@
     "@vscode/ripgrep": "^1.18.0"
   },
   "peerDependencies": {
-    "mongoose": "^8.22.1"
+    "mongoose": "^9.13.6"
   }
 }

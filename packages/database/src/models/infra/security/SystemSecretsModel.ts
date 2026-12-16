@@ -110,7 +110,7 @@ class SystemSecretRepository extends BaseRepository<ISystemSecretDocument> imple
       },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     );
@@ -131,7 +131,7 @@ class SystemSecretRepository extends BaseRepository<ISystemSecretDocument> imple
       }
     }
 
-    const result = await this.model.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+    const result = await this.model.findByIdAndUpdate(id, data, { returnDocument: 'after', runValidators: true });
     return result?.toJSON() as unknown as ISystemSecretDocument | null;
   }
 

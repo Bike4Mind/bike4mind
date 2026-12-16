@@ -108,7 +108,7 @@ export const AutoContainmentDecisionSchema: Schema<IAutoContainmentDecisionDocum
   );
 
 /** Graduated decisions whose holds may be on accounts: a failed one can have applied some before it failed. */
-const HOLDING_FILTER = {
+const HOLDING_FILTER: mongoose.QueryFilter<IAutoContainmentDecisionDocument> = {
   tier: { $in: INTERVENTION_TIERS.filter(tier => tier !== 'contain') },
   outcome: { $in: ['intervened', 'failed'] },
 };
@@ -230,7 +230,7 @@ export class AutoContainmentDecisionRepository {
         ],
       },
       { $set: { outcome: 'pending', mode, decidedAt: now } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanDecision>();
     return doc ? toItem(doc) : null;
   }
@@ -270,7 +270,7 @@ export class AutoContainmentDecisionRepository {
           releaseCondition: condition,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<LeanDecision>();
     return doc ? toItem(doc) : null;
   }

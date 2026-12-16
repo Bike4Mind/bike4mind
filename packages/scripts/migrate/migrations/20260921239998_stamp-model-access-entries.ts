@@ -1,6 +1,7 @@
 import { canonicalApprovalJson } from '@bike4mind/common';
 import { AdminAuditLogModel, AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 const LOG = '[stamp-model-access-entries]';
 const SETTING_NAME = 'llmModelConfigurations';
@@ -27,7 +28,7 @@ const migration: MigrationFile = {
   name: 'stamp-model-access-entries',
 
   up: async () => {
-    const setting = (await AdminSettings.findOne({ settingName: SETTING_NAME }).lean()) as {
+    const setting = (await AdminSettings.findOne(settingNameFilter(SETTING_NAME)).lean()) as {
       settingValue?: unknown;
       updatedAt?: Date;
     } | null;
@@ -67,7 +68,7 @@ const migration: MigrationFile = {
     let written = 0;
     for (const id of unstamped) {
       const result = await AdminSettings.updateOne(
-        { settingName: SETTING_NAME, settingValue: { $elemMatch: { id, updatedAt: null } } },
+        settingNameFilter(SETTING_NAME, { settingValue: { $elemMatch: { id, updatedAt: null } } }),
         { $set: { 'settingValue.$[entry].updatedAt': stamps.get(id) ?? fallback } },
         { arrayFilters: [{ 'entry.id': id, 'entry.updatedAt': null }] }
       );

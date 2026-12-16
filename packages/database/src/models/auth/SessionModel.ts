@@ -497,7 +497,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { openaiConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity.
@@ -516,7 +516,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { claudeConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // See `upsertByOpenaiConversationId` above.
     if (this.ctx) {
@@ -715,7 +715,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -732,7 +732,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -754,7 +754,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -766,7 +766,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -823,7 +823,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       .lean();
     if (untagged.length === 0) return 0;
 
-    const Quest = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
+    const Quest: Model<unknown> = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
     // `distinct` collapses a notebook's many quests to one entry, so the length IS the notebook
     // count - no second pass needed.
     const taggable = await Quest.distinct('sessionId', {
@@ -847,7 +847,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const before = await this.sessionModel.findOneAndUpdate(
       { _id: sessionId, voiceSessionStartedAt: startedAt, voiceBilledCredits: { $exists: true } },
       { $inc: { voiceBilledCredits: credits } },
-      { new: false, projection: { voiceBilledCredits: 1 } }
+      { returnDocument: 'before', projection: { voiceBilledCredits: 1 } }
     );
     return before ? (before.voiceBilledCredits ?? 0) : null;
   }
@@ -911,7 +911,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
             voiceLastActivityAt: { $max: ['$voiceLastActivityAt', at] },
           },
         },
-      ]
+      ],
+      { updatePipeline: true }
     );
     return matchedCount === 1;
   }
@@ -937,7 +938,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '', voiceMinimumCredits: '' },
       },
       {
-        new: false,
+        returnDocument: 'before',
         projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1, voiceMinimumCredits: 1 },
       }
     );
@@ -1051,7 +1052,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $or: [{ messageCount: { $exists: false } }, { messageCount: null }],
       },
       { $set: { messageCount } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     // If update succeeded, return our calculated count

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { AdminSettings } from '@bike4mind/database';
 import type { MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 import {
   isStoredToggleOn,
   signupGrantScheduleFromValues,
@@ -72,14 +73,16 @@ const migration: MigrationFile = {
       const settingValue = String(value);
       // A blank or invalid row is overwritten only if it still holds what was read.
       const result = raw.has(settingName)
-        ? await AdminSettings.updateOne({ settingName, settingValue: raw.get(settingName) }, { $set: { settingValue } })
+        ? await AdminSettings.updateOne(settingNameFilter(settingName, { settingValue: raw.get(settingName) }), {
+            $set: { settingValue },
+          })
         : tombstoned.has(settingName)
           ? await AdminSettings.collection.updateOne(
               { settingName, deletedAt: { $ne: null } },
               { $set: { settingValue, deletedAt: null } }
             )
           : await AdminSettings.updateOne(
-              { settingName },
+              settingNameFilter(settingName),
               { $setOnInsert: { settingName, settingValue } },
               { upsert: true }
             );

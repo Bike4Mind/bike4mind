@@ -41,6 +41,7 @@ it('fails without a transactional database instead of falling back to an unfence
       model: null,
       tokensUsed: null,
     })
-  ).rejects.toMatchObject({ code: 20 });
+    // Driver 7 rewraps a write's code-20 standalone rejection under its retryable-writes message.
+  ).rejects.toMatchObject({ originalError: { code: 20 } });
   expect(await EmailTriageItemModel.countDocuments()).toBe(0);
 });

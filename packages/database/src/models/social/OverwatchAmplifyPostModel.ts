@@ -103,7 +103,11 @@ class OverwatchAmplifyPostRepository extends BaseRepository<IOverwatchAmplifyPos
   }
 
   /** Idempotent upsert keyed on (platform, postId) - re-running the cron refreshes stats without duplicating. */
-  async upsertByPostId(platform: string, postId: string, data: Partial<IOverwatchAmplifyPostDocument>): Promise<void> {
+  async upsertByPostId(
+    platform: SocialPlatform,
+    postId: string,
+    data: Partial<IOverwatchAmplifyPostDocument>
+  ): Promise<void> {
     await this.model.updateOne(
       { platform, postId },
       { $set: { ...data, platform, postId, ingestedAt: new Date() } },

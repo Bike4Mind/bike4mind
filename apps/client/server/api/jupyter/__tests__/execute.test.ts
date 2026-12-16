@@ -248,7 +248,7 @@ describe('/api/jupyter/execute', () => {
             'jupyterNotebook.executedCells': 0,
           }),
         }),
-        { new: true }
+        { returnDocument: 'after' }
       );
     });
 

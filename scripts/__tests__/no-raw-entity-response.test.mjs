@@ -77,6 +77,42 @@ ruleTester.run('no-raw-entity-response', rule, {
   ],
 });
 
+// Typed against the installed mongoose, so a release that reshapes these results fails here instead of
+// silently passing them. The raw shape deliberately does not extend the entity base.
+const mongoosePreamble = `
+import type { Model } from 'mongoose';
+interface IMongoDocument { id: string }
+interface Job { userId: string; secret: string }
+interface Res { status(code: number): Res; json(body?: unknown): Res }
+declare const res: Res;
+declare const Jobs: Model<Job>;
+async function handler() {
+  const hydrated = await Jobs.findOne().orFail();
+  const lean = await Jobs.findOne().orFail().lean();
+  const leanRows = await Jobs.find().lean();
+  const projected: Pick<typeof lean, 'userId'> = lean;
+  const omitted: Omit<typeof lean, 'secret'> = lean;
+`;
+const mongooseCase = code => `${mongoosePreamble}  ${code}\n}`;
+
+ruleTester.run('no-raw-entity-response with mongoose results', rule, {
+  valid: ['res.json({ userId: lean.userId });', 'res.json(projected);', 'res.json(omitted);'].map(code => ({
+    code: mongooseCase(code),
+    filename,
+  })),
+  invalid: [
+    'res.json(hydrated);',
+    'res.json(hydrated.toJSON());',
+    'res.json(hydrated.toObject());',
+    'res.json(lean);',
+    'res.json({ data: leanRows });',
+  ].map(code => ({
+    code: mongooseCase(code),
+    filename,
+    errors: [{ messageId: 'rawEntity', data: { method: 'json' } }],
+  })),
+});
+
 // The fixture declares its own IMongoDocument, so pin the rule's name to the real declaration.
 describe('ENTITY_BASE', () => {
   it('matches the entity base interface in @bike4mind/common', () => {

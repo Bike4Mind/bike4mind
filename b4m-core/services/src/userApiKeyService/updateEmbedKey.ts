@@ -25,6 +25,7 @@ const updateEmbedKeySchema = z.object({
   branding: EmbedBrandingSchema.optional(),
   // `[]` explicitly turns identified mode off for the key.
   identifiedClientIds: z.array(z.string().min(1).max(200)).max(10).optional(),
+  identifiedOnly: z.boolean().optional(),
 });
 
 export type UpdateEmbedKeyParameters = z.infer<typeof updateEmbedKeySchema>;
@@ -49,6 +50,7 @@ export interface UpdateEmbedKeyResult {
   agentId?: string;
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
+  identifiedOnly?: boolean;
   branding?: {
     primaryColor?: string;
     logoUrl?: string;
@@ -110,6 +112,7 @@ export const updateEmbedKey = async (
   if (params.allowedOrigins !== undefined) patch.allowedOrigins = params.allowedOrigins;
   if (params.branding !== undefined) patch.branding = params.branding;
   if (params.identifiedClientIds !== undefined) patch.identifiedClientIds = [...new Set(params.identifiedClientIds)];
+  if (params.identifiedOnly !== undefined) patch.identifiedOnly = params.identifiedOnly;
 
   Object.assign(apiKey, patch);
   await db.userApiKeys.update(patch);
@@ -120,6 +123,7 @@ export const updateEmbedKey = async (
     agentId: apiKey.agentId,
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
+    identifiedOnly: apiKey.identifiedOnly,
     branding: apiKey.branding,
   };
 };

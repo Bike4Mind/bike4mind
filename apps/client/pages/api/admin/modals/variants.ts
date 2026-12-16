@@ -103,7 +103,7 @@ const handler = adminApi({
       const updated = await ModalModel.findByIdAndUpdate(
         modalId,
         { $set: { variants, ...topLevelSync } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       ).lean();
       if (!updated) throw new NotFoundError('Modal not found');
 
@@ -140,7 +140,7 @@ const handler = adminApi({
         ? { $unset: { variants: '' } }
         : { $unset: { variants: '' }, $set: { title: '', subtitle: '', description: '' } };
 
-      const updated = await ModalModel.findByIdAndUpdate(modalId, updateOp, { new: true }).lean();
+      const updated = await ModalModel.findByIdAndUpdate(modalId, updateOp, { returnDocument: 'after' }).lean();
       if (!updated) throw new NotFoundError('Modal not found');
 
       // No variants map means the unset changed nothing, so there is nothing to audit.

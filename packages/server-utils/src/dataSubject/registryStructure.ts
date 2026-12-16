@@ -158,7 +158,7 @@ export function assertEntryStructure(modelName: string, registry: DataHolderRegi
   if (!mongoose.modelNames().includes(modelName)) {
     return fail('is not a registered Mongoose model; the module that classifies it must also import its model');
   }
-  const { schema } = mongoose.model(modelName);
+  const { schema } = mongoose.model<unknown>(modelName);
   const mismatch = discriminatorMismatch(modelName, holder);
   if (mismatch) return fail(mismatch);
 
@@ -190,7 +190,7 @@ export function assertEntryStructure(modelName: string, registry: DataHolderRegi
     const parentKey = holder.parentKey ?? '_id';
     if (!mongoose.modelNames().includes(holder.parent))
       return fail(`parent "${holder.parent}" is not a registered model`);
-    if (!schemaDeclaresPath(mongoose.model(holder.parent).schema, parentKey)) {
+    if (!schemaDeclaresPath(mongoose.model<unknown>(holder.parent).schema, parentKey)) {
       return fail(`parentKey "${parentKey}" is not declared by the schema of "${holder.parent}"`);
     }
   }

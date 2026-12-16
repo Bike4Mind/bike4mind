@@ -38,7 +38,7 @@ describe('organizationService.update - Manager Permissions', () => {
       shareable: {
         findUpdateAccessById: vi.fn().mockResolvedValue(mockOrganization),
       },
-      // Mirror findOneAndUpdate({ new: true }): the real repo returns the full merged
+      // Mirror findOneAndUpdate({ returnDocument: 'after' }): the real repo returns the full merged
       // document, not just the $set partial the service now passes.
       update: vi.fn().mockImplementation(org => Promise.resolve({ ...mockOrganization, ...org })),
       findById: vi.fn().mockResolvedValue(mockOrganization),

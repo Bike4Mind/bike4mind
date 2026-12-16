@@ -360,7 +360,7 @@ export const updateSession = async (sessionData: Partial<ISession> & { id: strin
   return await Session.findOneAndUpdate(
     { _id: sessionData.id, ...accessibleBy(ability, Permission.update).ofType(SessionModel) },
     { $set: { ...updateFields, lastUpdated: new Date() } },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 };
 

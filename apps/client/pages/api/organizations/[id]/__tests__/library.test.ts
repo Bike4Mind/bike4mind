@@ -120,7 +120,7 @@ describe('organization library management API', () => {
     expect(h.update).toHaveBeenCalledWith(
       { _id: ID, organizationId: 'org-a' },
       { $set: { pinned: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     h.remove.mockReturnValue({ select: vi.fn().mockResolvedValue(null) });
     await expect(run('delete', { itemId: ID })).rejects.toThrow('Library item not found');

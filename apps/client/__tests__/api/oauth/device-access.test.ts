@@ -121,7 +121,7 @@ describe.each(['b4m-cli', 'b4m-desktop', 'b4m-host', undefined])('device access 
     expect(mocks.transition).toHaveBeenLastCalledWith(
       { _id: 'device-1', status: 'pending' },
       { $set: expect.objectContaining({ status: 'approved', userId: user.id }) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     mocks.access.mockClear().mockResolvedValue(false);
     const denied = await invoke(verifyHandler, { user_code: 'ABCD', action: 'deny' });
@@ -130,7 +130,7 @@ describe.each(['b4m-cli', 'b4m-desktop', 'b4m-host', undefined])('device access 
     expect(mocks.transition).toHaveBeenLastCalledWith(
       { _id: 'device-1', status: 'pending' },
       { $set: expect.objectContaining({ status: 'denied', userId: null }) },
-      { new: false }
+      { returnDocument: 'before' }
     );
   });
 

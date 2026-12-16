@@ -215,7 +215,9 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         this.isModified(key)
       )
     ) {
-      const previous = this.isNew ? undefined : await this.$model().findById(this._id).lean<BoundContent>();
+      const previous: BoundContent | null | undefined = this.isNew
+        ? undefined
+        : await this.$model().findById(this._id).lean();
       await assertContentSharing(content, previous ?? {});
     }
     if (this.isNew && (content.sessionIds?.length || content.fileIds?.length)) {
@@ -240,7 +242,7 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
       await assertSharingChange(current, changes);
     }
   });
-  schema.pre('bulkWrite', function (next, operations: unknown[]) {
+  schema.pre('bulkWrite', function (operations: unknown[]) {
     for (const operation of operations) {
       if (!isRecord(operation)) continue;
       for (const kind of ['updateOne', 'updateMany']) {
@@ -259,7 +261,6 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         throw new ForbiddenError('Shared or organization-bound content must be created through the model.');
       }
     }
-    next();
   });
 }
 

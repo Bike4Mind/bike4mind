@@ -103,7 +103,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
   const firstClaim = await User.findOneAndUpdate(
     { ...dueFilter(userId, now), 'deletion.purgeStartedAt': null, ...noLiveExport },
     { $set: { ...lease, 'deletion.purgeStartedAt': new Date() } },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
   if (firstClaim) return firstClaim;
 
@@ -118,7 +118,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
       ],
     },
     { $set: lease },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
 }
 
