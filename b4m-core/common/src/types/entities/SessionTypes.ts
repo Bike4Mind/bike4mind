@@ -992,6 +992,9 @@ export interface ISession {
    * Neutral default (unset) = the engine's normal unbounded tool loop.
    */
   maxToolCalls?: number;
+  /** Per-session overrides of the knowledge-base tools' per-completion caps, integers 1-10; unset keeps the defaults (3 and 2). */
+  kbMaxSearches?: number;
+  kbMaxRetrieves?: number;
   /**
    * Fields the user set explicitly that a contributed workspace may own. On that workspace its resolver
    * still decides them; moving or copying off it keeps them (see `WorkspaceSessionSettingsTable` in

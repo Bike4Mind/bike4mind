@@ -23255,6 +23255,18 @@
             "exclusiveMinimum": 0,
             "maximum": 50
           },
+          "kbMaxSearches": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Knowledge-base searches allowed per completion. Absent uses the default of 3."
+          },
+          "kbMaxRetrieves": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Knowledge-base retrieves allowed per completion. Absent uses the default of 2."
+          },
           "autoNamePlaceholder": {
             "type": "string"
           },
