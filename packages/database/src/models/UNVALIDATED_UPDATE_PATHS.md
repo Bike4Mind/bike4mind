@@ -2,8 +2,8 @@
 
 Mongoose runs schema validators (`enum`, `maxlength`, `minlength`, `min`, `max`, `match`) on `create` and
 `save` only. An update (`findOneAndUpdate`, `updateOne`, `updateMany`, `findByIdAndUpdate`) reaches them only
-when the call passes `runValidators`, or when the model gates the path in a pre-update hook. Any other
-update that writes a constrained path relies on the gate listed here.
+when the call passes `runValidators`, or when the model gates the path in a pre-update hook. This file records the gate for each
+literal update listed below.
 
 This file lists every constrained schema path that a literal update call under `src/models` writes, and the
 gate that actually protects it. `src/__test__/unvalidatedUpdatePaths/unvalidatedUpdatePaths.test.ts`
