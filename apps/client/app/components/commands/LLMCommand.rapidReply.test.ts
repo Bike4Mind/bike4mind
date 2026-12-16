@@ -30,6 +30,9 @@ const args = (currentSession: { id: string } | null): HandlerArgs =>
     sendJsonMessage: vi.fn(),
   }) as unknown as HandlerArgs;
 
+// The composer defaults to turns; this suite covers the legacy /api/ai/llm path.
+beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
+
 describe('handleLLMCommand - id-less rapid-reply registration', () => {
   let settleRapidReply: () => void;
 

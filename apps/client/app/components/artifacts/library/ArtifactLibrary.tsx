@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from '@tanstack/react-router';
 import {
   Alert,
@@ -18,69 +18,125 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
-import type { ArtifactAccessLevel, ArtifactListFacets, ArtifactListSortBy } from '@bike4mind/common';
+import type { ArtifactAccessLevel, ArtifactListFacets } from '@bike4mind/common';
 import { useArtifactLibrary } from '@client/app/hooks/data/artifacts';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useArtifactLibraryView, type ArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
-import { FacetChip, FacetGroup } from '@client/app/components/common/FacetGroup';
 import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
 import { ArtifactLibraryTable, ArtifactLibraryTableSkeleton } from './ArtifactLibraryTable';
 import { ArtifactLibraryGrid, ArtifactLibraryGridSkeleton } from './ArtifactLibraryGrid';
+import { ArtifactFilterPopover, type FilterGroup } from './ArtifactFilterPopover';
+import { StatusSegments } from './StatusSegments';
 import { useArtifactActions } from './useArtifactActions';
+import {
+  ARTIFACT_LIBRARY_SORTS,
+  ARTIFACT_TYPE_CHIPS,
+  DEFAULT_ARTIFACT_LIBRARY_SORT,
+  apiTypesFor,
+  type ArtifactLibrarySearch,
+  type ArtifactLibrarySortKey,
+  type ArtifactLibraryStatus,
+  type ArtifactTypeChipValue,
+} from './artifactLibrarySearch';
 
-type SortKey = 'updated' | 'newest' | 'title' | 'type';
+/** The access options the spec names. Domain- and project-gated pages still count toward Live. */
+const ACCESS_OPTIONS: ArtifactAccessLevel[] = ['public', 'passphrase', 'organization', 'private'];
 
-const SORTS: Record<SortKey, { label: string; sortBy: ArtifactListSortBy; sortOrder: 'asc' | 'desc' }> = {
-  updated: { label: 'Last updated', sortBy: 'updatedAt', sortOrder: 'desc' },
-  newest: { label: 'Newest', sortBy: 'createdAt', sortOrder: 'desc' },
-  title: { label: 'Title A-Z', sortBy: 'title', sortOrder: 'asc' },
-  type: { label: 'Type', sortBy: 'type', sortOrder: 'asc' },
+/** Replies and files are live pages only, so their options show only where they could match. */
+const PAGE_TYPE_CHIPS: ReadonlySet<ArtifactTypeChipValue> = new Set(['reply', 'file']);
+
+const toggle = <T,>(values: readonly T[] | undefined, value: T): T[] =>
+  values?.includes(value) ? values.filter(existing => existing !== value) : [...(values ?? []), value];
+
+const typeCount = (facets: ArtifactListFacets | undefined, types: readonly string[]) =>
+  facets ? types.reduce((sum, type) => sum + (facets.byType[type] ?? 0), 0) : undefined;
+
+/** `/` focuses the search from anywhere on the page that is not already taking text. */
+function useSlashToFocus(input: React.RefObject<HTMLInputElement | null>) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [input]);
+}
+
+export type ArtifactLibraryProps = {
+  /** The filters, held in the `/artifacts` URL. */
+  search: ArtifactLibrarySearch;
+  onSearchChange: (next: ArtifactLibrarySearch) => void;
+  /** The page title, set on the search's line of the toolbar. */
+  heading?: React.ReactNode;
 };
 
-type StatusFilter = 'all' | 'live' | 'notPublished';
+/**
+ * Resolves the status filter. An explicit `?show=` (or its alias `?status=`) wins. With none, the list opens on Live and
+ * falls back to All once the first page's facets say there is no live page; until then the caller
+ * shows the skeleton, so All never flashes before Live.
+ */
+export function useDefaultStatus(explicit: ArtifactLibraryStatus | undefined, liveFacet: number | undefined) {
+  const [fallback, setFallback] = useState<ArtifactLibraryStatus | null>(null);
+  useEffect(() => {
+    if (explicit === undefined && fallback === null && liveFacet !== undefined) {
+      setFallback(liveFacet > 0 ? 'live' : 'all');
+    }
+  }, [explicit, fallback, liveFacet]);
+  return {
+    status: explicit ?? fallback ?? 'live',
+    resolving: explicit === undefined && fallback === null,
+    /** The default landed on All: the empty Live page still on screen is not All's answer. */
+    fellBackToAll: explicit === undefined && fallback === 'all',
+  };
+}
 
-const STATUS_CHIPS: Array<{ value: StatusFilter; label: string; count: (facets: ArtifactListFacets) => number }> = [
-  { value: 'all', label: 'All', count: facets => facets.all },
-  { value: 'live', label: 'Live', count: facets => facets.live },
-  { value: 'notPublished', label: 'Not published', count: facets => facets.notPublished },
-];
-
-/** The access chips the spec names. Domain- and project-gated pages still count toward Live. */
-const ACCESS_CHIPS: Array<{ value: ArtifactAccessLevel; label: string }> = [
-  { value: 'passphrase', label: PUBLISH_ACCESS_META.passphrase.label },
-  { value: 'public', label: PUBLISH_ACCESS_META.public.label },
-  { value: 'organization', label: PUBLISH_ACCESS_META.organization.label },
-  { value: 'private', label: PUBLISH_ACCESS_META.private.label },
-];
-
-/** "Diagram" is mermaid, "Chart" is recharts and "Code" is code plus python. */
-const TYPE_CHIPS: Array<{ value: string; label: string; types: string[] }> = [
-  { value: 'html', label: 'HTML', types: ['html'] },
-  { value: 'react', label: 'React', types: ['react'] },
-  { value: 'diagram', label: 'Diagram', types: ['mermaid'] },
-  { value: 'chart', label: 'Chart', types: ['recharts'] },
-  { value: 'code', label: 'Code', types: ['code', 'python'] },
-];
-
-const toggle = <T,>(values: T[], value: T): T[] =>
-  values.includes(value) ? values.filter(existing => existing !== value) : [...values, value];
-
-const withCount = (label: string, count: number | undefined) => (count === undefined ? label : `${label} ${count}`);
-
-/** The signed-in user's artifacts: search, filter, sort, list or grid, and every action on each one. */
-export const ArtifactLibrary: React.FC = () => {
-  const { value: search, debouncedValue: debouncedSearch, setValue: setSearch } = useDebounceValue('', 300);
-  const [sortKey, setSortKey] = useState<SortKey>('updated');
-  const [status, setStatus] = useState<StatusFilter>('all');
-  const [access, setAccess] = useState<ArtifactAccessLevel[]>([]);
-  const [typeChips, setTypeChips] = useState<string[]>([]);
+/** The signed-in user's artifacts and live pages: search, filter, sort, list or grid, and every action on each one. */
+export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filters, onSearchChange, heading }) => {
+  const {
+    value: search,
+    debouncedValue: debouncedSearch,
+    setValue: setSearch,
+    setValueImmediately: resetSearch,
+  } = useDebounceValue(filters.q ?? '', 300);
+  const sortKey: ArtifactLibrarySortKey = filters.sortKey ?? DEFAULT_ARTIFACT_LIBRARY_SORT;
+  const access = filters.access ?? [];
+  const typeChips = filters.type ?? [];
   const view = useArtifactLibraryView(state => state.view);
   const setView = useArtifactLibraryView(state => state.setView);
   const actions = useArtifactActions();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useSlashToFocus(searchInputRef);
 
+  const update = (patch: Partial<ArtifactLibrarySearch>) => onSearchChange({ ...filters, ...patch });
+
+  // Two-way sync between the input and the URL's `q`. Each side acts only when its own value
+  // changes, so a route change is never mistaken for an edit and written back over itself.
   const query = debouncedSearch.trim();
-  const { sortBy, sortOrder } = SORTS[sortKey];
-  const types = TYPE_CHIPS.filter(chip => typeChips.includes(chip.value)).flatMap(chip => chip.types);
+  const routeQ = filters.q ?? '';
+  const seenRouteQ = useRef(routeQ);
+  useEffect(() => {
+    if (routeQ === seenRouteQ.current) return;
+    seenRouteQ.current = routeQ;
+    // Our own write echoing back is a no-op; anything else is a navigation, and drops a pending edit.
+    if (routeQ !== query) resetSearch(routeQ);
+  }, [routeQ, query, resetSearch]);
+
+  // The URL takes the search once it settles; a chip clicked meanwhile keeps it, since the write
+  // spreads the current filters.
+  const seenQuery = useRef<string | null>(null);
+  useEffect(() => {
+    if (query === seenQuery.current) return;
+    seenQuery.current = query;
+    if (routeQ !== query) onSearchChange({ ...filters, q: query || undefined });
+  }, [query, routeQ, filters, onSearchChange]);
+
+  const [liveFacet, setLiveFacet] = useState<number | undefined>(undefined);
+  const { status, resolving, fellBackToAll } = useDefaultStatus(filters.show, liveFacet);
+  const { sortBy, sortOrder } = ARTIFACT_LIBRARY_SORTS[sortKey];
   const {
     data,
     error,
@@ -96,39 +152,84 @@ export const ArtifactLibrary: React.FC = () => {
     sortBy,
     sortOrder,
     liveStatus: status === 'all' ? undefined : status,
-    access,
-    type: types,
+    access: status === 'live' ? access : [],
+    type: apiTypesFor(typeChips),
     facets: true,
+    includePages: true,
   });
 
   // Offset paging over an updatedAt sort can return a row twice if it is edited between page loads.
   const artifacts = useMemo(() => {
     const seen = new Set<string>();
     return (data?.pages.flatMap(page => page.artifacts) ?? []).filter(artifact => {
-      if (seen.has(artifact.id)) return false;
-      seen.add(artifact.id);
+      const key = `${artifact.rowKind}:${artifact.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
       return true;
     });
   }, [data]);
   const facets = data?.pages[0]?.facets;
   const total = data?.pages[0]?.pagination.total ?? 0;
-  const isFiltering = Boolean(query) || status !== 'all' || access.length > 0 || typeChips.length > 0;
+  useEffect(() => {
+    if (facets) setLiveFacet(facets.live);
+  }, [facets]);
+
+  const hasFilters = Boolean(query) || access.length > 0 || typeChips.length > 0;
+  const isFiltering = hasFilters || status !== 'all';
 
   // Access narrows live pages only, so leaving Live for All or Not published drops it.
-  const selectStatus = (next: StatusFilter) => {
-    setStatus(next);
-    if (next !== 'live') setAccess([]);
-  };
+  const selectStatus = (next: ArtifactLibraryStatus) =>
+    update({ show: next, ...(next === 'live' ? {} : { access: undefined }) });
 
   const clearFilters = () => {
     setSearch('');
-    setStatus('all');
-    setAccess([]);
-    setTypeChips([]);
+    // `q` stays until the cleared input settles, or the search write above would put it back.
+    onSearchChange({ show: 'all', sortKey: filters.sortKey, q: filters.q });
   };
 
+  const visibleTypeChips = ARTIFACT_TYPE_CHIPS.filter(
+    chip =>
+      !PAGE_TYPE_CHIPS.has(chip.value) ||
+      typeChips.includes(chip.value) ||
+      (status !== 'notPublished' && (facets?.byType[chip.types[0]] ?? 0) > 0)
+  );
+
+  const filterGroups: FilterGroup[] = [
+    // Access narrows live pages only, so it is offered on Live once something is live. A level the URL
+    // carries is always listed, so an active filter can be seen and removed.
+    ...(status === 'live' && ((facets?.live ?? 0) > 0 || access.length > 0)
+      ? [
+          {
+            id: 'access',
+            label: 'Access',
+            options: [...new Set([...ACCESS_OPTIONS, ...access])].map(value => ({
+              value,
+              label: PUBLISH_ACCESS_META[value].label,
+              count: facets?.byAccess[value],
+            })),
+            selected: access,
+            onToggle: (value: string) => update({ access: toggle(filters.access, value as ArtifactAccessLevel) }),
+          },
+        ]
+      : []),
+    {
+      id: 'type',
+      label: 'Type',
+      options: visibleTypeChips.map(chip => ({
+        value: chip.value,
+        label: chip.label,
+        count: typeCount(facets, chip.types),
+      })),
+      selected: typeChips,
+      onToggle: (value: string) => update({ type: toggle(filters.type, value as ArtifactTypeChipValue) }),
+    },
+  ];
+
   const renderBody = () => {
-    if (isPending) return view === 'grid' ? <ArtifactLibraryGridSkeleton /> : <ArtifactLibraryTableSkeleton />;
+    const awaitingDefault = (resolving && !(facets && facets.live > 0)) || (fellBackToAll && isPlaceholderData);
+    if (isPending || (awaitingDefault && !error)) {
+      return view === 'grid' ? <ArtifactLibraryGridSkeleton /> : <ArtifactLibraryTableSkeleton />;
+    }
     if (error) {
       return (
         <Alert
@@ -152,131 +253,104 @@ export const ArtifactLibrary: React.FC = () => {
       );
     }
     if (artifacts.length === 0) {
+      if (status === 'live' && !hasFilters) return <NoLivePages onShowAll={() => selectStatus('all')} />;
       return isFiltering ? <NoMatches query={query} onClear={clearFilters} /> : <NoArtifacts />;
     }
     return view === 'grid' ? (
       <ArtifactLibraryGrid artifacts={artifacts} actions={actions} />
     ) : (
-      <ArtifactLibraryTable artifacts={artifacts} actions={actions} />
+      <ArtifactLibraryTable
+        artifacts={artifacts}
+        actions={actions}
+        groups={status === 'all' && facets ? { live: facets.live, notPublished: facets.notPublished } : undefined}
+      />
     );
   };
 
   return (
     <Stack spacing={2} data-testid="artifact-library" sx={{ minWidth: 0 }}>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 1,
-        }}
-      >
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5 }}>
+        {heading && <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>{heading}</Box>}
         <Input
-          placeholder="Search titles and descriptions"
+          placeholder="Search artifacts"
           startDecorator={<SearchIcon />}
+          endDecorator={
+            <Box
+              component="kbd"
+              aria-hidden
+              sx={{
+                fontFamily: 'body',
+                fontSize: 'xs',
+                color: 'text.tertiary',
+                px: 0.75,
+                borderRadius: 'xs',
+                border: '1px solid',
+                borderColor: 'divider',
+              }}
+            >
+              /
+            </Box>
+          }
           value={search}
           onChange={event => setSearch(event.target.value)}
-          sx={{ flex: '1 1 260px', maxWidth: { sm: 420 }, minWidth: 0 }}
-          slotProps={{ input: { 'data-testid': 'artifact-library-search-input', 'aria-label': 'Search artifacts' } }}
-        />
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1,
-            ml: { sm: 'auto' },
-            flex: { xs: '1 1 100%', sm: 'none' },
+          sx={{ flex: '1 1 260px', maxWidth: { sm: 360 }, minWidth: 0, ml: heading ? { sm: 'auto' } : undefined }}
+          slotProps={{
+            input: {
+              ref: searchInputRef,
+              'data-testid': 'artifact-library-search-input',
+              'aria-label': 'Search artifacts',
+              'aria-keyshortcuts': '/',
+            },
           }}
-        >
+        />
+      </Box>
+
+      <Box
+        sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 1, minWidth: 0 }}
+        data-testid="artifact-library-filters"
+      >
+        <Box sx={{ maxWidth: '100%', overflowX: 'auto' }}>
+          <StatusSegments value={status} onChange={selectStatus} facets={facets} />
+        </Box>
+        <ArtifactFilterPopover
+          groups={filterGroups}
+          onClearAll={() => update({ access: undefined, type: undefined })}
+        />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
           <Select
-            size="md"
+            size="sm"
+            variant="plain"
             value={sortKey}
-            onChange={(_event, value) => value && setSortKey(value)}
+            onChange={(_event, value) => value && update({ sortKey: value })}
             aria-label="Sort"
-            sx={{ minWidth: 150, flex: { xs: 1, sm: 'none' } }}
+            sx={{ minWidth: 140 }}
             slotProps={{ button: { 'data-testid': 'artifact-library-sort-select' } as Record<string, unknown> }}
           >
-            {(Object.keys(SORTS) as SortKey[]).map(key => (
+            {(Object.keys(ARTIFACT_LIBRARY_SORTS) as ArtifactLibrarySortKey[]).map(key => (
               <Option key={key} value={key}>
-                {SORTS[key].label}
+                {ARTIFACT_LIBRARY_SORTS[key].label}
               </Option>
             ))}
           </Select>
           <ToggleButtonGroup
+            size="sm"
             value={view}
             onChange={(_event, value: ArtifactLibraryView | null) => value && setView(value)}
             aria-label="View"
             data-testid="artifact-library-view-toggle"
           >
+            <Tooltip title="Gallery" size="sm">
+              <IconButton value="grid" aria-label="Grid">
+                <GridViewIcon />
+              </IconButton>
+            </Tooltip>
             <Tooltip title="List" size="sm">
               <IconButton value="list" aria-label="List">
                 <ViewListIcon />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Grid" size="sm">
-              <IconButton value="grid" aria-label="Grid">
-                <GridViewIcon />
-              </IconButton>
-            </Tooltip>
           </ToggleButtonGroup>
         </Box>
-      </Box>
-
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          columnGap: 2,
-          rowGap: 0.75,
-          flexWrap: { xs: 'nowrap', sm: 'wrap' },
-          overflowX: { xs: 'auto', sm: 'visible' },
-          pb: { xs: 0.5, sm: 0 },
-          minWidth: 0,
-        }}
-        data-testid="artifact-library-filters"
-      >
-        <FacetGroup label="Status" wrap={false} data-testid="artifact-library-facet-group-status">
-          {STATUS_CHIPS.map(chip => (
-            <FacetChip
-              key={chip.value}
-              selected={status === chip.value}
-              onToggle={() => selectStatus(chip.value)}
-              data-testid={`artifact-filter-status-${chip.value}`}
-            >
-              {withCount(chip.label, facets ? chip.count(facets) : undefined)}
-            </FacetChip>
-          ))}
-        </FacetGroup>
-        {facets && facets.live > 0 && (
-          <FacetGroup label="Access" wrap={false} data-testid="artifact-library-facet-group-access">
-            {ACCESS_CHIPS.map(chip => {
-              const { Icon } = PUBLISH_ACCESS_META[chip.value];
-              return (
-                <FacetChip
-                  key={chip.value}
-                  selected={access.includes(chip.value)}
-                  onToggle={() => setAccess(current => toggle(current, chip.value))}
-                  startDecorator={<Icon sx={{ fontSize: 13 }} />}
-                  data-testid={`artifact-filter-access-${chip.value}`}
-                >
-                  {withCount(chip.label, facets.byAccess[chip.value])}
-                </FacetChip>
-              );
-            })}
-          </FacetGroup>
-        )}
-        <FacetGroup label="Type" wrap={false} data-testid="artifact-library-facet-group-type">
-          {TYPE_CHIPS.map(chip => (
-            <FacetChip
-              key={chip.value}
-              selected={typeChips.includes(chip.value)}
-              onToggle={() => setTypeChips(current => toggle(current, chip.value))}
-              data-testid={`artifact-filter-type-${chip.value}`}
-            >
-              {chip.label}
-            </FacetChip>
-          ))}
-        </FacetGroup>
       </Box>
 
       {/* Stale rows stay on screen, dimmed and inert, while a filter or sort change loads. */}
@@ -348,6 +422,26 @@ function NoArtifacts() {
       </Typography>
       <Button component={RouterLink} to="/new" sx={{ mt: 1 }} data-testid="artifact-library-new-chat-btn">
         New chat
+      </Button>
+    </EmptyState>
+  );
+}
+
+function NoLivePages({ onShowAll }: { onShowAll: () => void }) {
+  return (
+    <EmptyState testId="artifact-library-empty-live">
+      <Typography level="title-md">No live pages yet</Typography>
+      <Typography level="body-sm" textColor="text.tertiary" sx={{ maxWidth: 460 }}>
+        Publish an artifact to get a link you can share.
+      </Typography>
+      <Button
+        variant="outlined"
+        color="neutral"
+        onClick={onShowAll}
+        sx={{ mt: 1 }}
+        data-testid="artifact-library-show-all-btn"
+      >
+        Show all
       </Button>
     </EmptyState>
   );

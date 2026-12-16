@@ -25,6 +25,7 @@ import { lakeMembershipScope, registryMembershipScope } from './lakeMembershipSc
 import { resolveLakeTeardownScope } from './lakeTeardownScope';
 import { lakeMembershipSignals, satisfiesMembershipScope } from './lakeMembership';
 import { loadPrefixArmCandidateLakes } from './prefixArmMembership';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { registryCandidateLakes } from './registryCandidateLakes';
 import { warnOnPrefixCollision } from './tagPrefixCollision';
 import { strictIndexRemove, type RetrievalIndexPort } from './ports';
@@ -234,7 +235,7 @@ export const cleanupDeletedDataLake = async (
   // (the memory API 400s on `lake`), leaving facts extracted from a deleted lake alive forever. A throw
   // here aborts the sweep so a DLQ retry re-runs it (shred is idempotent: destroyDek then markShredded).
   if (shredMemory && existing.datalakeTag && existing.createdByUserId) {
-    await shredMemory({ datalakeTag: existing.datalakeTag, ownerUserId: existing.createdByUserId });
+    await shredMemory({ datalakeTag: existing.datalakeTag, ownerUserId: lakeMemoryOwnerId(existing) });
   }
 
   // 1c. Release the lake's Drive connection BEFORE the file sweep, so the re-sync poll cannot claim

@@ -17,6 +17,7 @@ import { assertLakeWritable } from './assertLakeAccess';
 import { type ManageActor } from './manageRule';
 import { resolveCanManageLake } from './authorizeLakeManage';
 import { lakeMembershipScope } from './lakeMembershipScope';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { recordLakeMembershipChange, type LakeMembershipAuditAdapters } from './recordLakeMembershipChange';
 import { storedTagNames } from '../tagService/bulkTagNames';
 import {
@@ -233,7 +234,7 @@ export const removeFileFromLake = async (
   // not membership in this lake, and unaffected by this write.
   const { inLake, tagsToPull, contentTags } = lakeMembershipSignals(lake, file);
   if (!file || !inLake) {
-    if (file) await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+    if (file) await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
     // LOAD-BEARING for #2248's restore door: this refusal is the entire reason a removal record
     // (see removeFileFromDataLake) can never be minted for a file this lake never held - there is
     // no way to bootstrap one, since the only paths that make a file `inLake` in the first place
@@ -250,7 +251,7 @@ export const removeFileFromLake = async (
   // One atomic $pull for both signals. Two writes would leave a window - and on a crash, a
   // permanent state - where the meta-tag is gone but a prefixed tag still matches this lake.
   const pulled = await db.fabFiles.pullTagsByFabFileId(file.id, tagsToPull);
-  await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+  await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
   // Recorded AFTER the write lands, matching the auto-activate config event: the membership
   // change is the artifact, and it has already happened by the time this runs.
   //

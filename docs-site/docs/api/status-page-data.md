@@ -6,6 +6,8 @@ sidebar_position: 11
 
 # Status page data format
 
+These files are not part of the Bike4Mind API. They are not in the [API reference](https://app.bike4mind.com/api/v1/docs), they need no API key, and the API's [shared conventions](./reference.md) do not apply to them.
+
 The status page is rendered from a small set of public, read-only JSON files. You can read the same files from a script, a monitor or a dashboard. Files are served from `/api/status/<file>` on the app. The examples use `https://app.example.com` as the base URL; use your deployment's base URL.
 
 Every JSON file except `status.json` carries `schemaVersion`, currently `1`. Parse defensively: a newer publisher can add fields, so ignore keys you do not know instead of failing on them.

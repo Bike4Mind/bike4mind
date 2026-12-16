@@ -616,6 +616,9 @@ export const web = new sst.aws.Nextjs(
       // apps/client/server/auth/riskEvidence.ts reads Resource.riskEvidenceQueue.url directly to enqueue
       // refreshes; via sourceQueueUrls alone the key would not resolve on the Resource proxy.
       riskEvidenceQueue,
+      // researchTaskJobs reads Resource.researchEngineQueue.url directly, the same lookup the research worker
+      // uses; sourceQueueUrls is not linked there.
+      researchEngineQueue,
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),

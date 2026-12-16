@@ -1,55 +1,39 @@
 ---
-description: "Where to find the reference for each API surface, plus the base URL and shared conventions."
+title: API reference
+description: Where the generated API reference lives, how to find an endpoint's fields, status codes and scopes in it, and how list endpoints page.
+sidebar_position: 2
+last_reviewed: 2026-12-16
 ---
 
-# API Reference
+# API reference
 
-The two API surfaces have different references:
+**The API reference is [app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).** It is generated from the contracts that define the public endpoints, so use it, not the guides here, for an endpoint's parameters, fields and status codes. An endpoint that is not in it is not part of the public API.
 
-- **Completions API** (API key): the public, contract-generated reference is at [https://app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs), with the raw spec at [https://app.bike4mind.com/api/v1/openapi.json](https://app.bike4mind.com/api/v1/openapi.json). It lists every field and status code. See also [Completions API](./completions/index.md).
-- **Platform REST API** (JWT): the endpoints the web app itself uses. They are not individually documented here; see the sections below for conventions.
+The same reference as an OpenAPI document is at [app.bike4mind.com/api/v1/openapi.json](https://app.bike4mind.com/api/v1/openapi.json). A self-hosted instance serves both at the same paths on its own domain.
 
-## Base URL
+## What to look up there
 
-```text
-https://app.bike4mind.com/api
-```
-
-Self-hosted instances use their own domain.
-
-## Authentication
-
-Platform endpoints require a JWT unless noted otherwise:
-
-```http
-Authorization: Bearer <jwt-token>
-```
-
-See [Authentication & Authorization](./auth.md). Completions endpoints use API keys instead; create one from the Profile menu -> More -> API Keys.
-
-## Example
-
-List your agents (see [Agent System](./agents.md)):
-
-```bash
-curl https://app.bike4mind.com/api/agents \
-  -H "Authorization: Bearer $JWT_TOKEN"
-```
+- **Authentication, scopes, rate limits, credits, errors and async jobs**: the introduction at the top of the reference covers what all endpoints share.
+- **One endpoint**: pick its group in the sidebar, such as **AI** or **Functions**, then the endpoint.
+- **The scopes an endpoint needs**: read `x-required-scopes` in the OpenAPI document. The `403` response on the endpoint's page usually names them too. When several are listed, a key needs any one of them.
+- **The name to pass to the [TypeScript SDK](./sdk.md)**: `operationId` in the OpenAPI document.
 
 ## Pagination
 
-`GET /api/agents` accepts `page` (default 1) and `limit` (default 10) query parameters and returns `{ data, hasMore, total }`: the items for the page, whether more pages follow, and the total match count. The handler sets no maximum for `limit`.
+List endpoints that page use a cursor. Pass `limit` (1 to 100, default 25), read the items from `data`, then send `next_cursor` back as `cursor` until it is `null`:
+
+```bash
+curl "https://app.bike4mind.com/api/v1/agents?limit=50&cursor=<next_cursor>" \
+  -H "Authorization: Bearer $B4M_API_KEY"
+```
+
+A cursor is opaque and works only on the endpoint that issued it. A malformed cursor, or a `limit` out of range, answers `422`. When you change a filter, start again without a cursor.
 
 ## Bulk notebook actions
 
-A request to `/api/sessions/bulk` acts on at most 100 notebooks, whether you call it with a JWT or an API key. `DELETE` reads the ids from `sessionIds` and returns `400` with `At most 100 sessions can be deleted per request` above that. `POST` also returns `400` past 100 ids; for the `favorite` action the limit counts the distinct ids in `add` and `remove` together. To act on more notebooks, split the ids into batches of 100 and send one request per batch.
+`/api/sessions/bulk` is a web app endpoint and is not in the generated reference. A request to it acts on at most 100 notebooks, whether you call it with a JWT or an API key. `DELETE` reads the ids from `sessionIds` and returns `400` with `At most 100 sessions can be deleted per request` above that. `POST` also returns `400` past 100 ids; for the `favorite` action the limit counts the distinct ids in `add` and `remove` together. To act on more notebooks, split the ids into batches of 100 and send one request per batch.
 
-## Errors
+## Next steps
 
-Errors use standard HTTP statuses. See [Error Handling](./errors.md). Running out of credits is a 422 with `errorCode: "insufficient_credits"` (never 402).
-
-On the completions endpoint, a 403 with `required_scopes` means the key lacks a scope. Without it, the account may be suspended or under a dispute (contact support), or a JWT caller may need to enroll in MFA in the web app.
-
-## Real-time updates
-
-Real-time features use WebSockets rather than polling. See the [Agent System](./agents.md) page for the events agents emit.
+- [TypeScript SDK](./sdk.md) - call any endpoint in the reference with typed arguments.
+- [API documentation](./index.md) - the guides for each feature.

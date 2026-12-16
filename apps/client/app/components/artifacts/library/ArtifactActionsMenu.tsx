@@ -20,8 +20,10 @@ import DownloadIcon from '@mui/icons-material/Download';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
-import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import PublicIcon from '@mui/icons-material/Public';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { getArtifactFileExtension } from './artifactLibraryFormat';
+import { MenuShortcut, useMenuShortcuts } from './menuShortcut';
 import { displayTitle, type ArtifactActions, type ArtifactActionTarget } from './useArtifactActions';
 
 export type ArtifactActionsMenuProps = {
@@ -29,7 +31,7 @@ export type ArtifactActionsMenuProps = {
   actions: ArtifactActions;
   /** The notebook or project to open, or null when the source is missing or the artifact is standalone. */
   sourceLink: { kind: 'notebook' | 'project'; to: string } | null;
-  /** The list adds Open / Open in new tab and the publish items; the detail page has its own buttons for those. */
+  /** The list adds Open, Copy link, Share and the publish items; the detail page has its own buttons for those. */
   placement: 'row' | 'detail';
   'data-testid'?: string;
 };
@@ -46,9 +48,13 @@ export function ArtifactActionsMenu({
   const isRow = placement === 'row';
   const title = displayTitle(target.title);
   const detailPath = `/artifacts/${target.id}`;
+  const menu = useMenuShortcuts({
+    c: isRow && isLive ? () => void actions.copyLiveLink(target) : undefined,
+    r: () => actions.requestRename(target),
+  });
 
   return (
-    <Dropdown>
+    <Dropdown open={menu.open} onOpenChange={menu.onOpenChange}>
       <Tooltip title="More actions" size="sm">
         <MenuButton
           slots={{ root: IconButton }}
@@ -70,8 +76,9 @@ export function ArtifactActionsMenu({
       <Menu
         placement="bottom-end"
         size="sm"
-        sx={{ minWidth: 220, zIndex: 'var(--joy-zIndex-modal)' }}
+        sx={{ minWidth: 230, zIndex: 'var(--joy-zIndex-modal)' }}
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
+        onKeyDown={menu.onKeyDown}
         data-testid={testId ? `${testId}-list` : undefined}
       >
         {/* Joy's Menu passes props to its direct children, so these are listed one by one, not in a Fragment. */}
@@ -81,14 +88,7 @@ export function ArtifactActionsMenu({
               <ArticleOutlinedIcon />
             </ListItemDecorator>
             Open
-          </MenuItem>
-        )}
-        {isRow && (
-          <MenuItem component="a" href={detailPath} target="_blank" rel="noopener noreferrer">
-            <ListItemDecorator>
-              <OpenInNewIcon />
-            </ListItemDecorator>
-            Open in new tab
+            <MenuShortcut>{'\u21b5'}</MenuShortcut>
           </MenuItem>
         )}
         {isRow && isLive && (
@@ -96,15 +96,31 @@ export function ArtifactActionsMenu({
             <ListItemDecorator>
               <LinkIcon />
             </ListItemDecorator>
-            Copy live link
+            Copy link
+            <MenuShortcut>C</MenuShortcut>
           </MenuItem>
         )}
+        <MenuItem onClick={() => actions.requestRename(target)}>
+          <ListItemDecorator>
+            <DriveFileRenameOutlineIcon />
+          </ListItemDecorator>
+          Rename
+          <MenuShortcut>R</MenuShortcut>
+        </MenuItem>
         {isRow && isLive && (
           <MenuItem onClick={() => actions.manageAccess(target)}>
             <ListItemDecorator>
-              <ShieldOutlinedIcon />
+              <PublicIcon />
             </ListItemDecorator>
-            Manage access...
+            Share...
+          </MenuItem>
+        )}
+        {isRow && isLive && (
+          <MenuItem onClick={() => actions.pageSettings(target)} data-testid="artifact-row-menu-page-settings">
+            <ListItemDecorator>
+              <TuneRoundedIcon />
+            </ListItemDecorator>
+            Page settings...
           </MenuItem>
         )}
         {isRow && !isLive && (
@@ -115,13 +131,15 @@ export function ArtifactActionsMenu({
             Publish...
           </MenuItem>
         )}
-        {isRow && <ListDivider />}
-        <MenuItem onClick={() => actions.requestRename(target)}>
-          <ListItemDecorator>
-            <DriveFileRenameOutlineIcon />
-          </ListItemDecorator>
-          Rename
-        </MenuItem>
+        <ListDivider />
+        {isRow && (
+          <MenuItem component="a" href={detailPath} target="_blank" rel="noopener noreferrer">
+            <ListItemDecorator>
+              <OpenInNewIcon />
+            </ListItemDecorator>
+            Open in new tab
+          </MenuItem>
+        )}
         <MenuItem onClick={() => void actions.download(target)}>
           <ListItemDecorator>
             <DownloadIcon />
@@ -139,7 +157,6 @@ export function ArtifactActionsMenu({
             Open source {sourceLink.kind}
           </MenuItem>
         )}
-        <ListDivider />
         {isLive && (
           <MenuItem onClick={() => actions.requestUnpublish(target)}>
             <ListItemDecorator>
@@ -148,6 +165,7 @@ export function ArtifactActionsMenu({
             Unpublish
           </MenuItem>
         )}
+        <ListDivider />
         <MenuItem color="danger" onClick={() => actions.requestDelete(target)}>
           <ListItemDecorator sx={{ color: 'inherit' }}>
             <DeleteIcon />

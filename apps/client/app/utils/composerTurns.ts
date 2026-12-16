@@ -9,19 +9,19 @@ import type {
 } from '@bike4mind/common';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-/** Opt-in switch for sending composer turns through POST /api/v1/turns instead of /api/ai/llm. */
+/** Set to 'false' to force the legacy POST /api/ai/llm path; any other value sends composer turns through POST /api/v1/turns. */
 export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
 
 export const isComposerViaTurnsEnabled = (): boolean => {
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) === 'true';
+    return typeof window === 'undefined' || window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 };
 
-// Same-origin only: the ChatCompletion service's direct URL (`sseTurnsUrl`) has no CORS handling for this
-// route, so local and self-host browsers cannot reach turns through it yet.
+// Same-origin only: hosted serves this path via the CloudFront router, local and self-host via the
+// next.config rewrite to pages/api/turns-proxy.ts.
 const TURNS_PATH = '/api/v1/turns';
 // Any authenticated route works: a 401 on it runs the shared axios refresh-and-retry that fetch lacks.
 const TOKEN_REFRESH_PROBE_PATH = '/api/v1/client-config';

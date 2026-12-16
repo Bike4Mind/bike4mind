@@ -13,7 +13,11 @@ const TYPE_LABEL: Partial<Record<ArtifactType, string>> = {
   code: 'Code',
 };
 
+/** Live pages that are not artifacts: published chat replies and files (ArtifactListPageRow.type). */
+const PAGE_TYPE_LABEL: Record<string, string> = { reply: 'Reply', file: 'File' };
+
 export function getArtifactTypeLabel(type: string): string {
+  if (Object.hasOwn(PAGE_TYPE_LABEL, type)) return PAGE_TYPE_LABEL[type];
   return TYPE_LABEL[type as ArtifactType] ?? 'Code';
 }
 
@@ -55,4 +59,29 @@ export function formatArtifactDate(value: Date | string, now: Date = new Date())
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' }),
   });
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** `just now`, `5m ago`, `2h ago`, `3d ago` under a week, then formatArtifactDate (`Dec 9`). */
+export function formatRelativeDate(value: Date | string, now: Date = new Date()): string {
+  const elapsed = now.getTime() - new Date(value).getTime();
+  if (elapsed < MINUTE) return 'just now';
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m ago`;
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h ago`;
+  if (elapsed < 7 * DAY) return `${Math.floor(elapsed / DAY)}d ago`;
+  return formatArtifactDate(value, now);
+}
+
+/**
+ * The live URL as the list shows it: host, the first two path segments, an ellipsis and the last
+ * segment (`app.bike4mind.com/p/u/\u2026/my-slug`). Copy always copies the full URL.
+ */
+export function shortLiveUrl(url: string, origin: string = window.location.origin): string {
+  const parsed = new URL(url, origin);
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const path = segments.length > 3 ? [...segments.slice(0, 2), '\u2026', segments[segments.length - 1]] : segments;
+  return [parsed.host, ...path].join('/');
 }

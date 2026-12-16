@@ -58,7 +58,7 @@ Method: the page was run in a real browser against a private copy of the local d
 | B9 | **Dashboard and Analytics count different events.** | Dashboard drops API-key-used rows and non-string counter names (`server/admin/getActivitySummary.ts:20-23`); Analytics does not. | Same metric, two totals. |
 | B10 | **Staff and test accounts are counted as users.** | DAU excludes staff only by the `NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS` email regex; no `isAdmin`, `isSystem`, `isSynthetic` or suspended filter anywhere on the page. Runtime: "Internal Team: 0 users" while all three active users were admins or e2e fixtures. | DAU and "most active users" are inflated by staff, test and bot accounts. |
 | B11 | **"Most active users" ranks by credits, not activity.** | Runtime: the top entry had 576 credits and **0 events**, while "Total Active Users" counted 2. | A user can be "most active" without being active. |
-| B12 | **CSV export is malformed for some rows.** | `app/hooks/useExportToCSV.ts:34` quotes a value only when it contains a comma, so metadata JSON with quotes breaks the row; no formula-injection guard. | Broken rows in a spreadsheet; a cell starting with `=` executes. |
+| B12 | **CSV export is malformed for some rows.** | `app/hooks/useExportToCSV.ts:34` quotes a value only when it contains a comma, so metadata JSON with quotes breaks the row. | Broken rows in a spreadsheet. |
 | B13 | **Slow on tiny data.** | Runtime: 7 days of daily reports took 9.5 s, 30 days took 23.5 s on about 120 events (one aggregation plus one LLM call per uncached day, run one after another; `counterLogs.ts:579-662`). | See S1 for production. |
 
 ### 2.2 Suspected (needs a production check)

@@ -2,7 +2,6 @@
  * Signup abuse alarms on the Next.js server log group: sign-in code sends (hourly ceiling from
  * SIGNUP_CODE_SEND_ALARM_PER_HOUR, unset: no hourly alarm; 5-minute burst ceiling from
  * SIGNUP_CODE_SEND_ALARM_PER_5MIN) and user API key creation (API_KEY_CREATE_ALARM_PER_5MIN).
- * See infra/signup-code-send-alarm.md.
  */
 
 import { web } from './web';

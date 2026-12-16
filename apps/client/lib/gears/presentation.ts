@@ -63,7 +63,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Turn any artifact into a shareable web page - public, passphrase-protected, or restricted to email domains you choose.',
     cta: 'See how publishing works',
-    ctaAction: 'navigate:/profile?tab=published',
+    ctaAction: 'navigate:/artifacts?status=live',
   },
   hearth: {
     title: 'Hearth',

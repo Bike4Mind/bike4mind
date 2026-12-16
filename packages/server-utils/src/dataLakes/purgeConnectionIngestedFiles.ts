@@ -74,7 +74,12 @@ async function sweep(
   logger: PurgeConnectionLogger
 ): Promise<void> {
   if (files.length === 0) return;
-  const purgingLake = { id: lake.id, datalakeTag: lake.datalakeTag, createdByUserId: lake.createdByUserId };
+  const purgingLake = {
+    id: lake.id,
+    datalakeTag: lake.datalakeTag,
+    createdByUserId: lake.createdByUserId,
+    ownerKind: lake.ownerKind,
+  };
   await dataLakeService.purgeDataLakeConnectionFiles(dataLakeService.lakeMembershipScope(lake), files, {
     db: {
       fabFiles: fabFileRepository,

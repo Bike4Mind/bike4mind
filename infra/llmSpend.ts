@@ -6,7 +6,6 @@
  * warn LLM_SPEND_WARN_USD_PER_HOUR, LLM_SPEND_WARN_USD_PER_HOUR_ANTHROPIC) plus hourly and 5-minute
  * ceilings on young-account spend (YOUNG_ACCOUNT_SPEND_ALARM_USD_PER_HOUR, YOUNG_ACCOUNT_SPEND_WARN_USD_PER_HOUR,
  * LLM_SPEND_YOUNG_ACCOUNT_ALARM_USD_PER_5MIN), and a count of completions that cost more than the balance could pay.
- * See infra/signup-code-send-alarm.md.
  */
 
 import { dlqAlarmTopic } from './dlqAlarms';

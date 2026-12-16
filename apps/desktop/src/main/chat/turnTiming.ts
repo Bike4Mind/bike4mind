@@ -122,7 +122,7 @@ const FIRST_KEY: Record<RoundFrameKind, FirstFrameKey> = {
 /**
  * Splits one round's wait into phases, so a long "Waiting for the model..." can be put down to
  * our own work, a silent provider, or tool arguments that only arrive once complete. Created at
- * the moment the request goes out. See apps/desktop/docs/model-wait-findings.md.
+ * the moment the request goes out.
  */
 export function createRoundProbe(turnStartedAt: number | undefined, now: () => number = Date.now) {
   const sentAt = now();

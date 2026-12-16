@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ArtifactLiveState, IArtifactDocument, IArtifactRepository } from '@bike4mind/common';
-import { list, type ArtifactLivePublication } from './list';
+import { list, type ArtifactLibraryEntry, type ArtifactLibraryQuery, type ArtifactLivePublication } from './list';
 
 type Row = Pick<IArtifactDocument, 'id'> & Partial<IArtifactDocument>;
 
@@ -25,6 +25,10 @@ const makeAdapters = ({
   existingSessions = new Map<string, string | null>(),
   existingProjects = new Map<string, string | null>(),
   liveRowIds = [] as string[],
+  library = { rows: [] as ArtifactLibraryEntry[], total: 0 } as Awaited<
+    ReturnType<ArtifactLibraryQuery['listLibrary']>
+  >,
+  typeCounts = {} as Record<string, number>,
 } = {}) => {
   // The facet query projects `{ id: 1 }`; every other find returns the page.
   const find = vi.fn(async (_filter: Record<string, unknown>, options?: Record<string, unknown>) =>
@@ -36,11 +40,14 @@ const makeAdapters = ({
   const findLiveStates = vi.fn().mockResolvedValue(states);
   const findSessionNames = vi.fn().mockResolvedValue(existingSessions);
   const findProjectNames = vi.fn().mockResolvedValue(existingProjects);
+  const listLibrary = vi.fn().mockResolvedValue(library);
+  const countArtifactsByType = vi.fn().mockResolvedValue(typeCounts);
   return {
     adapters: {
       db: { artifacts: { find, count, searchByText } as unknown as IArtifactRepository },
       liveState: { listLivePublications, findLiveStates },
       sources: { findSessionNames, findProjectNames },
+      library: { listLibrary, countArtifactsByType },
     },
     find,
     count,
@@ -49,6 +56,8 @@ const makeAdapters = ({
     findLiveStates,
     findSessionNames,
     findProjectNames,
+    listLibrary,
+    countArtifactsByType,
   };
 };
 
@@ -343,7 +352,11 @@ describe('artifactService - list facets', () => {
   });
 
   it('counts all / live / not published and per access level over the filtered library', async () => {
-    const { adapters, count } = makeAdapters({ publications, liveRowIds: ['a', 'b'] });
+    const { adapters, count, countArtifactsByType } = makeAdapters({
+      publications,
+      liveRowIds: ['a', 'b'],
+      typeCounts: { html: 10, react: 3 },
+    });
     count.mockImplementation(async (filter: Record<string, unknown>) => ('id' in filter ? 1 : 10));
 
     const result = await list('user-1', params({ facets: true, type: 'html' }), adapters);
@@ -353,7 +366,10 @@ describe('artifactService - list facets', () => {
       live: 2,
       notPublished: 8,
       byAccess: { public: 1, passphrase: 1, organization: 1, project: 0, private: 0, domain: 0 },
+      byType: { html: 10, react: 3 },
     });
+    // The type chips ignore the type filter itself.
+    expect(countArtifactsByType).toHaveBeenCalledWith({ userId: 'user-1', deletedAt: null });
   });
 
   it('ignores the live and access filters themselves, so each chip shows what it would return', async () => {
@@ -472,5 +488,149 @@ describe('artifactService - list row state', () => {
     const result = await list('user-1', params(), adapters);
 
     expect(result.artifacts[0]).toMatchObject({ sourceExists: true, sourceName: null });
+  });
+});
+
+describe('artifactService - list with includePages', () => {
+  type PageEntry = Extract<ArtifactLibraryEntry, { rowKind: 'page' }>;
+  const basePage: PageEntry['page'] = {
+    publicId: 'pub-reply',
+    tier: 'user',
+    scopeId: 'user-1',
+    slug: 'a-reply',
+    title: 'A reply',
+    visibility: 'public',
+    source: { kind: 'reply', sessionId: 's-reply' },
+  };
+  const pageRow = (over: Partial<PageEntry> = {}): ArtifactLibraryEntry => ({
+    rowKind: 'page',
+    id: 'pub-reply',
+    type: 'reply',
+    title: 'A reply',
+    createdAt: '2026-01-02T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    live: liveState({ publicId: 'pub-reply' }),
+    page: basePage,
+    orphanReason: null,
+    ...over,
+  });
+
+  it('hands the library query the narrowing and leaves the old reads alone', async () => {
+    const { adapters, listLibrary, find, count, listLivePublications, findLiveStates } = makeAdapters();
+
+    await list(
+      'user-1',
+      params({
+        includePages: true,
+        search: 'chart',
+        type: ['code', 'python'],
+        access: 'public',
+        liveStatus: 'live',
+        facets: true,
+        sortBy: 'title',
+        sortOrder: 'asc',
+        limit: 5,
+        offset: 10,
+      }),
+      adapters
+    );
+
+    expect(listLibrary).toHaveBeenCalledWith({
+      ownerId: 'user-1',
+      artifactFilter: { userId: 'user-1', deletedAt: null, $text: { $search: 'chart' } },
+      types: ['code', 'python'],
+      search: 'chart',
+      liveStatus: 'live',
+      access: ['public'],
+      includePageRows: true,
+      sortBy: 'title',
+      sortOrder: 'asc',
+      limit: 5,
+      offset: 10,
+      facets: true,
+    });
+    expect(find).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(listLivePublications).not.toHaveBeenCalled();
+    expect(findLiveStates).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['projectId', { projectId: 'p1' }],
+    ['sessionId', { sessionId: 's1' }],
+    ['tags', { tags: ['x'] }],
+    ['status', { status: 'draft' }],
+    ['visibility', { visibility: 'public' }],
+    ['identifier', { identifier: 'todo' }],
+    ['includeDeleted', { includeDeleted: true }],
+  ])('leaves page rows out when the artifact-only filter %s is set', async (_name, filter) => {
+    const { adapters, listLibrary } = makeAdapters();
+
+    await list('user-1', params({ includePages: true, ...filter }), adapters);
+
+    expect(listLibrary.mock.calls[0][0].includePageRows).toBe(false);
+  });
+
+  it('resolves artifact and reply-page sources in one notebook and one project lookup', async () => {
+    const rows: ArtifactLibraryEntry[] = [
+      { id: 'art', sessionId: 's-art', rowKind: 'artifact', live: null } as ArtifactLibraryEntry,
+      { id: 'proj', projectId: 'p1', rowKind: 'artifact', live: null } as ArtifactLibraryEntry,
+      pageRow(),
+      pageRow({
+        id: 'pub-gone',
+        page: { ...basePage, source: { kind: 'reply', sessionId: 's-gone' } },
+      }),
+      pageRow({
+        id: 'pub-file',
+        type: 'file',
+        page: { ...basePage, source: { kind: 'fabfile', fabFileId: 'f1' } },
+      }),
+    ];
+    const { adapters, findSessionNames, findProjectNames } = makeAdapters({
+      library: { rows, total: 5 },
+      existingSessions: new Map<string, string | null>([
+        ['s-art', 'Notes'],
+        ['s-reply', 'Chat'],
+      ]),
+      existingProjects: new Map([['p1', 'Roadmap']]),
+    });
+
+    const result = await list('user-1', params({ includePages: true }), adapters);
+
+    expect(findSessionNames).toHaveBeenCalledTimes(1);
+    expect(findSessionNames).toHaveBeenCalledWith('user-1', ['s-art', 's-reply', 's-gone']);
+    expect(findProjectNames).toHaveBeenCalledWith('user-1', ['p1']);
+    expect(result.artifacts.map(row => [row.id, row.sourceExists, row.sourceName])).toEqual([
+      ['art', true, 'Notes'],
+      ['proj', true, 'Roadmap'],
+      ['pub-reply', true, 'Chat'],
+      ['pub-gone', false, null],
+      ['pub-file', null, null],
+    ]);
+    expect(result.pagination).toEqual({ total: 5, limit: 20, offset: 0, hasMore: false });
+  });
+
+  it('returns the library facets only when asked', async () => {
+    const facets = {
+      all: 1,
+      live: 1,
+      notPublished: 0,
+      byAccess: { public: 1, organization: 0, project: 0, private: 0, passphrase: 0, domain: 0 },
+      byType: { reply: 1 },
+    };
+    const { adapters } = makeAdapters({ library: { rows: [], total: 0, facets } });
+
+    expect(await list('user-1', params({ includePages: true }), adapters)).not.toHaveProperty('facets');
+    expect((await list('user-1', params({ includePages: true, facets: true }), adapters)).facets).toEqual(facets);
+  });
+});
+
+describe('artifactService - list row kind', () => {
+  it('marks every row of the plain list as an artifact row', async () => {
+    const { adapters } = makeAdapters({ rows: [{ id: 'a' }] });
+
+    const result = await list('user-1', params(), adapters);
+
+    expect(result.artifacts.map(row => row.rowKind)).toEqual(['artifact']);
   });
 });

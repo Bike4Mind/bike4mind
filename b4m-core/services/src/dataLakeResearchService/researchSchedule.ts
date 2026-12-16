@@ -14,6 +14,7 @@ import {
 } from '@bike4mind/common';
 import type { LakeConfigAuditLakeRef } from '../dataLakeService/recordLakeConfigChange';
 import {
+  isResearchRunBudgetRefusal,
   isResearchRunCreditRefusal,
   isResearchRunRefusal,
   startResearchRun,
@@ -165,6 +166,10 @@ async function fireScheduledConfig(
     // owner clears, and the caller's retry-in-an-hour path is the right response.
     if (isResearchRunCreditRefusal(error)) return { outcome: 'skipped', at, reason: 'insufficient_credits' };
     if (isSpendFrozenError(error)) return { outcome: 'skipped', at, reason: 'spend_frozen' };
+    if (isResearchRunBudgetRefusal(error)) {
+      logger.info(`[research-schedule] platform lake ${lake.id} is over its monthly research budget`);
+      return { outcome: 'skipped', at, reason: 'platform_budget_exhausted' };
+    }
     throw error;
   }
 
