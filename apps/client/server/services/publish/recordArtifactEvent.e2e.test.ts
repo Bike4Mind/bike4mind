@@ -25,6 +25,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await mongoose.connection.dropDatabase();
 });
 
@@ -121,6 +122,9 @@ describe('recordArtifactEvent (real database)', () => {
   });
 
   it("stamps lastViewedAt and today's dailyViews bucket on a page view", async () => {
+    // Pin to midday UTC so a run that crosses midnight cannot move the expected day keys.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
     await publish();
     await recordPageView('pub-1');
     await recordPageView('pub-1');

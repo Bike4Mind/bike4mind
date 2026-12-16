@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HTTPError } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
@@ -124,6 +124,10 @@ beforeEach(() => {
 });
 
 describe('listPublishedPages', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const row = (overrides: Record<string, unknown>) => ({ publicId: 'p', title: 'T', ownerId: 'owner-1', ...overrides });
 
   it.each(['previous-owner', 'owner-1'])(
@@ -172,6 +176,8 @@ describe('listPublishedPages', () => {
   });
 
   it('gives owner-scoped rows the 7-day view trend and last view, never the raw buckets', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
     const today = new Date().toISOString().slice(0, 10);
     const lastViewedAt = new Date('2026-01-02T03:04:05Z');
     mocks.aggregate.mockResolvedValueOnce([
@@ -200,6 +206,15 @@ describe('listPublishedPages', () => {
       stage => stage.$project
     )?.$project;
     expect(projection).not.toHaveProperty('dailyViews');
+  });
+
+  it('leaves the view trend off an admin browse listing too', async () => {
+    mocks.aggregate.mockResolvedValueOnce([
+      { rows: [row({ ownerId: 'someone', dailyViews: [{ day: '2026-01-01', count: 3 }] })], total: [{ n: 1 }] },
+    ]);
+    const result = await listPublishedPages({ user: { id: 'admin', isAdmin: true } });
+    expect(result.items[0]).not.toHaveProperty('viewsLast7Days');
+    expect(result.items[0]).not.toHaveProperty('dailyViews');
   });
 
   it('signs a thumbnail only for the callers own rows on mine and computes facets', async () => {

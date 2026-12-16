@@ -2682,6 +2682,16 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date));
   });
 
+  it('still serves the page when recording the view fails', async () => {
+    mockArtifactFindOne.mockReturnValue(renderedReply());
+    mockRecordView.mockRejectedValue(new Error('write failed'));
+    const { promise, res } = run(['r', 'pub1'], { userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' });
+    await promise;
+    await vi.waitFor(() => expect(mockRecordView).toHaveBeenCalled());
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getData()).not.toBe('');
+  });
+
   it('a link-preview crawler does NOT count as a view at all', async () => {
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], {

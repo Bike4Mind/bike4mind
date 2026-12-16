@@ -43,6 +43,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all([
     Artifact.deleteMany({}),
     PublishedArtifact.deleteMany({}),
@@ -196,6 +197,9 @@ describe('artifact list - live state', () => {
   });
 
   it('carries the 7-day view trend and last view of the newest live page, on artifact and page rows', async () => {
+    // Pin to midday UTC so a run that crosses midnight cannot move the expected day keys.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
     const daysAgo = (n: number) => utcDayKey(new Date(Date.now() - n * 86_400_000));
     const lastViewedAt = new Date(Date.now() - 3_600_000);
     const dailyViews = [
