@@ -2,6 +2,7 @@
 title: Bike4Mind MCP Server
 description: Connect Claude Code or any MCP client that accepts a URL and headers to Bike4Mind with an MCP key, then read your notebooks and data lakes, publish and manage Live Artifacts, and, if you opt in, generate images and chat with the tools it serves.
 sidebar_position: 10
+last_reviewed: 2026-12-16
 ---
 
 # Bike4Mind MCP Server
@@ -12,7 +13,7 @@ To serve your own live functions as MCP tools instead, see [Functions over MCP](
 
 ## Before you connect
 
-You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the only credential the endpoint accepts: sessions, OAuth tokens and other API keys are refused.
+You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the credential this page covers: the endpoint refuses sessions, other API keys and a key sent anywhere but the `Authorization` header. A client that supports MCP OAuth can instead sign in from the endpoint's `401` challenge, which names the OAuth metadata; that sign-in is listed under Connected apps in your profile and is not covered here.
 
 1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
 2. Create a key and choose the **MCP** access level.
@@ -25,16 +26,16 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also search your data lakes (spends credits)** (`datalake:query`), for `search_lakes`.
 - **Also use AI chat (chat turns in your notebooks; uses credits)** (`ai:chat`), for `send_message`.
 - **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
-- **Also read and update your skills, and submit new Skill Market versions** (`skills:write`), for the four skill tools.
+- **Also read and update your skills, and submit new Skill Market versions.** (`skills:write`), for the four skill tools. The label goes on to describe the exposure ceiling.
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
-- **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval; a connector cannot delete notebooks), and create, edit and delete your artifacts** (`notebooks:write`).
+- **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts.** (`notebooks:write`).
 - **Also upload, change and delete files in your library** (`files:write`).
-- **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
-- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research** (`datalake:write`).
+- **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects.** (`projects:write`).
+- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** (`datalake:write`).
 
 Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
-The key expires: the default lifetime is 180 days.
+The form sets a 180-day expiry for an MCP key, and "Never expires" is not offered.
 
 ## Connect a client
 
@@ -70,7 +71,7 @@ Any MCP client that accepts a server URL and custom headers can connect. Point i
 
 Send the key only in the `Authorization` header. A key in the URL or in an `x-api-key` header is refused.
 
-The `b4m mcp serve` command of the Bike4Mind command line tool serves the same core tools from your machine over stdio, plus tools of its own that this page does not cover. Its `--toolsets` option takes the toolset ids on this page.
+The `b4m mcp serve` command of the Bike4Mind command line tool serves the same core tools from your machine, over stdio by default, plus tools of its own that this page does not cover. Its `--toolsets` option takes the toolset ids on this page.
 
 ### Self-hosted deployments
 
@@ -87,7 +88,7 @@ curl -s https://app.bike4mind.com/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-Any other tool call without a key returns a tool error that explains how to create a key and add the server.
+Any other tool call without a key is refused with `401` and a body whose `error` explains how to create a key and add the server.
 
 ## Tools
 
@@ -127,7 +128,7 @@ List tools are paginated: pass `limit` (default 20) and `cursor`. Text that come
 
 ### Check what your key can do
 
-Call `whoami` first. It reports the key's scopes, its exposure ceiling and when it expires, and it lists every tool your key cannot see together with the scope that tool needs. With `me:read`, it also returns your account, plan and credit balance.
+Call `whoami` first. It reports the key's scopes, its exposure ceiling and when it expires, and it lists every tool in the enabled toolsets that your key cannot see, together with the scope that tool needs. With `me:read`, it also returns your account, plan and credit balance.
 
 ### Publish a page
 
@@ -139,7 +140,7 @@ When you publish through MCP, the client also gets the `publish-live-artifact` p
 
 ### Read and triage comments
 
-`list_live_artifacts` and `get_live_artifact` read your pages. `list_live_artifact_comments` lists the comments on one page, or without a page, your inbox across all your pages; pass `since` to catch up. `reply_to_live_artifact_comment` replies, resolves or reopens. With `resolve: true` it resolves your reply too. A reply on a page shared beyond your key's exposure ceiling waits for your confirmation. Comment text is returned in `untrusted_*` fields.
+`list_live_artifacts` and `get_live_artifact` read your pages. `list_live_artifact_comments` lists the comments on one page, or without a page, your inbox across all your pages; pass `since` to catch up. `reply_to_live_artifact_comment` replies, resolves or reopens. With `resolve: true` it resolves your reply too. A reply on a page shared beyond your key's exposure ceiling waits for your confirmation, unless **Let agents update this page** is on for that page. Comment text is returned in `untrusted_*` fields.
 
 The client also gets the `triage-comments` prompt, which walks through the comments and fixes them, and the `b4m://live-artifact/{publicId}` and `b4m://live-artifact/{publicId}/comments` resources. They are listed only when the tools they use are visible to your key.
 
@@ -151,7 +152,7 @@ The client also gets the `triage-comments` prompt, which walks through the comme
 
 ### Read your notebooks and data lakes
 
-`search_notebooks` with no query lists your notebooks, newest first. With a query, it ranks them by meaning and spends credits. `read_notebook` returns a notebook's turns, newest first; long prompts and replies are cut at `max_reply_chars`, and `next_cursor` reads older turns. `list_artifacts` and `get_artifact` list and read the artifacts you own.
+`search_notebooks` with no query lists your notebooks, newest first. With a query, it ranks them by meaning in one page and spends credits. `read_notebook` returns a notebook's turns, newest first; long prompts and replies are cut at `max_reply_chars`, and `next_cursor` reads older turns. `list_artifacts` and `get_artifact` list and read the artifacts you own.
 
 The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
 
@@ -161,11 +162,11 @@ The client also gets the `b4m://notebook/{id}` resource, the most recent turns o
 
 These tools spend your credits, so a key lists them only when you opted in to `ai:generate` or `ai:chat` when you created it.
 
-`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and released if it fails or if the image is withheld after rendering. You are charged when the image succeeds. A blocked image is also charged when the provider rendered it and billed for it.
+`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved up front and settled when the image finishes; a failed or cancelled job is not charged. A blocked image is not charged unless the provider rendered it before it was rejected and billed for it.
 
 `send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web, research, blog and agent-delegation tools stay off over MCP, media-generation tools (image, audio, music and video) stay off unless the key holds `ai:generate`, and your own connected MCP servers are not used.
 
-Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. For most models, an image can be cancelled only before it starts rendering.
+Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. `stop_job` cancels an image only before it starts rendering, except on models that render asynchronously (such as FLUX), where it can also cancel while rendering; a render already finishing can still complete and be charged.
 
 ### Update a skill
 
@@ -177,7 +178,7 @@ These tools are listed only when your key holds `skills:write`, which you choose
 
 Every version is safety-scanned. A clean version goes live for everyone who can see the listing. A version that needs a reviewer waits, and people who imported the skill keep the previous approved version until it is approved. Content that is already live or waiting for review is reported as up to date.
 
-`submit_skill_version` only adds versions to a listing that exists. Publish a skill's first listing from the Skills page in Bike4Mind. If someone else's version is live or waiting for review on an organization or Space listing, the tool stops and returns the conflict; resolve it on the listing in the app.
+`submit_skill_version` only adds versions to a listing that exists. Publish a skill's first listing from the Skills page in Bike4Mind. If the listing refuses the version with a conflict, the tool returns the reason and never replaces someone else's version; resolve it on the listing in the app.
 
 Your key's [exposure ceiling](#exposure-ceiling-and-confirmation) also applies to skills. `update_skill` is refused when the skill is shared with other people, or has a Skill Market listing, whose audience is wider than the ceiling. `submit_skill_version` is refused when the listing's audience is wider than the ceiling. Nothing changes, and the tool names the key's ceiling and the audience. Make the change in Bike4Mind in the browser, or with a key whose ceiling is wide enough.
 
@@ -201,7 +202,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -217,7 +218,7 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 | `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                               | `functions:invoke`                                |
 | `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change`. Runs spend credits. | `datalake:read`, `datalake:write` or `datalake:query` to read; `datalake:write` to change or run |
 
-`upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `read_file` fetches a text file (plain text, markdown, CSV, JSON, XML, YAML, source code) for you and returns up to its first 256 KB as text, with `truncated` set when the file is longer. `get_notebook` returns a notebook's details without its turns; `read_notebook` reads the turns. `delete_notebook` never deletes on its own: from an MCP key it returns `needs_confirmation` with a `confirm_url` where you approve the delete, and `wait_for_job` reports the outcome; a connector cannot delete notebooks. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own spend ceiling.
+`upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `read_file` fetches a text file (plain text, markdown, CSV, JSON, XML, YAML, source code) for you and returns up to its first 256 KB as text, with `truncated` set when the file is longer. `get_notebook` returns a notebook's details without its turns; `read_notebook` reads the turns. `delete_notebook` never deletes on its own: from an MCP key it returns `needs_confirmation` with a `confirm_url` where you approve the delete, and `wait_for_job` reports the outcome; a connector cannot delete notebooks. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own limits, including the config's `cost_ceiling_micro_usd`.
 
 ## Scopes
 
@@ -234,15 +235,17 @@ An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`
 
 ## Exposure ceiling and confirmation
 
-The exposure ceiling is the widest audience a key may publish or share to. You set it when you create the key, and neither you nor the client can change it later.
+The exposure ceiling is the widest audience a key may publish or share to. You set it when you create the key, as **Private (only you)**, **Organization** or **Public**. The key's own routes cannot change it, and rotating the key keeps it.
 
 | Ceiling        | The key may publish or share to |
 | -------------- | ------------------------------- |
 | `private`      | Only you                        |
-| `organization` | Your organization               |
+| `organization` | Other people: an organization, a Space or a named share list |
 | `public`       | Anyone with the link            |
 
 A tool never decides exposure itself. When a client asks for a page to be visible to a wider audience than the ceiling allows, the call does not run. It returns `needs_confirmation` and a `confirm_url` instead, and the server holds the action as a job named `confirmation:<id>`.
+
+There is one exception. If you turned on **Let agents update this page** in the page's share dialog, your own key can republish, restore and comment on that page at its current visibility without asking.
 
 1. The client shows you the `confirm_url`.
 2. You open it while signed in. The page shows which page is affected, what the client wants to do and who can see it now.
@@ -279,8 +282,7 @@ A key with a ceiling never withdraws a listing, or deletes a skill that has one:
 
 | You see                                    | What it means and what to do                                                                                                                                                                             |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `401` with `WWW-Authenticate: Bearer`      | The key is missing, expired, revoked or not an MCP key. Create a new MCP key and send it as a bearer token.                                                                                              |
-| A tool error that asks for an MCP key      | You called a tool that needs a key without sending one. Add the server again with the `Authorization` header.                                                                                            |
+| `401` with `WWW-Authenticate: Bearer`      | The key is missing, expired, revoked or not an MCP key, or you called a tool that needs a key without sending one. The `error` text says which. Create an MCP key and send it as a bearer token.      |
 | A tool you expect is missing from the list | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. `generate_image` and `send_message` need a key created with their opt-in. |
-| `needs_confirmation` with a `confirm_url`  | The action is wider than the key's exposure ceiling. Open the URL to approve or decline it.                                                                                                              |
+| `needs_confirmation` with a `confirm_url`  | The action needs your approval: it is wider than the key's exposure ceiling, or it is an unpublish or a notebook delete. Open the URL to approve or decline it.                                                                                                              |
 | `400` naming valid toolset ids             | The `toolsets` parameter holds an unknown id. Use the ids in [Toolsets](#toolsets).                                                                                                                      |

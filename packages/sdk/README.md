@@ -56,17 +56,22 @@ for await (const event of b4m.completions({
 }
 ```
 
-The endpoint opens the stream before it validates, authenticates or rate-limits, so an invalid body, a rejected key or a rate limit arrives as a yielded `{ type: 'error' }` event, not a thrown error. Only a response that never becomes a stream (a malformed JSON body, a wrong method, a proxy error) throws `B4mApiError`. Pass `{ signal }` to cancel, or `{ url }` to stream from a different endpoint; a relative `url` is joined under `baseUrl`. An absolute `url` receives the same `Authorization` header, so pass only an origin you trust. A stream that ends without `[DONE]` and without an error event throws.
+The endpoint opens the stream only when it calls the model, so an invalid body, a rejected key or a rate limit is a JSON error with a real HTTP status, and the SDK throws it as `B4mApiError`. A failure after the stream opens arrives as a yielded `{ type: 'error' }` event, not a thrown error. Pass `{ signal }` to cancel, or `{ url }` to stream from a different endpoint; a relative `url` is joined under `baseUrl`. An absolute `url` receives the same `Authorization` header, so pass only an origin you trust. A stream that ends without `[DONE]` and without an error event throws.
 
 ## Chat turns
 
-Chat turns are queued. `chat` returns a handle whose `poll()` waits for the turn to finish:
+Create a session once, then stream each turn in it. The key needs `ai:chat`, plus `notebooks:write` or `ai:generate` to create the session:
 
 ```ts
-const turn = await b4m.chat({ message: 'Summarize my last notebook' });
-const quest = await turn.poll({ timeoutMs: 120_000 });
-console.log(quest.reply);
+const session = await b4m.call('createSession', { body: { name: 'My session' } });
+const response = await b4m.raw('createSessionTurn', {
+  body: { session_id: session.id, message: 'Hello', model: 'claude-sonnet-5-5' },
+});
 ```
+
+`response.body` is a Server-Sent Events stream. [Reading the stream](https://docs.bike4mind.com/api/migrate-chat-to-turns#reading-the-stream) describes its events.
+
+`chat` (the quest-based `POST /api/chat`) is deprecated, with a sunset date of 2027-06-30. It returns a handle whose `poll()` waits for the turn to finish. The [migration guide](https://docs.bike4mind.com/api/migrate-chat-to-turns) maps its fields onto turns and lists the ones with no equivalent.
 
 `poll` backs off from `intervalMs` (default 1000 ms) up to `maxIntervalMs` (default 5000 ms). It throws `B4mQuestError` when the job ends with `type: "error"` (`reason: 'error'`), ends `stopped` (`'stopped'`), or outlives `timeoutMs` (`'timeout'`). `error.quest` holds the last state. To resume polling a known quest id, use `pollQuest(id)`.
 

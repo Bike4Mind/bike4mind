@@ -2,6 +2,7 @@
 title: Embeddings
 description: Discover embedding models and create vectors through an OpenAI-compatible API.
 sidebar_position: 6
+last_reviewed: 2026-12-16
 ---
 
 # Embeddings
@@ -32,8 +33,9 @@ Dimensions have one of three forms:
 | `range`    | Any integer from `min` through `native` |
 | `discrete` | A width in `values`                     |
 
-You must use matching models, widths and task hints when writing and searching your own vector index.
-Changing the model does not convert existing vectors into the new vector space.
+Write and search your own vector index with the same model and width. Vectors of
+different widths, or from different models, cannot be compared directly. Changing the model does not convert
+existing vectors.
 
 ## Create vectors
 
@@ -46,8 +48,8 @@ curl https://app.bike4mind.com/api/v1/embeddings \
 
 The response follows the OpenAI embeddings shape, with one entry in `data` per input. Billing
 reserves credits before the provider call, refunds on provider failure and settles using
-provider-reported input tokens when available. For providers without a local tokenizer, the
-reservation includes an estimation margin.
+provider-reported input tokens when available. Only OpenAI models are counted with their own tokenizer,
+so for every other model the reservation adds a 25% margin to the estimated tokens.
 
 ### OpenAI SDK
 
@@ -74,8 +76,8 @@ set `check_embedding_ctx_length=False` so it sends strings.
 
 Set optional `input_type` to `document` while indexing or `query` while searching. Voyage models,
 Gemini and Cohere map the hint to their provider's retrieval task. Models without task hints ignore
-it. Omit the field to preserve the provider's default behavior. In the OpenAI SDK, use
-`extra_body={"input_type": "query"}`.
+it. Omit the field to leave the provider's default; Cohere Embed v4 then embeds the input as a document.
+In the OpenAI SDK, use `extra_body={"input_type": "query"}`.
 
 ### Dimensions and base64
 
@@ -86,14 +88,16 @@ base64 string; the default is `float`.
 
 ## Providers
 
-OpenAI and Voyage use configured provider keys. Gemini uses the deployment's existing Gemini key.
-Ollama runs on a self-hosted deployment's configured local server. Amazon Bedrock uses the executing
-role's AWS credentials. Provider registration and credentials determine which entries you see.
-Cohere Embed v4 is registered only when the operator configures `BEDROCK_COHERE_EMBED_MODEL_ID`
-with an accessible Bedrock model or inference-profile ID. Set it in the deployment environment
-before deploying, or in `.env.selfhost` for self-hosting. Its public model ID remains
-`cohere.embed-v4:0`. Its text rate is $0.12 per million input tokens, as published in
-[AWS's Bedrock pricing data](https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/bedrockfoundationmodels/USD/current/bedrockfoundationmodels.json).
+OpenAI, Voyage and Gemini models need that provider's API key: the one saved in your account, otherwise
+the platform's own. Ollama models need an Ollama server that an admin has enabled, or `OLLAMA_BASE_URL` on a
+self-hosted install. Amazon Bedrock models use the AWS credentials of the environment the app runs in, and
+are offered only on the hosted deployment, never on a self-hosted install. Provider registration and
+credentials determine which entries you see.
+
+Cohere Embed v4 is registered only when the operator sets `BEDROCK_COHERE_EMBED_MODEL_ID` to an accessible
+Bedrock model or inference-profile ID in the deployment environment before deploying. Its public model ID
+remains `cohere.embed-v4:0`. Its input rate is $0.12 per million tokens, as listed for Embed 4 on
+[AWS's Bedrock pricing page](https://aws.amazon.com/bedrock/pricing/).
 
 ## Limits and errors
 
