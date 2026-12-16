@@ -2,12 +2,13 @@
 title: Chat and Code
 description: Use Chat and Code conversations in Bike4Mind Desktop, with worktrees, slash commands, panes, and imports
 sidebar_position: 4
+last_reviewed: 2026-12-16
 tags: [desktop, chat, code, git]
 ---
 
 # Chat and Code
 
-Every Desktop conversation is either a Chat or a Code conversation. Use **Chat** (Cmd/Ctrl+1) for general work. Use **Code** (Cmd/Ctrl+2) to ground an agent in a project folder. Both have the same file, shell, and background-process tools; Code decides where they run.
+The conversations in the sidebar are either Chat or Code conversations. Use **Chat** (Cmd/Ctrl+1) for general work. Use **Code** (Cmd/Ctrl+2) to ground an agent in a project folder.
 
 ## Code sessions
 
@@ -15,17 +16,17 @@ A Code session shows a row of chips above the composer:
 
 - **Project folder:** the folder the session works in. A new session shows **Choose a folder** until you pick one.
 - **Git branch:** the branch the session starts from.
-- **Worktree:** whether the session gets its own Git worktree (see below).
+- **worktree:** whether the session gets its own Git worktree (see below).
 - **Add a context folder:** more folders to share with the session.
 
-The project folder, branch, and worktree are fixed once the session starts. You can add context folders at any time.
+The project folder, branch, and worktree are fixed once the conversation has a message or a tool run. You can add context folders at any time.
 
 ### Worktrees
 
-Tick **worktree** to run the session on its own branch, in its own Git worktree, so it never changes your own checkout. To make this the default for new Code sessions, set it in **Settings > Agents and code**.
+Tick **worktree** to run the session on its own branch, in its own Git worktree, so it never changes your own checkout. To make this the default for new Code sessions, turn on **Worktree by default** in **Settings > Agents and code**.
 
 - The session gets a branch named `b4m/<title>-<suffix>`, cut from the branch you picked.
-- The worktree lives in a `.b4m/worktrees` folder next to your repository's Git folder, with `/` in the branch name written as `+`. A `.gitignore` inside `.b4m` keeps it out of `git status`.
+- The worktree lives in `.b4m/worktrees`, in the folder that contains your repository's Git folder, with `/` in the branch name written as `+`. A `.gitignore` inside `.b4m` keeps it out of `git status`.
 - While Git prepares it, the session shows **Preparing worktree...**.
 - Worktrees need a Git repository. On a folder that is not one, the option is unavailable.
 
@@ -61,7 +62,7 @@ The ring beside the composer shows how full the conversation's context is. Its t
 
 ### Images
 
-Right-click an image in a message or tool result, or focus it and press Shift+F10, to open its menu:
+Right-click an image in a conversation, or focus it and press Shift+F10, to open its menu:
 
 - **Copy image**, **Save image...**, and **Attach as context** for your next message.
 - **Copy** with **Image**, **File path**, or **Markdown**.
@@ -89,15 +90,15 @@ Turn on **Local history** for a conversation from the browser pane's **...** men
 
 ## Agents and orchestration
 
-Turn on **Orchestrate** in the composer to let an agent start helper agents for parts of a task. Choose which models they may use under **Settings > Agents and code > Models for helper agents**. The **Agents** place (Cmd/Ctrl+5) shows every session waiting on you.
+Turn on **Orchestrate** in the composer to let an agent start helper agents for parts of a task. Choose which models they may use under **Settings > Agents and code > Models for helper agents**. The **Agents** place (Cmd/Ctrl+5) shows every session waiting on you. To set helper models, approve model upgrades and limit what a run can spend, see [Helper agent models and budgets](./helper-agent-models.md).
 
 ## Work on another computer
 
-Under **Settings > Connections**, enter a machine in **Add a machine** as a host, `user@host`, `user@host:port`, or an SSH config alias. Hosts in your `~/.ssh/config` are listed too. Desktop tests the connection, then saves it, and installs its own runtime on the machine to run sessions there.
+Under **Settings > Connections**, enter a machine in **Add a machine** as a host, `user@host`, `user@host:port`, or an SSH config alias. Hosts in your `~/.ssh/config` are listed too. Desktop tests the connection, then saves it. To run sessions on a machine, Desktop asks before it copies the Bike4Mind host program and a Node runtime to `~/.b4m/host` there over SSH.
 
 ## Import from Claude
 
-**Settings > Data and privacy > Import from Claude** brings in your history:
+**Settings > Data and privacy > Import from Claude** brings in your history. Sign in first: imported sessions are saved with your account's other conversations on this computer.
 
 - **Claude Code sessions:** turn on **Keep in sync** to mirror sessions from `~/.claude/projects` (choose another folder with **Change...**). Only sessions that Claude Code ran in its own worktrees (a project's `.claude/worktrees` folder) are imported. Choose **All projects** or **Only these projects**, and optionally **Include subagent sessions**. Continuing an imported session here stops syncing it.
 - **Claude chats:** export your data from Claude, then choose **Import export...** and select the `.zip` (or the `conversations.json` inside it). **Watch a folder...** imports new exports saved there.

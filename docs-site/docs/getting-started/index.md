@@ -2,6 +2,7 @@
 title: Quickstart
 description: Sign in to the Bike4Mind web app, start a chat, pick a model, and attach a file
 sidebar_position: 1
+last_reviewed: 2026-12-16
 sidebar_label: Quickstart
 tags:
   - getting-started
@@ -17,7 +18,7 @@ This page takes you from nothing to your first chat in the Bike4Mind web app. Yo
 1. Open [app.bike4mind.com](https://app.bike4mind.com).
 2. Enter your email address and select **Continue**. Sign-in is passwordless: Bike4Mind emails you a one-time code. You can also continue with **Google**, **GitHub**, or **Okta**.
 3. On the **Check your email** screen, enter the code and select **Verify Code**.
-4. If this email has no account yet, you see **Finish creating your account**. Choose a username, check both boxes (the Terms of Service and Acceptable Use Policy, and that you are 18 or older), and select **Create account**. If sign-ups are closed, you see "Sign-ups are invite-only right now. Join the waitlist to request an invite." with a **Join the waitlist** action instead.
+4. If this email has no account yet, you see **Finish creating your account**. Choose a username, check both boxes (agreeing to the Terms of Service, Acceptable Use Policy, and Privacy Policy, and confirming you are 18 years of age or older), and select **Create account**. If sign-ups are closed, you see "Sign-ups are invite-only right now. Join the waitlist to request an invite." with a **Join the waitlist** action instead.
 
 If no code arrives, check your spam folder or select **Resend code**.
 
