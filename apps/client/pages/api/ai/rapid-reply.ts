@@ -10,7 +10,12 @@ import {
   saveRapidReplyResult,
 } from '@server/rapidReply/generateRapidReply';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
-import { ChatModels, NotFoundError, isTerminalCreditRefusal } from '@bike4mind/common';
+import {
+  ChatModels,
+  NotFoundError,
+  isTerminalCreditRefusal,
+  readExperimentalFeaturePreference,
+} from '@bike4mind/common';
 import { Resource } from 'sst';
 import { z } from 'zod';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -91,11 +96,14 @@ const handler = baseApi({ auth: 'jwtOnly' })
     try {
       // 1. Feature toggle - /opti-surface sessions (isOpti) bypass the global toggle (scoped enablement)
       // so the sales surface gets the instant ack without turning RapidReply on platform-wide.
-      const adminSettings = await adminSettingsRepository.getSettingsValue('EnableRapidReply');
-      const rapidReplyEnabled = adminSettings === true;
-      const userPreference = req.user.preferences?.experimentalFeatures?.rapidReply !== false;
+      const [adminEnabled, adminDefault] = await Promise.all([
+        adminSettingsRepository.getSettingsValue('EnableRapidReply'),
+        adminSettingsRepository.getSettingsValue('EnableRapidReplyDefault'),
+      ]);
+      // Must resolve like useFeatureEnabled on the client, or the toggle shows a state this ignores.
+      const userEnabled = readExperimentalFeaturePreference(req.user, 'enableRapidReply') ?? adminDefault === true;
 
-      if (!isOpti && (!rapidReplyEnabled || !userPreference)) {
+      if (!isOpti && (adminEnabled !== true || !userEnabled)) {
         req.logger.info('⏭️ [RapidReply] Feature disabled');
         return res.json({ success: false, reason: 'disabled' });
       }
