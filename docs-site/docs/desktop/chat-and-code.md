@@ -90,7 +90,7 @@ Turn on **Local history** for a conversation from the browser pane's **...** men
 
 ## Agents and orchestration
 
-Turn on **Orchestrate** in the composer to let an agent start helper agents for parts of a task. Choose which models they may use under **Settings > Agents and code > Models for helper agents**. The **Agents** place (Cmd/Ctrl+5) shows every session waiting on you.
+Turn on **Orchestrate** in the composer to let an agent start helper agents for parts of a task. Choose which models they may use under **Settings > Agents and code > Models for helper agents**. The **Agents** place (Cmd/Ctrl+5) shows every session waiting on you. To set helper models, approve model upgrades and limit what a run can spend, see [Helper agent models and budgets](./helper-agent-models.md).
 
 ## Work on another computer
 

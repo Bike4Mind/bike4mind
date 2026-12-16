@@ -525,6 +525,7 @@ export function toolRowLabel(call: ChatToolCall): string {
       return argument ? grantedRowLabel(argument, outcome.linked) : 'Added a folder';
     }
     if (outcome?.status === 'already') return argument ? `Already shared ${argument}` : 'Folder already shared';
+    if (outcome?.status === 'readable') return argument ? `Already readable ${argument}` : 'Folder already readable';
   }
 
   // The first question and, for a single one, what the user said: the row is the record.
