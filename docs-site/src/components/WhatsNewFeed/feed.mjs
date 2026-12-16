@@ -185,6 +185,9 @@ function firstSentence(raw) {
     .replace(/`/g, '')
     .trim();
   const sentence = (plain.match(/^.*?[.!?](?=\s|$)/) ?? [plain])[0].trim();
+  // An entry that opens with an identifier (`b4m`, public_lakes, @scope/pkg) keeps its case.
+  const firstWord = plain.split(/\s/)[0].replace(/[.,;:!?]+$/, '');
+  if (paragraph.trimStart().startsWith('`') || /[_\d/.@]/.test(firstWord)) return sentence;
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
@@ -315,13 +318,19 @@ export async function fetchCliPublishTimes(fetchImpl = fetch) {
 }
 
 /**
- * @param {{ fetchImpl?: typeof fetch, now?: Date, publishTimes?: Record<string, string> }} [options]
- * @returns {Promise<FetchResult & { dates: Record<string, string> }>} `dates` is the publish time of every version shown.
+ * @param {{ fetchImpl?: typeof fetch, now?: Date, publishTimes?: Record<string, string>, fetchMissingTimes?: boolean }} [options]
+ * `publishTimes` are the dates already known. Without them the npm record is always fetched; with them it is fetched
+ * only when `fetchMissingTimes` is set and a changelog version has no known date.
+ * @returns {Promise<FetchResult & { dates: Record<string, string> }>} `dates` is the publish time of every changelog version with one.
  */
-export async function fetchCli({ fetchImpl = fetch, now = new Date(), publishTimes } = {}) {
+export async function fetchCli({ fetchImpl = fetch, now = new Date(), publishTimes, fetchMissingTimes = false } = {}) {
   const versions = parseCliChangelog(await getText(fetchImpl, CLI_CHANGELOG_RAW_URL));
   if (versions.length === 0) throw new Error('CLI changelog has no Minor or Major entries');
-  const times = publishTimes ?? (await fetchCliPublishTimes(fetchImpl));
+  let times = publishTimes ?? {};
+  const missing = versions.some(({ version }) => !hasText(times[version]));
+  if (!publishTimes || (fetchMissingTimes && missing)) {
+    times = { ...times, ...(await fetchCliPublishTimes(fetchImpl)) };
+  }
   const entries = pruneWindow(buildCliEntries(versions, times), now);
   const dates = {};
   for (const { version } of versions) if (hasText(times[version])) dates[version] = times[version];
