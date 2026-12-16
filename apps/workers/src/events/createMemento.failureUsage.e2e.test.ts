@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { AdminSettings, CreditTransaction, Organization, UsageEvent, User } from '@bike4mind/database';
 import { CreditHolderType, type ModelInfo } from '@bike4mind/common';
 import type { CompletionInfo } from '@bike4mind/llm-adapters';
 import {
   MONGO_TEST_TIMEOUT_MS,
+  createMongoReplSet,
   settleAutoIndexBuilds,
 } from '../../../../packages/database/src/__test__/createMongoServer';
 
@@ -119,7 +120,7 @@ async function assertBalances(id: string, orgId: mongoose.Types.ObjectId, organi
   expect(await CreditTransaction.countDocuments()).toBe(0);
 }
 beforeAll(async () => {
-  database = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+  database = await createMongoReplSet();
   await mongoose.connect(database.getUri(), { autoIndex: false });
   await settleAutoIndexBuilds(mongoose);
 });

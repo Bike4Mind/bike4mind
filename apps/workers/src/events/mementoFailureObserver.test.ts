@@ -54,6 +54,16 @@ describe('memento failure-only fact projection', () => {
     expect(mementoFailureFact({ ...failure(), modelInfo: { ...modelInfo, pricing: {} } })).toBeUndefined();
   });
 
+  it('accepts zero cost only for free-to-run models', () => {
+    const zeroRate = { ...modelInfo, pricing: { 0: { input: 0, output: 0 } } } as unknown as ModelInfo;
+    expect(
+      mementoFailureFact({ ...failure(), modelInfo: { ...zeroRate, freeToRun: true } as ModelInfo })
+    ).toMatchObject({
+      costUsd: 0,
+    });
+    expect(mementoFailureFact({ ...failure(), modelInfo: zeroRate })).toBeUndefined();
+  });
+
   it('does not apply catalog rates to native observations without their bound native contract', () => {
     expect(
       mementoFailureFact({
