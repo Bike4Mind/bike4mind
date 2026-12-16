@@ -35,10 +35,18 @@ function mountWidget(config: EmbedWidgetConfig = CONFIG): void {
     ...config,
     sessionPath: '/api/embed/session',
     chatPath: '/api/embed/chat',
+    historyPath: '/api/embed/history',
   };
 
+  // Each mount adds a window 'message' listener; track it so afterEach can drop it, or every earlier
+  // test's widget would also answer the next test's messages.
+  const add = vi.spyOn(window, 'addEventListener');
   (0, eval)(EMBED_WIDGET_JS);
+  for (const [type, fn] of add.mock.calls) if (type === 'message') mountedListeners.push(fn as EventListener);
+  add.mockRestore();
 }
+
+const mountedListeners: EventListener[] = [];
 
 function type(text: string): void {
   const input = document.getElementById('b4m-input') as HTMLTextAreaElement;
@@ -47,6 +55,7 @@ function type(text: string): void {
 }
 
 afterEach(() => {
+  for (const fn of mountedListeners.splice(0)) window.removeEventListener('message', fn);
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -271,10 +280,14 @@ describe('embed widget runtime - signed-in session from the host page', () => {
   /** `chat` answers each /api/embed/chat call from the bearer token it carries. */
   function setup(
     chat: (token: string) => unknown,
-    mint: () => unknown = () => ({ ok: true, status: 200, json: async () => ({ session_token: 'anon' }) })
+    mint: () => unknown = () => ({ ok: true, status: 200, json: async () => ({ session_token: 'anon' }) }),
+    extra: Partial<EmbedWidgetConfig> = {},
+    savedMessages: unknown[] = []
   ) {
     const fetchMock = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
       if (url === '/api/embed/session') return mint();
+      if (url === '/api/embed/history')
+        return { ok: true, status: 200, json: async () => ({ messages: savedMessages }) };
       return chat((init?.headers?.Authorization ?? '').replace('Bearer ', ''));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -282,9 +295,14 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     document.documentElement.appendChild(hostFrame);
     hostWindow = hostFrame.contentWindow as Window;
     Object.defineProperty(window, 'parent', { value: hostWindow, configurable: true });
-    mountWidget({ ...CONFIG, allowedOrigins: [HOST] });
+    mountWidget({ ...CONFIG, allowedOrigins: [HOST], ...extra });
     return fetchMock;
   }
+
+  /** A JWT-shaped token whose payload carries `exp` (seconds); the widget only reads it. */
+  const jwtExpiringIn = (seconds: number) =>
+    'h.' + btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds })).replace(/=+$/, '') + '.s';
+  const inputDisabled = () => (document.getElementById('b4m-input') as HTMLTextAreaElement).disabled;
 
   const mints = (f: ReturnType<typeof vi.fn>) => f.mock.calls.filter(c => c[0] === '/api/embed/session').length;
   const chatTokens = (f: ReturnType<typeof vi.fn>) =>
@@ -332,7 +350,7 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     session('old');
     type('q');
     await idle();
-    expect(ask).toHaveBeenCalledWith({ type: 'b4m:session-expired' }, HOST);
+    expect(ask).toHaveBeenCalledWith({ type: 'b4m:session-refresh' }, HOST);
     expect(chatTokens(fetchMock)).toEqual(['Bearer old', 'Bearer new']);
     expect(mints(fetchMock)).toBe(0);
     expect(lastBubble()).toBe('hi');
@@ -376,5 +394,66 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     type('q');
     await idle();
     expect(lastBubble()).toBe('Sign in to chat.');
+  });
+
+  it('on a signed-in only key asks the reader to sign in up front, and opens once a session arrives', async () => {
+    const fetchMock = setup(() => sseResponse('hi'), undefined, { signInRequired: true });
+    expect(lastBubble()).toBe('Sign in to chat.');
+    expect(inputDisabled()).toBe(true);
+    expect(mints(fetchMock)).toBe(0);
+
+    session('host-tok');
+    expect(document.querySelector('.b4m-note')).toBeNull();
+    expect(inputDisabled()).toBe(false);
+
+    session(null);
+    expect(lastBubble()).toBe('Sign in to chat.');
+    expect(inputDisabled()).toBe(true);
+  });
+
+  it('shows the signed-in reader their saved conversation when the session arrives', async () => {
+    const fetchMock = setup(() => sseResponse('hi'), undefined, {}, [
+      { role: 'user', content: 'old q' },
+      { role: 'assistant', content: 'old a' },
+      { role: 'system', content: 'never shown' },
+    ]);
+    session('host-tok');
+    await vi.waitFor(() => expect(document.getElementById('b4m-transcript')!.childElementCount).toBe(2));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/embed/history',
+      expect.objectContaining({ headers: { Authorization: 'Bearer host-tok' } })
+    );
+    expect(lastBubble()).toBe('old a');
+
+    // A second session (a refresh) does not load it again.
+    session('host-tok-2');
+    expect(fetchMock.mock.calls.filter(c => c[0] === '/api/embed/history')).toHaveLength(1);
+  });
+
+  it('loads an empty saved conversation only once, not on every session refresh', async () => {
+    const fetchMock = setup(() => sseResponse('hi'));
+    session('host-tok');
+    await vi.waitFor(() => expect(fetchMock.mock.calls.filter(c => c[0] === '/api/embed/history')).toHaveLength(1));
+    session('host-tok-2');
+    session('host-tok-3');
+    await new Promise(r => setTimeout(r, 0));
+    expect(fetchMock.mock.calls.filter(c => c[0] === '/api/embed/history')).toHaveLength(1);
+  });
+
+  it('asks the host for the next session 30s before expiry once the reader has chatted, and not before', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    setup(() => sseResponse('hi'));
+    const ask = vi.spyOn(hostWindow, 'postMessage').mockImplementation(() => {});
+    session(jwtExpiringIn(300));
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(ask).not.toHaveBeenCalled();
+
+    session(jwtExpiringIn(300));
+    type('q');
+    await idle();
+    await vi.advanceTimersByTimeAsync(269_000);
+    expect(ask).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ask).toHaveBeenCalledWith({ type: 'b4m:session-refresh' }, HOST);
   });
 });

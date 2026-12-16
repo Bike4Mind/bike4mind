@@ -268,6 +268,17 @@ describe('GET /api/embed/serve - public widget page', () => {
     expect(cfg.allowedOrigins).toEqual(['https://ok.example']);
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])('tells the widget page signInRequired=%s -> %s from the key', async (identifiedOnly, expected) => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...VALID_INFO, identifiedOnly });
+    const body: string = (await run({ k: 'b4m_live_x' }))._getData();
+    const cfg = JSON.parse(body.slice(body.indexOf('__B4M_EMBED__ = ') + 16, body.indexOf(';</script>')));
+    expect(cfg.signInRequired).toBe(expected);
+  });
+
   it('never reflects the key into the page body', async () => {
     const res = await run({ k: 'b4m_live_secret_sauce' });
     const body = res._getData();

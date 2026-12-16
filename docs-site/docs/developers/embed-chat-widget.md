@@ -118,7 +118,7 @@ curl -X PATCH https://app.example.com/api/user-api-keys/<embed-key-id> \
 ```
 
 - `identifiedClientIds`: the apps allowed to start signed-in sessions on this key.
-- `identifiedOnly: true`: the key refuses anonymous chats. A reader who is not signed in sees "Sign in to chat." and nothing is charged to your organization. Leave it off to let signed-out readers chat anonymously on your organization's credits.
+- `identifiedOnly: true`: the key refuses anonymous chats. A reader who is not signed in sees "Sign in to chat." as soon as the chat opens, the message box stays off until you hand over a session, and nothing is charged to your organization. Leave it off to let signed-out readers chat anonymously on your organization's credits.
 
 ### Start a signed-in session on your server
 
@@ -138,16 +138,19 @@ The answer has `session_token` (valid for 5 minutes) and `mode: "identified"`. S
 ```js
 window.B4MChat.setSession(sessionToken);
 
-// The session lasts 5 minutes. When it ends, the widget asks for a new one
-// and waits up to 10 seconds before it tells the reader to sign in again.
-window.addEventListener('b4m:session-expired', async () => {
+// The session lasts 5 minutes. Once the reader is chatting, the widget asks for
+// the next one 30 seconds before it ends, so the reader never waits. If a message
+// finds the session already ended, the widget asks then and waits up to 10 seconds
+// before it tells the reader to sign in again.
+window.addEventListener('b4m:session-refresh', async () => {
   window.B4MChat.setSession(await fetchNewSessionFromYourServer());
 });
 ```
 
 - Call `window.B4MChat.setSession(null)` when the reader signs out. The widget drops their session and clears the conversation on screen.
 - While a signed-in session is set, the widget never starts an anonymous one.
-- With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for a `b4m:session-expired` message from the iframe.
+- When you hand over a session, the widget shows the reader's saved conversation with this agent, so it continues across pages and visits.
+- With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for a `b4m:session-refresh` message from the iframe.
 
 ## How the context is checked
 

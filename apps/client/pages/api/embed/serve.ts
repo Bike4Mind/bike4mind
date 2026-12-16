@@ -150,6 +150,7 @@ const handler = baseApi({ auth: false })
       renderEmbedWidgetHtml({
         embedKey: k,
         allowedOrigins: origins,
+        signInRequired: info.identifiedOnly === true,
         agentId: info.agentId,
         displayName,
         primaryColor,

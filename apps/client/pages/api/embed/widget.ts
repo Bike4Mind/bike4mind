@@ -5,7 +5,7 @@ import {
   EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
   EMBED_PAGE_CONTEXT_TITLE_MAX,
   EMBED_PAGE_CONTEXT_URL_MAX,
-  EMBED_SESSION_EXPIRED_MESSAGE_TYPE,
+  EMBED_SESSION_REFRESH_MESSAGE_TYPE,
   EMBED_SESSION_MESSAGE_TYPE,
 } from '@client/app/utils/embedSnippet';
 
@@ -136,11 +136,11 @@ const WIDGET_JS = String.raw`(function () {
     frame.contentWindow.postMessage({ type: '${EMBED_SESSION_MESSAGE_TYPE}', token: hostSession }, origin);
   }
 
-  // The frame asks for a fresh session when its one expires; the host listens for this event.
+  // The frame asks for a fresh session before (or when) its one expires; the host listens for this event.
   window.addEventListener('message', function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== origin) return;
-    if (!e.data || e.data.type !== '${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}') return;
-    window.dispatchEvent(new CustomEvent('${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}'));
+    if (!e.data || e.data.type !== '${EMBED_SESSION_REFRESH_MESSAGE_TYPE}') return;
+    window.dispatchEvent(new CustomEvent('${EMBED_SESSION_REFRESH_MESSAGE_TYPE}'));
   });
 
   function sendContext() {

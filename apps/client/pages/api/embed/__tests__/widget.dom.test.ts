@@ -270,22 +270,22 @@ describe('embed loader (executed in jsdom) - page context', () => {
     expect(spy.mock.calls.some(c => c[0].type === 'b4m:session')).toBe(false);
   });
 
-  it('fires b4m:session-expired only for that message from the frame on the app origin', () => {
+  it('fires b4m:session-refresh only for that message from the frame on the app origin', () => {
     const spy = openAndLoad();
     spy.mockRestore();
     const frameWin = (document.getElementById('b4m-embed-frame') as HTMLIFrameElement).contentWindow as Window;
     const onExpired = vi.fn();
-    window.addEventListener('b4m:session-expired', onExpired);
+    window.addEventListener('b4m:session-refresh', onExpired);
     const msg = (data: unknown, origin: string, source: Window) =>
       window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
 
-    msg({ type: 'b4m:session-expired' }, 'https://evil.example', frameWin);
-    msg({ type: 'b4m:session-expired' }, ORIGIN, window);
+    msg({ type: 'b4m:session-refresh' }, 'https://evil.example', frameWin);
+    msg({ type: 'b4m:session-refresh' }, ORIGIN, window);
     msg({ type: 'other' }, ORIGIN, frameWin);
     expect(onExpired).not.toHaveBeenCalled();
 
-    msg({ type: 'b4m:session-expired' }, ORIGIN, frameWin);
+    msg({ type: 'b4m:session-refresh' }, ORIGIN, frameWin);
     expect(onExpired).toHaveBeenCalledTimes(1);
-    window.removeEventListener('b4m:session-expired', onExpired);
+    window.removeEventListener('b4m:session-refresh', onExpired);
   });
 });

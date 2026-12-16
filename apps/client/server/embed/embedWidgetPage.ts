@@ -4,7 +4,7 @@ import {
   EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
   EMBED_PAGE_CONTEXT_TITLE_MAX,
   EMBED_PAGE_CONTEXT_URL_MAX,
-  EMBED_SESSION_EXPIRED_MESSAGE_TYPE,
+  EMBED_SESSION_REFRESH_MESSAGE_TYPE,
   EMBED_SESSION_MESSAGE_TYPE,
   EMBED_SESSION_TOKEN_MAX,
 } from '@client/app/utils/embedSnippet';
@@ -32,6 +32,9 @@ export interface EmbedWidgetConfig {
   /** Relative so the calls stay same-origin behind CloudFront. */
   sessionPath?: string;
   chatPath?: string;
+  historyPath?: string;
+  /** The key is signed-in only (identifiedOnly): the box asks the reader to sign in until the host hands over a session. */
+  signInRequired?: boolean;
   poweredByLabel?: string;
   /** Validated https logo URL; rides the JSON blob, rendered via DOM img.src. */
   logoUrl?: string;
@@ -58,6 +61,7 @@ export function serializeConfigForScript(config: EmbedWidgetConfig): string {
 }
 
 const DEFAULT_SESSION_PATH = '/api/embed/session';
+const DEFAULT_HISTORY_PATH = '/api/embed/history';
 const DEFAULT_CHAT_PATH = '/api/embed/chat';
 
 /** Client-side history bounds: the chat route caps request bodies at 1mb
@@ -110,8 +114,15 @@ export const EMBED_WIDGET_JS = `(function () {
   // anonymous (owner-paid) one; an expired session is replaced by asking the host for a new one.
   var hostOrigin = null;
   var sessionWaiters = [];
-  // ms the widget waits for the host to answer a session-expired request.
+  // ms the widget waits for the host to answer a session-refresh request.
   var HOST_SESSION_WAIT_MS = 10000;
+  // ms before a host session's expiry at which the widget asks for the next one.
+  var REFRESH_BEFORE_MS = 30000;
+  var refreshTimer = null;
+  // Early refresh only once the reader chats on this page, so idle tabs do not mint sessions forever.
+  var chatted = false;
+  var historyLoaded = false;
+  var gateNote = null;
   var busy = false;
   var pageContext = null;
 
@@ -168,9 +179,23 @@ export const EMBED_WIDGET_JS = `(function () {
 
   function setBusy(b) {
     busy = b;
-    inputEl.disabled = b;
-    sendEl.disabled = b;
-    if (!b) inputEl.focus();
+    inputEl.disabled = b || !!gateNote;
+    sendEl.disabled = b || !!gateNote;
+    if (!b && !gateNote) inputEl.focus();
+  }
+
+  // Signed-in only key with no host session yet: say so up front instead of after a send.
+  function setSignInGate(on) {
+    if (on && !gateNote) {
+      gateNote = document.createElement('div');
+      gateNote.className = 'b4m-note';
+      gateNote.textContent = 'Sign in to chat.';
+      transcriptEl.appendChild(gateNote);
+    } else if (!on && gateNote) {
+      gateNote.parentNode.removeChild(gateNote);
+      gateNote = null;
+    }
+    setBusy(busy);
   }
 
   function mintSession() {
@@ -206,12 +231,54 @@ export const EMBED_WIDGET_JS = `(function () {
     });
   }
 
+  function askHostForSession() {
+    window.parent.postMessage({ type: '${EMBED_SESSION_REFRESH_MESSAGE_TYPE}' }, hostOrigin);
+  }
+
+  // The session token is a JWT; its exp is read (not trusted) only to time the early refresh.
+  function tokenExpMs(t) {
+    try {
+      var p = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (p.length % 4) p += '=';
+      var exp = JSON.parse(atob(p)).exp;
+      return typeof exp === 'number' ? exp * 1000 : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    if (!hostOrigin || !sessionToken || !chatted) return;
+    var ms = tokenExpMs(sessionToken) - Date.now() - REFRESH_BEFORE_MS;
+    if (ms > 0) refreshTimer = setTimeout(askHostForSession, ms);
+  }
+
+  // A signed-in reader's saved conversation, shown once per page when the box is still empty.
+  function loadHistory() {
+    historyLoaded = true;
+    fetch(cfg.historyPath, {
+      headers: { 'Authorization': 'Bearer ' + sessionToken },
+      credentials: 'omit'
+    }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (data) {
+      if (!data || !Array.isArray(data.messages) || history.length) return;
+      data.messages.forEach(function (m) {
+        if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') return;
+        history.push({ role: m.role, content: m.content });
+        addBubble(m.role === 'user' ? 'b4m-msg-user' : 'b4m-msg-assistant', m.content);
+      });
+    }).catch(function () {});
+  }
+
   function ensureSession() {
     if (sessionToken) return Promise.resolve();
     if (!hostOrigin) return mintSession();
     // Wait first: a host may answer synchronously.
     var wait = waitForHostSession();
-    window.parent.postMessage({ type: '${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}' }, hostOrigin);
+    askHostForSession();
     return wait.then(function (ok) {
       if (ok) return;
       var err = new Error('session expired');
@@ -359,8 +426,10 @@ export const EMBED_WIDGET_JS = `(function () {
     trimHistory();
     addBubble('b4m-msg-user', text);
     setBusy(true);
+    chatted = true;
     streamChat(false).then(function () {
       setBusy(false);
+      scheduleRefresh();
     });
   }
 
@@ -387,14 +456,22 @@ export const EMBED_WIDGET_JS = `(function () {
         if (!hostOrigin) return;
         hostOrigin = null;
         sessionToken = null;
+        clearTimeout(refreshTimer);
+        chatted = false;
+        historyLoaded = false;
         history.length = 0;
         transcriptEl.textContent = '';
+        gateNote = null;
+        if (cfg.signInRequired) setSignInGate(true);
         return;
       }
       if (typeof d.token !== 'string' || !d.token || d.token.length > ${EMBED_SESSION_TOKEN_MAX}) return;
       hostOrigin = e.origin;
       sessionToken = d.token;
+      setSignInGate(false);
       sessionWaiters.slice().forEach(function (done) { done(true); });
+      scheduleRefresh();
+      if (!historyLoaded && !history.length) loadHistory();
       return;
     }
     if (d.type !== '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}') return;
@@ -406,12 +483,15 @@ export const EMBED_WIDGET_JS = `(function () {
     if (c.title) pageContext.title = c.title.slice(0, ${EMBED_PAGE_CONTEXT_TITLE_MAX});
     if (c.text) pageContext.text = c.text.slice(0, ${EMBED_PAGE_CONTEXT_MAX_CHARS});
   });
+
+  if (cfg.signInRequired) setSignInGate(true);
 })();`;
 
 export function renderEmbedWidgetHtml(config: EmbedWidgetConfig): string {
   const resolved: EmbedWidgetConfig = {
     sessionPath: DEFAULT_SESSION_PATH,
     chatPath: DEFAULT_CHAT_PATH,
+    historyPath: DEFAULT_HISTORY_PATH,
     ...config,
   };
   // The color never enters the config JSON: it is re-validated here (stored
