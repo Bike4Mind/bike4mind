@@ -186,7 +186,7 @@ For common webhook issues, see the [Troubleshooting Guide](./troubleshooting.md#
 **Quick fixes:**
 
 - **Delivery rejected with 401** - Make sure the secret in GitHub matches the current secret. If it is lost, rotate it.
-- **No deliveries received** - Check that the webhook URL is correct in GitHub and that the **Webhook integration enabled** switch is on in the organization page
+- **No deliveries received** - Check that the webhook URL is correct in GitHub and that the switch on the organization's Webhooks page is on and its status shows **Active**
 - **Events show "skipped"** - No notification was sent to you for that event, for example because you were not a target of it; see [GitHub Slack Notifications](../github-slack-notifications.md)
 
 ## Related Documentation

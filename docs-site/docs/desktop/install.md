@@ -68,7 +68,7 @@ AppImages need FUSE 2. On Ubuntu or Debian, install it with `sudo apt install li
 
 ## Requirements for Code projects
 
-Use git 2.26 or newer. Desktop's git commands that contact a remote, such as updating `origin/main` when a Code session starts, fail on older versions with a message that asks for git 2.26 or newer.
+Use git 2.26 or newer. Desktop's git commands that contact a remote can fail on older versions. When a Code session starts and Desktop cannot update `origin/main`, the error asks for git 2.26 or newer.
 
 ## Updates
 
