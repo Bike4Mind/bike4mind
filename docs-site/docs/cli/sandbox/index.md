@@ -20,7 +20,7 @@ The sandbox is off by default. Other tools, such as the file tools, are not wrap
 | Linux | Bubblewrap | `bwrap`; network filtering also needs `socat` |
 | Windows and other platforms | None | - |
 
-The CLI detects the platform at startup. On a platform with no runtime, or when the binary is not on your `PATH`, `/sandbox:enable` and `/sandbox:mode` print "Sandbox runtime not available on this platform" and change nothing. If your config already enables the sandbox on such a platform, the CLI prints a warning at startup and commands run without a sandbox, with the normal permission prompts. This is the case on Windows.
+The CLI detects the platform at startup. On a platform with no runtime, or when the binary is not on your `PATH`, `/sandbox:enable` and `/sandbox:mode` print "Sandbox runtime not available on this platform" and change nothing. If your config already enables the sandbox on such a platform, the CLI prints a warning at startup.
 
 ## Quick start
 
@@ -76,9 +76,9 @@ Container engine sockets are blocked on both platforms unless you set [`allowCon
 
 ## When a command runs outside the sandbox
 
-- **Excluded commands.** When the first word of a command is in `excludedCommands` (default `docker`, `watchman`, `podman`), it runs unsandboxed with the normal permission prompt. With `allowUnsandboxedCommands: false` it is blocked instead.
-- **Retry after a denial.** When a sandboxed command exits with a non-zero code and its output has a line starting with `sandbox-exec:` or `bwrap:`, or the text "Operation not permitted", the CLI asks whether to run it again outside the sandbox, with full system access. Auto-accept, session trust and trusted tools do not answer this prompt. Approving it for the session skips the question for the same command in the same directory, except for high-risk commands, which always ask. Commands started in the background, or that return before they finish because of `yield_time_ms`, are never retried. With `allowUnsandboxedCommands: false` the prompt is not offered. In headless mode the request is denied unless you pass `--dangerously-skip-permissions`; the ACP server asks the connected client and denies the request if there is no answer within 5 minutes. When a retry is denied, the agent receives the sandbox error.
-- **Sandbox off or runtime missing.** While the sandbox is disabled, commands run unsandboxed with the normal permission prompts. If the config enables the sandbox but no runtime is available, as on Windows, the CLI prints a warning at startup and commands behave the same way.
+- **Excluded commands.** When the command name is in `excludedCommands`, after leading `VAR=value` assignments and any directory path (so `FOO=1 /usr/bin/docker ps` matches `docker`) (default `docker`, `watchman`, `podman`), it runs unsandboxed with the normal permission prompt. With `allowUnsandboxedCommands: false` it is blocked instead.
+- **Retry after a denial.** When a sandboxed command exits with a non-zero code and its output has a line starting with `sandbox-exec:` or `bwrap:`, or the text "Operation not permitted", the CLI asks whether to run it again outside the sandbox, with full system access. Auto-accept, session trust and trusted tools do not answer this prompt. Approving it for the session skips the question for the same command in the same directory, except for high-risk commands, which always ask. Commands started in the background, or called with `yield_time_ms`, are never retried. With `allowUnsandboxedCommands: false` the prompt is not offered. In headless mode the request is denied unless you pass `--dangerously-skip-permissions`; the ACP server asks the connected client and denies the request if there is no answer within 5 minutes. When a retry is denied, the agent receives the sandbox error.
+- **Sandbox off.** While the sandbox is disabled, commands run with the normal permission prompts.
 
 ## Limitations
 

@@ -2,6 +2,7 @@
 title: Getting Started with B4M CLI
 description: Install the B4M CLI, sign in with the device flow, and learn the first commands and files it uses
 sidebar_position: 2
+last_reviewed: 2026-12-16
 ---
 
 # Getting Started with B4M CLI
@@ -21,7 +22,7 @@ The package installs the same program under a second name, `bike4mind`.
 Or run it without installing:
 
 ```bash
-npx @bike4mind/cli
+npx --package=@bike4mind/cli -- b4m
 ```
 
 **Verify installation:**
@@ -54,7 +55,7 @@ What happens next depends on whether you are signed in:
 
 - **Signed in.** The startup banner shows which server the CLI uses, as `API Environment: <name> (<url>)`.
 - **Signed out, local model available.** The CLI starts a local session on a model from Ollama or a model server saved in Desktop, and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.` See [Self-hosted Ollama](./local-models.md).
-- **Signed out, no local model.** The CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If your saved sign-in has expired, it prints `Your session has expired. Let's re-authenticate.` instead.
+- **Signed out, no local model.** The CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If your saved sign-in has expired, it prints `Your session has expired. Let's re-authenticate.` instead, and if it could not check your saved sign-in, it prints `Could not check your Bike4Mind sign-in (<reason>). Sign in to continue, or restart b4m to try again.`
 - **No server chosen yet.** On the first run of a package with a built-in default server, or when no server is configured, the CLI asks `Where should b4m connect?` before sign-in. See [Choose a backend](./configuration.md#choose-a-backend).
 
 ### 2. Authenticate
@@ -94,7 +95,7 @@ Press Esc to cancel.
 
 The copy uses the system clipboard tool when one is available (`pbcopy` on macOS, `clip` on Windows, and `wl-copy`, `xclip`, `xsel` or, under WSL, `clip.exe` on Linux) and your terminal's clipboard support (OSC 52). Over SSH it sends OSC 52 first. If the CLI reports `Copy failed`, select the link with your mouse instead.
 
-Press Esc to cancel. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.` The CLI saves your tokens in `~/.bike4mind/config.json` and writes that file with mode `0600`. See [Authentication](./configuration.md#authentication).
+When you run `/login` from a signed-out local session, press Esc to cancel and return to that session. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.` The CLI saves your tokens in `~/.bike4mind/config.json` and writes that file with mode `0600`. See [Authentication](./configuration.md#authentication).
 
 ### 3. Start Chatting
 
@@ -160,7 +161,7 @@ Run with `--verbose` or `-v` to print debug log lines in the console:
 b4m --verbose
 ```
 
-The CLI writes debug logs to `~/.bike4mind/debug/<session-id>.txt` whether or not you pass `--verbose`.
+Interactive sessions and headless (`-p`) runs write debug logs to `~/.bike4mind/debug/<session-id>.txt` whether or not you pass `--verbose`.
 
 ### Check Version
 
@@ -180,7 +181,7 @@ b4m -h
 
 ## Project Context Files
 
-B4M CLI loads project instructions from a context file at the project root: the nearest folder above your current directory that contains `.git`, or the current directory when there is none. It loads the project file only after you trust the folder with `/trust folder`.
+B4M CLI loads project instructions from a context file at the project root: the nearest folder above your current directory that contains `.git`, or the current directory when there is none. It loads the project file only when the folder is trusted (for example with `/trust folder`).
 
 ### Supported Files (Priority Order)
 
@@ -229,13 +230,13 @@ B4M CLI stores data in `~/.bike4mind/`:
 - `config.json`: mode `0600`.
 - `debug/`: mode `0700`; each debug log: mode `0600`.
 
-At startup the CLI deletes debug logs last modified more than 30 days ago.
+When an interactive session starts, the CLI deletes debug logs last modified more than 30 days ago.
 
 ## Quick Tips
 
 ### Keyboard Shortcuts
 
-- `Esc` - stop the current reply.
+- `Esc` - stop the current reply (when you have pasted content, the first `Esc` clears the paste).
 - `Ctrl+C` - clear the input; press it again within 2 seconds to exit.
 - `Up` / `Down` - navigate input history, including earlier sessions.
 

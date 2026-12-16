@@ -2,11 +2,12 @@
 title: Local Model Commands
 description: Find, download, run and remove local models on Ollama with b4m models, chat with models on Desktop's saved model servers, the fit check, --force, resuming a pull, and the MCP models_pull tool
 sidebar_position: 13
+last_reviewed: 2026-12-16
 ---
 
 # Local Model Commands
 
-`b4m models` finds GGUF builds on Hugging Face, downloads them (or Ollama library models) into Ollama, makes one the model the CLI chats with, and removes them again. Listing, pulling, using and removing models need a running [Ollama](https://ollama.com) or a saved model server; `search`, `show` and `curated` do not. To chat with an Ollama host's models without managing them, see [Self-hosted Ollama](./local-models.md).
+`b4m models` finds GGUF builds on Hugging Face, downloads them (or Ollama library models) into Ollama, makes one the model the CLI chats with, and removes them again. Listing, pulling, using and removing models need a running model runtime or a saved model server; `search`, `show` and `curated` do not. On this computer, `pull`, `use` and `rm` need [Ollama](https://ollama.com); `ls` also lists the models of another runtime it finds running here. To chat with an Ollama host's models without managing them, see [Self-hosted Ollama](./local-models.md).
 
 | Command                                   | What it does                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------ |
@@ -51,12 +52,12 @@ Pull one with: b4m models pull bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
 
 `b4m models curated` lists the models Bike4Mind picked, with the picks for this computer's memory first, then every curated build with the ref to pull, its size, license and tags. It contacts no model runtime and downloads no model; pull a row with `b4m models pull <ref>`.
 
-The CLI ships with a bundled list and can use a newer signed one. It checks for a newer list at most every 6 hours, waits at most 3 seconds for that check, verifies the list against the keys built into the CLI and caches it under `~/.bike4mind/model-hub/curated/`. A list that fails verification is ignored and the last good one stays. When the CLI can fetch newer lists, the output names where the list came from.
+The CLI ships with a bundled list and can use a newer signed one. After a successful check it checks again once 6 hours have passed; after a failed one it retries sooner, from 15 minutes, doubling up to 6 hours. A command waits at most 3 seconds for a due check. The CLI verifies the list against the keys built into the CLI and caches it under `~/.bike4mind/model-hub/curated/`. A list that fails verification is ignored and the last good one stays. When the CLI can fetch newer lists, the output names where the list came from.
 
 - `--refresh` checks for a newer list now.
 - `--offline`, or `B4M_CURATED=off`, uses the last verified cached list (else the bundled one) and makes no request. `pull` accepts `--offline` too, for the curated list it reads; the download itself still goes to the network.
 
-A license that is not permissive, the model's own or its base model's, shows as `restricted: <license>` (with `(base: <license>)`) and must be accepted before `pull`. Abliterated builds are never on the list.
+A license that is not permissive, the model's own or its base model's, shows as `restricted: <license>`, followed by `(base: <license>)` when the base model's license is not permissive. `pull` asks you to accept it first. Abliterated builds are never on the list.
 
 ## Pull a model
 
@@ -148,7 +149,7 @@ With no host from `--ollama-host`, `B4M_OLLAMA_HOST` or a saved one, `b4m models
 b4m models ls --ollama-host http://gpu-box.example.com:11434
 ```
 
-`--ollama-host` wins over `B4M_OLLAMA_HOST`, which wins over the saved host. A host without a scheme gets `http://` and, when it has no port, port 11434, so `gpu-box` means `http://gpu-box:11434`. A host written with a scheme is used as written. `--ollama-host ''` clears the saved host and prints `Cleared the saved Ollama host.`
+`--ollama-host` wins over `B4M_OLLAMA_HOST`, which wins over the saved host. A host without a scheme gets `http://` and, when it has no port, port 11434, so `gpu-box` means `http://gpu-box:11434`. A host written with a scheme is used as written. When a host is saved, `--ollama-host ''` clears it and prints `Cleared the saved Ollama host.`
 
 The CLI cannot read another machine's memory, so builds on a remote host are rated `unknown` and never blocked. `show` says:
 
@@ -188,7 +189,7 @@ A saved SSH server with a missing or unusable destination or port stays in the l
 
 The NOTE column warns when a server uses plain http on a private network ("Unencrypted"), says why when its address cannot be used (for example plain http to a public address), and warns when a public server answers anyone without credentials ("Open to anyone"). A server reached over SSH gets no address note. Add `--check-tools` to send each OpenAI-compatible server a one-token request that declares a tool; a server that refuses tool calls gets a note saying what to change on it.
 
-Desktop keeps its credentials in your operating system's encrypted storage, which the CLI does not read. For a server that needs one, type it once for the CLI. The input is hidden, and the CLI saves it only after the server accepts it:
+Desktop keeps its credentials in your operating system's encrypted storage (without one, only in memory while Desktop runs), which the CLI does not read. For a server that needs one, type it once for the CLI. The input is hidden, and the CLI saves it only after the server accepts it:
 
 ```bash
 b4m models servers login gpu-box
@@ -198,7 +199,7 @@ Pipe the credential instead with `--token-stdin`. Press Ctrl-C during `login` to
 
 ### Find the servers on another machine
 
-`b4m models servers discover` signs in to a machine with your `ssh` and looks for model servers on its `127.0.0.1`: Ollama on `11434`, LM Studio on `1234`, llama-server and llama-swap on `8080`, and vLLM on `8000`. Add `--port` to look on one other port instead. It sends no API key, and it gives up after 30 seconds:
+`b4m models servers discover` signs in to a machine with your `ssh` and looks for model servers on its `127.0.0.1`: Ollama on `11434`, LM Studio on `1234`, llama-server on `8080`, and vLLM on `8000`. Add `--port` to look on one other port instead. It sends no API key, and it gives up after 30 seconds:
 
 ```bash
 b4m models servers discover user@gpu-box.example.com

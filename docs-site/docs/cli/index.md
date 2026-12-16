@@ -2,6 +2,7 @@
 title: B4M CLI Overview
 description: What the b4m command-line agent does, how to install it, and where to go next.
 sidebar_position: 1
+last_reviewed: 2026-12-16
 ---
 
 # B4M CLI Overview
@@ -35,11 +36,11 @@ The CLI loads instructions from a global file in `~/.bike4mind/` and one project
 
 ### Permissions
 
-By default, tools that change files or run commands ask before they run. Some tools can be trusted with `/trust` so they stop asking (shell and file-writing tools cannot; see [Tool trust](./advanced-usage.md#tool-trust)), and repo config, agents, skills and MCP servers load only after `/trust folder`. Sign-in uses the OAuth device flow.
+By default, tools that change files or run commands ask before they run. Some tools can be trusted with `/trust` so they stop asking (shell and file-writing tools cannot; see [Tool trust](./advanced-usage.md#tool-trust)), and repo config, agents, skills and MCP servers load only in a trusted folder (`/trust folder`). Sign-in uses the OAuth device flow.
 
 ### Sandbox
 
-The sandbox is off by default. When you turn it on, on macOS (Seatbelt) and Linux (Bubblewrap) it runs `bash_execute` commands with OS-level filesystem isolation; on Windows, or when the sandbox runtime is not installed, commands run unsandboxed with the normal permission prompts. Inside the sandbox, network access is off by default; when you turn it on, it goes through a proxy with a domain allowlist. Violations are recorded. See [Sandbox](./sandbox/index.md).
+The sandbox is off by default. When you turn it on, on macOS (Seatbelt) and Linux (Bubblewrap) it runs `bash_execute` commands with OS-level filesystem isolation. Inside the sandbox, network access is off by default; when you turn it on, it goes through a proxy with a domain allowlist. Violations are recorded. See [Sandbox](./sandbox/index.md).
 
 ### Terminal interface
 
@@ -65,7 +66,7 @@ npm install -g @bike4mind/cli
 b4m
 
 # Or run without installing
-npx @bike4mind/cli
+npx --package=@bike4mind/cli -- b4m
 ```
 
 If you start signed out and no local model is available, the CLI starts sign-in for you. Otherwise run `/login` in the session. See [First Run](./getting-started.md#first-run).

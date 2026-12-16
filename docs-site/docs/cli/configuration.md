@@ -2,6 +2,7 @@
 title: Configuration
 description: Where the B4M CLI keeps its configuration, how it signs in and picks a server, and how tool trust, context files, history and debug logs work.
 sidebar_position: 4
+last_reviewed: 2026-12-16
 ---
 
 # Configuration
@@ -17,7 +18,7 @@ Your global configuration is stored in `~/.bike4mind/config.json`. A project can
 - Windows: `%USERPROFILE%\.bike4mind\config.json`
 
 **Permissions:**
-- The CLI writes the file with mode `0600`. When it loads a file with any other mode, it prints `Config file has insecure permissions` and sets it back to `0600`. On Windows, Node.js can only change the write permission, so the mode does not limit who can read the file.
+- The CLI writes the file with mode `0600`. When it loads a file with any other mode, it prints `Config file has insecure permissions` and sets it back to `0600`.
 - The file holds your sign-in tokens and any secrets you put in it, such as MCP server `env` values.
 
 ### View Current Configuration
@@ -72,7 +73,7 @@ A trimmed example: the real file also has required `preferences` and `tools` obj
 
 You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
-If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` On a fresh install, or when no server is configured, it first asks you to pick a server (see [How the CLI picks a server](#how-the-cli-picks-a-server)). If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` When the server rejected your saved sign-in, it prints `Your session has expired. Let's re-authenticate.` instead. On a fresh install of a package with a built-in default server, or when no server is configured, it first asks you to pick a server (see [How the CLI picks a server](#how-the-cli-picks-a-server)). If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
 
 Sign-in uses the OAuth device flow:
 
@@ -103,7 +104,7 @@ The CLI resolves the server in this order:
 
 1. A custom URL you set with `--api-url`, `--dev` or `/set-api`.
 2. The default service built into the package when it was published.
-3. When you run the CLI from source (no built `dist/`), the local dev server `http://localhost:3000`.
+3. When you run the CLI from source (no built `dist/`, or `NODE_ENV=development`), the local dev server `http://localhost:3000`.
 4. Otherwise, no server. The CLI asks you to pick one before you sign in.
 
 On a fresh install of a package that has a built-in default, when you are not signed in and have not picked a server yet, the CLI also asks with the question `Where should b4m connect?` and three choices: `Hosted (<host>)`, `Local dev server (http://localhost:3000)` and `Custom / self-hosted URL`. Any choice you make, with the picker or a flag or command below, is remembered in `~/.bike4mind/config.json`.
@@ -122,7 +123,7 @@ When you are signed in, the startup banner shows the server as `API Environment:
 
 A bare `b4m` reopens the server you last chose.
 
-- `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. On a server you have not used yet, the CLI prints `Not logged in here yet` and you run `/login`.
+- `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. When there is no unexpired saved sign-in for that server, the CLI prints `Not logged in here yet` and you run `/login`.
 - `--api-url` and `--reset-api` clear the current sign-in, print what they did, and exit. Run `b4m` again and sign in.
 - `/set-api` and `/reset-api` also clear the current sign-in. Restart the CLI, then run `/login`.
 
@@ -150,7 +151,7 @@ b4m --reset-api      # back to the built-in default
 
 ## Tool API Keys
 
-You do not configure API keys for most built-in tools. `weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server with its keys, and the CLI offers them only while you are signed in. The server-side `decide` tool also needs a decision model key available to your account; see [decide](./tools.md#decide).
+You do not configure API keys for most built-in tools. `weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server with its keys, and the CLI offers them only while you are signed in. The server-side `decide` tool is offered only while you are signed in and the server lists at least one decision model you can call; see [decide](./tools.md#decide).
 
 ### Server-Side Tools (No Keys Required)
 
@@ -187,11 +188,11 @@ Each tool has an approval level that decides when the CLI asks before running it
 |----------|------------------|----------|
 | Never asks | `dice_roll`, `math_evaluate`, `current_datetime` | Runs without a prompt. |
 | Asks until trusted | `file_read`, `glob_files`, `grep_search`, `weather_info`, `web_search`, `web_fetch` | Asks unless the tool is in `trustedTools`. |
-| Always asks | `bash_execute`, `create_file`, `edit_local_file`, `delete_file`, and every MCP tool | Asks every time. You can allow it for the current session, but you cannot trust it permanently. |
+| Always asks | `bash_execute`, `create_file`, `edit_local_file`, `delete_file`, and every MCP tool | You can allow it for the current session, but you cannot trust it permanently. |
 
-A tool listed in `tools.disabled` in your global configuration, or in `tools.denied` in a trusted project's `.bike4mind/config.json`, always asks and cannot be trusted, even for the session. Auto-accept mode and a host's `--allowedTools` pattern still run it without asking.
+A tool listed in `tools.disabled` in your global configuration, or in `tools.denied` in a trusted project's `.bike4mind/config.json`, cannot be trusted, even for the session.
 
-When the sandbox runs in `auto-allow` mode and is active, a `bash_execute` command that runs inside the sandbox does not ask, unless the tool is denied. In auto-accept mode (Shift+Tab), or for a tool matching a host's `--allowedTools` pattern, no tool asks, except a command the CLI rates high-risk and an edit placed by fuzzy matching. In plan mode, tools that are not read-only are refused.
+When the sandbox runs in `auto-allow` mode and is active, a `bash_execute` command that runs inside the sandbox does not ask, unless the tool is denied or the CLI rates the command high-risk. In plan mode, tools that are not read-only are refused, except a write to the plan file.
 
 ### Trusted Tools
 
@@ -258,7 +259,7 @@ The CLI looks for these files in the project root (priority order). The project 
 
 - The CLI loads the **first matching file** from each layer (global and project). Only one file from each layer is loaded.
 - When both layers have a file, the CLI uses both: the global file first, then the project file.
-- A project context file loads only when you trust the folder. In an interactive terminal, a folder that has one of these files, or other Bike4Mind config, shows the prompt `This project ships Bike4Mind config that can run code.` at startup. The default choice, `Not now`, keeps it unloaded for the session. Without an interactive terminal, or when a host application launches the CLI, there is no prompt and the project layer stays unloaded. Run `/trust folder` to trust it later and `/untrust folder` to revoke it. `--no-project-config` skips the project layer.
+- A project context file loads only when you trust the folder. In an interactive terminal, an untrusted folder that has one of these files, or other repo config the folder trust covers (`.bike4mind/`, `.mcp.json`, or agents, skills or commands under `.claude/`), shows the prompt `This project ships Bike4Mind config that can run code.` at startup. The default choice, `Not now`, keeps it unloaded for the session. Without an interactive terminal, or when a host application launches the CLI with host flags and a queued prompt, there is no prompt and the project layer stays unloaded. Run `/trust folder` to trust it later and `/untrust folder` to revoke it. `--no-project-config` skips the project layer.
 
 The startup log names the files it loaded, in lines like these (after an icon):
 
@@ -427,7 +428,7 @@ rm -rf ~/.bike4mind/
 rm ~/.bike4mind/config.json
 ```
 
-`rm -rf ~/.bike4mind/` also removes your global context files (`AI.md`, `AI.local.md`), custom commands, agents, plugins, sessions and history. Removing `config.json` removes your sign-in, server choice, trusted tools, trusted folders and MCP servers, so you sign in and trust folders again. Both remove local files only and do not contact the server.
+`rm -rf ~/.bike4mind/` also removes your global context files (`AI.md`, `AI.local.md`), the custom commands, agents and plugins kept under `~/.bike4mind/`, sessions, debug logs and history. Removing `config.json` removes your sign-in, server choice, trusted tools, trusted folders and MCP servers, so you sign in and trust folders again. Both remove local files only and do not contact the server.
 
 ---
 
@@ -436,9 +437,10 @@ rm ~/.bike4mind/config.json
 | Variable | Purpose |
 |----------|---------|
 | `B4M_VERBOSE` | Set to `1` to show debug logs in the console, like `--verbose`. |
-| `B4M_OLLAMA_HOST` | An Ollama server whose models the session adds to the model picker, and that `b4m models` and the MCP model tools use. `--ollama-host` sets it for one run; `b4m models --ollama-host` also saves it. |
+| `B4M_OLLAMA_HOST` | An Ollama server whose models the session adds to the model picker, and that `b4m models` and the MCP model tools use. `--ollama-host` sets it for one run; `b4m models --ollama-host` also saves it once the host answers. |
 | `B4M_NO_HISTORY` | Set to `1` to stop saving input history. |
-| `B4M_API_URL`, `B4M_API_KEY` | Server URL and API key for `b4m mcp serve`. See [Serve Bike4Mind as an MCP server](./mcp-server.md#authentication-and-endpoint). |
+| `B4M_API_KEY` | API key for `b4m mcp serve` and `b4m skills push`, used instead of your saved sign-in. |
+| `B4M_API_URL` | Server URL for `b4m mcp serve`. See [Serve Bike4Mind as an MCP server](./mcp-server.md#authentication-and-endpoint). |
 
 The interactive session reads its server from the config file, not from `B4M_API_URL`.
 
@@ -453,7 +455,7 @@ Settings come from these layers, highest first:
 3. Your global configuration in `~/.bike4mind/config.json`.
 4. Built-in defaults.
 
-Project files can set the default model and some preferences (not `autoUpdate`, for example) and add denied tools, but they can only tighten the sandbox, and they cannot re-enable a tool your global configuration disables. `.bike4mind/local.json` can also add trusted tools, except tools in the "Always asks" group.
+`.bike4mind/config.json` can set the default model and add denied tools (`tools.denied`). Both project files can set some preferences (not `autoUpdate`, for example), but they can only tighten the sandbox, and they cannot re-enable a tool your global configuration disables. `.bike4mind/local.json` can also add trusted tools, except tools in the "Always asks" group and disabled or denied tools.
 
 ---
 

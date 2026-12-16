@@ -133,19 +133,21 @@ The project root is the nearest parent folder that contains `.git`, or the curre
 
 - **Your user config always wins.** A project file cannot replace a server that `~/.bike4mind/config.json` defines with the same name; that project entry is dropped.
 - Among the project files, a later one replaces an earlier one by name, in this order: `.mcp.json`, then `.bike4mind/config.json`, then `.bike4mind/local.json`.
-- **Project files load only in a trusted folder.** Until you trust the folder (see [`/trust`](./commands.md#trust)), its MCP servers are not loaded at all.
-- **Each enabled project server needs your approval.** When you start `b4m` in a terminal, it lists the project servers not yet approved (name, command or URL, env key names with values shown only for keys such as `PATH` that change what runs, and header key names) and offers **Skip - don't start these this session** or **Approve all - start these servers (asks again if they change)**. Approval is stored per folder and covers the exact definition, including env and header values, so any change asks again. When it cannot ask (no terminal, a host app launched it, or a headless `-p` run), unapproved servers stay off and the CLI prints a warning that starts "Skipping" and names them.
+- **Project files load only in a trusted folder.** Until you trust the folder (at the startup prompt, or with `/trust folder`; see [`/trust`](./commands.md#trust)), its MCP servers are not loaded at all. After `/trust folder`, restart `b4m` to start them.
+- **`B4M_NO_PROJECT_CONFIG=1` turns project files off.** With it set, the CLI reads none of the three project files, even in a trusted folder.
+- **Each enabled project server needs your approval.** When you start `b4m` in a terminal, it lists the project servers not yet approved (name, command or URL, env key names with values shown only for keys such as `PATH` that change what runs, and header key names) and offers **Skip - don't start these this session** or **Approve all - start these servers (asks again if they change)**. **Skip** saves nothing, so the prompt comes back at the next start. Approval is stored per folder in `~/.bike4mind/config.json` and covers the exact definition, including env and header values, so any change asks again. `/untrust folder` clears the folder's approvals. A project server with `"enabled": false` needs no approval, since it does not start.
+- **Without a terminal prompt, unapproved servers stay off.** When the CLI cannot ask (no terminal, a host app launched it with a prompt, a headless `-p` run, or `b4m acp`), it prints a warning that starts "Skipping", names the servers and tells you to run `b4m` interactively in the folder to approve them.
 
 ### Launch flags
 
 | Flag | Effect |
 |---|---|
-| `--mcp-config <file>` | Adds the servers in that JSON file (`{ "mcpServers": {...} }`) for this run, without the approval prompt. A server it names replaces one with the same name. A missing or invalid file prints an error and adds nothing. |
-| `--strict-mcp-config` | With `--mcp-config`, connects only the servers in that file and ignores every config file. If that file is missing or invalid, no server connects. |
+| `--mcp-config <file>` | Adds the servers in that JSON file (`{ "mcpServers": ... }`, object or array form) for this run, without the approval prompt. A server it names replaces one with the same name from any config file. A missing or invalid file prints an error and adds nothing. |
+| `--strict-mcp-config` | With `--mcp-config`, connects only the servers in that file and ignores the MCP servers in every config file. If that file is missing or invalid, no server connects. Without `--mcp-config` it has no effect. |
 
 ## Configuration format
 
-`mcpServers` can be an object keyed by server name, or an array of entries with a `name` field. Both forms work in all four files.
+`mcpServers` can be an object keyed by server name, or an array of entries with a `name` field. Both forms work in all four files and in a `--mcp-config` file.
 
 **Object form:**
 
@@ -187,12 +189,12 @@ The project root is the nearest parent folder that contains `.git`, or the curre
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | Array form only. In the object form, the key is the name. |
-| `type` | `"stdio"` or `"http"` | Optional. |
+| `type` | `"stdio"` or `"http"` | Optional. The CLI picks the transport from `command` or `url`, not from this field. |
 | `command` | string | stdio servers. |
 | `args` | string array | stdio servers. Optional. |
 | `url` | string | HTTP servers. |
 | `headers` | string map | HTTP servers. Optional. |
-| `env` | string map | Optional. Defaults to empty. |
+| `env` | string map | stdio servers. Optional. Defaults to empty. |
 | `enabled` | boolean | Optional. Defaults to `true`. |
 
 ## Managing servers
@@ -211,10 +213,10 @@ b4m mcp enable <name>
 b4m mcp disable <name>
 ```
 
-- `b4m mcp list` prints each server with **Enabled** or **Disabled**, its command, and its env variable names. It lists your user config's servers and, in a trusted folder, the project servers you approved. An HTTP server shows `(internal)` as its command.
-- `b4m mcp add` needs the `--` separator between the name and the command. The name may contain only letters, digits, dashes and underscores, and must not already exist. The server is saved to `~/.bike4mind/config.json` with an empty `env` and is available the next time you start the CLI. To add env variables, edit the file.
-- `b4m mcp remove` removes a server from `~/.bike4mind/config.json` only. To remove a project server, edit its project file.
-- `b4m mcp enable` and `b4m mcp disable` change only servers saved in `~/.bike4mind/config.json`. For a server from a project file, they refuse and tell you to change it in that file.
+- `b4m mcp list` prints each server with **Enabled** or **Disabled**, its command, and its env variable names. It lists your user config's servers; in a trusted folder, the project servers you approved and the project servers set to `"enabled": false`; and the servers from `--mcp-config` when you pass it. An HTTP server shows `(internal)` as its command.
+- `b4m mcp add` needs the `--` separator between the name and the command. The name may contain only letters, digits, dashes and underscores, and must not already be in the list `b4m mcp list` shows. The server is saved to `~/.bike4mind/config.json` with an empty `env` and is available the next time you start the CLI. To add env variables, edit the file.
+- `b4m mcp remove` edits only the servers saved in `~/.bike4mind/config.json`. It does not remove a server that comes from a project file or from `--mcp-config`; to remove one of those, edit the file it comes from.
+- `b4m mcp enable` and `b4m mcp disable` change only servers saved in `~/.bike4mind/config.json`. For a server from a project file or from `--mcp-config`, they refuse and tell you to change it in that file.
 
 ```bash
 b4m mcp add context7 -- npx -y @upstash/context7-mcp
@@ -230,11 +232,7 @@ Each tool is offered to the agent as `<server>__<tool>`, with the server name lo
 
 An MCP tool asks before it runs. The prompt shows the tool name and its arguments and offers **Allow once**, **Allow for this session** and **Deny**. An MCP tool cannot be trusted permanently: `/trust <tool>` on one answers that it "cannot be trusted (it's in the 'prompt_always' category)".
 
-It runs without a prompt when:
-
-- you chose **Allow for this session** for it earlier in the session;
-- auto-accept mode (Shift+Tab) is on;
-- a host app approved it with `--allowedTools` (see [Run b4m inside a host app](./host-integration.md)).
+After you choose **Allow for this session**, it runs without a prompt for the rest of the session.
 
 Plan mode refuses MCP tools, because they are not read-only. In a headless `-p` run, the rules in [Permissions in headless mode](./flags.md#permissions-in-headless-mode) decide.
 
@@ -242,7 +240,7 @@ Plan mode refuses MCP tools, because they are not read-only. In a headless `-p` 
 
 - **A server does not connect.** Connection failures are written to the session debug log in `~/.bike4mind/debug/` and, with `b4m --verbose`, to the console. The server's own stderr output is not shown.
 - **A project server does not start.** Check that the folder is trusted and that you approved the server. A server whose name is also in `~/.bike4mind/config.json` never starts from the project file.
-- **A tool is missing.** Check that `enabled` is not `false`, and run `/mcp` to see the server's state.
+- **A tool is missing.** Check that `enabled` is not `false`, and run `/mcp` to see the server's state. The CLI caches each server's tool list in `~/.bike4mind/mcp-schema-cache.json` and, while the server's definition is unchanged, offers the cached tools at startup and connects in the background. A tool the server added since then appears the next time you start the CLI.
 - **Docker servers.** Run `docker ps` to check that Docker is running.
 
 ## Multiple instances

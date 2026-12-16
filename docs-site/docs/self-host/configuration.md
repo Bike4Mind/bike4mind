@@ -2,6 +2,7 @@
 title: Self-Host Configuration Reference
 description: The core .env.selfhost settings, bundled backend services, local models with Ollama, and the optional Compose profiles.
 sidebar_position: 2
+last_reviewed: 2026-12-16
 ---
 
 # Self-Host Configuration Reference
@@ -14,7 +15,7 @@ Start with [`.env.selfhost.example`](https://github.com/bike4mind/bike4mind/blob
 
 | Variable | Purpose |
 | --- | --- |
-| `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. It also defaults the **Enforce Credits** admin setting to off, so usage is not metered and you need no credits. |
+| `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. It also defaults the **Enforce Credits** admin setting to off, so requests do not need credits. |
 | `MONGODB_URI` | MongoDB connection string. The app requires a replica set for transactions. |
 | `JWT_SECRET`, `SESSION_SECRET` | Signing keys. Generate each separately with `openssl rand -hex 32`. |
 | `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start (the evaluation-only `B4M_ALLOW_PLAINTEXT_SECRETS=true` opt-out is the exception; see [Operations](./operations.md#rotating-the-encryption-key)). Keep a protected copy with your backups. |
@@ -34,7 +35,7 @@ Start with [`.env.selfhost.example`](https://github.com/bike4mind/bike4mind/blob
 | WebSocket | Update the browser-facing `WEBSOCKET_URL` when remapping `WS_HOST_PORT` or adding a proxy. |
 | Completions | Update `CHAT_COMPLETION_PUBLIC_URL` when remapping `CHATCOMPLETION_HOST_PORT` or routing the standalone API through a proxy. |
 
-To move a published port that is already taken on your host, set the matching `*_HOST_PORT` variable listed in the template. Services still reach each other on their fixed internal ports. See the [security notes](./security.md#security-notes) before exposing the stack to remote traffic.
+To move a published port that is already taken on your host, set the matching `*_HOST_PORT` variable defined in `compose.selfhost.yaml`. The template lists the common ones. Services still reach each other on their fixed internal ports. See the [security notes](./security.md#security-notes) before exposing the stack to remote traffic.
 
 ## LLM providers
 
@@ -42,7 +43,7 @@ Set keys for the providers you use. For each provider, the app uses the user's o
 
 ## Local models with Ollama (no API keys)
 
-Set these values in `.env.selfhost`, replacing the template's larger model list. The small Qwen model and 4,096-token context cap are a starting point for a plain CPU chat. Increase the cap for longer prompts, tools, or retrieval as memory allows. Add `qwen3-embedding:0.6b` to the space-separated list if you also want local file search.
+Set these values in `.env.selfhost`, replacing the template's larger model list. The template suggests `qwen3.5:2b-q4_K_M` for a CPU-friendly first chat. `OLLAMA_MAX_NUM_CTX` is the upper bound for chat context in tokens: raise it for longer prompts as memory allows, and lower it if context allocation runs out of memory. Add `qwen3-embedding:0.6b` to the space-separated list if you also want local file search.
 
 ```dotenv
 OLLAMA_BASE_URL=http://ollama:11434
@@ -72,7 +73,7 @@ Add `--profile NAME` to the Compose start command for each bundled service you e
 | `imagegen` | Set `IMAGE_GEN_BASE_URL=http://imagegen:7860` and choose a checkpoint in `IMAGE_GEN_PULL_MODELS`. SD.Next supports local text-to-image. The local image service has no edit path, so image edits use a cloud provider. For NVIDIA, add [the image GPU override](https://github.com/bike4mind/bike4mind/blob/main/compose.imagegen-gpu.yaml). |
 | `opensearch` | Set `OPENSEARCH_ENDPOINT` and `B4M_SELF_HOST_OPENSEARCH=true` for kNN Data Lake retrieval. Only chunks vectorized after both are set get indexed. Without OpenSearch, or if it is unreachable, retrieval uses the bounded brute-force scan. |
 | `agent-executor` | Set `AGENT_EXECUTOR_SERVICE=http://agentexecutor:8080` and a generated `AGENT_EXECUTOR_INTERNAL_SECRET`. Without `AGENT_EXECUTOR_SERVICE`, agent execution is unavailable and the rest of the app is unaffected. |
-| `render` | Starts the Studio video export worker. Without it, an export waits until its deadline and is refunded. Unset `RENDER_JOB_QUEUE` if you want exports refused at submit instead. |
+| `render` | Starts the Studio video export worker. Without it, an export waits until its deadline and its held credits are returned. |
 
 ### Offline RAG
 

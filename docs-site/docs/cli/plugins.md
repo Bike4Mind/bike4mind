@@ -53,7 +53,7 @@ A plugin declares itself with a `b4m-plugin` field in its `package.json`:
 ```
 
 - `entry` (required) is the module the CLI imports. It must resolve to a file inside the package.
-- `configKey` (optional, defaults to the package name) is the `features` key that gates the plugin. It cannot be a key that belongs to a built-in feature or the name of a built-in JavaScript object property (such as `constructor`), and two plugins cannot share a key.
+- `configKey` (optional, defaults to the package name) is the `features` key that gates the plugin. It cannot be `tavern`, which a built-in feature uses, or the name of a built-in JavaScript object property (such as `constructor`), and two plugins cannot share a key.
 
 The entry default-exports a factory. The factory receives a context, currently `{ logger }`, whose `debug`, `info`, `warn` and `error` methods write to the CLI debug log with a `[plugin:<name>]` prefix. The factory can be async and returns the module object:
 

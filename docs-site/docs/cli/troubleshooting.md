@@ -2,6 +2,7 @@
 title: Troubleshooting
 description: Fix common B4M CLI problems with installation, sign-in, configuration, tools, connections and sessions
 sidebar_position: 8
+last_reviewed: 2026-12-16
 ---
 
 # Troubleshooting
@@ -15,8 +16,8 @@ browser device login, token refresh and existing sessions. Paid standalone plans
 administrator granted, organization seats and users who have bought credits qualify; administrators
 and developer-tagged users are exempt. Self-hosted installations default to open access.
 
-If login or a command reports "The CLI and desktop app require an active paid subscription", check
-your plan or ask your administrator to check **Security > API Rate Limiting > API Key Access**.
+If `/login` fails with `subscription_required`, or the browser approval page or a command reports "The
+CLI and desktop app require an active paid subscription", check your plan or ask your administrator to check **Security > API Rate Limiting > API Key Access**.
 Setting it to `all` opens access; `disabled` refuses access except for the exemptions. Changes apply
 within 30 seconds. Logging in again does not bypass the policy. See
 [API authentication](../api/completions/authentication.md#subscription-access) for key-specific rules.
@@ -46,7 +47,7 @@ echo $PATH
 npm config get prefix
 ```
 
-On macOS and Linux, global commands go in the `bin` directory under that prefix. If it is missing from your PATH, add it in `~/.bashrc` or `~/.zshrc`:
+On macOS and Linux, global commands go in the `bin` directory under that prefix; on Windows, they go directly in the prefix directory. If it is missing from your PATH, add it in `~/.bashrc` or `~/.zshrc`:
 
 ```bash
 export PATH="$PATH:$(npm config get prefix)/bin"
@@ -57,7 +58,7 @@ Then open a new shell.
 **3. Run it without installing:**
 
 ```bash
-npx @bike4mind/cli
+npx --package=@bike4mind/cli b4m
 ```
 
 ---
@@ -66,10 +67,10 @@ npx @bike4mind/cli
 
 **Problem:** `npm install -g` fails with an EACCES permission error.
 
-npm's guide, [Resolving EACCES permissions errors when installing packages globally](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), recommends reinstalling Node.js and npm with a Node version manager such as [nvm](https://github.com/nvm-sh/nvm). The guide also shows how to point npm's global directory at a folder you own. You can also run the CLI without installing it:
+npm's guide, [Resolving EACCES permissions errors when installing packages globally](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), recommends reinstalling npm with a Node version manager. The guide also shows how to configure npm to use a different directory. You can also run the CLI without installing it:
 
 ```bash
-npx @bike4mind/cli
+npx --package=@bike4mind/cli b4m
 ```
 
 ---
@@ -90,7 +91,7 @@ nvm use 24
 nvm alias default 24
 ```
 
-Or download an installer for version 24 or newer from https://nodejs.org/.
+Or download version 24 or newer from https://nodejs.org/en/download.
 
 ---
 
@@ -112,7 +113,7 @@ The CLI shows `Authentication Failed` with a reason. Common reasons:
 - `User denied the authorization request`: someone clicked **Deny** in the browser. Run `/login` again.
 - `Authorization code has expired`: the code ran out before you approved it. Run `/login` again.
 
-If the browser does not open, the box says why (for example, `Not opening browser: verification URL origin ... does not match the configured server ...`). Only continue if you trust the address shown. When the address itself fails the check, the box offers no `c` copy key: open the address and type the code yourself. Otherwise press `c` to copy the link (or the code), or open the address and type the code.
+If the CLI declines to open the browser, the box says why (for example, `Not opening browser: verification URL origin ... does not match the configured server ...`). Only continue if you trust the address shown. When the address itself fails the check, the box offers no `c` copy key: open the address and type the code yourself. Otherwise press `c` to copy the link (or the code), or open the address and type the code.
 
 ### Signed in but requests fail
 
@@ -124,9 +125,9 @@ If the browser does not open, the box says why (for example, `Not opening browse
 
 `--api-url`, `--reset-api`, `/set-api` and `/reset-api` clear the current sign-in. Restart `b4m` and run `/login`. If it still fails, run `/logout`, then `/login`.
 
-### Asked to pick a server, or the banner says `Unconfigured`
+### Asked to pick a server, or `/api-info` says `Unconfigured`
 
-The CLI asks `Where should b4m connect?` in two cases: no server is set at all (the banner says `Unconfigured`), or your build has a built-in default server, you have not chosen one yet and you are not signed in. Choose one at the prompt, or set one: `b4m --api-url <url>`. A source checkout does not ask; it defaults to `http://localhost:3000`.
+The CLI asks `Where should b4m connect?` in two cases: no server is set at all (`/api-info` shows `Type: Unconfigured`), or your build has a built-in default server, you have not chosen one yet and you are not signed in. Choose one at the prompt, or set one: `b4m --api-url <url>`. Running from source (no built `dist/`, or `NODE_ENV=development`) with no server set does not ask; it defaults to `http://localhost:3000`.
 
 ### Self-hosted instance
 
@@ -164,7 +165,7 @@ The config file holds your sign-in tokens. If its permissions are anything other
 
 ### decide is missing or unavailable
 
-The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
+The CLI offers `decide` only while you are signed in. It also hides it when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
 
 Check that your agent's tool allowlist includes `decide` and its denylist does not exclude it. CLI eval runs exclude it deliberately. After correcting the configuration or connection, restart the CLI to rebuild its tools. Use `b4m --verbose` to check for a decision-model availability lookup failure.
 
@@ -311,7 +312,7 @@ Signed out, the CLI chats with local models only. Point it at an Ollama endpoint
 
 ### What does the CLI cost?
 
-The CLI is the `@bike4mind/cli` package on npm. Bike4Mind cloud models and the paid server tools use your Bike4Mind account, and hosted CLI access requires a paid subscription by default (see [Subscription access refused](#subscription-access-refused)). See [pricing](https://bike4mind.com/pricing). You do not need third-party API keys for `web_search` or `weather_info`.
+The CLI is the `@bike4mind/cli` package on npm. Bike4Mind cloud models use your Bike4Mind account, and hosted CLI access requires a paid subscription by default (see [Subscription access refused](#subscription-access-refused)). See [pricing](https://bike4mind.com/pricing). You do not need third-party API keys for `web_search` or `weather_info`.
 
 ---
 
@@ -343,7 +344,7 @@ To also delete your local data, remove `~/.bike4mind`. This permanently deletes 
 rm -rf ~/.bike4mind
 ```
 
-Removing the folder, like `/logout`, deletes the sign-in tokens from this computer only; it does not end the sign-in on the server.
+Removing the folder deletes the sign-in tokens from this computer only. `/logout` clears the sign-in for the current server from this computer only. Neither ends the sign-in on the server.
 
 ---
 

@@ -15,8 +15,9 @@ The main agent delegates with the `agent_delegate` tool. An agent:
 
 - Is defined in a markdown file
 - Runs on the model its definition names
-- Gets only the tools its definition allows
-- Returns a summary to the main agent
+- Gets only the built-in CLI tools its definition allows (MCP server tools are not passed to agents)
+- Also gets the `skill` tool, and in a [`coordinate_task` pipeline](./agent-orchestration.md#shared-context) the shared-context tools its `shared-context` field declares
+- Returns a summary to the main agent: its final answer, cut to 1,500 characters, with the iteration, tool-call and token counts
 - Runs in the foreground (the main agent waits) or in the background
 
 ```text
@@ -33,7 +34,7 @@ Main agent continues with the result
 
 ## Built-in agents
 
-The built-in agents ship with the CLI. The file-writing tools `create_file`, `edit_file` and `delete_file` are denied to every built-in agent except `general-purpose`. Every built-in agent can run `bash_execute`.
+The built-in agents ship with the CLI. Every built-in agent except `general-purpose` gets only the tools in its table, and none of those tools creates, edits or deletes a file. Every built-in agent can run `bash_execute`.
 
 ### explore
 
@@ -68,7 +69,7 @@ Implementation work: writing code, editing files and running commands.
 | Property | Value |
 |----------|-------|
 | **Model** | None set, so `claude-haiku-4-5-20251001` (see [Frontmatter reference](#frontmatter-reference)) |
-| **Tools** | Every tool except the ones [always denied to agents](#tools-agents-never-get) |
+| **Tools** | Every built-in CLI tool, including `create_file`, `edit_local_file` and `delete_file` |
 | **Iterations** | quick: 6, medium: 16, very_thorough: 30 |
 | **Default thoroughness** | medium |
 
@@ -100,7 +101,7 @@ Use it for requests like "Run the test suite and report failures".
 
 ### coordinator
 
-Splits a complex task into a pipeline of subtasks. It is used only by `coordinate_task`; see [Agent Orchestration](./agent-orchestration.md).
+Splits a complex task into a pipeline of subtasks. `coordinate_task` runs it with the `decompose_task` tool added; see [Agent Orchestration](./agent-orchestration.md). The `decompose_task` tool exists only in that run.
 
 | Property | Value |
 |----------|-------|
@@ -119,7 +120,9 @@ An agent is a markdown file with YAML front matter. The file name, without `.md`
 4. `~/.bike4mind/agents/`
 5. The built-in agents (lowest)
 
-The project directories load only when you trust the project folder (`/trust folder`); restart `b4m` after trusting it to load them. A file that fails to parse is skipped with a warning.
+The CLI also scans subdirectories of each directory. The agent's name comes from the file name alone, whichever subdirectory holds it. Symlinks are followed; in the project directories, a symlink must resolve to a path inside the project.
+
+The project directories load only when you trust the project folder. Trusting it from the prompt `b4m` shows at startup loads them at once; after `/trust folder`, restart `b4m` to load them. A file that fails to parse is skipped with a warning.
 
 ### Example agent definition
 
@@ -134,7 +137,7 @@ allowed-tools:
   - bash_execute
 denied-tools:
   - create_file
-  - edit_file
+  - edit_local_file
   - delete_file
 max-iterations:
   quick: 4
@@ -155,16 +158,16 @@ and analyze codebases efficiently.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `description` | string | Yes | Short description of the agent's purpose |
-| `model` | string | No | Model id or alias. If omitted, the agent runs on `claude-haiku-4-5-20251001`. If it names an unknown or retired model, the CLI prints a warning and the agent uses the model of the agent that started it, else your default model |
-| `allowed-tools` | string[] | No | Tools the agent may use; supports wildcards such as `mcp__github__*` |
-| `denied-tools` | string[] | No | Tools the agent may not use |
-| `skills` | string[] | No | Skill names the agent may use |
+| `model` | string | No | Model id or alias, such as `opus`, `sonnet` or `haiku`. If omitted, the agent runs on `claude-haiku-4-5-20251001`. If it names an alias the CLI does not recognize or a retired model, the CLI prints a warning and the agent runs on your default model, or on the starting agent's model when another agent started it through a skill |
+| `allowed-tools` | string[] | No | Tools the agent may use; supports `*` wildcards. If omitted, every built-in CLI tool |
+| `denied-tools` | string[] | No | Tools the agent may not use; supports `*` wildcards and wins over `allowed-tools` |
+| `skills` | string[] | No | Skill names the agent may run with the `skill` tool. If omitted, every skill |
 | `max-iterations` | object | No | Iterations for `quick`, `medium` and `very_thorough`; a missing level defaults to 4, 10 or 20 |
 | `default-thoroughness` | string | No | `quick`, `medium` or `very_thorough`; default `medium` |
 | `shared-context` | string[] | No | `read`, `write` or both, for [shared context](./agent-orchestration.md#shared-context) in a pipeline |
 | `variables` | object | No | Default string values for `$NAME` substitution in the prompt |
 | `hooks` | object | No | Lifecycle hooks: `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` |
-| `retry` | object | No | `maxRetries` and `initialDelay` (milliseconds) |
+| `retry` | object | No | `maxRetries` (default 2) and `initialDelay` in milliseconds (default 1000), for retrying a run that fails with a transient error |
 
 ### Variable substitution
 
@@ -181,7 +184,7 @@ The CLI replaces these names in the prompt body:
 
 ### Foreground (default)
 
-The main agent waits for the agent to finish, then gets its summary and a resume id it can pass to `resume_agent` to continue that agent's session.
+The main agent waits for the agent to finish, then gets its summary and a resume id it can pass to `resume_agent` to continue that agent's session. A background job's id works the same way. The CLI keeps a finished agent's history in memory for 1 hour (set `preferences.subagentHistoryTtlMs`, in milliseconds, in `~/.bike4mind/config.json` to change it), for at most 100 agents, and not across a restart.
 
 ### Background
 
@@ -215,11 +218,13 @@ These tools are always removed from an agent's tools, whatever its definition sa
 - `coordinate_task`
 - `resume_agent`
 
-Agent nesting is also capped: the main agent is depth 0, and starting an agent at depth 3 or deeper fails.
+An agent can still start another agent by running a skill that runs in an agent. That nesting is capped: the main agent is depth 0, and starting an agent at depth 3 or deeper fails.
 
 ## Permissions
 
-An agent's tool calls go through the same permission checks as the main agent's: the same prompts, trusted tools, denied tools and sandbox. An agent never runs in a more permissive mode than the session that started it. In auto-accept mode its calls run without prompts; in plan mode its tools that are not read-only are refused, including when you switch to plan mode while the agent is running.
+An agent's tool calls go through the same permission checks as the main agent's: the same prompts, trusted tools, denied tools and sandbox. An agent never runs in a more permissive mode than the session that started it. If you change the mode while it runs, it follows the change, up to the mode it started in.
+
+In auto-accept mode its routine calls run without prompts, except a shell command the CLI rates high-risk and an edit placed by fuzzy matching, which still ask. In plan mode its tools that are not read-only are refused, except a write to the plan file.
 
 ## Tips
 

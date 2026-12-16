@@ -29,7 +29,7 @@ Peer messaging is off until you run `/peers on` in a session. It is available on
 4. The recipient prints a `[peers]` line when the message arrives. Run `/peers inbox` to see it. Incoming messages are held by default, so approve it with `/peers release <message-id>`. Release fails if the message has expired, the sender session is no longer connected, or the policy is `refuse`. The message runs when the recipient session is idle.
 5. In the sender, check the outcome with `/peers status <session-id> <message-id>`. The recipient can answer with `/peers reply <received-message-id> <text>`.
 
-The `/peers` commands print their results as JSON.
+`/peers on`, `off`, `accept`, `hold` and `refuse` print a one-line confirmation. The other `/peers` commands print their results as JSON; `/peers delete` prints a confirmation line before its JSON.
 
 ## Commands
 

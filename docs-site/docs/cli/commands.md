@@ -9,12 +9,14 @@ last_reviewed: 2026-12-16
 
 Slash commands start with `/`, are typed at the prompt of an interactive `b4m` session, and control the CLI instead of sending a message to the agent.
 
-This page mirrors the CLI's built-in command registry. `/help` in a session prints a shorter summary of the main commands, plus your custom commands.
+This page covers the CLI's built-in command registry plus the `/tavern` and `/hearth` feature commands. `/help` in a session prints a shorter summary of the main commands, plus your custom commands.
 
 ## How commands are parsed
 
-- Command names are lowercase. A leading `/` followed by an uppercase letter (for example `/Users/me/file.ts`) is treated as text or a file path, not a command.
+- Built-in command names are lowercase. Input that starts with `/` followed by an uppercase letter (for example `/Users/me/file.ts`) is sent as a message, not run as a command.
 - Arguments are split on single spaces. Do not chain commands on one line.
+- A custom command with the same name as a built-in or feature command never runs; the built-in runs instead.
+- `/login`, `/logout`, `/set-api`, `/reset-api`, `/add-dir`, `/remove-dir`, `/trust` and `/untrust` first turn off [local session messaging](./peer-messaging.md) if it is on. Run `/peers on` to enroll again.
 - Typing `exit` or `quit` on its own line, without a slash, also quits the session.
 - An unknown name prints `Unknown command: /<name>` and `Type /help for available commands`.
 
@@ -32,7 +34,7 @@ This page mirrors the CLI's built-in command registry. `/help` in a session prin
 
 | Command | Description |
 |---------|-------------|
-| `/save <name>` | Save current session |
+| `/save [name]` | Save current session |
 | `/resume` (alias `/sessions`) | List and resume saved sessions |
 | `/clear` (alias `/new`) | Start a new session |
 | `/rewind` | Rewind conversation to a previous point |
@@ -109,7 +111,7 @@ This page mirrors the CLI's built-in command registry. `/help` in a session prin
 | `/decisions` | Show the decision log for the current session (same as `/workflow decisions`) |
 | `/blockers` | Show tracked blockers for the current session (same as `/workflow blockers`) |
 | `/review-gates` | Show review gates for the current session (same as `/workflow review-gates`) |
-| `/handoff [generate\|--local]` | Show or generate the session handoff; `--local` writes an LLM-free snapshot that works when rate-limited or offline |
+| `/handoff [generate\|--local]` | Show or generate the session handoff (`regen` is accepted for `generate`); `--local` writes an LLM-free snapshot that works when rate-limited or offline |
 
 **General**
 
@@ -120,6 +122,13 @@ This page mirrors the CLI's built-in command registry. `/help` in a session prin
 | `/project-config` | Show merged project configuration |
 | `/terminal-setup` | Configure Shift+Enter for multi-line input |
 | `/exit` (alias `/quit`) | Exit the CLI |
+
+**Feature commands** (only when the feature is turned on and you are signed in)
+
+| Command | Description |
+|---------|-------------|
+| `/tavern` | Show recent Tavern agent activity stream |
+| `/hearth` | Show recent live Hearth events received this session |
 
 ## Authentication commands
 
@@ -156,7 +165,7 @@ Shows the signed-in user. It prints your user ID, a status of `Authenticated` or
 /save [name]
 ```
 
-Saves the current session. Without a name it uses the session's current name. It refuses to save a session with no messages (`Cannot save session with no messages`). On success it prints `Session saved as "<name>"`. For longer sessions it also generates a handoff for the next session and prints its file path; if the model is unavailable it writes a local handoff instead.
+Saves the current session. The name is optional: without one it keeps the session's current name, and a name can contain spaces. It refuses to save a session with no messages (`Cannot save session with no messages`). On success it prints `Session saved as "<name>"`. For a session with at least 4 messages it also generates a handoff for the next session and prints its file path; if the model is unavailable it writes a local handoff instead.
 
 ### /resume
 
@@ -168,7 +177,7 @@ Starts a new session with empty history and prints `New session started.` along 
 
 ### /rewind
 
-Opens a selector of your earlier messages. Choosing one rewinds the conversation to that point and puts the selected message back in the input so you can edit and resend it. It prints a warning instead when the conversation is empty, or when there is only one exchange (use `/clear` then).
+Opens a selector of your earlier messages. Choosing one rewinds the conversation to that point and puts the selected message back in the input so you can edit and resend it. It prints a warning instead when the conversation is empty, or when there is only one exchange (use `/clear` then). While a turn from another local session is running, it refuses with `Wait for the active peer turn to finish before rewinding the conversation.`
 
 ### /compact
 
@@ -176,15 +185,17 @@ Opens a selector of your earlier messages. Choosing one rewinds the conversation
 /compact [instructions]
 ```
 
-Compacts the conversation into a new session. Optional instructions guide what the summary keeps. It needs at least 6 messages (`Not enough messages to compact (need at least 6)`). The previous session is kept, and the CLI prints both session names.
+Compacts the conversation into a new session. Optional instructions guide what the summary keeps. It needs at least 6 messages (`Not enough messages to compact (need at least 6)`). While a turn from another local session is running, it refuses with `Wait for the active peer turn to finish before compacting the conversation.` The previous session is kept, and the CLI prints both session names.
 
 ### /context
 
-Shows context window usage: a usage bar with a percentage and token count, a system prompt breakdown, MCP tool counts, and the conversation size. When the context is almost full it suggests `/compact`.
+Shows context window usage: a usage bar with a percentage and token count, a system prompt breakdown, MCP tool counts, and the conversation size. At 80% or more it warns and suggests `/compact`.
 
 ### /usage
 
-Shows credit usage and balance. You must be signed in. It prints `Credits Balance`, `Daily Burn Rate`, `Days Remaining`, and `Usage by Model` for the last 30 days. Results are cached for 5 minutes.
+Shows credit usage and balance. It prints `Credits Balance`, `Daily Burn Rate`, `Days Remaining`, and `Usage by Model` for the last 30 days, plus a `Spawned Agents (this session)` breakdown when subagents ran. With a balance of 0 it warns that you have no credits left and skips the usage breakdown. Results are cached for 5 minutes.
+
+You must be signed in. Without a valid sign-in it prints `Not authenticated. Run /login to authenticate.` In a local, signed-out session it prints `/usage shows Bike4Mind credits, so it needs you to be signed in. Run /login to sign in and use Bike4Mind cloud models.`
 
 ### /model
 
@@ -192,7 +203,7 @@ Shows credit usage and balance. You must be signed in. It prints `Credits Balanc
 /model [id-or-name]
 ```
 
-With no argument it opens the model picker. With an argument it switches to the model whose id or name matches, lists the matches if more than one fits, and prints `Already using <name> (<id>).` if it is the current model. You cannot switch while a reply is running. See [Local Model Commands](./model-commands.md) for models on other servers.
+With no argument it opens the model picker. With an argument it switches to the model whose id or name matches, lists the matches if more than one fits, and prints `Already using <name> (<id>).` if it is the current model. You cannot switch while a reply is running (`Agent is busy - wait for the current response to finish before switching models.`). See [Local Model Commands](./model-commands.md) for models on other servers.
 
 ## API configuration commands
 
@@ -216,7 +227,7 @@ Prints `API Configuration:` followed by the environment type and URL.
 
 ### /add-dir, /remove-dir and /dirs
 
-`/add-dir <path>` gives the file tools access to a directory outside the working directory. A leading `~` is expanded. The path must exist and be a directory. `/remove-dir <path>` removes it. `/dirs` lists the working directory and any additional directories. You can also pass `--add-dir <path>` at startup.
+`/add-dir <path>` gives the file tools access to a directory outside the working directory and saves it in your config, so it stays for later sessions. A leading `~` is expanded, and the path can contain spaces. The path must exist and be a directory. `/remove-dir <path>` removes it. `/dirs` lists the working directory and any additional directories. You can also pass `--add-dir <path>` at startup.
 
 ### /undo, /checkpoints, /restore and /diff
 
@@ -267,7 +278,7 @@ Lists agents grouped as built-in, global (`~/.claude/agents/` or `~/.bike4mind/a
 
 ### /commands
 
-Lists your custom commands, grouped as global (`~/.bike4mind/commands/`) and project (`.bike4mind/commands/`), with a total. With none, it explains how to create one.
+Lists your custom commands, grouped as global (`~/.bike4mind/commands/`) and project (`.bike4mind/commands/`), with a total. When you are signed in, the CLI also loads the skills you created in the Bike4Mind web app, unless you start it with `--no-remote-skills`. The total counts them, but the list does not show them. With no custom commands at all, it explains how to create one.
 
 ### /commands:new
 
@@ -293,11 +304,11 @@ You can use:
 - @filename for file references
 ```
 
-The CLI also loads commands from `~/.claude/commands/` and `~/.claude/skills/`, and in a project from `.claude/commands/` and `.claude/skills/`. Project folders load only after `/trust folder`. A custom command cannot reuse the name of a built-in command.
+The CLI also loads commands from `~/.claude/commands/` and `~/.claude/skills/`, and in a project from `.claude/commands/` and `.claude/skills/`. Project folders load only after `/trust folder`. A project command replaces a global one with the same name, and a local file replaces a web app skill with the same name. A custom command cannot reuse the name of a built-in or feature command. You cannot run a custom command while a turn is running (`Wait for the current turn to finish before running a custom command.`).
 
 ### /commands:reload
 
-Re-reads custom commands from disk and prints `Reloaded <n> custom command(s)`.
+Re-reads custom commands from disk and prints `Reloaded <n> custom command` (or `commands`). The count includes skills from the Bike4Mind web app.
 
 ## Other commands
 
@@ -319,7 +330,20 @@ Prints a summary of the main commands (not every command on this page), the keyb
 
 ### /exit
 
-Exits the CLI. `/quit` is an alias. Pressing Ctrl+C twice also exits.
+Exits the CLI. `/quit` is an alias. Pressing Ctrl+C twice also exits. When the session has at least 4 messages and no handoff yet, it first asks whether to generate one.
+
+## Durable workflow commands
+
+`/workflow` with no argument prints counts of decisions, open and total blockers, review gates, and whether a handoff exists. An unknown subcommand prints `Unknown /workflow subcommand: <name>` and the list of valid ones.
+
+`/handoff` (or `/workflow handoff`) shows the session's handoff if it has one. Otherwise, or with `generate` or `regen`, it asks the model to write a new one; that needs at least 4 messages. `--local` writes a snapshot without calling the model. Each new handoff is saved with the session, and the CLI prints the path of the handoff file it writes.
+
+## Feature commands
+
+`/tavern` and `/hearth` exist only when you are signed in and the feature is turned on in `~/.bike4mind/config.json` (`features.tavern` or `features.hearth`). You can toggle **Tavern** in `/config`. While signed out, both stay off and the CLI says so at startup; typing either prints `Unknown command`.
+
+- `/tavern` prints the last 20 Tavern agent activity entries received this session. With none it prints `Tavern Activity: No activity yet.`
+- `/hearth` prints the last 20 Hearth events received live this session, with their channel and sender. With none it prints `Hearth: No live events received yet this session.` To read a channel's history, ask the agent to catch up on it.
 
 ## Sandbox commands
 
@@ -352,6 +376,8 @@ What gets pushed:
 - If the file has no description, the first non-empty body line (without leading `#` marks, up to 500 characters) is used.
 - The skill name comes from the frontmatter `name`, else the folder or file name, lowercased.
 - Removing `argument-hint` from the file clears the stored hint when you update.
+
+If the name matches a built-in or feature CLI command, the push prints a note that the CLI will not list the skill; the web app still does.
 
 If a skill with the same name already exists, an interactive push asks `Update it? [y/N]`. Without a terminal, the push stops with `already exists - re-run with --update to overwrite it` unless you pass `--update`. A skill you imported from the Skill Market cannot be overwritten; rename the local skill or delete the import first.
 

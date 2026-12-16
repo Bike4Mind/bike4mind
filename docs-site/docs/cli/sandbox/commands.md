@@ -106,7 +106,7 @@ Either way, the setting is saved to your config.
 /sandbox:trust-domain <domain> [domain2] ...
 ```
 
-Adds each domain to `network.allowedDomains`, updates the running proxy at once, and saves the config. A domain already on the list is not added twice. The output lists each `Added: <domain>`, then "Trusted N domain(s)". If saving fails, the domains apply for the current session only and the command prints a warning.
+Adds each domain to `network.allowedDomains`, updates the running proxy at once, and saves the config. A domain already on the list is not stored twice. The output lists `Added: <domain>` for every domain you name, including one already on the list, then "Trusted N domain(s)", where N counts every domain you named. If saving fails, the domains apply for the current session only and the command prints a warning.
 
 ```text
 /sandbox:trust-domain api.example.com
@@ -124,7 +124,7 @@ Matching rules:
 /sandbox:domains
 ```
 
-Prints "Allowed domains (N):" followed by the allowlist in sorted order. It prints "Network proxy not initialized" when there is no proxy.
+Prints "Allowed domains (N):" followed by the allowlist in sorted order.
 
 ## `/sandbox:violations`
 
@@ -132,7 +132,7 @@ Prints "Allowed domains (N):" followed by the allowlist in sorted order. It prin
 /sandbox:violations [count]
 ```
 
-Shows the most recent violations, newest first. `count` defaults to 20. With none recorded, it prints "No sandbox violations recorded."
+Shows the most recent violations, newest first. `count` defaults to 20. When there is nothing to show, for example with none recorded or a `count` of 0, it prints "No sandbox violations recorded."
 
 Each entry shows:
 

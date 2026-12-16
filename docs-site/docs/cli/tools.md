@@ -51,7 +51,7 @@ These tools cannot be trusted permanently. They include:
 | `kill_background_shell` | Stop a background shell                       |
 | `skill`                 | Run a skill                                   |
 
-They still run without a prompt when you allowed them for the session, when the session is in auto-accept mode (Shift+Tab), when a `bash_execute` command runs inside the sandbox in its auto-allow mode, or when they match a host's `--allowedTools` pattern. A command the CLI rates high-risk, and an edit placed by fuzzy matching, prompt anyway. In plan mode every tool that is not read-only is refused, whatever its category, except a write to the plan file.
+They run without a prompt after you allowed them for the session, or when a `bash_execute` command runs inside the sandbox in its auto-allow mode. A command the CLI rates high-risk, and an edit placed by fuzzy matching, prompt even in auto-accept mode. In plan mode every tool that is not read-only is refused, whatever its category, except a write to the plan file.
 
 ## File operations
 
@@ -364,7 +364,7 @@ A project can deny tools in `.bike4mind/config.json`:
 
 The project list applies only when the folder is trusted. Tools in `tools.disabled` in `~/.bike4mind/config.json` are treated the same way in every folder.
 
-A denied tool cannot be trusted, either with **Always allow** or for the session, so the CLI asks on every call, even for a tool that otherwise runs without a prompt. Choosing **Allow once** or **Allow for this session** runs that one call. Auto-accept mode and a host's `--allowedTools` pattern run it without a prompt.
+A denied tool cannot be trusted, either with **Always allow** or for the session, so the CLI asks on every call, even for a tool that otherwise runs without a prompt. Choosing **Allow once** or **Allow for this session** runs that one call.
 
 ## Server-side tools
 

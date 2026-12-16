@@ -18,7 +18,7 @@ The agent decides which tools to call and what to answer, so your session will n
 | `bash_execute` | Runs a shell command. |
 | `file_read`, `grep_search`, `glob_files` | Read a file, search file contents, and list files by pattern. |
 | `create_file`, `edit_local_file`, `delete_file` | Create, edit and delete files. |
-| `web_search`, `web_fetch` | Search the web and fetch a page. These run on the Bike4Mind server and are only offered when you are signed in. A call that reaches a paid provider is charged to your credits; with too few credits it fails with `insufficient_credits`. |
+| `web_search`, `web_fetch` | Search the web and fetch a page. These run on the Bike4Mind server and are only offered when you are signed in. A call that reaches a paid provider is charged to your credits; when the account is out of credits, the call does not run and the agent tells you to add credits. |
 
 In plan mode (Shift+Tab cycles normal, auto-accept and plan), the CLI refuses every tool that is not read-only, including `bash_execute`, `create_file`, `edit_local_file`, `delete_file` and tools you trusted earlier. The one exception is a write to the agent's plan file.
 
@@ -178,7 +178,7 @@ You can ask for a specific tool by name:
 
 ### 5. Save important sessions
 
-Save a session with `/save <name>`, and list and resume saved sessions with `/resume` (alias `/sessions`):
+Save a session with `/save [name]` (without a name it keeps the session's current name), and list and resume saved sessions with `/resume` (alias `/sessions`):
 
 ```text
 /save migration-planning

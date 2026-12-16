@@ -18,9 +18,9 @@ The CLI adds up to two context files to the agent's instructions: one global fil
 
 Only one project file is loaded. If a project has both `CLAUDE.local.md` and `CLAUDE.md`, only `CLAUDE.local.md` is used, so put everything the agent needs in that one file.
 
-The project directory is the nearest parent folder that contains `.git`, or the current directory when there is none. The project file loads only when the folder is trusted (`/trust folder`).
+The project directory is the nearest parent folder that contains `.git`, or the current directory when there is none. The project file loads only when the folder is trusted (`/trust folder`), and never with `--no-project-config`. Context files are read when the CLI starts, so restart `b4m` after you trust a folder or change a file.
 
-A context file larger than 100 KB, or one that is a symlink, is not loaded, and the CLI shows a `Context file error` at startup. The CLI then does not try the lower-priority names in that layer, so no file from that layer loads.
+A context file that is larger than 100 KB, is a symlink, or cannot be read (for example, permission denied) is not loaded. The CLI then does not try the lower-priority names in that layer, so no file from that layer loads. An interactive session shows a `Context file error` line for it at startup; a headless run does not.
 
 ## Tool trust
 
@@ -32,9 +32,9 @@ Each tool has an approval category:
 | Prompts until trusted | Asks until you trust it | `file_read`, `glob_files`, `web_search`, `weather_info` |
 | Prompts every time | Asks on every call unless you allow it for the session, and cannot be trusted with `/trust` | `bash_execute`, `create_file`, `edit_local_file`, `delete_file`, every MCP tool |
 
-Any tool can also run without a prompt in auto-accept mode (Shift+Tab) or when it matches a host's `--allowedTools` pattern, and a `bash_execute` command that runs inside an active sandbox in `auto-allow` mode does not ask. A command the CLI rates high-risk asks even then. A tool your configuration denies asks on every call, even one that would otherwise run without a prompt. In plan mode, tools that are not read-only are refused. See [Tools reference](./tools.md#permission-system).
+In auto-accept mode (Shift+Tab) routine tool calls run without a prompt, and a `bash_execute` command that runs inside an active sandbox in `auto-allow` mode does not ask. A command the CLI rates high-risk, or a file edit that only matched approximately, asks even then. A tool your configuration denies cannot be trusted for the session or always. In plan mode, tools that are not read-only are refused, except a file write under `.b4m-cli/plans/` in the current directory. See [Tools reference](./tools.md#permission-system).
 
-A prompt offers **Allow once**, **Allow for this session** and **Deny**, plus **Always allow (trust this tool)** for a tool that can be trusted. `/trust` on a tool that prompts every time prints `cannot be trusted (it's in the 'prompt_always' category)`.
+A prompt offers **Allow once**, **Allow for this session** and **Deny**, plus **Always allow (trust this tool)** for a tool that can be trusted. For `bash_execute`, the session option trusts the command's scopes rather than the whole tool: it reads **Allow `git status` commands for the session** (with the scopes of the command being run), and later commands run without a prompt only when all their scopes were allowed. When the CLI cannot work out a scope for the command, the session option is not offered. `/trust` on a tool that prompts every time prints `cannot be trusted (it's in the 'prompt_always' category)`.
 
 `/trust <tool-name>` asks where to save the trust: this project only, the whole team, or globally. The two project choices need a trusted folder. See [/trust](./commands.md#trust). Run `/trusted` to review what is trusted.
 
@@ -77,14 +77,16 @@ Your global MCP servers are in the `mcpServers` list of `~/.bike4mind/config.jso
 }
 ```
 
-`enabled` defaults to `true`. To turn a server on or off without editing the file:
+`enabled` defaults to `true`. To turn a server in that list on or off without editing the file:
 
 ```bash
 b4m mcp disable database
 b4m mcp enable database
 ```
 
-MCP tool names start with `mcp__`, and MCP tools are in the category that prompts every time. See [MCP Integration](./mcp-integration.md).
+The change takes effect the next time you start the CLI.
+
+The model sees each MCP tool as `<server>__<tool>`, with the server name in lowercase (for example `database__query`). The `mcp__<server>__<tool>` form is accepted only in `--allowedTools` patterns. MCP tools are in the category that prompts every time. See [MCP Integration](./mcp-integration.md).
 
 ## Sessions
 
@@ -95,9 +97,9 @@ See [Session management commands](./commands.md#session-management-commands).
 
 ## Debug logs
 
-Every interactive session and every headless (`-p`) run writes a debug log to `~/.bike4mind/debug/<session-id>.txt`, whether or not you pass `--verbose`; an ACP session does not. `--verbose` also prints debug messages to the console. Each line has the form `[YYYY-MM-DD HH:MM:SS] [LEVEL] message`, with the time in UTC, where the level is `DEBUG`, `INFO`, `WARN` or `ERROR`.
+Every interactive session and every headless (`-p`) run writes a debug log to `~/.bike4mind/debug/<session-id>.txt`, whether or not you pass `--verbose`; an ACP session does not. `--verbose` also prints debug messages to the console. Each entry starts with `[YYYY-MM-DD HH:MM:SS] [LEVEL]`, with the time in UTC, where the level is `DEBUG`, `INFO`, `WARN` or `ERROR`.
 
-When an interactive session starts, the CLI deletes log files in that folder last modified more than 30 days ago.
+When an interactive session starts, the CLI deletes files in that folder last modified more than 30 days ago.
 
 ```bash
 # Follow a session's log from another terminal

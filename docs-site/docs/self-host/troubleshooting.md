@@ -2,6 +2,7 @@
 title: Self-Host Troubleshooting
 description: Check container status and logs, fix common self-host problems, and see what the open core includes.
 sidebar_position: 5
+last_reviewed: 2026-12-16
 ---
 
 # Self-Host Troubleshooting

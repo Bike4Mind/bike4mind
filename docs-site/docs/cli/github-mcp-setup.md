@@ -2,6 +2,7 @@
 title: GitHub MCP Setup
 description: Connect the B4M CLI to GitHub's official MCP server so the agent can work with your repositories, issues and pull requests.
 sidebar_position: 6
+last_reviewed: 2026-12-16
 ---
 
 # GitHub MCP Setup
@@ -38,9 +39,9 @@ Add the server to `~/.bike4mind/config.json`:
 }
 ```
 
-The token must be in the `env` block. The CLI does not pass your shell environment to an MCP server: the server process gets only a small base set (`HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` on macOS and Linux; on Windows a set such as `APPDATA`, `PATH`, `TEMP` and `USERPROFILE`) plus the variables in its `env` block. The CLI leaves out `env` entries whose names start with `NODE_`, `LD_` or `DYLD_`, and `ELECTRON_RUN_AS_NODE`. A token you only `export` in your shell never reaches the container. The CLI does not expand `${VAR}` references in `env` values either.
+Put the token in the `env` block. The CLI does not pass your shell environment to an MCP server: the server process gets only a small base set (`HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` on macOS and Linux; on Windows a set such as `APPDATA`, `PATH`, `TEMP` and `USERPROFILE`) plus the variables in its `env` block. The CLI leaves out `env` entries whose names start with `NODE_`, `LD_` or `DYLD_`, and `ELECTRON_RUN_AS_NODE`. A token you only `export` in your shell never reaches the container. The CLI does not expand `${VAR}` references in `env` values either.
 
-`-e GITHUB_PERSONAL_ACCESS_TOKEN` tells Docker to copy that variable from the `env` block into the container.
+`-e GITHUB_PERSONAL_ACCESS_TOKEN` with no value tells Docker to copy that variable from its own environment, which the CLI fills from the `env` block, into the container.
 
 ## 2. Check the server is configured
 
@@ -48,23 +49,25 @@ The token must be in the `env` block. The CLI does not pass your shell environme
 b4m mcp list
 ```
 
-For each server the list shows its name with `Enabled` or `Disabled`, its command line (`Command: docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server`), and an `Env vars:` line. The list shows the names of the `env` variables, not their values. Start the CLI again after a change: servers connect when it starts.
+For each server the list shows its name with `Enabled` or `Disabled`, its command line (`Command: docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server`), and, when the server has an `env` block, an `Env vars:` line. The line shows the names of the `env` variables, not their values. Start the CLI again after a change: servers connect when it starts.
 
 ## Project `.mcp.json`
 
-You can also define the server in a `.mcp.json` file at the project root (the nearest folder with `.git`, or the current folder outside Git), in the same `mcpServers` shape. The CLI loads it only after you trust the folder and then approve the server:
+You can also define the server in a `.mcp.json` file at the project root (the nearest folder with `.git`, or the current folder outside Git), in the same `mcpServers` shape. An `mcpServers` entry in the project's `.bike4mind/config.json` or `.bike4mind/local.json` is treated the same way. The CLI starts such a server only after you trust the folder and then approve the server:
 
 - The folder trust prompt offers **Trust this folder - load its config, agents, skills and MCP servers**.
 - The server approval prompt offers **Approve all - start these servers (asks again if they change)**. A change to the server definition, including an `env` value, asks again.
 - A server with the same name in `~/.bike4mind/config.json` wins; the project definition is ignored.
+- In headless mode (`--prompt` or `-p`) the CLI shows no approval prompt: it skips project servers that are not approved and prints a warning that names them.
+- With `B4M_NO_PROJECT_CONFIG=1` set, the CLI reads no project files, so it starts no project servers.
 
-The token still has to be in the server's `env` block, so a `.mcp.json` that holds it holds a secret. Keep such a file out of version control.
+A `.mcp.json` whose `env` block holds the token holds a secret. Keep such a file out of version control.
 
 ## Tool names
 
 The CLI prefixes every MCP tool with the server name in lower case and two underscores. With the server named `github`, GitHub's `issue_read` tool becomes `github__issue_read`. Two servers named `github-personal` and `github-work` give `github-personal__issue_read` and `github-work__issue_read`, so you can configure one per account, each with its own token.
 
-The agent picks the tools itself when you ask about GitHub. You do not call them by name.
+The agent picks the tools itself when you ask about GitHub. For how the CLI asks before it runs an MCP tool, see [MCP integration](./mcp-integration.md#permissions).
 
 ## Available tools
 
@@ -109,13 +112,13 @@ To enable other toolsets, such as `projects`, set `GITHUB_TOOLSETS` and forward 
 
 ## GitHub Enterprise
 
-For GitHub Enterprise Server or GitHub Enterprise Cloud with data residency, set `GITHUB_HOST` the same way: add `"-e", "GITHUB_HOST"` to `args` and `"GITHUB_HOST": "https://<your-hostname>"` to `env`. The host must start with `https://`. For data residency, use `https://<your-subdomain>.ghe.com`.
+For GitHub Enterprise Server or GitHub Enterprise Cloud with data residency, set `GITHUB_HOST` the same way: add `"-e", "GITHUB_HOST"` to `args` and `"GITHUB_HOST": "https://<your-hostname>"` to `env`. For GitHub Enterprise Server, prefix the hostname with `https://`. For data residency, use `https://<your-subdomain>.ghe.com`.
 
 ## Troubleshooting
 
 ### The GitHub tools do not appear
 
-The CLI hides the server's own error output. Run the container yourself with the token set, to see why it fails:
+The CLI hides the server's own error output. Run the container yourself with the token set, to see why it fails. In a macOS or Linux shell:
 
 ```bash
 docker ps
@@ -135,7 +138,7 @@ For more detail, start the CLI with verbose logging: `b4m --verbose` (or `B4M_VE
 
 ### GitHub refuses a request or cannot find a repository
 
-Check the token's expiry, the repositories it can reach and its permissions at https://github.com/settings/personal-access-tokens, then update the `env` block and start the CLI again.
+Check the token's expiration, repository access and permissions on GitHub under **Settings > Developer settings > Personal access tokens > Fine-grained tokens**, then update the `env` block and start the CLI again.
 
 ## Next steps
 
