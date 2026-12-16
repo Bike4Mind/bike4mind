@@ -82,6 +82,17 @@ describe('infra glue naming', () => {
     const result = runCodegen();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('no matching import');
+    expect(result.stderr).toContain('set b4mContributions.infraGlueName');
+    expect(result.stderr).toContain('(unclaimed: named)');
+  });
+
+  it('writes no glue when the import check fails', () => {
+    writeOverlay({ infraGlueName: 'neutral-a' });
+    writeSst('named');
+    const result = runCodegen();
+    expect(result.status).not.toBe(0);
+    expect(existsSync(join(sandbox, 'infra/premium-generated/named-infra.generated.ts'))).toBe(false);
+    expect(existsSync(join(clientRoot, 'app/premium-generated'))).toBe(false);
   });
 
   it('fails when two overlays claim the same glue name', () => {

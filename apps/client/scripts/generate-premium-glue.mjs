@@ -2635,10 +2635,9 @@ function infraGlueNameOf(pkg) {
   return declared;
 }
 
-function generateInfraGlue(packages) {
-  ensureDir(INFRA_GENERATED_DIR);
-
-  // Build a map of glue name -> package for present overlays that declare infra.
+// Map glue name -> overlay package and check it against sst.config.ts. Runs before any
+// generator writes, so a failure leaves the previous generated tree untouched.
+function resolveInfraGlue(packages) {
   const presentByDir = new Map();
   for (const pkg of packages) {
     if (!pkg.contributions.infra) continue;
@@ -2652,10 +2651,30 @@ function generateInfraGlue(packages) {
     presentByDir.set(glueName, pkg);
   }
 
+  // An overlay that declares infra but is not imported by sst.config.ts would have its infra
+  // skipped, and the next deploy would remove what it had created.
+  const expectedDirs = getExpectedInfraOverlayDirs();
+  const unclaimed = expectedDirs.filter(dir => !presentByDir.has(dir));
+  for (const [dir, pkg] of presentByDir) {
+    if (!expectedDirs.includes(dir)) {
+      throw new Error(
+        `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra under glue name "${dir}" ` +
+          `but sst.config.ts has no matching import, so its infra would not be wired. Either add ` +
+          `await import('./infra/premium-generated/${dir}-infra.generated') to sst.config.ts, or set ` +
+          `b4mContributions.infraGlueName in its package.json to the name sst.config.ts imports` +
+          (unclaimed.length ? ` (unclaimed: ${unclaimed.join(', ')})` : '')
+      );
+    }
+  }
+  return { presentByDir, expectedDirs };
+}
+
+function generateInfraGlue({ presentByDir, expectedDirs }) {
+  ensureDir(INFRA_GENERATED_DIR);
+
   // Ensure every dir imported by sst.config.ts has a glue file, whether the
   // overlay is present (re-export) or absent (no-op). This is safe on a fresh
   // CI checkout where infra/premium-generated/ has never been populated.
-  const expectedDirs = getExpectedInfraOverlayDirs();
   for (const dir of expectedDirs) {
     const outPath = join(INFRA_GENERATED_DIR, `${dir}-infra.generated.ts`);
 
@@ -2676,25 +2695,13 @@ export type { ContributeInfraParams } from '${relSource}';
       writeFile(
         outPath,
         `${GENERATED_BANNER}
-// Open-core no-op: ${dir} overlay is absent. Provides a callable stub so
+// Open-core no-op: no overlay supplies the ${dir} infra glue. Provides a callable stub so
 // sst.config.ts can import and call contributeInfra() without the overlay present.
 // Record<string, unknown> (not the overlay's ContributeInfraParams) is intentional —
 // the stub must compile without the overlay's types when the overlay is absent.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function contributeInfra(_params: Record<string, unknown>): void {}
 `
-      );
-    }
-  }
-
-  // An overlay that declares infra but is not imported by sst.config.ts would have its infra
-  // skipped, and the next deploy would remove what it had created.
-  for (const [dir, pkg] of presentByDir) {
-    if (!expectedDirs.includes(dir)) {
-      throw new Error(
-        `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra ` +
-          `but sst.config.ts has no matching import, so its infra would not be wired. ` +
-          `Add: await import('./infra/premium-generated/${dir}-infra.generated')`
       );
     }
   }
@@ -3018,6 +3025,8 @@ if (modelsOutsideRegistry.length > 0 && process.env.CI === 'true') {
   process.exit(1);
 }
 
+const infraGlue = resolveInfraGlue(packages);
+
 ensureDir(GENERATED_DIR);
 ensureDir(SERVER_UTILS_GENERATED_DIR);
 // These used to be generated under apps/client; drop a stale copy so nothing resolves to it.
@@ -3052,7 +3061,7 @@ generateWorkspaceSessionSettings(linkedPackages);
 generateCoreMigrations();
 generateMigrations(packages);
 generateContracts(packages);
-generateInfraGlue(packages);
+generateInfraGlue(infraGlue);
 // No-import glue: pure data copied out of package.json, so it imports the overlay
 // not at all and is link-independent for an even simpler reason than the group above.
 generateLocalStorageKeyPrefixes(packages);
