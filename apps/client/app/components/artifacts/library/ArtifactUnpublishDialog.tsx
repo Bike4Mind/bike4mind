@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Button, DialogActions, DialogContent, DialogTitle, Modal, ModalDialog } from '@mui/joy';
 
 export type ArtifactUnpublishDialogProps = {
@@ -19,6 +19,12 @@ export function ArtifactUnpublishDialog({
   onCancel,
   onConfirm,
 }: ArtifactUnpublishDialogProps) {
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    if (!open || !pending) submittedRef.current = false;
+  }, [open, pending]);
+
   return (
     <Modal open={open} onClose={pending ? undefined : onCancel}>
       <ModalDialog role="alertdialog" size="sm" sx={{ maxWidth: 440 }} data-testid="artifact-unpublish-dialog">
@@ -27,7 +33,17 @@ export function ArtifactUnpublishDialog({
           The live link stops working for everyone.{hasArtifact && ' The artifact itself stays here.'}
         </DialogContent>
         <DialogActions>
-          <Button color="danger" loading={pending} onClick={onConfirm} data-testid="artifact-unpublish-confirm-btn">
+          <Button
+            color="danger"
+            loading={pending}
+            disabled={pending}
+            onClick={() => {
+              if (pending || submittedRef.current) return;
+              submittedRef.current = true;
+              onConfirm();
+            }}
+            data-testid="artifact-unpublish-confirm-btn"
+          >
             Unpublish
           </Button>
           <Button variant="plain" color="neutral" onClick={onCancel} disabled={pending}>

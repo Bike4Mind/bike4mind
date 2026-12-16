@@ -459,6 +459,28 @@ describe('ArtifactLibrary', () => {
       expect(within(dialog).queryByTestId('artifact-delete-unpublish-checkbox')).toBeNull();
       expect(dialog).not.toHaveTextContent('live page');
     });
+
+    it('sends only one delete request when the confirm button is double-clicked', async () => {
+      let resolveDelete!: (value: unknown) => void;
+      h.delete.mockImplementation(
+        () =>
+          new Promise(resolve => {
+            resolveDelete = resolve;
+          })
+      );
+      const row = artifact(2);
+      const dialog = await openDelete(row);
+      const confirmBtn = within(dialog).getByTestId('artifact-delete-confirm-btn');
+
+      fireEvent.click(confirmBtn);
+      fireEvent.click(confirmBtn);
+
+      await waitFor(() => expect(h.delete).toHaveBeenCalledTimes(1));
+      expect(confirmBtn).toBeDisabled();
+
+      resolveDelete({ data: { success: true } });
+      await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 2"'));
+    });
   });
 
   it('shows the live-only menu items only for a live artifact', async () => {

@@ -226,7 +226,11 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         liveCount={deleteTarget?.live?.liveCount}
         pending={deleteMutation.isPending}
         onCancel={closeDialog}
-        onConfirm={({ unpublish }) => deleteTarget && deleteMutation.mutate({ target: deleteTarget, unpublish })}
+        onConfirm={({ unpublish }) => {
+          if (deleteTarget && !deleteMutation.isPending) {
+            deleteMutation.mutate({ target: deleteTarget, unpublish });
+          }
+        }}
       />
       <ArtifactUnpublishDialog
         open={dialog?.kind === 'unpublish' || dialog?.kind === 'unpublishPage'}
@@ -235,6 +239,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         pending={unpublishMutation.isPending || unpublishPageMutation.isPending}
         onCancel={closeDialog}
         onConfirm={() => {
+          if (unpublishMutation.isPending || unpublishPageMutation.isPending) return;
           if (dialog?.kind === 'unpublish') unpublishMutation.mutate(dialog.target);
           if (dialog?.kind === 'unpublishPage') unpublishPageMutation.mutate(dialog.page);
         }}

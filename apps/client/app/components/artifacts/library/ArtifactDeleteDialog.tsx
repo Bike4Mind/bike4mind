@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, DialogActions, DialogContent, DialogTitle, Modal, ModalDialog } from '@mui/joy';
 
 export type ArtifactDeleteDialogProps = {
@@ -32,6 +32,11 @@ function DeleteDialogBody({
 }: ArtifactDeleteDialogProps) {
   const isLive = liveViewCount !== null;
   const [unpublish, setUnpublish] = useState(true);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    if (!pending) submittedRef.current = false;
+  }, [pending]);
 
   const versionWord = versionCount === 1 ? 'version is' : 'versions are';
   const viewWord = liveViewCount === 1 ? 'view' : 'views';
@@ -61,7 +66,12 @@ function DeleteDialogBody({
           <Button
             color="danger"
             loading={pending}
-            onClick={() => onConfirm({ unpublish: isLive && unpublish })}
+            disabled={pending}
+            onClick={() => {
+              if (pending || submittedRef.current) return;
+              submittedRef.current = true;
+              onConfirm({ unpublish: isLive && unpublish });
+            }}
             data-testid="artifact-delete-confirm-btn"
           >
             Delete
