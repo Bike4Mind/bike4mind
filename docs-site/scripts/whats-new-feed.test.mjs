@@ -187,9 +187,25 @@ test('cli: takes the first sentence of Minor/Major entries and skips patch-only 
   assert.deepEqual(parseCliChangelog(CHANGELOG), [
     {
       version: '5.7.0',
-      items: ['B4m mcp serve now runs on the shared package, so both match.', 'Run on the shared package'],
+      items: ['b4m mcp serve now runs on the shared package, so both match.', 'Run on the shared package'],
     },
     { version: '5.6.0', items: ['Model servers over SSH verify host keys'] },
+  ]);
+});
+
+test('cli: an entry that opens with an identifier keeps its case, plain words are capitalized', () => {
+  const markdown =
+    '## 1.0.0\n\n### Minor Changes\n\n- `public_lakes` option keeps callers on every lake.\n- public_lakes option keeps callers on every lake\n- @bike4mind/cli now reads the config\n- model servers verify host keys\n';
+  assert.deepEqual(parseCliChangelog(markdown), [
+    {
+      version: '1.0.0',
+      items: [
+        'public_lakes option keeps callers on every lake.',
+        'public_lakes option keeps callers on every lake',
+        '@bike4mind/cli now reads the config',
+        'Model servers verify host keys',
+      ],
+    },
   ]);
 });
 
@@ -264,6 +280,27 @@ test('fetchCli uses supplied publish times and returns the dates it used', async
   });
   assert.deepEqual(result.dates, { '5.7.0': '2026-12-14T14:49:27.260Z' });
   assert.equal(result.entries.length, 1);
+});
+
+test('fetchCli downloads the npm record only for versions with no known date', async () => {
+  const requested = [];
+  const fetchImpl = async (url) => {
+    requested.push(url);
+    return url.endsWith('CHANGELOG.md')
+      ? jsonResponse(CHANGELOG)
+      : jsonResponse({ time: { '5.7.0': '2026-12-14T14:49:27.260Z', '5.6.0': '2026-12-14T10:00:00.000Z' } });
+  };
+  const known = { '5.7.0': '2026-12-14T14:49:27.260Z', '5.6.0': '2026-12-14T10:00:00.000Z' };
+
+  await fetchCli({ fetchImpl, now: NOW, publishTimes: known, fetchMissingTimes: true });
+  assert.equal(requested.filter((url) => url.includes('registry.npmjs.org')).length, 0);
+
+  const partial = await fetchCli({ fetchImpl, now: NOW, publishTimes: { '5.7.0': known['5.7.0'] }, fetchMissingTimes: true });
+  assert.equal(requested.filter((url) => url.includes('registry.npmjs.org')).length, 1);
+  assert.deepEqual(Object.keys(partial.dates).sort(), ['5.6.0', '5.7.0']);
+
+  await fetchCli({ fetchImpl, now: NOW, publishTimes: { '5.7.0': known['5.7.0'] } });
+  assert.equal(requested.filter((url) => url.includes('registry.npmjs.org')).length, 1);
 });
 
 test('mergeRefresh keeps the snapshot from the floor day down and the refresh above it', () => {
