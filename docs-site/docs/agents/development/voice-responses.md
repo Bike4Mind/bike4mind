@@ -1,83 +1,45 @@
 ---
+title: Voice Responses
 sidebar_position: 6
-description: "How Nova answers voice input with a spoken response in addition to text."
+description: "How you speak a prompt, start a voice call, and choose the assistant's voice in Bike4Mind."
+last_reviewed: 2026-12-16
 ---
 
 # Voice Responses
 
-Nova can now speak her responses! When you use voice input, Nova will automatically respond with voice in addition to text.
+This page covers the voice controls in the chat input toolbar and the voice setting in your profile.
 
-## How It Works
+## Speak a prompt
 
-1. **Tap to Record**: Tap the microphone button and speak your question
-2. **Automatic Model Switching**: If using a non-voice model, automatically switches to GPT-4O Realtime
-3. **Automatic Transcription**: Your speech is transcribed in real-time
-4. **Voice Response**: Nova responds with both text AND voice
-5. **Smart Truncation**: Long responses are intelligently shortened for voice
+The microphone button (tooltip **Prompt via Voice**) turns your speech into a text prompt. It shows while the chat input is empty.
 
-## Model Compatibility
+1. Select **Prompt via Voice** and speak.
+2. Select the check mark (**Confirm recording**) to stop. To discard the recording, use **Cancel recording**.
+3. Bike4Mind shows "Transcribing...", then sends the transcript as your message.
 
-The microphone button is always visible, regardless of your selected model:
+The reply to a spoken prompt is an ordinary text reply. If the message cannot be sent yet, the transcript is kept in the chat input instead. When credits are enforced and your balance is used up, the microphone button is disabled. It is also hidden during a Voice v2 call.
 
-- **Voice-Enabled Models**: GPT-4O Realtime, GPT-4O Realtime Preview
-- **Other Models**: Clicking the mic automatically switches to a voice-enabled model
-- **Seamless Experience**: No need to manually change models for voice
+## Voice calls
 
-## Smart Response Truncation
+A voice call is a spoken conversation: the assistant listens and answers out loud. Whether you see a voice call button depends on your administrator's settings:
 
-Nova intelligently adapts her voice responses based on content type:
+- With realtime voice turned on (the `voiceRealtimeEnabled` setting), you see a button with the tooltip **Voice call**.
+- Otherwise, with Voice v2 turned on (the `voiceV2Enabled` setting), you see the Voice v2 button. Its tooltip says it works with any model.
+- With neither turned on, administrators and developers can see a separate voice session button when the `enableVoiceSession` setting is on.
 
-### Standard Responses (&lt; 75 words)
-- Spoken in full
-- Natural, conversational tone
+The **Voice call** and Voice v2 buttons show while the chat input is empty, you are not dictating a prompt, and Temporary chat is off (or a Voice v2 call is already live). Their tooltip shows the cost of a call in credits per minute, billed by the second. When credits are enforced and your personal credit balance (not an organization's) is too low to start a call, the tooltip instead shows how many credits a call needs to start, and that unused credits are refunded; selecting the button then opens the Credits dialog instead of starting a call. You can have at most two voice calls open at once.
 
-### Longer Responses (&gt; 75 words)
-- First paragraph or 75 words spoken
-- Adds "I've written more details below"
-- Full response available in text
+During a Voice v2 call, a status pill shows **Connecting**, **Listening**, **Speaking** or **Reconnecting**, and you end the call with the red **End voice call** button.
 
-### Lists and Enumerations
-- Announces total count: "I found 12 items"
-- Speaks first few items
-- Adds "I've listed all items in the text below"
+## Choose the assistant's voice
 
-### Code Blocks
-- Says "I've written some code for you"
-- Adds "Please review it in the text display"
-- No code is spoken (avoids confusion)
+In **Profile > Settings > General**, the **Voice Preferences** section has an **Assistant Voice** picker:
 
-## Voice Controls
+- **Use system default**, or one of Alloy, Cedar, Echo, Marin and Shimmer.
+- **Test Voice** plays the selected voice reading the text in **Test Text**. With **Use system default** selected, it plays Alloy.
 
-### During Recording
-- **Stop Button**: End recording manually
+The section says the choice is for voice sessions, and that you need to start a new voice session for a change to take effect. The choice is used by the separate voice session (the administrator and developer button above) and as the voice for OpenAI text to speech when no voice is requested. The **Voice call** and Voice v2 calls do not use it. The system default is the administrator's **Default Assistant Voice** setting, which defaults to `alloy`.
 
-### During Playback
-- **Volume Control**: Adjust voice volume
-- **Stop Speaking**: Cancel voice playback
-- **Visual Indicators**: See when Nova is speaking
+## Next steps
 
-## Technical Details
-
-### Supported Models
-- GPT-4O Realtime Preview
-- GPT-4O Realtime (when available)
-
-### Voice Options
-- Shimmer (default)
-- Echo
-- Alloy  
-- Nova
-- Fable
-
-### Audio Format
-- PCM16 encoding
-- Real-time streaming
-- Low latency response
-
-## Best Practices
-
-1. **Clear Speech**: Speak clearly for best transcription
-2. **Natural Language**: Talk as you would to a person
-3. **Context**: Provide context in your questions
-4. **Interruption**: You can interrupt Nova's voice response
-
+- [AI Agents Documentation](../index.md) - an overview of agents.
