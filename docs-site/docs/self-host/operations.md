@@ -2,7 +2,6 @@
 title: Self-Host Operations
 description: Update the stack or build it from source, upgrade the bundled MongoDB from 7.0 to 8.0, back up and restore your data, and rotate the encryption key.
 sidebar_position: 3
-last_reviewed: 2026-12-16
 ---
 
 # Self-Host Operations
@@ -25,7 +24,7 @@ docker compose -f compose.selfhost.yaml --env-file .env.selfhost build ws chatco
 docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d
 ```
 
-Rebuild `agentexecutor` and `render-worker` too if you use those profiles. For a fully local app build, set `B4M_IMAGE=bike4mind-selfhost:local` in `.env.selfhost`, then run:
+Rebuild `agentexecutor` and `render-worker` too if you use those profiles. For a fully local app build, set `B4M_IMAGE` in `.env.selfhost` to a local tag of your choice, such as `bike4mind-selfhost:local`, then run:
 
 ```bash
 docker compose -f compose.selfhost.yaml --env-file .env.selfhost build
@@ -113,13 +112,15 @@ Start the app after the restore succeeds. Sign in and open a restored notebook a
 
 ### Queue storage and container replacement
 
-`down` keeps named volumes. Avoid `down -v` and volume pruning when you want to keep data. ElasticMQ persists queue state in the `sqs-data` volume, so pending messages survive a container replacement. The [queue durability drill](https://github.com/bike4mind/bike4mind/blob/main/scripts/verify-compose-queue-durability.py) tests broker replacement with disposable data.
+`down` keeps named volumes. Never run `down -v` or prune volumes on a stack whose data you want to keep: `down -v` deletes every named volume of the project, including `mongo-data` (your database) and `minio-data` (your files), and only a backup brings them back. ElasticMQ persists queue state in the `sqs-data` volume, so pending messages survive a container replacement. The [queue durability drill](https://github.com/bike4mind/bike4mind/blob/main/scripts/verify-compose-queue-durability.py) tests broker replacement with disposable data.
 
 ## Rotating the encryption key
 
 Follow the [Compose key rotation procedure](https://github.com/bike4mind/bike4mind/blob/main/docs/security/credential-storage.md#rotate-the-compose-encryption-key) before changing `SECRET_ENCRYPTION_KEY`. Keep the previous key in `SECRET_ENCRYPTION_KEY_PREVIOUS` until the re-encryption check passes, and retain it for backups taken before the rotation. `SECRET_ENCRYPTION_KEY_PREVIOUS` must be empty, `not-configured`, or 64 hex characters; anything else blocks startup.
 
-If your install previously stored credentials in plaintext, use the [legacy backfill procedure](https://github.com/bike4mind/bike4mind/blob/main/docs/security/credential-storage.md#backfill-plaintext-credentials-on-compose). A throwaway evaluation install can set `B4M_ALLOW_PLAINTEXT_SECRETS=true` and leave the template `SECRET_ENCRYPTION_KEY` value in place. Stored secrets then stay in plaintext, so never use it for real data.
+When `HMAC_SIGNING_SECRET` is empty, signed links and hashed identifiers are derived from `SECRET_ENCRYPTION_KEY`, so rotating it changes them too. `HMAC_SIGNING_SECRET_PREVIOUS` is read only while `HMAC_SIGNING_SECRET` is set: to keep existing signed links and identifiers valid, set `HMAC_SIGNING_SECRET_PREVIOUS` to the outgoing key and `HMAC_SIGNING_SECRET` to a new value from `openssl rand -hex 32` in the same change, as the rotation procedure describes.
+
+If your install previously stored credentials in plaintext, use the [legacy backfill procedure](https://github.com/bike4mind/bike4mind/blob/main/docs/security/credential-storage.md#backfill-plaintext-credentials-on-compose). A throwaway evaluation install can set `B4M_ALLOW_PLAINTEXT_SECRETS=true` and leave the template `SECRET_ENCRYPTION_KEY` value in place. Stored secrets then stay in plaintext, so never use it for real data. The opt-out applies only to the `SECRET_ENCRYPTION_KEY` check: an empty `SECRET_ENCRYPTION_KEY` still stops the stack, and `SECRET_ENCRYPTION_KEY_PREVIOUS` must still pass its check.
 
 ## Next steps
 

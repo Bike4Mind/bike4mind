@@ -55,7 +55,7 @@ A plugin declares itself with a `b4m-plugin` field in its `package.json`:
 - `entry` (required) is the module the CLI imports. It must resolve to a file inside the package.
 - `configKey` (optional, defaults to the package name) is the `features` key that gates the plugin. It cannot be `tavern`, which a built-in feature uses, or the name of a built-in JavaScript object property (such as `constructor`), and two plugins cannot share a key.
 
-The entry default-exports a factory. The factory receives a context, currently `{ logger }`, whose `debug`, `info`, `warn` and `error` methods write to the CLI debug log with a `[plugin:<name>]` prefix. The factory can be async and returns the module object:
+The entry default-exports a factory. The factory receives a context, currently `{ logger }`, whose `debug`, `info`, `warn` and `error` methods write to the CLI debug log with a `[plugin:<name>]` prefix; `info`, `warn` and `error` also print to the terminal. The factory can be async and returns the module object:
 
 ```js
 export default ctx => ({
@@ -80,14 +80,14 @@ export default ctx => ({
 
 `name`, `description`, `getTools` and `getSystemPromptSection` are required. Each tool needs a `toolFn`, and a `toolSchema` with a non-empty `name`, a string `description` and `parameters` of the form `{ type: 'object', properties: { ... } }`. A tool name must not collide with a CLI tool, a built-in feature's tool, another plugin's tool, or another tool in the same plugin. A plugin's module `name` must not match one already registered.
 
-Write tool objects out structurally as shown. Plugin packages cannot import `@bike4mind/*` packages at runtime, because those are bundled into the CLI.
+Write tool objects out structurally as shown. The CLI bundles its `@bike4mind/*` packages inside itself rather than installing them as dependencies, so it does not provide them to a plugin; the context passed to the factory is all the CLI hands a plugin.
 
 ## Limitations and trust
 
 - **Plugins run in-process with your privileges.** Installing one runs `npm install` without `--ignore-scripts`, so its install scripts run, and enabling it executes its code inside the CLI. Only install plugins you trust.
 - **Interactive mode only.** Headless (`b4m -p`) and ACP sessions do not load feature modules or plugins.
-- **A plugin that fails to load never blocks the CLI.** A bad manifest, an import error, a factory that throws, a malformed tool or a duplicate name causes the plugin to be skipped. At startup the CLI prints `Plugins skipped: <names> (see debug log)` and writes the reason to the debug log. When a `/config` toggle reloads plugins, a skipped plugin prints `Plugin <name> skipped: <reason>`. `b4m plugin list` shows the reason for manifest problems.
-- **Hot reload keeps live WebSocket events off until restart.** If you enable a plugin that consumes WebSocket events from `/config`, its tools and commands work immediately, but it receives no live events until the next launch.
+- **A plugin that fails to load never blocks the CLI.** A bad manifest, an import error, a factory that throws, a malformed tool or a duplicate name causes the plugin to be skipped. At startup the CLI prints `Plugins skipped: <names> (see debug log)` and writes the reason to the debug log, except for manifest problems, which are not logged there. When a `/config` toggle reloads plugins, a skipped plugin prints `Plugin <name> skipped: <reason>`. `b4m plugin list` shows the reason for manifest problems.
+- **Live WebSocket events depend on the event connection.** `registerWsHandlers` is called only when the CLI opened its event connection at startup, which it does only when you are signed in and the built-in `tavern` feature is enabled. A plugin enabled from `/config` while that connection is open gets its handlers registered right away; otherwise it receives no live events, and its tools and commands work without them.
 
 ## Next steps
 

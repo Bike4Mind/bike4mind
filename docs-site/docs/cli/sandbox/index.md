@@ -32,14 +32,16 @@ The CLI detects the platform at startup. On a platform with no runtime, or when 
 
 The setting is saved to your global config, `~/.bike4mind/config.json`. The saved sandbox block is the settings in effect for the session, so it includes any values a trusted project's config applied. The interactive CLI, headless mode and the ACP server all build the sandbox from the same config.
 
+`/sandbox:disable` also turns network filtering off and saves `network.enabled: false`, so a later `/sandbox:enable` starts with network filtering off. Turn it back on with `/sandbox:network on`.
+
 ## What the sandbox restricts
 
 ### Filesystem
 
 | | macOS (Seatbelt) | Linux (Bubblewrap) |
 |---|---|---|
-| Reads | Allowed everywhere except the denied paths | Only `/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`, your home directory, the working directory and any `allowedReadPaths` outside your home are visible; denied paths are hidden |
-| Writes | The working directory, `/tmp`, `/private/tmp`, your temp directory (`$TMPDIR`) and a few device files such as `/dev/null`. With `writeOnlyToWorkingDir: false`, writes are allowed everywhere except the paths below | The working directory and a private, empty `/tmp` that is discarded when the command ends. `writeOnlyToWorkingDir` has no effect |
+| Reads | Allowed everywhere except the denied paths | Only `/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`, your home directory, the working directory, any `allowedReadPaths` outside your home, and the sandbox's own `/dev`, `/proc` and empty `/tmp` are visible; denied paths are hidden |
+| Writes | The working directory, `/tmp`, `/private/tmp`, your temp directory (`$TMPDIR`) and a few device files such as `/dev/null`. With `writeOnlyToWorkingDir: false`, writes are allowed everywhere except the paths below | The working directory and the sandbox's own `/tmp` and `/dev`, which are discarded when the command ends. `writeOnlyToWorkingDir` has no effect |
 | Denied paths | Reads and writes are rejected | Directories are replaced by an empty mount and files by an empty read-only file, so commands see missing or empty content |
 
 - The default denied paths cover SSH and GPG keys, cloud and container credentials, CLI credential stores such as `~/.bike4mind` and `~/.config/gh`, `~/.npmrc`, `~/.netrc`, `/etc/shadow` and `/etc/passwd`. See [`deniedPaths`](./configuration.md#deniedpaths).
@@ -69,7 +71,7 @@ Container engine sockets are blocked on both platforms unless you set [`allowCon
 | Mode | Behavior |
 |------|----------|
 | `disabled` | No sandboxing. The default. |
-| `auto-allow` | Sandboxed commands run without a permission prompt, except commands the CLI classifies as high risk, which still prompt. |
+| `auto-allow` | Sandboxed commands run without a permission prompt, except commands the CLI classifies as high risk and tools a trusted project's config lists in `tools.denied`, which still prompt. |
 | `permissions` | Commands are sandboxed and still go through the normal permission prompt. |
 
 `/sandbox:enable` always sets `auto-allow`. Use `/sandbox:mode permissions` to switch.

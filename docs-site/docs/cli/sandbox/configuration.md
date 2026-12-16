@@ -14,26 +14,28 @@ The sandbox reads its settings from the `sandbox` key of the CLI's JSON config f
 
 | Layer | Path | Notes |
 |-------|------|-------|
-| Global | `~/.bike4mind/config.json` | Your own defaults. The `/sandbox` commands save here: the saved block holds the settings in effect for the session, including values a project or local layer applied. |
+| Global | `~/.bike4mind/config.json` | Your own defaults. The `/sandbox` commands that change a setting save here: the saved block holds the settings in effect for the session, including values a project or local layer applied. |
 | Project | `.bike4mind/config.json` at the project root | Read only when you trust the project. |
 | Local | `.bike4mind/local.json` at the project root | Read only when you trust the project. Meant to stay out of version control. |
 
 The project root is the nearest parent directory that contains `.git`, or the current directory when there is none.
 
+Set `B4M_NO_PROJECT_CONFIG=1` to skip the project and local layers and use only your global config.
+
 ### How the layers combine
 
-The project and local layers can only make the sandbox stricter than your global config. A value that would loosen it is ignored, and the CLI logs "Ignoring repo sandbox override that would loosen posture".
+The project and local layers can only make the sandbox stricter than your global config. The project layer applies first, then the local layer applies to the result. A value that would loosen it is ignored, and the CLI logs "Ignoring repo sandbox override that would loosen posture".
 
 | Key | What a project or local layer can do |
 |-----|--------------------------------------|
 | `enabled` | Turn the sandbox on, not off |
-| `mode` | Raise it to `permissions`; never select `auto-allow` or lower the mode. When your global sandbox is disabled, a layer that enables it without a mode gets `permissions` |
+| `mode` | Raise it to `permissions`; never select `auto-allow` or lower the mode. A layer that sets `mode` without `enabled: true` does not turn on a disabled sandbox. When your global sandbox is disabled, a layer that enables it without a mode gets `permissions` |
 | `filesystem.deniedPaths` | Add paths (the lists are combined) |
-| `filesystem.allowedReadPaths` | Keep only entries that are also in the global list |
+| `filesystem.allowedReadPaths` | Keep only entries that are also in the list so far (for the local layer, the list after the project layer applied) |
 | `filesystem.writeOnlyToWorkingDir` | Set it to `true`, not `false` |
 | `network.enabled` | Turn filtering on, not off |
-| `network.allowedDomains` | Keep only domains that are also in the global list |
-| `excludedCommands` | Keep only commands that are also in the global list |
+| `network.allowedDomains` | Keep only domains that are also in the list so far (for the local layer, the list after the project layer applied) |
+| `excludedCommands` | Keep only commands that are also in the list so far (for the local layer, the list after the project layer applied) |
 | `allowUnsandboxedCommands` | Set it to `false`, not `true` |
 | `allowContainerSockets` | Set it to `false`, not `true` |
 | `platform` | Ignored |
@@ -115,9 +117,9 @@ When `true`, the Seatbelt profile allows writes only to:
 - `/tmp`, `/private/tmp` and your temp directory (`$TMPDIR`)
 - `/dev/null`, `/dev/zero`, `/dev/dtracehelper` and `/dev/fd`
 
-When `false`, writes are allowed everywhere except the denied paths, the protected Git and `.bike4mind` metadata, and the container socket locations listed under [`allowContainerSockets`](#allowcontainersockets).
+When `false`, writes are allowed everywhere except the denied paths, the protected Git and `.bike4mind` metadata, and, while `allowContainerSockets` is `false`, the container socket locations listed under [`allowContainerSockets`](#allowcontainersockets).
 
-On Linux this key has no effect: writes are always limited to the working directory and a private `/tmp` that is discarded after the command.
+On Linux this key has no effect: writes are always limited to the working directory and the sandbox's own `/tmp` and `/dev`, which are discarded after the command.
 
 On both platforms, `.git` and `.bike4mind` in the working directory and at the repository root stay read-only, as do the Git metadata directories a linked worktree points to.
 
@@ -153,7 +155,7 @@ When `true`, the CLI starts a filtering proxy on `127.0.0.1` with an automatical
 
 With network off, IP network access is denied for sandboxed commands, including connections to services on your machine's loopback. On Linux the command can still use loopback inside its own network namespace.
 
-With network on, the CLI passes the proxy to commands through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lowercase forms), sets `NO_PROXY` to `localhost,127.0.0.1,::1`, and sets `NODE_USE_ENV_PROXY=1`. The only connection a command can open is to the proxy, so a tool that ignores the proxy variables fails to connect.
+With network on, the CLI passes the proxy to commands through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lowercase forms), sets `NO_PROXY` to `localhost,127.0.0.1,::1`, and sets `NODE_USE_ENV_PROXY=1`. The only IP connection a command can open is to the proxy, so a tool that ignores the proxy variables fails to connect.
 
 - **macOS:** the profile allows outbound loopback connections only to the proxy port. This also blocks a command from connecting to a server it started itself on another loopback port, such as a test server. The DNS resolver socket is always denied, so host names resolve only through the proxy.
 - **Linux:** the command runs in its own network namespace with only loopback. The proxy is mounted into it as a unix socket, and `socat` inside the sandbox relays the proxy port on the sandbox's loopback to that socket. `socat` must be installed; without it, sandboxed commands fail with "Sandbox network on Linux requires socat; install it or turn sandbox network off". Connections to a server the command starts on loopback inside the sandbox work.
@@ -184,7 +186,7 @@ Commands that run outside the sandbox. The CLI compares the first word of the co
 
 **Type:** `boolean` | **Default:** `true`
 
-- **`true`:** excluded commands run unsandboxed with the normal permission prompt. When the sandbox denies a command, the CLI offers to retry it outside the sandbox.
+- **`true`:** excluded commands run unsandboxed with the normal permission prompt. When the sandbox denies a command that is not running in the background, the CLI asks before retrying it outside the sandbox.
 - **`false`:** excluded commands are blocked and recorded as violations, and the retry outside the sandbox is not offered.
 
 ### `allowContainerSockets`
@@ -202,7 +204,7 @@ With `false`, sandboxed commands cannot connect to container engine API sockets 
 - the `unix://` socket named by `$DOCKER_HOST` or `$CONTAINER_HOST`
 
 - **macOS:** the profile denies connecting to these sockets, also at the target of a symlink. It also denies writes inside the listed locations and to each of their parent directory entries, so a socket cannot be renamed out from under the rule. These write denies apply even with `writeOnlyToWorkingDir: false`.
-- **Linux:** the sandbox never mounts `/run` or `/var/run`. Of the other locations, those that exist are hidden behind an empty mount, except one that contains the working directory.
+- **Linux:** the sandbox never mounts `/run` or `/var/run`. Of the other locations, a directory that exists is hidden behind an empty mount and a file that exists, such as a socket, is replaced by `/dev/null`. A location that contains the working directory is not hidden.
 
 A repo layer can set this to `false` but never `true`. The `docker` and `podman` commands themselves are in `excludedCommands`, so they run outside the sandbox and are not affected.
 

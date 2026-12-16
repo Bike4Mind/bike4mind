@@ -58,7 +58,8 @@ You can also define the server in a `.mcp.json` file at the project root (the ne
 - The folder trust prompt offers **Trust this folder - load its config, agents, skills and MCP servers**.
 - The server approval prompt offers **Approve all - start these servers (asks again if they change)**. A change to the server definition, including an `env` value, asks again.
 - A server with the same name in `~/.bike4mind/config.json` wins; the project definition is ignored.
-- In headless mode (`--prompt` or `-p`) the CLI shows no approval prompt: it skips project servers that are not approved and prints a warning that names them.
+- On any run without an interactive terminal, including headless mode (`--prompt` or `-p`), the CLI shows no approval prompt: it skips project servers that are not approved and prints a warning that names them.
+- In a folder you have not trusted, the CLI does not read the project files, so it starts none of their servers and prints no warning about them. Trust the folder from the startup prompt or with `/trust folder`.
 - With `B4M_NO_PROJECT_CONFIG=1` set, the CLI reads no project files, so it starts no project servers.
 
 A `.mcp.json` whose `env` block holds the token holds a secret. Keep such a file out of version control.
