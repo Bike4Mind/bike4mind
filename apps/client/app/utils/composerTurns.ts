@@ -20,7 +20,8 @@ export const isComposerViaTurnsEnabled = (): boolean => {
   }
 };
 
-// Same-origin only: hosted serves this path via CloudFront, local and self-host via pages/api/v1/turns.ts.
+// Same-origin only: hosted serves this path via the CloudFront router, local and self-host via the
+// next.config rewrite to pages/api/turns-proxy.ts.
 const TURNS_PATH = '/api/v1/turns';
 // Any authenticated route works: a 401 on it runs the shared axios refresh-and-retry that fetch lacks.
 const TOKEN_REFRESH_PROBE_PATH = '/api/v1/client-config';
