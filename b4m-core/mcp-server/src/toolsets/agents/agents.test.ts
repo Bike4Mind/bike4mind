@@ -122,22 +122,45 @@ describe('agents toolset', () => {
     expect(text).not.toMatch(/notebooks:write/);
   });
 
-  it('run_agent names the notebook it created when the start then fails, so a retry reuses it', async () => {
-    const busy = routed({
-      createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }),
-      startAgentExecution: () => json(409, { error: 'too many' }),
-    });
-    expect(resultText(await call(busy, 'run_agent', { message: 'go' }))).toMatch(
-      new RegExp(`stop one \\(stop_job\\)[\\s\\S]*notebook ${NOTEBOOK} was created[\\s\\S]*notebook_id`)
-    );
-    const failed = routed({
-      createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }),
-      startAgentExecution: accepted,
-      getAgentExecution: () => json(200, run({ status: 'failed', error: 'boom' })),
-    });
-    expect(resultText(await call(failed, 'run_agent', { message: 'go' }))).toMatch(
-      new RegExp(`boom[\\s\\S]*notebook ${NOTEBOOK} was created`)
-    );
+  it.each<[string, Partial<Record<OperationName, () => TransportResponse>>, RegExp]>([
+    [
+      'a confirmation with no id',
+      { startAgentExecution: () => json(202, { status: 'needs_confirmation' }) },
+      /no confirmation id/,
+    ],
+    ['a 404', { startAgentExecution: () => json(404, { error: 'nope' }) }, /Check notebook_id/],
+    ['the in-flight cap', { startAgentExecution: () => json(409, { error: 'too many' }) }, /stop one \(stop_job\)/],
+    ['another refusal', { startAgentExecution: () => json(403, { error: 'Org says no' }) }, /Org says no/],
+    [
+      'a start with no run id',
+      { startAgentExecution: () => json(202, { status: 'pending' }) },
+      /its id was not returned/,
+    ],
+    [
+      'a failed run',
+      { startAgentExecution: accepted, getAgentExecution: () => json(200, run({ status: 'failed', error: 'boom' })) },
+      /boom/,
+    ],
+    [
+      'a network throw',
+      {
+        startAgentExecution: () => {
+          throw new Error('socket hang up');
+        },
+      },
+      /run_agent failed: socket hang up/,
+    ],
+  ])(
+    'run_agent names the notebook it created when the start then meets %s, so a retry reuses it',
+    async (_, routes, why) => {
+      const transport = routed({ createSession: () => json(200, { id: NOTEBOOK, name: 'Agent run' }), ...routes });
+      const text = resultText(await call(transport, 'run_agent', { message: 'go' }));
+      expect(text).toMatch(why);
+      expect(text).toMatch(new RegExp(`notebook ${NOTEBOOK} was created[\\s\\S]*notebook_id`));
+    }
+  );
+
+  it('run_agent names no notebook it did not create', async () => {
     const given = routed({ startAgentExecution: () => json(409, { error: 'too many' }) });
     expect(resultText(await call(given, 'run_agent', { message: 'go', notebook_id: NOTEBOOK }))).not.toMatch(
       /was created/

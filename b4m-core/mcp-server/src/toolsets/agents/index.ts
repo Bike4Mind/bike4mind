@@ -110,49 +110,55 @@ export const runAgent = defineTool({
       );
     };
 
-    const res = await ctx.transport.call('startAgentExecution', {
-      body: {
-        session_id: sessionId,
-        message,
-        ...(agent_id ? { agent_id } : {}),
-        ...(model ? { model } : {}),
-        ...(allowed_tools?.length ? { tools: allowed_tools } : {}),
-        ...(max_iterations ? { max_iterations } : {}),
-      },
-    });
-    const body = (res.json ?? {}) as {
-      status?: unknown;
-      id?: unknown;
-      confirmation_id?: unknown;
-      confirm_url?: unknown;
-    };
-    if (res.status === 202 && body.status === 'needs_confirmation') {
-      if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
-        return failRun(fail('The server asked for confirmation but sent no confirmation id. Try again.'));
+    try {
+      const res = await ctx.transport.call('startAgentExecution', {
+        body: {
+          session_id: sessionId,
+          message,
+          ...(agent_id ? { agent_id } : {}),
+          ...(model ? { model } : {}),
+          ...(allowed_tools?.length ? { tools: allowed_tools } : {}),
+          ...(max_iterations ? { max_iterations } : {}),
+        },
+      });
+      const body = (res.json ?? {}) as {
+        status?: unknown;
+        id?: unknown;
+        confirmation_id?: unknown;
+        confirm_url?: unknown;
+      };
+      if (res.status === 202 && body.status === 'needs_confirmation') {
+        if (typeof body.confirmation_id !== 'string' || typeof body.confirm_url !== 'string') {
+          return failRun(fail('The server asked for confirmation but sent no confirmation id. Try again.'));
+        }
+        return needsConfirmation(`confirmation:${body.confirmation_id}`, body.confirm_url, { notebook_id: sessionId });
       }
-      return needsConfirmation(`confirmation:${body.confirmation_id}`, body.confirm_url, { notebook_id: sessionId });
-    }
-    if (res.status === 404) {
-      return failRun(fail('No notebook or organization with that id that you own. Check notebook_id.'));
-    }
-    if (res.status === 409) {
-      return failRun(
-        fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
-      );
-    }
-    if (res.status !== 202) return failRun(startRefusal(res, ctx, 'run the agent'));
-    if (!isObjectId(body.id)) {
-      return failRun(fail('The run was started but its id was not returned. Try again shortly.'));
-    }
-    const id = body.id;
+      if (res.status === 404) {
+        return failRun(fail('No notebook or organization with that id that you own. Check notebook_id.'));
+      }
+      if (res.status === 409) {
+        return failRun(
+          fail('Too many agent runs are in flight. Wait for one (wait_for_job) or stop one (stop_job), then retry.')
+        );
+      }
+      if (res.status !== 202) return failRun(startRefusal(res, ctx, 'run the agent'));
+      if (!isObjectId(body.id)) {
+        return failRun(fail('The run was started but its id was not returned. Try again shortly.'));
+      }
+      const id = body.id;
 
-    const [status] = await pollJobs(
-      [{ kind: agentRunJob, id }],
-      inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
-      ctx
-    );
-    const waiting = (status.state === 'pending' && status.result) || {};
-    return failRun(settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting }));
+      const [status] = await pollJobs(
+        [{ kind: agentRunJob, id }],
+        inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
+        ctx
+      );
+      const waiting = (status.state === 'pending' && status.result) || {};
+      return failRun(settleInline(`agent_run:${id}`, status, { execution_id: id, notebook_id: sessionId, ...waiting }));
+    } catch (error) {
+      // A network or abort throw would otherwise reach register.ts's catch, which cannot name the notebook.
+      if (!createdNotebook) throw error;
+      return failRun(fail(`run_agent failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
   },
 });
 
