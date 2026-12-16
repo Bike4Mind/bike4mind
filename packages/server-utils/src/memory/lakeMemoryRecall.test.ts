@@ -120,6 +120,7 @@ describe('recallLakeMemoryForSession', () => {
       id: 'lake-p',
       createdByUserId: 'creator-1',
       ownerKind: 'platform',
+      releasedAt: new Date('2026-12-01'),
       requiredUserTag: 'researcher',
       status: 'active',
       lakeMemoryEnabled: true,
