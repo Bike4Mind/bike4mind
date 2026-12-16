@@ -3945,11 +3945,6 @@
       "count": 2
     }
   },
-  "b4m-core/services/src/llm/tools/implementation/blogEdit/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/llm/tools/implementation/excelGeneration/index.characterization.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
