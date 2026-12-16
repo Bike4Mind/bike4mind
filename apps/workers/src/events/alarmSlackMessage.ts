@@ -141,6 +141,17 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     action: SIGNUP_ACTION,
     links: SIGNUP_LINKS,
   },
+  'signup-limit-fail-open': {
+    title: 'Signup network limit check could not run',
+    level: 'warn',
+    category: 'abuse',
+    unit: 'signups let through',
+    meaning:
+      'The signup network limit check could not read its settings or count recent signups, so it let the signup through without the limit.',
+    action:
+      'Check the Next.js server log for the signup-limit-failed-open lines and the error on each. A database outage shows up in the hourly health alert queue as well.',
+    links: ['signup-activity'],
+  },
   'api-key-create-burst': {
     title: 'API keys being created unusually fast',
     level: 'page',

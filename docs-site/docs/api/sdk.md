@@ -11,7 +11,7 @@ last_reviewed: 2026-12-16
 
 ## Prerequisites
 
-- Node.js 18 or later. The SDK also runs on other runtimes with a global `fetch`. Run it on a server: an API key is a secret, and the API is not meant to be called from a browser.
+- Node.js 18 or later. The SDK also runs on other runtimes with a global `fetch`. Run it on a server, because an API key is a secret.
 - A Bike4Mind API key with the `me:read` and `ai:chat` scopes. [Create an API key](../tutorials/call-the-api-from-a-script.md#1-create-an-api-key) shows how to select them.
 
 ## 1. Install

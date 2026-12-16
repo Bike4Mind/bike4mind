@@ -1,73 +1,29 @@
 ---
 title: AI Completions API
-description: Generate AI responses using state-of-the-art language models with real-time streaming
+description: Send a chat completion request to Bike4Mind and read the streamed response.
 sidebar_position: 1
+last_reviewed: 2026-12-16
 ---
 
 # AI Completions API
 
-Generate AI responses using state-of-the-art language models with real-time streaming.
+`POST /api/ai/v1/completions` generates a model reply and streams it back as server-sent events (SSE).
 
-## What You Can Do
+## What you can do
 
-- **Stream responses in real-time** using Server-Sent Events (SSE)
-- **Use multiple AI models** (Claude, GPT, Gemini, etc.)
-- **Execute tools** with client-side function calling
-- **Extended thinking** for complex reasoning tasks (Anthropic models)
-- **Fine-grained control** over temperature, max tokens, and more
+- Stream a reply as it is generated.
+- Choose from the models your account and deployment offer. `GET /api/v1/models` lists the ids.
+- Pass `tools` and handle the model's tool calls in your own code. See [Tools & Function Calling](./tools.md).
+- Ask a model to think before it answers. See [Extended Thinking](./extended-thinking.md).
+- Set `temperature` and `max_tokens`. Omit `max_tokens` to let the server size the output limit for the model.
 
-## Quick Example
+## Send a request
 
-Here's a simple request to get started:
-
-```bash
-curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  --no-buffer \
-  -d '{
-    "model": "claude-sonnet-5",
-    "messages": [
-      {"role": "user", "content": "Hello, world!"}
-    ]
-  }'
-```
-
-Model ids depend on which providers the deployment and your own provider keys enable. If this returns 400 `unknown_model` or 503 `provider_not_configured`, call `GET /api/v1/models` and use an id from that list.
-
-**Response (SSE stream):**
-
-```
-data: {"type":"content","text":"Hello! How can I help you today?","usage":{"inputTokens":10,"outputTokens":9}}
-
-data: [DONE]
-```
-
-## Use Cases
-
-- **Chatbots and conversational AI** - Build interactive chat experiences
-- **Code generation and assistance** - Generate, debug, and explain code
-- **Content creation and editing** - Write articles, emails, and creative content
-- **Data analysis and summarization** - Process and summarize large amounts of information
-- **Research and information gathering** - Answer questions and explore topics
-
----
-
-## Getting Started
-
-Follow these steps to make your first successful request in 5 minutes.
-
-### Prerequisites
-
-You'll need an **API key** to authenticate your requests. If you don't have one yet, see the [Authentication](./authentication.md) guide to learn how to obtain an API key.
-
-### Your First Request
-
-Let's make a simple completion request using curl:
+You need an API key with the `ai:chat` or `ai:generate` scope. See [Authentication](./authentication.md).
 
 ```bash
 curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Authorization: Bearer $B4M_API_KEY" \
   -H "Content-Type: application/json" \
   --no-buffer \
   -d '{
@@ -78,85 +34,40 @@ curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
   }'
 ```
 
-**Important:** Replace `YOUR_API_KEY` with your actual B4M API key. Use the `--no-buffer` flag to see streaming output in real-time.
+`--no-buffer` stops curl from holding the output back, so you see events as they arrive. `model` and `messages` are the only required fields. Each message has a `role` of `user`, `assistant` or `system`, and a `content` that is a string or an array of parts.
 
-### Understanding the Response
+Model ids depend on which providers the deployment and your own provider keys enable. If this returns 400 `unknown_model` or 503 `provider_not_configured`, call `GET /api/v1/models` and use an id from that list.
 
-The API returns a **Server-Sent Events (SSE)** stream. Each event has the format:
+## Read the response
 
-```
-data: {JSON payload}
+A successful request is always answered with an SSE stream. Each event is a `data:` line holding JSON. The stream starts with a `: keep-alive` comment line, and the server sends more of them while the model is silent. Ignore any line that does not start with `data: `.
 
-```
+```text
+: keep-alive
 
-**Example response:**
+data: {"type":"meta","requestId":"..."}
 
-```
-data: {"type":"content","text":"2+2 equals 4.","usage":{"inputTokens":12,"outputTokens":7}}
+data: {"type":"content","text":"2+2 equals 4."}
+
+data: {"type":"content","text":"","usage":{"inputTokens":12,"outputTokens":7},"credits":{"used":1,"usdCost":0.0004},"stopReason":"end_turn"}
+
+data: {"type":"settled","requestId":"...","creditsCharged":1,"usdCost":0.0004}
 
 data: [DONE]
 ```
 
-**Response breakdown:**
-- **`type: "content"`** - This is a content event (response text)
-- **`text`** - The actual response from the model
-- **`usage`** - Token usage for billing
-  - `inputTokens`: Tokens in your request
-  - `outputTokens`: Tokens in the response
-- **`[DONE]`** - Signal that the stream is complete
+- `meta` carries the `requestId`. Quote it when you contact support.
+- `content` carries the reply `text`. A long reply arrives as several `content` events. `usage` reports token counts. The final `content` event has empty `text` and carries `credits`, what the request cost, and `stopReason` when the provider reports one.
+- `settled` reports what the ledger recorded. It arrives once the charge is committed, so a stream can end without it. See [Settled event](./streaming.md#settled-event).
+- `data: [DONE]` ends a successful stream.
 
-### Request Format
+If a failure happens after the stream opens, the last event is `error` and no `[DONE]` follows. See [Error Handling](./errors.md).
 
-The minimal request requires:
+## Next steps
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `model` | string | Model identifier (e.g., `"claude-sonnet-5"`) |
-| `messages` | array | Conversation history with role and content |
-
-**Message structure:**
-
-```json
-{
-  "role": "user" | "assistant" | "system",
-  "content": "Your message text"
-}
-```
-
-### Next Steps
-
-Now that you've made your first request, explore more:
-
-- **[Authentication](./authentication.md)** - Learn about API keys and security best practices
-- **[API Reference](./reference.md)** - Complete technical specification
-- **[SSE Streaming Guide](./streaming.md)** - Implement streaming in your application
-- **[Code Examples](./examples/javascript.md)** - Production-ready code in JavaScript, Python, and more
-- **[Tools & Function Calling](./tools.md)** - Add function calling to your requests
-- **[Error Handling](./errors.md)** - Handle errors and troubleshoot issues
-- **[Best Practices](./best-practices.md)** - Production deployment guidance
-
----
-
-## Quick Links
-
-### By Use Case
-
-- **Building a chatbot?** -> Start with [SSE Streaming Guide](./streaming.md)
-- **Need function calling?** -> See [Tools & Function Calling](./tools.md)
-- **Complex reasoning tasks?** -> Check out [Extended Thinking](./extended-thinking.md)
-- **Production deployment?** -> Read [Best Practices](./best-practices.md)
-
-### By Language
-
-- **JavaScript/TypeScript** -> [JavaScript Examples](./examples/javascript.md)
-- **Python** -> [Python Examples](./examples/python.md)
-- **curl** -> [curl Examples](./examples/curl.md)
-
----
-
-## Support
-
-If you encounter issues or have questions:
-
-- **[Error Handling Guide](./errors.md)** - Troubleshoot common problems
-- **[Status page data format](../status-page-data.md)** - Read the public JSON files behind the status page
+- [Authentication](./authentication.md) - API keys, scopes and subscription access.
+- [API Reference](./reference.md) - endpoint behavior, credits and limits, with a link to the generated reference.
+- [SSE Streaming Guide](./streaming.md) - parse the stream in JavaScript and Python.
+- [Error Handling](./errors.md) - which errors to retry.
+- [Code Examples](./examples/javascript.md) - complete clients in [JavaScript](./examples/javascript.md), [Python](./examples/python.md) and [curl](./examples/curl.md).
+- [Best Practices](./best-practices.md) - production guidance.
