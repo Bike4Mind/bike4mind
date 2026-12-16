@@ -22,6 +22,7 @@ import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
 import {
+  resolveRunOrg,
   startAgentExecution,
   type StartAgentExecutionInput,
   type StartAgentExecutionResult,
@@ -158,22 +159,35 @@ interface FrozenAgentRun {
  */
 export async function requestAgentRunConfirmation(input: {
   userId: string;
-  credentialKeyId: string;
+  apiKeyInfo: StartAgentExecutionInput['apiKeyInfo'];
   body: AgentExecutionStartRequest;
   model: string;
   outboundTools: string[];
+  logger: Logger;
 }): Promise<never> {
-  if (!isValidObjectId(input.credentialKeyId) || !(await UserApiKey.exists({ _id: input.credentialKeyId }))) {
+  const credentialKeyId = input.apiKeyInfo?.keyId ?? '';
+  if (!isValidObjectId(credentialKeyId) || !(await UserApiKey.exists({ _id: credentialKeyId }))) {
     throw new ForbiddenError(CONNECTOR_AGENT_RUN_REFUSED);
   }
   // The same 404 the run would give, so a key cannot park a confirmation on someone else's notebook.
   if (!(await sessionRepository.findByIdAndUserId(input.body.session_id, input.userId))) {
     throw new NotFoundError('Session not found');
   }
+  // The org and billing refusals the start would give, so the owner is never asked to approve a run that cannot start.
+  const org = await resolveRunOrg(
+    {
+      userId: input.userId,
+      apiKeyInfo: input.apiKeyInfo,
+      organizationId: input.body.organization_id,
+      enabledTools: input.body.tools,
+    },
+    input.logger
+  );
+  if (!org.ok) assertAgentRunStarted(org);
   const frozen: FrozenAgentRun = { body: input.body, model: input.model, approvedTools: input.outboundTools };
   const pending = await mcpConfirmationRepository.create({
     userId: input.userId,
-    credentialKeyId: input.credentialKeyId,
+    credentialKeyId,
     operation: 'startAgentExecution',
     publicId: null,
     frozen: { params: frozen },

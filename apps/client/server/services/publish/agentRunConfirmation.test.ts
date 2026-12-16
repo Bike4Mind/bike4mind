@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   findSession: vi.fn(),
   keyExists: vi.fn(),
   start: vi.fn(),
+  resolveRunOrg: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
@@ -16,7 +17,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ UserApiKey: { exists: m.keyExists } }));
 vi.mock('./publishedPageUrl', () => ({ absolutePublishUrl: (path: string) => `https://app.test${path}` }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: m.start }));
+vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: m.start, resolveRunOrg: m.resolveRunOrg }));
 
 import {
   CONNECTOR_AGENT_RUN_REFUSED,
@@ -39,6 +40,7 @@ beforeEach(() => {
   m.findSession.mockResolvedValue({ id: SESSION });
   m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-16T01:00:00Z') });
   m.start.mockResolvedValue({ ok: true, executionId: 'run-1' });
+  m.resolveRunOrg.mockResolvedValue({ ok: true, organizationId: undefined });
 });
 
 describe('mcpAgentRunToolPolicy', () => {
@@ -75,10 +77,11 @@ describe('requestAgentRunConfirmation', () => {
   const request = (over: Record<string, unknown> = {}) =>
     requestAgentRunConfirmation({
       userId: 'owner-1',
-      credentialKeyId: KEY,
+      apiKeyInfo: { keyId: KEY, scopes: ['ai:chat'] },
       body: body(),
       model: 'model-1',
       outboundTools: ['web_fetch'],
+      logger,
       ...over,
     });
 
@@ -104,13 +107,36 @@ describe('requestAgentRunConfirmation', () => {
   it('refuses a connector, whose key id is no UserApiKey', async () => {
     m.keyExists.mockResolvedValue(null);
     await expect(request()).rejects.toMatchObject({ statusCode: 403, message: CONNECTOR_AGENT_RUN_REFUSED });
-    await expect(request({ credentialKeyId: 'grant-1' })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(request({ apiKeyInfo: { keyId: 'grant-1', scopes: ['ai:chat'] } })).rejects.toMatchObject({
+      statusCode: 403,
+    });
     expect(m.createConfirmation).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a notebook the owner does not own', async () => {
     m.findSession.mockResolvedValue(null);
     await expect(request()).rejects.toMatchObject({ statusCode: 404 });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['org_tool_not_allowed', 'Tools not allowed by your organization: web_fetch'],
+    ['billing_organization_mismatch', 'This key bills another organization'],
+  ])('refuses a run its org would refuse at start (%s), parking nothing', async (reason, message) => {
+    m.resolveRunOrg.mockResolvedValue({ ok: false, reason, message });
+    await expect(request({ body: body({ organization_id: 'org-1' }) })).rejects.toMatchObject({
+      statusCode: 403,
+      message,
+    });
+    expect(m.resolveRunOrg).toHaveBeenCalledWith(
+      {
+        userId: 'owner-1',
+        apiKeyInfo: { keyId: KEY, scopes: ['ai:chat'] },
+        organizationId: 'org-1',
+        enabledTools: ['web_fetch', 'math_evaluate'],
+      },
+      logger
+    );
     expect(m.createConfirmation).not.toHaveBeenCalled();
   });
 });

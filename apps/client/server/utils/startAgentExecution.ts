@@ -239,27 +239,9 @@ export async function startAgentExecution(
     return { ok: false, reason: 'session_not_found', message: 'Session not found or unauthorized' };
   }
 
-  const billing = await resolveRunBillingOrg(input, logger);
+  const billing = await resolveRunOrg(input, logger);
   if (!billing.ok) return billing;
   const { organizationId } = billing;
-
-  // Same rule as /api/chat: an API-key caller chose these tools, so it is told which ones the org
-  // disallows. Session callers have them stripped silently by the executor.
-  if (input.apiKeyInfo && organizationId && input.enabledTools?.length) {
-    const org = await organizationRepository.findById(organizationId);
-    const disallowed = orgDisallowedTools(
-      input.enabledTools,
-      readOrgModelPolicy(org?.modelPolicy),
-      premiumLlmToolNames
-    );
-    if (disallowed.length > 0) {
-      return {
-        ok: false,
-        reason: 'org_tool_not_allowed',
-        message: `Tools not allowed by your organization: ${disallowed.join(', ')}`,
-      };
-    }
-  }
 
   // Queued work does not occupy a synchronous completion slot. Both transports must
   // still refuse starts while the verified personal-key owner's token window is full.
@@ -615,7 +597,41 @@ type RunBillingOrg =
  * name, which must be one they belong to: without this, a caller could pass another tenant's
  * organizationId and bill that org's credit pool.
  */
-async function resolveRunBillingOrg(input: StartAgentExecutionInput, logger: Logger): Promise<RunBillingOrg> {
+/**
+ * The org the run bills and the org's tool allowlist, the refusals a start gives before it writes anything.
+ * Exported so the MCP-key route can refuse these before it parks a run for its owner's approval.
+ */
+export async function resolveRunOrg(
+  input: Pick<StartAgentExecutionInput, 'userId' | 'apiKeyInfo' | 'organizationId' | 'enabledTools'>,
+  logger: Logger
+): Promise<RunBillingOrg> {
+  const billing = await resolveRunBillingOrg(input, logger);
+  if (!billing.ok || !billing.organizationId) return billing;
+
+  // Same rule as /api/chat: an API-key caller chose these tools, so it is told which ones the org
+  // disallows. Session callers have them stripped silently by the executor.
+  if (input.apiKeyInfo && input.enabledTools?.length) {
+    const org = await organizationRepository.findById(billing.organizationId);
+    const disallowed = orgDisallowedTools(
+      input.enabledTools,
+      readOrgModelPolicy(org?.modelPolicy),
+      premiumLlmToolNames
+    );
+    if (disallowed.length > 0) {
+      return {
+        ok: false,
+        reason: 'org_tool_not_allowed',
+        message: `Tools not allowed by your organization: ${disallowed.join(', ')}`,
+      };
+    }
+  }
+  return billing;
+}
+
+async function resolveRunBillingOrg(
+  input: Pick<StartAgentExecutionInput, 'userId' | 'apiKeyInfo' | 'organizationId'>,
+  logger: Logger
+): Promise<RunBillingOrg> {
   const { userId } = input;
 
   // Also decides whether the user read below is needed: only an org-billed key can fail on billing

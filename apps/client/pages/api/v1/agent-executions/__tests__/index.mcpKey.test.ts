@@ -40,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
 vi.mock('@server/utils/startAgentExecution', () => ({
   startAgentExecution: (...a: unknown[]) => mockStartAgentExecution(...a),
+  resolveRunOrg: async () => ({ ok: true, organizationId: undefined }),
 }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   admitRequestCompletion: (...a: unknown[]) => mockAdmitRequestCompletion(...a),
@@ -57,6 +58,9 @@ vi.mock('@server/services/publish/publishedPageUrl', () => ({
 }));
 
 import '../index';
+import { MEDIA_GENERATION_TOOL_NAMES } from '@bike4mind/common';
+import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import { MCP_APPROVABLE_AGENT_TOOLS } from '@server/services/publish/agentRunConfirmation';
 
 const KEY = '64b7f0c2a1b2c3d4e5f60718';
 const SESSION = '74b7f0c2a1b2c3d4e5f60719';
@@ -109,6 +113,33 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
       message: expect.stringContaining('delegate_to_agent'),
     });
     expect(mockStartAgentExecution).not.toHaveBeenCalled();
+  });
+
+  describe('dispatched in-process by the hosted endpoint for a connector', () => {
+    const connector = { keyId: 'grant-1', scopes: ['ai:chat'], oauthExchangeClientId: 'client-1' };
+    const inProcess = (tools?: string[]) => {
+      const req = request(connector, tools);
+      markInProcessDispatch(req);
+      return req;
+    };
+
+    it('refuses a run naming an outbound tool, parking no confirmation', async () => {
+      await expect(captured.handler!(inProcess(['web_fetch']), response())).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      expect(db.create).not.toHaveBeenCalled();
+      expect(mockStartAgentExecution).not.toHaveBeenCalled();
+    });
+
+    it('starts a run naming none with every outbound tool denied and user integrations isolated', async () => {
+      await captured.handler!(inProcess(['math_evaluate']), response());
+      expect(startInput().disableUserIntegrations).toBe(true);
+      expect(startInput().deniedTools).toEqual([
+        'delegate_to_agent',
+        ...MEDIA_GENERATION_TOOL_NAMES,
+        ...MCP_APPROVABLE_AGENT_TOOLS,
+      ]);
+    });
   });
 
   it('leaves a non-MCP key and a session caller unchanged', async () => {

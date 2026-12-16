@@ -85,10 +85,11 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
     if (mcpPolicy.needsApproval.length > 0) {
       await requestAgentRunConfirmation({
         userId: req.user.id,
-        credentialKeyId: req.apiKeyInfo?.keyId ?? '',
+        apiKeyInfo: req.apiKeyInfo,
         body,
         model,
         outboundTools: mcpPolicy.needsApproval,
+        logger: req.logger,
       });
     }
   }
