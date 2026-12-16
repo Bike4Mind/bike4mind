@@ -32,7 +32,7 @@ export const TOOLSETS = {
   },
   agents: {
     description:
-      'List your agents (agents:read) and run them (ai:chat). Runs spend credits; outbound tools need the owner to ' +
+      'List your agents (agents:read) and run them (ai:chat or ai:generate). Runs spend credits; outbound tools need the owner to ' +
       'approve each run.',
   },
 } as const;

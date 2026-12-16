@@ -31,7 +31,7 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also upload, change and delete files in your library** (`files:write`).
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
 - **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research** (`datalake:write`).
-- **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat`.
+- **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat` or `ai:generate`.
 
 Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
