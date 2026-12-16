@@ -674,7 +674,7 @@ describe('runs', () => {
 
   it('records no key on a run started without one', async () => {
     await call(runsIndex, { method: 'POST', body: { config_id: CFG } });
-    expect(h.assertCap).toHaveBeenCalledWith(undefined, expect.anything());
+    expect(h.assertCap).toHaveBeenCalledWith(null, expect.anything());
     expect(h.startRun.mock.calls[0][2]).toMatchObject({ apiKeyId: null });
   });
 

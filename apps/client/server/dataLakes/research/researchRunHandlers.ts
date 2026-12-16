@@ -72,12 +72,13 @@ export async function startLakeResearchRun(
 
     await admitRequestCompletion(req, { holdSlot: false });
     // A read only, so safe to re-run on retry. Before the row is written, so a refused start leaves nothing.
-    await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
+    const apiKeyId = req.apiKeyInfo?.keyId ?? null;
+    await assertKeyMonthlySpendWithinCap(apiKeyId, keySpendMeterDb);
 
     const started = await dataLakeResearchService.startResearchRun(
       configId,
       lake,
-      { trigger: 'on_demand', actor, grants, apiKeyId: req.apiKeyInfo?.keyId ?? null },
+      { trigger: 'on_demand', actor, grants, apiKeyId },
       {
         db: {
           dataLakeResearchConfigs: dataLakeResearchConfigRepository,

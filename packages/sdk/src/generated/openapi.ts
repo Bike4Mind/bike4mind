@@ -42013,7 +42013,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling. Nothing is started. */
+      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -299,7 +299,8 @@ export const startDataLakeResearchRunContract = defineEndpoint({
     422: {
       description:
         `${BODY_422} Also returned, tagged \`errorCode: "insufficient_credits"\`, when the lake owner's ` +
-        'credits cannot cover the run cost ceiling. Nothing is started.',
+        'credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the ' +
+        'API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started.',
       schema: InsufficientCreditsErrorSchema,
     },
     429: {
