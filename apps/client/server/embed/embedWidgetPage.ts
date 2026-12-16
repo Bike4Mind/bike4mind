@@ -7,6 +7,7 @@ import {
   EMBED_SESSION_REFRESH_MESSAGE_TYPE,
   EMBED_SESSION_MESSAGE_TYPE,
   EMBED_SESSION_TOKEN_MAX,
+  EMBED_SIGN_IN_MESSAGE_TYPE,
 } from '@client/app/utils/embedSnippet';
 import { EMBED_SSE_PARSER_SRC } from './embedSseParser';
 
@@ -87,6 +88,11 @@ const WIDGET_CSS = `
   .b4m-msg-assistant { align-self: flex-start; background: #f1f1f1; border-bottom-left-radius: 4px; }
   .b4m-msg-error { align-self: flex-start; background: #fdecea; color: #922; }
   .b4m-note { align-self: flex-start; color: #888; font-size: 12px; }
+  .b4m-gate { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; color: #333; font-size: 14px; }
+  #b4m-sign-in {
+    border: 0; border-radius: 8px; padding: 8px 18px;
+    background: var(--b4m-primary, #2b6cb0); color: #fff; font: inherit; cursor: pointer;
+  }
   #b4m-composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #e5e5e5; flex: 0 0 auto; }
   #b4m-input {
     flex: 1 1 auto; resize: none; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px;
@@ -184,18 +190,39 @@ export const EMBED_WIDGET_JS = `(function () {
     if (!b && !gateNote) inputEl.focus();
   }
 
-  // Signed-in only key with no host session yet: say so up front instead of after a send.
-  function setSignInGate(on) {
+  // No usable session (a signed-in only key, or the host's session ended): say so with a Sign in
+  // button, and keep the composer off until the host hands over a session.
+  function setSignInGate(on, text) {
     if (on && !gateNote) {
       gateNote = document.createElement('div');
-      gateNote.className = 'b4m-note';
-      gateNote.textContent = 'Sign in to chat.';
+      gateNote.className = 'b4m-gate';
+      gateNote.appendChild(document.createElement('div'));
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'b4m-sign-in';
+      btn.textContent = 'Sign in';
+      btn.addEventListener('click', requestSignIn);
+      gateNote.appendChild(btn);
       transcriptEl.appendChild(gateNote);
-    } else if (!on && gateNote) {
+    }
+    if (on) {
+      gateNote.firstChild.textContent = text || 'Sign in to chat.';
+      scrollToBottom();
+    } else if (gateNote) {
       gateNote.parentNode.removeChild(gateNote);
       gateNote = null;
     }
     setBusy(busy);
+  }
+
+  // The host's exact origin is unknown until it sends something; a postMessage whose targetOrigin
+  // does not match the parent is dropped by the browser, and this one carries nothing secret.
+  function requestSignIn() {
+    if (window.parent === window) return;
+    var targets = hostOrigin ? [hostOrigin] : Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : [];
+    targets.forEach(function (o) {
+      window.parent.postMessage({ type: '${EMBED_SIGN_IN_MESSAGE_TYPE}' }, o);
+    });
   }
 
   function mintSession() {
@@ -317,9 +344,7 @@ export const EMBED_WIDGET_JS = `(function () {
     if (history.length && history[0].role === 'assistant') history.shift();
   }
 
-  function errorTextFor(status, code) {
-    if (code === 'sign_in_required') return 'Sign in to chat.';
-    if (code === 'session_expired') return 'Your session ended. Sign in again to keep chatting.';
+  function errorTextFor(status) {
     if (status === 403) return 'This chat is not available here.';
     if (status === 422) return 'The assistant is temporarily unavailable.';
     if (status === 429) return 'Too many messages right now - please wait a moment and try again.';
@@ -357,7 +382,12 @@ export const EMBED_WIDGET_JS = `(function () {
       }
       return readStream(res);
     }).catch(function (err) {
-      addBubble('b4m-msg-error', errorTextFor(err && err.status ? err.status : 0, err && err.code));
+      var code = err && err.code;
+      if (code === 'sign_in_required' || code === 'session_expired') {
+        setSignInGate(true, code === 'session_expired' ? 'Your session ended. Sign in again to keep chatting.' : null);
+        return;
+      }
+      addBubble('b4m-msg-error', errorTextFor(err && err.status ? err.status : 0));
     });
   }
 

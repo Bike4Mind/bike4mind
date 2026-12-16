@@ -46,13 +46,17 @@ const KEY_INFO = {
 };
 const IDENTIFIED_BODY = { client_id: 'client-1', client_secret: 'secret', id_token: 'id-token' };
 
+let lastLogger = { info: vi.fn(), warn: vi.fn() };
+const embedEvents = () => lastLogger.info.mock.calls.filter(c => c[0] === 'embed_event').map(c => c[1]);
+
 async function mintWithHeaders(body: unknown, headers: Record<string, string> = {}) {
   const { req, res } = createMocks({
     method: 'POST',
     body: body as Record<string, unknown>,
     headers: { 'x-api-key': 'b4m_live_embed', host: 'app.example.com', ...headers },
   });
-  (req as unknown as { logger: object }).logger = { info: vi.fn(), warn: vi.fn() };
+  lastLogger = { info: vi.fn(), warn: vi.fn() };
+  (req as unknown as { logger: object }).logger = lastLogger;
   await (handler as unknown as (q: typeof req, s: typeof res) => Promise<void>)(req, res);
   return { status: res._getStatusCode(), json: res._getJSONData(), headers: res._getHeaders() };
 }
@@ -73,6 +77,7 @@ describe('POST /api/embed/session', () => {
     expect(json.mode).toBe('anonymous');
     expect(verifyEmbedSessionToken(json.session_token).endUserId).toBeUndefined();
     expect(mockResolveIdentifiedEmbedUser).not.toHaveBeenCalled();
+    expect(embedEvents()).toEqual([{ event: 'session_started', keyId: 'key-1', mode: 'anonymous' }]);
   });
 
   it("binds an identified token to the host's authenticated user", async () => {
@@ -91,6 +96,9 @@ describe('POST /api/embed/session', () => {
     expect(mockAuditCreate).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'mint', keyId: 'key-1', actorUserId: 'host-user-1' })
     );
+    expect(embedEvents()).toEqual([
+      { event: 'session_started', keyId: 'key-1', mode: 'identified', oauthClientId: 'client-1' },
+    ]);
   });
 
   it('refuses an anonymous mint on a signed-in only key, but still mints an identified one', async () => {
@@ -99,6 +107,7 @@ describe('POST /api/embed/session', () => {
     expect(anon.status).toBe(403);
     expect(anon.json.error).toBe('sign_in_required');
     expect(anon.json.session_token).toBeUndefined();
+    expect(embedEvents()).toEqual([{ event: 'sign_in_required', keyId: 'key-1', surface: 'session' }]);
 
     const identified = await mint(IDENTIFIED_BODY);
     expect(identified.status).toBe(200);

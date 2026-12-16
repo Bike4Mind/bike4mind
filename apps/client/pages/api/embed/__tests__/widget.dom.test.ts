@@ -288,4 +288,50 @@ describe('embed loader (executed in jsdom) - page context', () => {
     expect(onExpired).toHaveBeenCalledTimes(1);
     window.removeEventListener('b4m:session-refresh', onExpired);
   });
+
+  /** Re-mount the loader with a data-sign-in-url, open the frame, and post a message from it. */
+  function remountWithSignInUrl(url: string | null) {
+    // @ts-expect-error test-only reset of the loader's dedupe flag
+    delete window.__b4mEmbedMounted;
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+    const script = document.createElement('script');
+    script.setAttribute('data-key', 'b4m_live_x');
+    script.setAttribute('src', ORIGIN + '/api/embed/widget');
+    if (url !== null) script.setAttribute('data-sign-in-url', url);
+    document.head.appendChild(script);
+    new Function(loader)();
+    api().open();
+    const frameWin = (document.getElementById('b4m-embed-frame') as HTMLIFrameElement).contentWindow as Window;
+    return (data: unknown, origin = ORIGIN, source: Window = frameWin) =>
+      window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+  }
+
+  it('re-fires a Sign in click from the frame as a cancelable b4m:sign-in event', () => {
+    const fromFrame = remountWithSignInUrl(null);
+    const seen: CustomEvent[] = [];
+    const onSignIn = (e: Event) => seen.push(e as CustomEvent);
+    window.addEventListener('b4m:sign-in', onSignIn);
+    fromFrame({ type: 'b4m:sign-in' }, 'https://evil.example');
+    fromFrame({ type: 'b4m:sign-in' }, ORIGIN, window);
+    expect(seen).toHaveLength(0);
+    fromFrame({ type: 'b4m:sign-in' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].detail).toEqual({ source: 'embed-chat' });
+    expect(seen[0].cancelable).toBe(true);
+    window.removeEventListener('b4m:sign-in', onSignIn);
+  });
+
+  it('goes to data-sign-in-url unless the host handles the event', () => {
+    location.hash = '';
+    const fromFrame = remountWithSignInUrl('#login');
+    const handled = (e: Event) => e.preventDefault();
+    window.addEventListener('b4m:sign-in', handled);
+    fromFrame({ type: 'b4m:sign-in' });
+    expect(location.hash).toBe('');
+    window.removeEventListener('b4m:sign-in', handled);
+
+    fromFrame({ type: 'b4m:sign-in' });
+    expect(location.hash).toBe('#login');
+  });
 });

@@ -4,9 +4,11 @@
  * of truth for the customer-facing paths and the two copy-paste snippets, so
  * the served code and the generated snippets cannot drift apart.
  *
- * Script-tag variant: `<script src="<host>/api/embed/widget" data-key data-position>`.
- * The loader (widget.ts) reads exactly `data-key` (required) and `data-position`
- * (`bottom-right` default | `bottom-left`); keep any new option in lockstep with
+ * Script-tag variant: `<script src="<host>/api/embed/widget" data-key data-position data-sign-in-url>`.
+ * The loader (widget.ts) reads exactly `data-key` (required), `data-position`
+ * (`bottom-right` default | `bottom-left`) and `data-sign-in-url` (optional: where the widget's
+ * Sign in button sends the reader when the host does not handle the `b4m:sign-in` window event
+ * itself; http(s) only); keep any new option in lockstep with
  * both `buildScriptSnippet` here and the loader's attribute reads.
  * Iframe variant: `<iframe src="<host>/embed/chat?k=<key>">` at a fixed size.
  *
@@ -45,6 +47,8 @@ export const EMBED_PAGE_CONTEXT_URL_MAX = 2048;
 export const EMBED_SESSION_MESSAGE_TYPE = 'b4m:session';
 /** postMessage `type` the widget frame sends to its host when it needs a fresh session. */
 export const EMBED_SESSION_REFRESH_MESSAGE_TYPE = 'b4m:session-refresh';
+/** postMessage `type` the widget frame sends when the reader clicks Sign in; the loader re-fires it as a window event. */
+export const EMBED_SIGN_IN_MESSAGE_TYPE = 'b4m:sign-in';
 /** A session token is a compact JWT; anything longer is not one of ours. */
 export const EMBED_SESSION_TOKEN_MAX = 4096;
 
@@ -57,6 +61,8 @@ export interface EmbedSnippetParams {
   /** Agent display name, used for the iframe's accessible title. */
   title?: string;
   position?: EmbedPosition;
+  /** Script-tag variant only: the host's sign-in page for the widget's Sign in button. */
+  signInUrl?: string;
   width?: string | number;
   height?: string | number;
 }
@@ -72,6 +78,7 @@ export function buildScriptSnippet(params: EmbedSnippetParams): string {
     `data-key="${escapeAttr(params.embedKey)}"`,
   ];
   if (params.position) attrs.push(`data-position="${escapeAttr(params.position)}"`);
+  if (params.signInUrl) attrs.push(`data-sign-in-url="${escapeAttr(params.signInUrl)}"`);
   return `<script ${attrs.join(' ')} async></scr` + `ipt>`;
 }
 

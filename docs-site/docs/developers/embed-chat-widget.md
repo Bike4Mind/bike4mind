@@ -25,6 +25,7 @@ You add a Bike4Mind agent chat to your own site with one tag, and you can tell t
 
 - `data-key` (required): your embed key.
 - `data-position` (optional): `bottom-right` (default) or `bottom-left`.
+- `data-sign-in-url` (optional): your sign-in page, used by the chat's **Sign in** button (see section 4).
 
 The script adds a **Chat** button. The chat panel opens when the reader clicks it.
 
@@ -118,7 +119,7 @@ curl -X PATCH https://app.example.com/api/user-api-keys/<embed-key-id> \
 ```
 
 - `identifiedClientIds`: the apps allowed to start signed-in sessions on this key.
-- `identifiedOnly: true`: the key refuses anonymous chats. A reader who is not signed in sees "Sign in to chat." as soon as the chat opens, the message box stays off until you hand over a session, and nothing is charged to your organization. Leave it off to let signed-out readers chat anonymously on your organization's credits.
+- `identifiedOnly: true`: the key refuses anonymous chats. A reader who is not signed in sees "Sign in to chat." and a **Sign in** button as soon as the chat opens, the message box stays off until you hand over a session, and nothing is charged to your organization. Leave it off to let signed-out readers chat anonymously on your organization's credits.
 
 ### Start a signed-in session on your server
 
@@ -147,10 +148,25 @@ window.addEventListener('b4m:session-refresh', async () => {
 });
 ```
 
+### Handle the Sign in button
+
+When the reader has no session (a signed-in only key, or a session that ended and was not replaced), the chat shows a **Sign in** button. A click fires a `b4m:sign-in` event on `window`, with `detail.source` set to `'embed-chat'`, so you can tag the sign-in in your own analytics:
+
+```js
+window.addEventListener('b4m:sign-in', (event) => {
+  event.preventDefault(); // you open your own sign-in
+  openYourSignIn({ source: event.detail.source });
+});
+```
+
+If no listener calls `preventDefault()`, the widget sends the reader to the `data-sign-in-url` page from the script tag (http or https only). With neither, the button does nothing. After the reader signs in, call `setSession` as usual: the chat opens and shows their saved conversation.
+
+### Sign-out and other details
+
 - Call `window.B4MChat.setSession(null)` when the reader signs out. The widget drops their session and clears the conversation on screen.
 - While a signed-in session is set, the widget never starts an anonymous one.
 - When you hand over a session, the widget shows the reader's saved conversation with this agent, so it continues across pages and visits.
-- With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for a `b4m:session-refresh` message from the iframe.
+- With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for `b4m:session-refresh` and `b4m:sign-in` messages from the iframe.
 
 ## How the context is checked
 

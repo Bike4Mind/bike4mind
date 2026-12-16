@@ -6,10 +6,13 @@ import express from 'express';
 // Real @bike4mind/common (pure SSE + origin helpers). Only the seams below are mocked.
 // Real entitlements pull in mongoose models at import time, which the @bike4mind/database mock lacks.
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlements: vi.fn().mockResolvedValue([]) }));
+// Every Logger instance shares these, so tests can read the route's log lines.
+const mockLogInfo = vi.hoisted(() => vi.fn());
+const mockLogWarn = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {
-    info = vi.fn();
-    warn = vi.fn();
+    info = mockLogInfo;
+    warn = mockLogWarn;
     error = vi.fn();
     debug = vi.fn();
     updateMetadata = vi.fn();
@@ -1241,6 +1244,12 @@ describe('POST /api/embed/chat - identified mode', () => {
       expect((await res.json()).error).toBe('sign_in_required');
     }
     expect(mockExecuteCompletion).toHaveBeenCalledTimes(1);
+    const events = mockLogInfo.mock.calls.filter(c => c[0] === 'embed_event').map(c => c[1]);
+    expect(events).toEqual([
+      { event: 'chat_turn', keyId: 'key-1', mode: 'identified', pageContext: 'none' },
+      { event: 'sign_in_required', keyId: 'key-1', surface: 'chat' },
+      { event: 'sign_in_required', keyId: 'key-1', surface: 'chat' },
+    ]);
   });
 
   it("carries the embed org's model policy onto the personally billed turn", async () => {
@@ -1481,6 +1490,23 @@ describe('POST /api/embed/chat - page context', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('hello from the agent');
     expect(systemContent()).toBe('AGENT PERSONA PROMPT');
+    // The warning carries the key id but never the page URL.
+    expect(mockLogWarn).toHaveBeenCalledWith('[EMBED_CHAT] Dropped page context: origin not allowed', {
+      keyId: expect.any(String),
+    });
+    expect(JSON.stringify(mockLogWarn.mock.calls)).not.toContain(url);
+  });
+
+  it.each([
+    ['used', { url: 'https://example.com/a', text: 'Body' }],
+    ['dropped', { url: 'https://evil.example/a', text: 'Body' }],
+    ['none', undefined],
+  ])('logs one chat_turn event with pageContext=%s and no page content', async (state, pageContext) => {
+    const res = await post(pageContext ? withContext(pageContext) : CHAT);
+    await res.text();
+    const events = mockLogInfo.mock.calls.filter(c => c[0] === 'embed_event').map(c => c[1]);
+    expect(events).toEqual([{ event: 'chat_turn', keyId: expect.any(String), mode: 'anonymous', pageContext: state }]);
+    expect(JSON.stringify(events)).not.toContain('Body');
   });
 
   it.each([

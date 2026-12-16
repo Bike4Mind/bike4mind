@@ -7,6 +7,7 @@ import {
   EMBED_PAGE_CONTEXT_URL_MAX,
   EMBED_SESSION_REFRESH_MESSAGE_TYPE,
   EMBED_SESSION_MESSAGE_TYPE,
+  EMBED_SIGN_IN_MESSAGE_TYPE,
 } from '@client/app/utils/embedSnippet';
 
 /**
@@ -59,6 +60,18 @@ const WIDGET_JS = String.raw`(function () {
   window.__b4mEmbedMounted = true;
 
   var position = script.getAttribute('data-position') === 'bottom-left' ? 'left' : 'right';
+  var signInUrl = httpUrl(script.getAttribute('data-sign-in-url'));
+
+  // http(s) only, so a data-sign-in-url can never become a javascript: navigation.
+  function httpUrl(raw) {
+    if (!raw) return null;
+    try {
+      var u = new URL(raw, location.href);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
   var iframeSrc = origin + '${EMBED_CHAT_PATH}' + '?k=' + encodeURIComponent(key);
 
   var css = document.createElement('style');
@@ -136,11 +149,18 @@ const WIDGET_JS = String.raw`(function () {
     frame.contentWindow.postMessage({ type: '${EMBED_SESSION_MESSAGE_TYPE}', token: hostSession }, origin);
   }
 
-  // The frame asks for a fresh session before (or when) its one expires; the host listens for this event.
+  // Requests from the frame, re-fired as window events for the host: a fresh session before (or
+  // when) the current one expires, and the reader's Sign in click.
   window.addEventListener('message', function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== origin) return;
-    if (!e.data || e.data.type !== '${EMBED_SESSION_REFRESH_MESSAGE_TYPE}') return;
-    window.dispatchEvent(new CustomEvent('${EMBED_SESSION_REFRESH_MESSAGE_TYPE}'));
+    var type = e.data && e.data.type;
+    if (type === '${EMBED_SESSION_REFRESH_MESSAGE_TYPE}') {
+      window.dispatchEvent(new CustomEvent('${EMBED_SESSION_REFRESH_MESSAGE_TYPE}'));
+    } else if (type === '${EMBED_SIGN_IN_MESSAGE_TYPE}') {
+      var ev = new CustomEvent('${EMBED_SIGN_IN_MESSAGE_TYPE}', { cancelable: true, detail: { source: 'embed-chat' } });
+      // A host that opens its own sign-in calls preventDefault(); otherwise data-sign-in-url is the fallback.
+      if (window.dispatchEvent(ev) && signInUrl) location.assign(signInUrl);
+    }
   });
 
   function sendContext() {

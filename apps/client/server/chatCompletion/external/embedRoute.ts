@@ -87,6 +87,7 @@ import { hydrateEmbedAgent } from './embedAgentHydration';
 import { resolveEmbedTools } from './embedToolResolver';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitProcessingFailed } from '../processingFailedMetric';
+import { logEmbedEvent } from '@server/embed/embedEvents';
 import { z } from 'zod';
 import {
   EMBED_PAGE_CONTEXT_MAX_CHARS,
@@ -578,6 +579,7 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
       // lands mid-session rather than at token expiry.
       // Also catches the raw-key path and an anonymous token minted before the key was switched.
       if (ctx.identifiedOnly && !ctx.endUserId) {
+        logEmbedEvent(logger, { event: 'sign_in_required', keyId: ctx.keyId, surface: 'chat' });
         return res.status(403).json({
           error: 'sign_in_required',
           error_description: 'This embed key only accepts signed-in (identified) sessions',
@@ -770,6 +772,12 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
       if (body.pageContext && !pageCtx) {
         logger.warn('[EMBED_CHAT] Dropped page context: origin not allowed', { keyId: ctx.keyId });
       }
+      logEmbedEvent(logger, {
+        event: 'chat_turn',
+        keyId: ctx.keyId,
+        mode: ctx.endUserId ? 'identified' : 'anonymous',
+        pageContext: pageCtx ? 'used' : body.pageContext ? 'dropped' : 'none',
+      });
       const messages: IMessage[] = [
         { role: 'system', content: hydrated.systemPrompt },
         ...priorTurns,

@@ -303,6 +303,8 @@ describe('embed widget runtime - signed-in session from the host page', () => {
   const jwtExpiringIn = (seconds: number) =>
     'h.' + btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds })).replace(/=+$/, '') + '.s';
   const inputDisabled = () => (document.getElementById('b4m-input') as HTMLTextAreaElement).disabled;
+  /** The sign-in gate's message, or undefined when the gate is not shown. */
+  const gateText = () => document.querySelector('#b4m-transcript .b4m-gate > div')?.textContent;
 
   const mints = (f: ReturnType<typeof vi.fn>) => f.mock.calls.filter(c => c[0] === '/api/embed/session').length;
   const chatTokens = (f: ReturnType<typeof vi.fn>) =>
@@ -364,8 +366,8 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     type('q');
     await vi.waitFor(() => expect(chatTokens(fetchMock)).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(10_000);
-    await idle();
-    expect(lastBubble()).toBe('Your session ended. Sign in again to keep chatting.');
+    await vi.waitFor(() => expect(gateText()).toBe('Your session ended. Sign in again to keep chatting.'));
+    expect(inputDisabled()).toBe(true);
     expect(mints(fetchMock)).toBe(0);
   });
 
@@ -392,22 +394,21 @@ describe('embed widget runtime - signed-in session from the host page', () => {
       () => ({ ok: false, status: 403, json: async () => ({ error: 'sign_in_required' }) })
     );
     type('q');
-    await idle();
-    expect(lastBubble()).toBe('Sign in to chat.');
+    await vi.waitFor(() => expect(gateText()).toBe('Sign in to chat.'));
   });
 
   it('on a signed-in only key asks the reader to sign in up front, and opens once a session arrives', async () => {
     const fetchMock = setup(() => sseResponse('hi'), undefined, { signInRequired: true });
-    expect(lastBubble()).toBe('Sign in to chat.');
+    expect(gateText()).toBe('Sign in to chat.');
     expect(inputDisabled()).toBe(true);
     expect(mints(fetchMock)).toBe(0);
 
     session('host-tok');
-    expect(document.querySelector('.b4m-note')).toBeNull();
+    expect(gateText()).toBeUndefined();
     expect(inputDisabled()).toBe(false);
 
     session(null);
-    expect(lastBubble()).toBe('Sign in to chat.');
+    expect(gateText()).toBe('Sign in to chat.');
     expect(inputDisabled()).toBe(true);
   });
 
@@ -450,10 +451,48 @@ describe('embed widget runtime - signed-in session from the host page', () => {
 
     session(jwtExpiringIn(300));
     type('q');
+    // vi.waitFor also advances fake timers while it polls, so leave margin around the 270s mark.
     await idle();
-    await vi.advanceTimersByTimeAsync(269_000);
+    await vi.advanceTimersByTimeAsync(255_000);
     expect(ask).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(ask).toHaveBeenCalledWith({ type: 'b4m:session-refresh' }, HOST);
+  });
+
+  it('the Sign in button asks every allowed origin before a session, and only the host origin after', async () => {
+    setup(() => sseResponse('hi'), undefined, {
+      signInRequired: true,
+      allowedOrigins: [HOST, 'https://www.news.example.com'],
+    });
+    const ask = vi.spyOn(hostWindow, 'postMessage').mockImplementation(() => {});
+    (document.getElementById('b4m-sign-in') as HTMLButtonElement).click();
+    expect(ask.mock.calls).toEqual([
+      [{ type: 'b4m:sign-in' }, HOST],
+      [{ type: 'b4m:sign-in' }, 'https://www.news.example.com'],
+    ]);
+
+    session('host-tok');
+    session(null);
+    ask.mockClear();
+    // hostOrigin was cleared by the sign-out, so it goes back to every allowed origin.
+    (document.getElementById('b4m-sign-in') as HTMLButtonElement).click();
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the Sign in button when the host session ends, and it asks only the host origin', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fetchMock = setup(() => unauthorized, undefined, { allowedOrigins: [HOST, 'https://www.news.example.com'] });
+    const ask = vi.spyOn(hostWindow, 'postMessage').mockImplementation(() => {});
+    session('old');
+    type('q');
+    await vi.waitFor(() => expect(chatTokens(fetchMock)).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(document.getElementById('b4m-sign-in')).not.toBeNull());
+    ask.mockClear();
+    (document.getElementById('b4m-sign-in') as HTMLButtonElement).click();
+    expect(ask.mock.calls).toEqual([[{ type: 'b4m:sign-in' }, HOST]]);
+    session('new');
+    expect(document.getElementById('b4m-sign-in')).toBeNull();
+    expect(inputDisabled()).toBe(false);
   });
 });

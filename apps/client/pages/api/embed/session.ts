@@ -32,6 +32,7 @@ import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
 import { signEmbedSessionToken, EMBED_SESSION_TTL_SECONDS } from '@server/embed/embedSessionToken';
 import { resolveEmbedOriginDecision } from '@server/embed/firstPartyOrigin';
 import { IdentifiedEmbedMintSchema, resolveIdentifiedEmbedUser } from '@server/embed/identifiedEmbedUser';
+import { logEmbedEvent } from '@server/embed/embedEvents';
 import { cacheRepository } from '@bike4mind/database';
 import { UserApiKeyAuditLog } from '@bike4mind/database/auth';
 
@@ -75,6 +76,7 @@ const handler = baseApi({ auth: false })
     let endUserId: string | undefined;
     let oauthClientId: string | undefined;
     if (!wantsIdentified && info.identifiedOnly) {
+      logEmbedEvent(req.logger, { event: 'sign_in_required', keyId: info.keyId, surface: 'session' });
       return res.status(403).json({
         error: 'sign_in_required',
         error_description: 'This embed key only accepts signed-in (identified) sessions',
@@ -134,6 +136,12 @@ const handler = baseApi({ auth: false })
       EMBED_SESSION_TTL_SECONDS
     );
 
+    logEmbedEvent(req.logger, {
+      event: 'session_started',
+      keyId: info.keyId,
+      mode: endUserId ? 'identified' : 'anonymous',
+      ...(oauthClientId && { oauthClientId }),
+    });
     return res.status(200).json({
       session_token: token,
       token_type: 'Bearer',
