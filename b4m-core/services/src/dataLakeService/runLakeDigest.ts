@@ -18,6 +18,7 @@ import { listLakeFeed, type ListLakeFeedAdapters } from './listLakeFeed';
 import { canManageLake, type LakeGrant } from './manageRule';
 import {
   renderLakeDigestEmail,
+  type LakeDigestEmail,
   type LakeDigestEmailInput,
   type LakeDigestFile,
   type LakeDigestSection,
@@ -60,7 +61,7 @@ export interface RunLakeDigestDeps {
   buildAccessContext: (recipient: LakeDigestRecipient) => Promise<AccessContext>;
   signUnsubscribeToken: (userId: string, lakeId: string) => string;
   mailer: {
-    sendEmail: (to: string, mail: { subject: string; html: string }) => Promise<unknown>;
+    sendEmail: (to: string, mail: LakeDigestEmail) => Promise<unknown>;
   };
   appUrl: string;
   logger?: Logger;
