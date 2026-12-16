@@ -56,6 +56,11 @@ export function webQuestMessageId(questId: string, part: 'p' | 'r'): string {
   return `${IMPORTED_MESSAGE_PREFIX['b4m-web']}${questId}-${part}`;
 }
 
+/** A tool step a Bike4Mind web reply ran on the server, as the web mapper ids it (`bw-<quest>-t<n>`). */
+export function isWebToolCallId(id: string): boolean {
+  return id.startsWith(IMPORTED_MESSAGE_PREFIX['b4m-web']);
+}
+
 export function isImportedMessageId(id: string): boolean {
   return IMPORT_KINDS.some(kind => id.startsWith(IMPORTED_MESSAGE_PREFIX[kind]));
 }

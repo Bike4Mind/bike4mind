@@ -29,6 +29,7 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
+  type ChatToolCall,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
 import { openingDelegatedTask, splitTaskPreamble } from '@shared/taskPreamble';
@@ -74,6 +75,7 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import { WebFileRow, WebMediaList } from './WebParts';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -372,6 +374,11 @@ const UserTurn = memo(function UserTurn({
             <AttachmentRow sessionId={sessionId} attachments={attachments} />
           </Box>
         )}
+        {(message.web?.files?.length ?? 0) > 0 && (
+          <Box sx={{ mb: message.content ? 1 : 0 }}>
+            <WebFileRow sessionId={sessionId} message={message} />
+          </Box>
+        )}
         {modelEdit && modelEdit.parts.length > 0 && (
           <Chip
             size="sm"
@@ -538,6 +545,12 @@ function ReplyCost({ message }: { message: ChatMessage }) {
  * Memoized, as every turn is: a streaming reply re-renders the thread once a frame, and only the
  * last turn's props change on those frames.
  */
+/** What a web reply's image was asked for, from its image-generation step; its caption. */
+function imagePromptOf(calls: readonly ChatToolCall[]): string {
+  const prompt = calls.find(call => call.name === 'image_generation')?.input.prompt;
+  return typeof prompt === 'string' && prompt.trim() ? prompt.trim() : 'Generated image';
+}
+
 const AssistantTurn = memo(function AssistantTurn({
   message,
   onRespond,
@@ -647,7 +660,11 @@ const AssistantTurn = memo(function AssistantTurn({
 
       {/* After both, because an artifact is what the turn produced rather than part of how it
           got there. `content` has already had the markup removed, so nothing is shown twice. */}
-      <ArtifactList artifacts={message.artifacts ?? []} />
+      <ArtifactList artifacts={message.artifacts ?? []} showPublish={!message.web} />
+
+      {(message.web?.media?.length ?? 0) > 0 && (
+        <WebMediaList sessionId={sessionId ?? null} message={message} caption={imagePromptOf(toolCalls)} />
+      )}
 
       {/* A paused turn says so in its stop row; the window's re-auth notice carries the why. */}
       {message.error && message.stopReason !== SESSION_EXPIRED_STOP && (

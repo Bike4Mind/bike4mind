@@ -5,6 +5,7 @@ import type { ClaudeImportCounts } from '@shared/claudeImport';
 import { deriveTitle, isForkedImport, type SessionStore } from '../chat/SessionStore';
 import type { WebNotebookCursor } from './ImportStateStore';
 import {
+  carryWebParts,
   mapQuests,
   readChangeStamp,
   readNotebook,
@@ -399,7 +400,9 @@ export async function importNotebook(
   if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
 
   const { quests, truncated } = await fetchQuests(deps.api, notebook.id);
-  const { messages, settled } = mapQuests(quests, notebook.updatedAt);
+  const mapped = mapQuests(quests, notebook.updatedAt);
+  const { settled } = mapped;
+  const messages = carryWebParts(mapped.messages, existing?.messages);
   const version = settled && !truncated ? notebook.version : '';
   if (messages.length === 0) {
     // A copy with nothing in it is a chat Desktop just started, whose first turn has not reached the

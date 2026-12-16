@@ -640,6 +640,57 @@ export interface ChatArtifact extends ChatArtifactView {
   /** The `type` attribute verbatim, so the markup can be rebuilt for the next turn. */
   mimeType: string;
   language?: string;
+  /** A mirrored web reply still streaming this artifact: its body is not here yet. */
+  writing?: true;
+}
+
+/**
+ * A file the user attached to a prompt on the web, by its web file id. The sync carries the id only;
+ * name, size and a local copy of an image are filled in when the message is first viewed
+ * (main/claudeImport/webParts.ts), so a long history never pulls its files at sync time.
+ */
+export interface ChatWebFile {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  byteSize?: number;
+  /** The web no longer has the file. */
+  missing?: true;
+  /** `b4m-media://` copy of an attached image, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+}
+
+/** A file a web reply generated, by its generated-bucket key. Resolved as lazily as ChatWebFile. */
+export interface ChatWebMedia {
+  key: string;
+  /** 'file' is anything the thread cannot play inline (a spreadsheet, a video): a tile with Download. */
+  kind: 'image' | 'audio' | 'file';
+  mimeType: string;
+  /** `b4m-media://` copy of an image or clip, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+  /** Size of the downloaded copy. */
+  byteLength?: number;
+}
+
+/**
+ * The parts of a web chat message that stay on the web until viewed. The quest id is what the
+ * files route and the media signer are asked about.
+ */
+export interface ChatWebParts {
+  questId: string;
+  files?: ChatWebFile[];
+  media?: ChatWebMedia[];
+}
+
+/**
+ * What resolving a message's web parts came to: the parts as they now stand (null when the message
+ * is not a web one), the file ids and media keys that could not be read, and whether the web was
+ * unreachable, in which case nothing was read.
+ */
+export interface ChatWebPartsResult {
+  web: ChatWebParts | null;
+  failed: string[];
+  offline: boolean;
 }
 
 /**
@@ -1146,6 +1197,8 @@ export interface ChatMessage {
    * its own artifact on a follow-up while the body is stored exactly once.
    */
   artifacts?: ChatArtifact[];
+  /** Set on a message mirrored from a Bike4Mind web chat; see ChatWebParts. */
+  web?: ChatWebParts;
   /**
    * Set on the one message that marks a context boundary. See ChatContextBoundary.
    *
