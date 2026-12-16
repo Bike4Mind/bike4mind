@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,6 +74,18 @@ describe('copyPremiumRuntimeAssets', () => {
     expect(copyPremiumRuntimeAssets({ repoRoot: root, publicDir })).toEqual(['a.wasm']);
     expect(fs.existsSync(path.join(publicDir, 'b.wasm'))).toBe(false);
     expect(manifest()).not.toContain('/b.wasm');
+  });
+
+  it('leaves a git-tracked file alone even when a stale manifest lists its name', () => {
+    addOverlayWithAssets(['a.wasm']);
+    copyPremiumRuntimeAssets({ repoRoot: root, publicDir });
+    fs.writeFileSync(path.join(publicDir, 'a.wasm'), 'app file');
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '-f', 'apps/client/public/a.wasm'], { cwd: root });
+
+    expect(copyPremiumRuntimeAssets({ repoRoot: root, publicDir })).toEqual([]);
+    expect(fs.readFileSync(path.join(publicDir, 'a.wasm'), 'utf8')).toBe('app file');
+    expect(fs.existsSync(path.join(publicDir, '.gitignore'))).toBe(false);
   });
 });
 

@@ -70,8 +70,10 @@ export function copyPremiumRuntimeAssets({ repoRoot, publicDir = DEFAULT_PUBLIC_
   const copied = [];
   for (const asset of resolved) {
     const dest = path.join(publicDir, asset.to);
-    // An untracked leftover (e.g. from before the manifest existed) is ours to replace.
-    if (existsSync(dest) && !owned.has(asset.to) && isTracked(publicDir, asset.to) !== false) {
+    // Our own earlier copy or an untracked leftover is ours to replace; a tracked file never is,
+    // even when a stale manifest still lists its name.
+    const tracked = existsSync(dest) ? isTracked(publicDir, asset.to) : false;
+    if (tracked === true || (tracked === null && !owned.has(asset.to))) {
       console.warn(`${LOG_PREFIX} ${asset.overlay}: public/${asset.to} already exists in the app, not overwriting`);
       continue;
     }
