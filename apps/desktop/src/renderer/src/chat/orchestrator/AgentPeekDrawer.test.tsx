@@ -633,6 +633,30 @@ describe('AgentPeekDrawer', () => {
     }
   );
 
+  it('puts back every draft a Stop return handed back while Send was pending, once and in order', async () => {
+    const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+    const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+    let finishSend: (value: unknown) => void = () => {};
+    chat.sendMessage.mockReturnValue(new Promise(resolve => (finishSend = resolve)));
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await typeInto(input(), 'hello');
+    await pressEnter();
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+    );
+    await act(async () => finishSend({ ok: true, messageId: 'x' }));
+    expect(input().value).toBe('first\n\nsecond');
+  });
+
   it('shows the error when the send is refused or throws', async () => {
     chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Signed out' });
     await renderDrawer(agentFixture('a1'));

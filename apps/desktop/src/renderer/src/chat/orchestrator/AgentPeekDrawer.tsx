@@ -392,8 +392,19 @@ export function ReplyBox({
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      const restored = new Set<string>();
+      if (!showQueueInHistory) {
+        // Direct restores the whole batch a return carried while Send was pending, once, in order.
+        for (const returned of new Set(earlyReturns.current.values())) {
+          for (const message of [...returned.messages].reverse()) {
+            if (restored.has(message.id) || latestQueue.current.ids.has(message.id)) continue;
+            restored.add(message.id);
+            restoreQueued(message.id, returned);
+          }
+        }
+      }
       for (const id of new Set([previousQueueId, acceptedQueueId])) {
-        if (!id) continue;
+        if (!id || restored.has(id)) continue;
         const returned = earlyReturns.current.get(id);
         if (returned) restoreQueued(id, returned);
       }
