@@ -9,17 +9,6 @@ import type {
 } from '@bike4mind/common';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-/** Set to 'false' to force the legacy POST /api/ai/llm path; any other value sends composer turns through POST /api/v1/turns. */
-export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
-
-export const isComposerViaTurnsEnabled = (): boolean => {
-  try {
-    return typeof window === 'undefined' || window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-};
-
 // Same-origin only: hosted serves this path via the CloudFront router, local and self-host via the
 // next.config rewrite to pages/api/turns-proxy.ts.
 const TURNS_PATH = '/api/v1/turns';
@@ -163,7 +152,7 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
 export type ComposerTurnResult = { session: ISessionDocument; quest: IChatHistoryItemDocument };
 
 /**
- * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
+ * Sends a composer turn through POST /api/v1/turns: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
  * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
  * budget for the whole sequence.
@@ -196,7 +185,7 @@ export async function sendComposerTurn(
   try {
     started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
   } catch (error) {
-    // A 4xx is a refusal from before the turn was created, and /api/ai/llm creates the session only
+    // A 4xx is a refusal from before the turn was created, and the session is created only
     // after its gates pass, so drop the empty one rather than leave it in the sidebar. A 5xx, timeout or
     // network error may follow a quest that already exists, so those keep the session.
     const status = error instanceof AxiosError ? error.response?.status : undefined;
