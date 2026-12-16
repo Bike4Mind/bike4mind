@@ -7,6 +7,7 @@
 import { IMAGE_MODEL_CATALOG, referenceImageState, type GenerationJobState, type ImageModels } from '@bike4mind/common';
 import { generationJobRepository } from '@bike4mind/database';
 import { studioCompositionService } from '@bike4mind/services';
+import { resolveJobOwner } from '@bike4mind/services/generationJobs';
 import { createImageJobs } from '@bike4mind/services/imageJobs';
 import type { ProductionJobView, ProductionToolConfig } from '@bike4mind/services/llm/tools';
 import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
@@ -106,6 +107,15 @@ export async function buildProductionActionConfig({
     findJobs: async ids => {
       const jobs = (await Promise.all(ids.map(id => generationJobRepository.findById(id)))) as (JobRecord | null)[];
       return jobs.filter((job): job is JobRecord => job?.requestedBy === userId).map(toJobView);
+    },
+    findJobByKey: async (user, idempotencyKey) => {
+      const { ownerType, ownerId } = resolveJobOwner(user);
+      const job = (await generationJobRepository.findByIdempotencyKey(
+        ownerType,
+        ownerId,
+        idempotencyKey
+      )) as JobRecord | null;
+      return job?.requestedBy === userId ? toJobView(job) : null;
     },
     referenceImages: async ids => {
       if (ids.length === 0) return new Map();
