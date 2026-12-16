@@ -3,6 +3,7 @@
 import { globSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildRemoteImagePatterns } from './config/remoteImagePatterns.mjs';
 import { listTranspilePackages } from './scripts/premium-packages.mjs';
 
@@ -11,7 +12,8 @@ import { listTranspilePackages } from './scripts/premium-packages.mjs';
 // - SerwistProvider wraps the app in layout.tsx
 
 // Pin monorepo root for both Turbopack and output file tracing (must match)
-const monorepoRoot = new URL('../../', import.meta.url).pathname;
+// fileURLToPath, not URL.pathname: the latter stays percent-encoded (a space becomes %20).
+const monorepoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 // Self-host build only (open-core #9313): alias `sst` → the env-backed
 // `@bike4mind/resource` shim, so the app resolves config from plain env vars

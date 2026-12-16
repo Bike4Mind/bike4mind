@@ -72,6 +72,15 @@ describe('discoverPremiumPackages', () => {
     ]);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('skipping acme-b'));
   });
+
+  it('keeps the directory pnpm links when a package name repeats', () => {
+    addOverlay('acme-a', '@bike4mind/premium-acme');
+    addOverlay('acme-b', '@bike4mind/premium-acme');
+    fs.mkdirSync(path.join(root, 'node_modules/@bike4mind'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'packages/premium/acme-b'), path.join(root, 'node_modules/@bike4mind/premium-acme'));
+    expect(discoverPremiumPackages(root).map(p => p.dir)).toEqual(['acme-b']);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('skipping acme-a'));
+  });
 });
 
 describe('listTranspilePackages', () => {
@@ -137,6 +146,9 @@ describe('resolveRuntimeAssets', () => {
     ['a "to" with a directory', { to: 'a/b.wasm' }],
     ['a "to" with a backslash', { to: 'a\\b.wasm' }],
     ['an empty "to"', { to: '' }],
+    ['a dotfile "to"', { to: '.gitignore' }],
+    ['a relative package specifier', { package: '../../../secret.js' }],
+    ['an absolute package specifier', { package: '/etc/hosts' }],
     ['a "file" that climbs out', { file: '../index.js' }],
     ['a resolveFrom outside the overlay', { resolveFrom: '../other' }],
     ['a non-array targets', { targets: 'public' }],
@@ -145,6 +157,27 @@ describe('resolveRuntimeAssets', () => {
     addOverlay('acme', '@bike4mind/premium-acme', { runtimeAssets: [fakeAsset(overrides)] });
     expect(resolveRuntimeAssets(root, 'public')).toEqual({ resolved: [], unresolved: [] });
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('rejects a resolveFrom that escapes the overlay through a symlinked directory', () => {
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside);
+    fs.mkdirSync(path.join(root, 'packages/premium/acme'), { recursive: true });
+    fs.symlinkSync(outside, path.join(root, 'packages/premium/acme/engine'));
+    addOverlay('acme', '@bike4mind/premium-acme', { runtimeAssets: [fakeAsset()] });
+    expect(resolveRuntimeAssets(root, 'public')).toEqual({ resolved: [], unresolved: [] });
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('invalid runtime asset'));
+  });
+
+  it('does not resolve a declared file that symlinks outside its package', () => {
+    const buildDir = installFakePackage('acme', []);
+    fs.writeFileSync(path.join(root, 'secret.txt'), 'host file');
+    fs.symlinkSync(path.join(root, 'secret.txt'), path.join(buildDir, 'x.wasm'));
+    addOverlay('acme', '@bike4mind/premium-acme', { runtimeAssets: [fakeAsset()] });
+    expect(resolveRuntimeAssets(root, 'public')).toEqual({
+      resolved: [],
+      unresolved: [{ overlay: '@bike4mind/premium-acme', package: 'fakepkg' }],
+    });
   });
 
   it('ignores a non-array runtimeAssets with a warning', () => {

@@ -9,11 +9,12 @@
  * see ./copy-premium-runtime-assets.mjs) and/or `lambda` (infra/toolRuntimeAssets.ts).
  *
  * Lives in apps/client/scripts, not the repo-root scripts/, because the client's postinstall
- * imports it and the ChatCompletion images COPY only this dir before installing dependencies.
+ * imports it and several Dockerfiles (root, chatcompletion, selfhost) COPY only this dir before
+ * installing dependencies.
  */
 
 import path from 'path';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'fs';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
@@ -76,7 +77,9 @@ export function discoverPremiumPackages(repoRoot = DEFAULT_REPO_ROOT) {
     const kept = packages[index];
     const [winner, loser] = pointsAtLink(repoRoot, pkg.name, entry.name) ? [candidate, kept] : [kept, candidate];
     packages[index] = winner;
-    console.warn(`${LOG_PREFIX} skipping ${loser.dir}: package "${pkg.name}" already discovered, keeping ${winner.dir}`);
+    console.warn(
+      `${LOG_PREFIX} skipping ${loser.dir}: package "${pkg.name}" already discovered, keeping ${winner.dir}`
+    );
   }
   return packages;
 }
@@ -93,25 +96,60 @@ export function listTranspilePackages(repoRoot = DEFAULT_REPO_ROOT) {
     .map(pkg => pkg.name);
 }
 
-// The destination is a path under public/ or a Lambda bundle, so only a bare file name is accepted.
+// `file` and `to` name one file in a package dir, public/ or a Lambda bundle root: a bare, non-dot
+// name only, so neither can climb out nor shadow a dotfile such as the generated public/.gitignore.
 function isPlainFileName(value) {
-  return (
-    typeof value === 'string' &&
-    value !== '' &&
-    value !== '.' &&
-    value !== '..' &&
-    !value.includes('/') &&
-    !value.includes('\\')
-  );
+  return typeof value === 'string' && value !== '' && !value.startsWith('.') && !/[/\\]/.test(value);
 }
 
+// A bare npm package name. A relative or absolute specifier would let require.resolve reach any
+// file on the build host.
+const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;
+
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+// Contained by realpath, not just lexically, so a symlinked subdirectory cannot point outside.
 function resolveFromDir(overlayDir, resolveFrom) {
   if (resolveFrom === undefined) return overlayDir;
   if (typeof resolveFrom !== 'string') return null;
   const dir = path.resolve(overlayDir, resolveFrom);
-  const rel = path.relative(overlayDir, dir);
-  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  return dir;
+  if (!isInside(overlayDir, dir)) return null;
+  let existing = dir;
+  while (!existsSync(existing)) existing = path.dirname(existing);
+  return isInside(realpathSync(overlayDir), realpathSync(existing)) ? dir : null;
+}
+
+function packageRootOf(entry, name) {
+  for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
+    try {
+      if (JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).name === name) return dir;
+    } catch {
+      // no or malformed package.json at this level
+    }
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Real path of `file` next to the resolved entry of `name`, or null when it is not installed, is
+ * not a regular file, or (through a symlink) lies outside that package's own directory.
+ */
+function resolveAssetSource(name, file, searchPaths) {
+  let entry;
+  try {
+    // Resolve the package entry rather than package.json: not every package exports ./package.json.
+    entry = realpathSync(require.resolve(name, { paths: searchPaths }));
+  } catch {
+    return null;
+  }
+  const packageRoot = packageRootOf(entry, name);
+  const candidate = path.join(path.dirname(entry), file);
+  if (!packageRoot || !existsSync(candidate)) return null;
+  const source = realpathSync(candidate);
+  return isInside(realpathSync(packageRoot), source) && statSync(source).isFile() ? source : null;
 }
 
 /**
@@ -152,33 +190,28 @@ export function resolveRuntimeAssets(repoRoot = DEFAULT_REPO_ROOT, target) {
 
       const { package: assetPackage, file, to } = asset;
       const baseDir = resolveFromDir(overlayDir, asset.resolveFrom);
-      if (typeof assetPackage !== 'string' || assetPackage === '' || !isPlainFileName(file) || !isPlainFileName(to) || !baseDir) {
+      const valid = typeof assetPackage === 'string' && PACKAGE_NAME.test(assetPackage);
+      if (!valid || !isPlainFileName(file) || !isPlainFileName(to) || !baseDir) {
         console.warn(`${LOG_PREFIX} ${pkg.name}: invalid runtime asset ${JSON.stringify(asset)}, skipping it`);
         continue;
       }
       if (seenTo.has(to)) {
-        console.warn(`${LOG_PREFIX} ${pkg.name}: runtime asset "${to}" is already declared for ${target}, keeping the first`);
+        console.warn(
+          `${LOG_PREFIX} ${pkg.name}: runtime asset "${to}" is already declared for ${target}, keeping the first`
+        );
         continue;
       }
 
-      let source = null;
-      try {
-        // Resolve the package entry rather than package.json: not every package exports ./package.json.
-        const entry = require.resolve(assetPackage, {
-          paths: [
-            baseDir,
-            path.join(repoRoot, 'node_modules/.pnpm/node_modules'),
-            path.join(repoRoot, 'apps/client'),
-            repoRoot,
-          ],
-        });
-        source = path.join(path.dirname(entry), file);
-      } catch {
-        // not installed
-      }
-      if (!source || !existsSync(source)) {
+      const source = resolveAssetSource(assetPackage, file, [
+        baseDir,
+        path.join(repoRoot, 'node_modules/.pnpm/node_modules'),
+        path.join(repoRoot, 'apps/client'),
+        repoRoot,
+      ]);
+      if (!source) {
         unresolved.push({ overlay: pkg.name, package: assetPackage });
-        console.warn(`${LOG_PREFIX} ${pkg.name}: ${file} from ${assetPackage} did not resolve - ${to} will be MISSING for ${target}`);
+        const missing = `${to} will be MISSING for ${target}`;
+        console.warn(`${LOG_PREFIX} ${pkg.name}: ${file} from ${assetPackage} did not resolve - ${missing}`);
         continue;
       }
       seenTo.add(to);

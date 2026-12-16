@@ -41,7 +41,13 @@ const TIKTOKEN_ASSET: RuntimeAsset = {
  * rather than replacing it, so every entry has to be relative to it.
  */
 export function buildToolRuntimeAssets(assets: { source: string; to: string }[], appRoot: string): RuntimeAsset[] {
-  return [TIKTOKEN_ASSET, ...assets.map(asset => ({ from: path.relative(appRoot, asset.source), to: asset.to }))];
+  const core = [TIKTOKEN_ASSET];
+  const overlay = assets.filter(asset => {
+    const clash = core.some(entry => entry.to === asset.to);
+    if (clash) console.warn(`[toolRuntimeAssets] overlay asset "${asset.to}" would replace a core asset, skipping it`);
+    return !clash;
+  });
+  return [...core, ...overlay.map(asset => ({ from: path.relative(appRoot, asset.source), to: asset.to }))];
 }
 
 /**

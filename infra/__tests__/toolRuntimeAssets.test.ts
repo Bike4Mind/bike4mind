@@ -14,7 +14,7 @@
  * Scope: functions declared in this repo's infra/. Overlays contribute their own functions
  * through `contributeInfra`, and those live - and must be guarded - in the overlay repo.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, existsSync, readdirSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -341,6 +341,16 @@ describe('buildToolRuntimeAssets', () => {
       from: 'node_modules/.pnpm/node_modules/fakepkg/build/x.wasm',
       to: 'x.wasm',
     });
+  });
+
+  it('skips an overlay asset whose name would replace a core asset', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const clash = { ...FIXTURE_ASSET, to: 'tiktoken_bg.wasm' };
+    expect(buildToolRuntimeAssets([clash], REPO_ROOT)).toEqual([
+      { from: 'apps/client/node_modules/tiktoken/tiktoken_bg.wasm', to: 'tiktoken_bg.wasm' },
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('tiktoken_bg.wasm'));
+    warn.mockRestore();
   });
 
   it('emits app-root-relative sources, since SST joins `from` onto the app root', () => {

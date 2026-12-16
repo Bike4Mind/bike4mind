@@ -1,9 +1,14 @@
 // @vitest-environment node
 // Lives outside pages/: Next compiles every .ts file there as a route, and next.config.mjs cannot be
 // bundled into one.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import nextConfig from './next.config.mjs';
+
+// One opted-in overlay plus one that is also hardcoded, to see both the append and the dedupe.
+vi.mock('./scripts/premium-packages.mjs', () => ({
+  listTranspilePackages: () => ['@bike4mind/premium-opted-in', '@bike4mind/premium-overwatch'],
+}));
 
 describe('next.config rewrites', () => {
   it.each([
@@ -29,5 +34,9 @@ describe('next.config transpilePackages', () => {
       ])
     );
     expect(new Set(list).size).toBe(list.length);
+  });
+
+  it('appends the overlays that opt in through package.json', () => {
+    expect(nextConfig.transpilePackages).toContain('@bike4mind/premium-opted-in');
   });
 });
