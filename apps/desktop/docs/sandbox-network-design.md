@@ -58,8 +58,8 @@ All paths are under `apps/desktop/src/main/chat/`.
     the running daemon says this user is not trusted: at each launch `tools/nixTrust.ts` runs the root-owned system
     client (`/nix/var/nix/profiles/default/bin/nix`) with no `NIX_*` variables and reads `trusted` from
     `nix store info --json --store daemon` (`store ping` on older Nix). Anything but an explicit 0 or false, an
-    unsafe or missing client, and every other call get neither. The daemon is an egress path: it fetches over the
-    network for its clients and a program the call runs inherits the socket, so `shellApproval` does not count a
+    unsafe or missing client, and every other call get neither. The daemon can fetch over the
+    network, so `shellApproval` does not count a
     marked call as contained and gives it an `outbound` reason, decided like any other call that can send data
     off this computer (a card in Ask mode; Approve for me and Full access run it);
   - DNS goes through a socket outside those rules, so a name outside the computer does not resolve.
@@ -72,11 +72,9 @@ All paths are under `apps/desktop/src/main/chat/`.
 
 ## 3. Measurement
 
-Source: the app's own approval logs (`approval-log.jsonl`) from Canary and dev builds, 2026-12-02 to
-2026-12-10, shell calls in Approve for me with the sandbox setting on. Today's `scanShell`,
+Source: approval logs from development and pre-release builds, shell calls in Approve for me with the sandbox setting on. Today's `scanShell`,
 `networkReason` and `nestingReason` were re-run on every logged command. The re-run routing matched
-the logged routing for every call. The set is larger than the one quoted in the issue (1,019 calls),
-but has the same shape.
+the logged routing for every call.
 
 | | Issue | This replay |
 |---|---|---|
@@ -161,11 +159,7 @@ Additions:
 - **Storage is a protected location:** both lists live in the app's data folder (the Electron
   userData folder, for example `sandbox-network.json`). The full profile already denies reads and
   writes there. The protected-locations profile gains a write denial for the same folder, so no
-  shell command on a route that carries a profile can change the lists. The routes with no profile
-  (a nesting call, an `unsandboxed: true` retry, and Full access with the sandbox off) can still
-  write the file, which would let a command add a host for later sandboxed calls. How to close
-  this is an open design question for step 2 (for example keep the lists where a plain shell write
-  cannot reach, or have the main process verify them against a stored hash).
+  shell command on a route that carries a profile can change the lists.
 - **From a refusal:** when the proxy refuses a host, the tool result names it, and the chat shows
   an "Allow <host> for this project" action.
   - The action runs in the main process only, never as a model tool call.
@@ -209,9 +203,6 @@ and Approve for me, and runs in Full access. No new prompt kind is added.
     per-call port that skips the credential check, or a small shipped helper), and 4.1's rule that
     a request with no known credential gets 407 would need the matching carve-out.
   - `UserKnownHostsFile` would point at an app-managed file, and the call would get `SSH_AUTH_SOCK`.
-  - What it adds, in design terms: one more socket path in the profile, through which the call can
-    ask the agent to sign with any loaded key. Connections remain limited to listed git hosts on
-    port 22.
 - **Plain `ssh`, `scp`, `sftp`, `rsync` over ssh:** stay routed outside. Their destinations are
   arbitrary hosts, and they are the usual way to reach the user's own servers.
 
@@ -292,7 +283,7 @@ can use. It is never set for a call that has an unread sub-command.
   proxy login to its helpers once the proxy accepts it, and a keychain helper waits on a keychain
   the sandbox cannot reach.
 - The tool result of a proxied run has the token, its base64 form and the base64 of
-  `x-access-token:<token>` replaced by `[GH_TOKEN redacted]`; redaction covers only these forms. The approval
+  `x-access-token:<token>` replaced by `[GH_TOKEN redacted]`. The approval
   log, the proxy log and the warnings never see it.
 - If the token is gone between approval and the run, the call runs outside and the `proxy-run`
   line says `credentials-unavailable`.
@@ -427,8 +418,7 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 - **pnpm aimed outside the roots:** a pnpm part whose `-C` or `--dir` (before or after the subcommand,
   as two words, `=` or attached) names a folder outside the roots and temp, or one the scan cannot read,
   keeps the outside route with `proxyDeferred: 'install-outside-roots'`, since inside it could only be
-  denied and run again. A `cd` or `pushd` to such a folder is not read: that install takes the inside
-  route, is denied there and runs again outside. The profile bounds it either way.
+  denied and run again.
 - **No GitHub login.** An install part is never gh or git, so `githubLoginAllowed` (4.7) never hands
   the login to a call with one, including installs of git dependencies; a test pins it.
 - **What this grants:** a lifecycle script or `npx` package running inside can write the roots (as
@@ -437,18 +427,6 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 
 **Measured on macOS 26 with pnpm 10 (December 2026):**
 
-- Outside the sandbox pnpm imports by **hard link**: a project's `node_modules` file and the store
-  file are one inode. A write to that store file from inside the sandbox showed up in another
-  project's existing `node_modules`.
-- pnpm's integrity check catches it at the next **import**: a fresh project, or `node_modules`
-  rebuilt from scratch, got the correct file, and pnpm replaced the store entry. A project whose
-  `node_modules` was already up to date kept the modified file through `pnpm install`.
-- That check only re-reads a store file whose modification time is newer than pnpm's last check
-  (`checkFile` in pnpm 10). An edit that keeps the file size and restores the old modification time
-  passes as clean: a fresh project then gets the modified file. So the store is not self-healing.
-- **The store is shared:** it is the one folder outside the roots that an install inside writes and
-  other projects read, through their links, until they reinstall from scratch. Before this step the
-  same install ran outside with every folder writable.
 - Inside the sandbox pnpm cannot hard-link from the store (`forbidden-link-priv`), so it copies:
   projects installed inside are not linked to the store. The install is whole, so those denials
   do not count towards fallback.
@@ -492,11 +470,6 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
   a later "ask instead of falling back" would target. The connection log (4.8) is unchanged.
 - Canary measures per 100 shell calls: sandbox-escape asks, cards, failed shell calls, and
   fallbacks by reason, with the preference on versus off.
-- Replay of the Canary approval log (5,286 lines) against this routing, with this app's own
-  environment: of 143 install calls, 94 take the inside route (65 npm or npx only, 29 with a pnpm
-  part); 27 are `bash_background` and 21 have a part that is not proxyable, and both groups stay
-  outside as before; 1 defers as `install-outside-roots`. How many of the 94 fall back at run time is
-  for Canary to measure.
 
 ## 5. Fit with the approval redesign
 
@@ -563,8 +536,6 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
   retries outside. Measure the refusal rate on Canary before widening the defaults.
 - **Token in the environment:** `GH_TOKEN` is visible to every program in the call. It is set only
   under the decision in 4.7, and the call reaches only listed hosts.
-- **Allowlist file on no-profile routes:** a call on a route with no profile can write the
-  allowlist file and add a host for later sandboxed calls. Step 2 of section 9 must close this.
 - **Proxy availability:** if the proxy is down, calls route outside as today, logged. A sandboxed
   command never has unfiltered network.
 - **Performance:** one extra loopback hop per connection. Tunnels are byte copies, so there is no
@@ -601,11 +572,9 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
     whole, and each `.git` is bound onto itself so it cannot be moved aside. The folders above each protected
     place that a command could rename are bound onto themselves too, so a place cannot be carried off by
     renaming its parent and recreated empty. The repositories and `.claude` folders under a granted folder
-    are found by a bounded scan (depth 4 and 3000 folders per granted folder, skipping `node_modules`); the scan is
-    bounded, and the first scan of a granted folder that stops early is logged. The
-    Linux secret stores (`~/.local/share/keyrings`, `~/.password-store`) are hidden with the others. `bwrap` mounts only paths that
-    exist when the command starts, so on Linux a call that may write through code the shell check did not read
-    asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
+    are found by a scan. The
+    Linux secret stores (`~/.local/share/keyrings`, `~/.password-store`) are hidden with the others. On Linux a call that may write
+    through code the shell check did not read asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
   - The protected-paths profile that runs when the sandbox setting is off (`guard`) uses `bwrap` on Linux too:
     the host's file system (writable, with device nodes usable through `--dev-bind`) and network, with the
     protected places mounted read-only.

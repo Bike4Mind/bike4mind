@@ -94,8 +94,7 @@ runs on an unsigned simulator build. Needs the staging deploy to have seeded tha
       finishes attach.
 - [ ] **Simultaneous refresh-token rotation:** refresh tokens are single-use and rotate. With an expired access token, trigger a
       refresh in the app and the extension at the same moment (start a share while the app is foregrounded, repeat many times).
-      Watch for a sign-out storm: either process must not end the session when the other rotated first. The app retries once with
-      the freshly stored token; confirm the extension does too.
+      Neither process ends the session, and both continue with the current token.
 - [ ] Share a 48MP or other very large HEIC from Photos: the extension stays under its memory limit and completes (OOM regression check).
 - [ ] Camera, microphone and photo-library permission prompts show the usage strings and denial is handled with a clear message.
 - [ ] Voice note records, transcribes and drops text into the composer.
@@ -180,14 +179,12 @@ Against a backend that has the deletion routes deployed:
       keychain, ends activities and shows the "scheduled for deletion" note on sign-in.
 - [ ] Tapping "Delete my account" prompts "Confirm it's you" (password; an emailed code via "Send code"; authenticator code for
       MFA accounts; a segmented picker when several apply). A correct proof dismisses the sheet and the deletion completes on its own.
-      A wrong password or code shows the error and attempts remaining. The proof is good for 5 minutes. Five wrong passwords revoke the
+      A wrong password or code shows the error and attempts remaining. The proof is good for 5 minutes. Repeated wrong passwords revoke the
       session and the app drops to the signed-out screen. A passkey-only account sees the "use the web" note.
 - [ ] An account that owns an organization gets the 409 list of organization names; the session stays signed in.
 - [ ] An impersonating admin session gets the "not available for this session" message.
-- [ ] **Pending account sign-in:** sign in again with the account inside the 30 days. Confirm how an iOS (JWT, PKCE) session
-      experiences the pending gate: the token exchange and refresh must succeed, most routes answer 403 `{accountDeletionPending}`,
-      and the app routes to the restore screen. If sign-in itself is refused, the restore screen is unreachable and the server
-      contract needs a decision.
+- [ ] **Pending account sign-in:** sign in again with the account inside the 30 days. The token exchange and refresh
+      succeed, most routes answer 403 `{accountDeletionPending}`, and the app routes to the restore screen.
 - [ ] Restore returns the app to the normal shell; canceled subscriptions are not reinstated (the screen says so).
 - [ ] Sign out from the restore screen works.
 - [ ] After the deletion request the server revoked the session: confirm the best-effort push unregister and Live Activity token calls

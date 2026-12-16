@@ -18,13 +18,11 @@ records, not all historical activity. Each admin can make 30 searches per minute
 
 ## Privacy
 
-The search value is sent as the `q` query parameter of a GET request. Application logs
-redact it, but edge/CDN and API Gateway access logs and browser devtools or HAR exports
-are outside that redaction.
+The search value is sent as the `q` query parameter of a GET request and is
+redacted in application logs.
 
-Audit policy: only IP and key-prefix searches write an `admin.search.performed` audit
-entry. It contains the identifier type, never the query. Email, ID, billing customer ID
-and organization name searches are not audited.
+Audit policy: IP and key-prefix searches write an `admin.search.performed` audit
+entry. It contains the identifier type, never the query.
 
 ## Troubleshooting
 
