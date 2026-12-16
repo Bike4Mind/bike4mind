@@ -418,6 +418,20 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
     expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
   });
 
+  it('marks an already existing real session list stale when the sent quest already finished', async () => {
+    const qc = new QueryClient();
+    const realKey = ['quests', 'session', realId];
+    qc.setQueryData(realKey, { pages: [{ data: [], hasMore: false }], pageParams: [{ page: 1 }] });
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
+      session: { id: realId } as never,
+      streamingStarted: true,
+    }));
+
+    expect(qc.getQueryState(realKey)?.isInvalidated).toBe(true);
+  });
+
   it('does not refetch the real session quests while the sent quest is still running', async () => {
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, 'invalidateQueries');
