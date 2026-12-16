@@ -389,6 +389,7 @@ export function ReplyBox({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && stopTurn) {
       if (composerEscapeAction({ pickerOpen: false, streaming: stopTurn.streaming }) === 'stop') {
         event.preventDefault();
@@ -396,7 +397,7 @@ export function ReplyBox({
       }
       return;
     }
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void send();
   };

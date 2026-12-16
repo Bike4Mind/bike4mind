@@ -413,15 +413,19 @@ describe('AgentPeekDrawer', () => {
           stopTurn={{ streaming, stop }}
         />
       );
-    const pressEscape = () =>
+    const pressEscape = (init: KeyboardEventInit = {}) =>
       act(async () => {
-        input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        input().dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+        );
       });
     await renderBox(false);
     await pressEscape();
     expect(stop).not.toHaveBeenCalled();
     themed.unmount();
     await renderBox(true);
+    await pressEscape({ isComposing: true });
+    expect(stop, 'Escape that cancels an IME candidate').not.toHaveBeenCalled();
     await pressEscape();
     expect(stop).toHaveBeenCalledTimes(1);
   });
