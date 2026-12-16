@@ -16,9 +16,10 @@ import styles from './styles.module.css';
 export type Product = 'web' | 'desktop' | 'cli';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
-// Only the newest page is refetched: the full 90 days of Desktop releases is several MB and the
-// unauthenticated GitHub API allows 60 requests per hour per IP. Older days come from the snapshot.
-const REFRESH_PAGE_SIZE = 30;
+// Desktop refetches only its newest page: 90 days of releases is several MB and the unauthenticated GitHub API
+// allows 60 requests per hour per IP, so older days come from the snapshot. The web feed is small, so it is read
+// across the whole window and a successful refresh replaces the snapshot.
+const DESKTOP_REFRESH_PAGE_SIZE = 30;
 
 const cacheKey = (product: Product) => `whats-new:${product}`;
 
@@ -43,12 +44,20 @@ function writeCache(product: Product, entries: FeedEntry[]) {
 async function refresh(product: Product, current: FeedEntry[]): Promise<FeedEntry[]> {
   const now = new Date();
   let fresh: FetchResult;
-  if (product === 'web') fresh = await fetchWeb({ now, pageSize: REFRESH_PAGE_SIZE, maxPages: 1 });
-  else if (product === 'desktop') fresh = await fetchDesktop({ now, pageSize: REFRESH_PAGE_SIZE, maxPages: 1 });
-  else fresh = await fetchCli({ now, publishTimes: snapshot.cli.dates });
+  if (product === 'web') fresh = await fetchWeb({ now });
+  else if (product === 'desktop') fresh = await fetchDesktop({ now, pageSize: DESKTOP_REFRESH_PAGE_SIZE, maxPages: 1 });
+  else {
+    fresh = await fetchCli({
+      now,
+      publishTimes: snapshot.cli.dates,
+      unpublished: snapshot.cli.unpublished,
+      resolveMissingFromTags: true,
+    });
+  }
   const next = pruneWindow(mergeRefresh(current, fresh), now);
-  // A refresh that comes back empty while the snapshot has entries is treated as a bad response.
-  if (next.length === 0 && current.length > 0) throw new Error('refresh returned no entries');
+  // The web feed is authoritative, so a note it withholds disappears even when nothing is left. Desktop and CLI only
+  // see part of their source, so an empty result there is treated as a bad response.
+  if (next.length === 0 && current.length > 0 && product !== 'web') throw new Error('refresh returned no entries');
   writeCache(product, next);
   return next;
 }
