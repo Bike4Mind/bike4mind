@@ -455,7 +455,7 @@ describe('SessionList multi-select', () => {
     await settle();
 
     expect(onDeleteMany).not.toHaveBeenCalled();
-    expect(query('bulk-delete-dialog')?.textContent).toContain('3 conversations');
+    expect(query('bulk-delete-dialog')?.textContent).toContain('Delete 3 chats?');
 
     act(() => query('bulk-delete-cancel-btn')?.click());
     await settle();
@@ -471,6 +471,29 @@ describe('SessionList multi-select', () => {
     expect(onDeleteMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2', 's4'].map(id => ({ id, removeWorktree: false })));
     expect(onDelete).not.toHaveBeenCalled();
     expect(selectedIds()).toEqual([]);
+  });
+
+  it("in Code mode, passes each chat's worktree choice from the bar Delete to onDeleteMany", async () => {
+    const inspectWorktreeRemoval = vi.fn(async (id: string) =>
+      id === 's1' ? { path: '/repo/wt', branch: 'b4m/one', safe: true, removable: true, reason: null } : null
+    );
+    Object.assign(window.b4m, { chat: { inspectWorktreeRemoval } });
+    const code = SESSIONS.map(session => ({ ...session, mode: 'code', directory: '/repo' }) as ChatSessionSummary);
+    await mount(code, null, { mode: 'code' });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => query('sidebar-selection-delete-btn')?.click());
+    await settle();
+
+    expect(inspectWorktreeRemoval.mock.calls.map(([id]) => id)).toEqual(['s1', 's2']);
+    expect(query('bulk-delete-worktree-checkbox-s1')?.querySelector('input')?.checked).toBe(true);
+    expect(query('bulk-delete-worktree-checkbox-s2')).toBeNull();
+    act(() => query('bulk-delete-confirm-btn')?.click());
+    await settle();
+    expect(onDeleteMany).toHaveBeenCalledExactlyOnceWith([
+      { id: 's1', removeWorktree: true },
+      { id: 's2', removeWorktree: false },
+    ]);
   });
 
   describe('selection bar', () => {

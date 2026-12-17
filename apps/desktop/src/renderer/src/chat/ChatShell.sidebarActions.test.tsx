@@ -371,7 +371,7 @@ describe('bulk deleting from the sidebar', () => {
       rowOf(OTHER.id).closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.click()
     );
     await act(async () => el('chat-bulk-delete-btn').click());
-    expect(el('bulk-delete-dialog').textContent).toContain('2 conversations');
+    expect(el('bulk-delete-dialog').textContent).toContain('Delete 2 chats?');
     expect(deleteSession).not.toHaveBeenCalled();
 
     await act(async () => el('bulk-delete-confirm-btn').click());

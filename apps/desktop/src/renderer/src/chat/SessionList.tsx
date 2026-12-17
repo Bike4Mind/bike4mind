@@ -104,9 +104,10 @@ import { summaryHostId } from '../host/sessionDirectory';
 import { HostBadge, HostListPlaceholder, HostProjectFrame, HostStaleNote } from './HostBadge';
 import { HostNewMenu } from './HostNewMenu';
 import type { HostListingState } from './useChat';
-import { useHostSessionCapabilities } from '../host/sessionCapabilities';
+import { sessionCapabilities, useHostSessionCapabilities } from '../host/sessionCapabilities';
+import { hostRegistry } from '../host/hostRegistry';
 import { isMac } from './platform';
-import { BulkDeleteDialog } from './BulkDeleteDialog';
+import { BulkDeleteDialog, type BulkDeleteRequest, type BulkDeleteSession } from './BulkDeleteDialog';
 import { SelectionBar, type SelectionBusy } from './SelectionBar';
 import {
   clampSidebarWidth,
@@ -1563,7 +1564,7 @@ export function SessionList({
     clear: clearSelection,
   } = useSidebarSelection({ mode, signedIn, knownIds });
   const sidebarRoot = useRef<HTMLDivElement>(null);
-  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<BulkDeleteSession[] | null>(null);
   const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
@@ -1720,11 +1721,28 @@ export function SessionList({
     void runBatch('move', 'move', ids, () => sectionActions.moveMany(ids, sectionId));
   };
 
-  const deleteConfirmed = (ids: string[]) => {
+  // Host capabilities are read once at open, not subscribed: the sidebar should not re-render on every host push.
+  const requestDeleteSelected = () => {
+    if (!onDeleteMany || selectedSessions.length === 0) return;
+    const hosts = hostRegistry.entries();
+    setBulkDeleteTargets(
+      selectedSessions.map(session => ({
+        id: session.id,
+        title: session.title,
+        webChat: session.importOrigin?.kind === 'b4m-web',
+        inspect: mode === 'code' && sessionCapabilities(session, hosts).desktopChat,
+      }))
+    );
+  };
+
+  const deleteConfirmed = (targets: readonly BulkDeleteSession[], requests: BulkDeleteRequest[]) => {
     if (!onDeleteMany) return;
-    const web = selectedSessions.some(session => ids.includes(session.id) && session.importOrigin?.kind === 'b4m-web');
-    void runBatch('delete', web ? 'remove' : 'delete', ids, () =>
-      onDeleteMany(ids.map(id => ({ id, removeWorktree: false })))
+    const web = targets.some(session => session.webChat);
+    void runBatch(
+      'delete',
+      web ? 'remove' : 'delete',
+      requests.map(request => request.id),
+      () => onDeleteMany(requests)
     );
   };
 
@@ -1734,13 +1752,13 @@ export function SessionList({
     archiveSelected,
     moveSelected,
     requestBatchSection,
+    requestDeleteSelected,
     ordered,
     collapsed,
     activeId,
     sessions,
     matching,
     selection,
-    selectedSessions,
     scrollRoot,
     onSelect,
     onToggleCollapsed,
@@ -1761,7 +1779,7 @@ export function SessionList({
 
   const selecting = selection.size > 0;
   useEffect(() => {
-    if (!selecting || bulkDeleteIds) return;
+    if (!selecting || bulkDeleteTargets) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (!(event.target instanceof Element) || !sidebarRoot.current?.contains(event.target)) return;
@@ -1771,7 +1789,7 @@ export function SessionList({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selecting, bulkDeleteIds, clearSelection]);
+  }, [selecting, bulkDeleteTargets, clearSelection]);
 
   /**
    * A moved row keeps its updatedAt slot in the group it lands in, which on a long group is past
@@ -1785,8 +1803,6 @@ export function SessionList({
   const canCopy = !!onCopySession;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
-    // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
-    const selectedSessions = (): ChatSessionSummary[] => target.current.selectedSessions;
     return {
       select: (sessionId, modifiers) => {
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
@@ -1809,10 +1825,7 @@ export function SessionList({
       clearSelection,
       ...(canDeleteMany
         ? {
-            bulkDelete: () => {
-              const ids = selectedSessions().map(session => session.id);
-              if (ids.length > 0) setBulkDeleteIds(ids);
-            },
+            bulkDelete: () => target.current.requestDeleteSelected(),
           }
         : {}),
       remove: sessionId => target.current.onDelete(sessionId),
@@ -2447,7 +2460,7 @@ export function SessionList({
           onArchive={archiveSelected}
           onMove={moveSelected}
           onNewSection={requestBatchSection}
-          onDelete={onDeleteMany ? () => setBulkDeleteIds(selectedSessions.map(session => session.id)) : undefined}
+          onDelete={onDeleteMany ? requestDeleteSelected : undefined}
         />
       )}
 
@@ -2502,14 +2515,14 @@ export function SessionList({
 
       {messageTarget && <MessageSessionDialog session={messageTarget} onClose={() => setMessageTarget(null)} />}
 
-      {bulkDeleteIds && (
+      {bulkDeleteTargets && (
         <BulkDeleteDialog
-          count={bulkDeleteIds.length}
-          onConfirm={() => {
-            deleteConfirmed(bulkDeleteIds);
-            setBulkDeleteIds(null);
+          sessions={bulkDeleteTargets}
+          onConfirm={requests => {
+            deleteConfirmed(bulkDeleteTargets, requests);
+            setBulkDeleteTargets(null);
           }}
-          onClose={() => setBulkDeleteIds(null)}
+          onClose={() => setBulkDeleteTargets(null)}
         />
       )}
     </Stack>
