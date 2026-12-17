@@ -26,4 +26,8 @@ describe('markdownToText', () => {
   it('does not repeat a link whose text is its address', async () => {
     expect(await markdownToText('<https://x.test>')).toBe('https://x.test\n');
   });
+
+  it('keeps a single newline in prose as a line break', async () => {
+    expect(await markdownToText('Line 1\nLine 2\nLine 3')).toBe('Line 1\nLine 2\nLine 3\n');
+  });
 });
