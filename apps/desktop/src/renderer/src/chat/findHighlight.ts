@@ -1,4 +1,3 @@
-import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
 /**
  * Painting find matches with the CSS Custom Highlight API: ranges are registered by name and
  * styled with `::highlight(name)`, so nothing is wrapped in the React-owned DOM and a re-render
@@ -7,6 +6,8 @@ import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
  * Only text inside a `data-find-scope` element is searched, and each text node belongs to its
  * NEAREST scope, so a reply round's scope does not also count the tool rows drawn inside it.
  */
+
+import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
 
 export const FIND_HIGHLIGHT = 'chat-find';
 export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
