@@ -14,14 +14,20 @@ export interface MdNode {
   align?: (string | null)[] | null;
 }
 
-/** GFM on, with `~~` only for strikethrough so a lone `~` in prose stays text. */
+/**
+ * GFM on, with `~~` only for strikethrough so a lone `~` in prose stays text. Single newlines
+ * become breaks, as in the chat renderer (ReplyMarkdown). remark-breaks is a transform, so the
+ * tree has to be run through the processor; `parse` alone never applies it.
+ */
 export async function parseMarkdown(markdown: string): Promise<MdNode> {
-  const [{ unified }, { default: remarkParse }, { default: remarkGfm }] = await Promise.all([
+  const [{ unified }, { default: remarkParse }, { default: remarkGfm }, { default: remarkBreaks }] = await Promise.all([
     import('unified'),
     import('remark-parse'),
     import('remark-gfm'),
+    import('remark-breaks'),
   ]);
-  return unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).parse(markdown) as unknown as MdNode;
+  const processor = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkBreaks);
+  return processor.runSync(processor.parse(markdown)) as unknown as MdNode;
 }
 
 /** Only web and mail links are kept live in an exported file; anything else is written as plain text. */
