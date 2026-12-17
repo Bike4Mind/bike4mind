@@ -259,12 +259,12 @@ describe('TavernView', () => {
   it('shows the live activity, truncated, in a working agent bubble', async () => {
     await renderTavern([
       agentFixture('a', 'working', {
-        activity: { kind: 'tool', tool: 'bash', detail: 'pnpm --filter @bike4mind/desktop test' },
+        activity: { kind: 'tool', tool: 'web_search', detail: 'how to configure the desktop test runner' },
       }),
     ]);
     const text = el('orchestrator-tavern-bubble-a').textContent ?? '';
     expect(text).toHaveLength(28);
-    expect(text.startsWith('bash pnpm --filter')).toBe(true);
+    expect(text.startsWith('Searching the web: how')).toBe(true);
     expect(text.endsWith('\u2026')).toBe(true);
   });
 
@@ -441,7 +441,7 @@ describe('TavernView', () => {
         parent: { status: 'processing', activity: { kind: 'tool', tool: 'session_spawn', detail: '' } },
       });
       expect(innkeeper().getAttribute('data-pose')).toBe('writing');
-      expect(el('orchestrator-tavern-host-bubble').textContent).toBe('session_spawn');
+      expect(el('orchestrator-tavern-host-bubble').textContent).toBe('Suggesting a session');
     });
 
     it('walks over to the agent it reads, and back once the read is over', async () => {

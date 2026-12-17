@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { summarizeSession } from '@shared/agentOutcome';
 import type { ChatAttachmentInput, ChatMessage, ChatSession, ChatSessionSummary } from '@shared/chat';
 import type {
@@ -55,7 +56,7 @@ import {
   type WebNotebookChanges,
   type WebNotebookList,
 } from './WebSessionSync';
-import { webReplyMessage, type WebNotebook } from './webSessionMapper';
+import { webLiveReplyMessage, type WebNotebook } from './webSessionMapper';
 import { CLAUDE_CODE_TRANSCRIPTS_FOLDER } from './transcriptsFolder';
 import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
 import { WebLiveUpdates } from './WebLiveUpdates';
@@ -190,7 +191,7 @@ export class ClaudeImportService {
       notebookOf: sessionId => this.liveNotebookOf(sessionId),
       isReplying: sessionId => this.deps.isReplying?.(sessionId) ?? false,
       refreshNotebook: (notebookId, sessionId) => this.refreshWebNotebook(notebookId, sessionId),
-      writeLiveReply: (sessionId, questId, text) => this.writeLiveReply(sessionId, questId, text),
+      writeLiveReply: (sessionId, questId, quest) => this.writeLiveReply(sessionId, questId, quest),
       logger: this.deps.logger,
     });
     return updates;
@@ -321,22 +322,17 @@ export class ClaudeImportService {
   }
 
   /** The reply so far from a live frame, with no request; only once the quest's prompt is in the copy. */
-  private async writeLiveReply(sessionId: string, questId: string, text: string): Promise<void> {
+  private async writeLiveReply(sessionId: string, questId: string, quest: Record<string, unknown>): Promise<void> {
     const scopeKey = this.deps.scopeKey();
     if (!scopeKey || this.disposed) return;
     const session = await this.deps.store.getImported(sessionId, scopeKey);
     if (!session || !isLinkedWebSession(session) || this.deps.isReplying?.(sessionId)) return;
     if (!session.messages.some(message => message.id === webQuestMessageId(questId, 'p'))) return;
-    const message = webReplyMessage(questId, text, new Date().toISOString());
-    const current = session.messages.find(existing => existing.id === message.id);
-    if (current?.content === message.content) return;
-    await this.deps.store.putLinkedMessage(
-      sessionId,
-      current ? { ...message, createdAt: current.createdAt } : message,
-      {
-        running: true,
-      }
-    );
+    const replyId = webQuestMessageId(questId, 'r');
+    const current = session.messages.find(existing => existing.id === replyId);
+    const message = webLiveReplyMessage(questId, quest, new Date().toISOString(), current);
+    if (!message || (current && isDeepStrictEqual(current, message))) return;
+    await this.deps.store.putLinkedMessage(sessionId, message, { running: true });
     this.deps.send(IPC_CHANNELS.claudeImportedSessionUpdated, sessionId);
   }
 

@@ -43,18 +43,7 @@ vi.mock('../mcpConnections/customMcpAccess', () => ({
   evaluateConnectionPolicy: vi.fn(() => ({ allowed: true })),
 }));
 vi.mock('../mcpConnections/invokeRemoteMcp', () => ({ invokeRemoteMcp: vi.fn() }));
-vi.mock('@bike4mind/database', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  callableFunctionRepository: {
-    findBySlugForOwner: vi.fn(async (slug: string) => (h.bySlug?.slug === slug ? h.bySlug : null)),
-  },
-  callableFunctionReviewRepository: {
-    findForUser: vi.fn(async (_userId: string, ids: string[]) =>
-      h.reviews.filter(r => ids.includes(r.functionId as string))
-    ),
-  },
-  artifactRepository: { findOne: vi.fn(async () => ({ version: 3, deletedAt: null })) },
-  callableFunctionCallRepository: { record: vi.fn(async () => ({ id: 'row' })) },
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
   mcpConnectionRepository: {
     listForUser: vi.fn(async () => [
       {
@@ -68,6 +57,19 @@ vi.mock('@bike4mind/database', async orig => ({
       },
     ]),
   },
+}));
+vi.mock('@bike4mind/database', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  callableFunctionRepository: {
+    findBySlugForOwner: vi.fn(async (slug: string) => (h.bySlug?.slug === slug ? h.bySlug : null)),
+  },
+  callableFunctionReviewRepository: {
+    findForUser: vi.fn(async (_userId: string, ids: string[]) =>
+      h.reviews.filter(r => ids.includes(r.functionId as string))
+    ),
+  },
+  artifactRepository: { findOne: vi.fn(async () => ({ version: 3, deletedAt: null })) },
+  callableFunctionCallRepository: { record: vi.fn(async () => ({ id: 'row' })) },
 }));
 
 import {

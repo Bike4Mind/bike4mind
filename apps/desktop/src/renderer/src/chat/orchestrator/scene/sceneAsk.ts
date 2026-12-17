@@ -1,5 +1,6 @@
 import type { PendingDecision } from '@shared/pendingDecisions';
 import { ASK_USER_TOOL_NAME, parseQuestions, RECOMMENDED_SUFFIX } from '@shared/questions';
+import { requestPhrase } from '@shared/toolPhrases';
 import { approvalSummary } from '@shared/watch';
 import { truncate } from './bubbleText';
 
@@ -25,7 +26,7 @@ export const ASK_STATE_LABEL: Record<AskState, string> = {
 
 /** What an agent is asking, short enough for the bubble over its head. */
 export interface SceneAsk {
-  /** The tool and its target (the same one-line summary the menu bar shows), or the question. */
+  /** What the call would do (the same one-line summary the menu bar shows), or the question. */
   what: string;
   /** A question's option faces, at most OPTIONS_SHOWN. */
   options: string[];
@@ -53,7 +54,10 @@ export function sceneAskOf(decision: PendingDecision): SceneAsk {
         }
       }
       // A card that collects secrets keeps its details to the session; the bubble names the tool only.
-      return { what: truncate(decision.collectsSecrets ? call.name : approvalSummary(call), ASK_MAX), options: [] };
+      return {
+        what: truncate(decision.collectsSecrets ? requestPhrase(call.name, '') : approvalSummary(call), ASK_MAX),
+        options: [],
+      };
     }
     case 'question':
       return question(

@@ -14,6 +14,13 @@ import { findShortcut } from './useThreadFind';
 import type { AutoCompaction } from './autoCompaction';
 import { desktopTheme } from '../theme';
 
+// A settled mermaid fence starts drawing on mount; the draw itself is MermaidFence's to test.
+const drawMermaid = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
+vi.mock('./mermaidDiagram', async importOriginal => ({
+  ...(await importOriginal<typeof import('./mermaidDiagram')>()),
+  renderMermaidDiagram: () => drawMermaid(),
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
@@ -632,6 +639,74 @@ describe('find', () => {
       expect(toolRow().open).toBe(false);
     });
 
+    it('opens a drawn fence source for its match once per move, and leaves a refold alone', async () => {
+      drawMermaid.mockResolvedValueOnce({ ok: true, svg: '<svg />' });
+      const at = '2026-11-25T00:00:00.000Z';
+      await act(async () =>
+        render(true, [
+          { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: 'Here.\n\n```mermaid\nflowchart TD\n  Source --> B\n```\n\nIts Source is above.',
+            createdAt: at,
+          },
+        ])
+      );
+      const source = () => one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+      const frames = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      chord('f');
+      type('source');
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('2 of 2');
+      expect(source().open).toBe(false);
+
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(source().open).toBe(true);
+
+      act(() => {
+        source().open = false;
+      });
+      await frames();
+      expect(source().open).toBe(false);
+
+      inInput('Enter', { shiftKey: true });
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(source().open).toBe(true);
+    });
+
+    it('opens a fence source whose match the bar reached while the diagram was still drawing', async () => {
+      let draw: (result: unknown) => void = () => undefined;
+      drawMermaid.mockReturnValueOnce(new Promise(resolve => (draw = resolve)));
+      const at = '2026-11-25T00:00:00.000Z';
+      await act(async () =>
+        render(true, [
+          { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: 'Here.\n\n```mermaid\nflowchart TD\n  Source --> B\n```\n\nIts Source is above.',
+            createdAt: at,
+          },
+        ])
+      );
+      const frames = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      chord('f');
+      type('source');
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+
+      await act(async () => draw({ ok: true, svg: '<svg />' }));
+      await frames();
+      expect((one('chat-markdown-mermaid-source') as HTMLDetailsElement).open).toBe(true);
+    });
+
     it('cycles with Enter, Shift+Enter and Mod+G, opening the tool row and expanding its clipped output', () => {
       render();
       chord('f');
@@ -1096,5 +1171,45 @@ describe('an automatic compaction in the thread', () => {
     const stored: ChatMessage = { ...prompt, id: 'stored-u1' };
     render([stored, reply], { status: 'failed', error: 'boom', afterMessageId: 'optimistic-gone' });
     expect(follows(one('chat-message-assistant'), one('chat-compact-failed'))).toBe(true);
+  });
+});
+
+describe('a mermaid fence in a reply', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const at = '2026-11-25T00:00:00.000Z';
+  const messages: ChatMessage[] = [
+    { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+    { id: 'a', role: 'assistant', content: 'Here:\n\n```mermaid\nflowchart TD\n  A --> B\n```', createdAt: at },
+  ];
+  const render = (streaming: boolean) =>
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread messages={messages} sessionId="s1" streaming={streaming} onRespond={() => undefined} />
+        </CssVarsProvider>
+      )
+    );
+  const one = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+  it('stays code while its round streams, and starts drawing once the thread settles', () => {
+    render(true);
+    expect(one('chat-markdown-code-block')?.getAttribute('data-language')).toBe('mermaid');
+    expect(one('chat-markdown-mermaid-drawing')).toBeNull();
+
+    render(false);
+    expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
   });
 });

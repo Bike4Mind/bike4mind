@@ -186,6 +186,8 @@ export const createMockFabFileRepository = (): IFabFileRepository => ({
   findIdsByDataLakeTag: vi.fn(),
   findTeardownIdsByDataLakeTag: vi.fn(),
   findLiveMembersByDataLakeTag: vi.fn(),
+  findLiveDataLakeMembersNotOwnedBy: vi.fn(),
+  stampDataLakeTagOnPrefixOnlyMembers: vi.fn(),
   findByUserId: vi.fn(),
   listOwnedBeforeId: vi.fn(),
   sumFileSizeByUserId: vi.fn(),

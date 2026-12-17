@@ -4,6 +4,7 @@ import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/a
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
+import type { BobRunChangedEvent } from '@shared/bob';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
@@ -15,6 +16,7 @@ import type {
   ChatFilePathAction,
   ChatImageAction,
   ChatImageRef,
+  ChatSessionExportFormat,
   OrchestratorLabel,
   SandboxNetworkListScope,
   StartSpawnSuggestionRequest,
@@ -135,6 +137,20 @@ const api: DesktopApi = {
     page: request => ipcRenderer.invoke(IPC_CHANNELS.libraryPage, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryMedia, ref),
     locate: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryLocate, ref),
+  },
+  bob: {
+    availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
+    read: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRead, runId),
+    quota: () => ipcRenderer.invoke(IPC_CHANNELS.bobQuota),
+    screenshot: request => ipcRenderer.invoke(IPC_CHANNELS.bobScreenshot, request),
+    watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
+    unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    onRunChanged: listener => {
+      const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.bobRunChanged, handler);
+    },
   },
   productions: {
     list: request => ipcRenderer.invoke(IPC_CHANNELS.productionsList, request),
@@ -387,10 +403,16 @@ const api: DesktopApi = {
     getRolePolicy: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetRolePolicy),
     setRolePolicy: (policy: RolePolicy) => ipcRenderer.invoke(IPC_CHANNELS.chatSetRolePolicy, policy),
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
-    exportSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId),
+    exportSession: (sessionId: string, format: ChatSessionExportFormat) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId, format),
+    revealExport: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRevealExport, path),
+    sessionMarkdown: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSessionMarkdown, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.chatListSessions),
     createSession: (request?: CreateSessionRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatCreateSession, request),
+    leaveTemporarySession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryLeave, sessionId),
+    undoTemporaryLeave: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryUndo, sessionId),
+    commitTemporaryDeletion: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryCommit, sessionId),
     continueAsLocalCopy: (sessionId: string, attachmentIds?: readonly string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatContinueAsLocalCopy, sessionId, attachmentIds),
     updateProject: (request: UpdateProjectRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatUpdateProject, request),
@@ -673,8 +695,8 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
     },
     watchWebChat: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.claudeImportWatchWebChat, sessionId),
-    resolveWebParts: (sessionId: string, messageId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.claudeImportResolveWebParts, sessionId, messageId),
+    resolveWebParts: (sessionId: string, messageId: string, retry?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.claudeImportResolveWebParts, sessionId, messageId, retry === true),
     openWebPart: (sessionId: string, messageId: string, ref: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.claudeImportOpenWebPart, sessionId, messageId, ref),
     onSessionUpdated: listener => {

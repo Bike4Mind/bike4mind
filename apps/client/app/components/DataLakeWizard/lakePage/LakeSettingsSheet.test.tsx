@@ -189,6 +189,29 @@ describe('LakeSettingsSheet', () => {
     expect(h.post.mock.invocationCallOrder[0]).toBeLessThan(h.put.mock.invocationCallOrder[0]);
   });
 
+  it('shows no visibility or gate fields on a platform lake', () => {
+    renderSheet({ ...LAKE, ownerKind: 'platform' });
+    expect(screen.getByTestId('datalake-settings-name')).toBeInTheDocument();
+    for (const id of ['datalake-settings-visibility', 'datalake-settings-usertag', 'datalake-settings-entitlement']) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+  });
+
+  it('saves a platform lake without any visibility or gate change', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { onClose } = renderSheet({ ...LAKE, ownerKind: 'platform', requiredUserTag: 'Staff' });
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(h.put).toHaveBeenCalledTimes(1);
+    const body = h.put.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).toMatchObject({ name: 'Open Lake renamed' });
+    expect(body).not.toHaveProperty('requiredUserTag');
+    expect(body).not.toHaveProperty('requiredEntitlement');
+    expect(h.post).not.toHaveBeenCalledWith(expect.stringContaining('/visibility'), expect.anything());
+  });
+
   it('asks before closing with unsaved settings', async () => {
     const user = userEvent.setup({ delay: null });
     const { onClose } = renderSheet();

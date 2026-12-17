@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { ChatSessionSummary, OrchestratorLabel } from '@shared/chat';
+import type { ChatSessionExportFormat, ChatSessionSummary, OrchestratorLabel } from '@shared/chat';
 import type { SessionCopyKind } from './useSessionCopy';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,9 +47,8 @@ interface Handlers {
   onToggleArchived: (s: ChatSessionSummary) => void;
   onSetOrchestratorLabel: (s: ChatSessionSummary, label: OrchestratorLabel) => void;
   onDelete: (id: string) => void;
-  onDownload: (s: ChatSessionSummary) => void;
+  onExport: (s: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   onCopySession: (s: ChatSessionSummary, kind: SessionCopyKind) => void;
-  downloadError: string;
 }
 
 let host: HTMLDivElement | null = null;
@@ -80,9 +79,8 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onToggleArchived={handlers.onToggleArchived ?? (() => {})}
           onSetOrchestratorLabel={handlers.onSetOrchestratorLabel ?? (() => {})}
           onRename={() => {}}
-          onDownload={handlers.onDownload ?? (() => {})}
+          onExport={handlers.onExport ?? (() => {})}
           onCopySession={handlers.onCopySession}
-          downloadError={handlers.downloadError}
           userSections={EMPTY_SIDEBAR_SECTIONS}
           sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
         />
@@ -131,7 +129,7 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('chat-pin-session-btn')?.textContent).toBe('PinP');
     expect(query('chat-rename-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('R');
     expect(query('session-row-message-action')?.getAttribute('aria-keyshortcuts')).toBe('M');
-    expect(query('chat-download-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('L');
+    expect(query('chat-export-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('L');
     expect(query('chat-session-orchestrator-label-btn')?.getAttribute('aria-keyshortcuts')).toBe('O');
     expect(query('chat-archive-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('A');
     expect(query('chat-delete-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('D');
@@ -198,25 +196,28 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('chat-session-rename-input')).not.toBeNull();
   });
 
-  it('runs Download on L and opens Message session on M', async () => {
-    const onDownload = vi.fn();
-    const session = summary('a', 'Alpha');
-    await mount([session], { onDownload });
+  it('opens the Export view on L and Message session on M', async () => {
+    await mount([summary('a', 'Alpha')]);
 
     await openMenu();
     await press('l');
-    expect(onDownload).toHaveBeenCalledWith(session);
+    expect(query('chat-export-docx-btn')).not.toBeNull();
+    expect(query('chat-pin-session-btn')).toBeNull();
 
+    // Closing resets to the main items, so M is Message session again, not Markdown.
+    await press('Escape');
+    expect(query('chat-export-docx-btn')).toBeNull();
     await openMenu();
+    expect(query('chat-pin-session-btn')).not.toBeNull();
     await press('m');
     expect(query('message-session-dialog')).not.toBeNull();
   });
 
-  it('offers Download on an archived session, and does not run a disabled item', async () => {
+  it('offers Export on an archived session, and does not run a disabled item', async () => {
     await mount([summary('a', 'Alpha', { archived: true })]);
     await click(query('sidebar-archived-btn') as HTMLElement);
     await openMenu();
-    expect(query('chat-download-session-btn')).not.toBeNull();
+    expect(query('chat-export-session-btn')).not.toBeNull();
 
     await press('m');
 
@@ -224,25 +225,119 @@ describe('SessionList row menu shortcuts', () => {
   });
 });
 
-describe('SessionList Download', () => {
-  it('passes the session to the action from the row menu', async () => {
-    const onDownload = vi.fn();
-    const session = summary('a', 'Alpha');
-    await mount([session], { onDownload });
-
+describe('SessionList Export', () => {
+  it('opens an Export view in place of the main items, with Word first and focused', async () => {
+    await mount([summary('a', 'Alpha')]);
     await openMenu();
-    await click(query('chat-download-session-btn') as HTMLElement);
+    expect(query('chat-export-session-btn')?.getAttribute('aria-haspopup')).toBe('menu');
+    await click(query('chat-export-session-btn') as HTMLElement);
 
-    expect(onDownload).toHaveBeenCalledWith(session);
+    expect(query('chat-pin-session-btn')).toBeNull();
+    expect(
+      [...document.querySelectorAll('[role="menu"] [data-testid^="chat-export-"]')].map(node =>
+        node.getAttribute('data-testid')
+      )
+    ).toEqual([
+      'chat-export-back-btn',
+      'chat-export-docx-btn',
+      'chat-export-html-btn',
+      'chat-export-md-btn',
+      'chat-export-txt-btn',
+      'chat-export-json-btn',
+    ]);
+    expect(query('chat-export-docx-btn')?.textContent).toBe('Word (.docx)W');
+    expect(document.activeElement).toBe(query('chat-export-docx-btn'));
   });
 
-  it('shows a download failure', async () => {
-    await mount([summary('a', 'Alpha')], { downloadError: 'Could not download "Alpha".' });
-    expect(query('chat-download-error')?.textContent).toBe('Could not download "Alpha".');
+  it('has Word focused as soon as the swap settles, with no timer involved', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    expect(document.activeElement).toBe(query('chat-export-docx-btn'));
+  });
+
+  it('still moves focus with the arrow keys after the swap', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(query('chat-export-html-btn'));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+    expect(document.activeElement).toBe(query('chat-export-html-btn'));
+    await press('ArrowUp');
+    await press('ArrowUp');
+    expect(document.activeElement).toBe(query('chat-export-back-btn'));
+  });
+
+  it('hands the session and the picked format to the action, by click or by letter', async () => {
+    const onExport = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onExport });
+
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    await click(query('chat-export-html-btn') as HTMLElement);
+    expect(onExport).toHaveBeenLastCalledWith(session, 'html');
+
+    await openMenu();
+    await press('l');
+    await press('j');
+    expect(onExport).toHaveBeenLastCalledWith(session, 'json');
+    expect(query('chat-export-json-btn')).toBeNull();
+  });
+
+  it('goes back on the back row, on Left arrow and on Escape, without closing the menu', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    await click(query('chat-export-back-btn') as HTMLElement);
+    expect(query('chat-pin-session-btn')).not.toBeNull();
+
+    for (const key of ['ArrowLeft', 'Escape']) {
+      await click(query('chat-export-session-btn') as HTMLElement);
+      act(() => {
+        query('chat-export-back-btn')?.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        );
+      });
+      await settle();
+      expect(query('chat-pin-session-btn')).not.toBeNull();
+    }
+  });
+
+  it('opens the Export view on Right arrow', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    act(() => {
+      query('chat-export-session-btn')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      );
+    });
+    await settle();
+    expect(query('chat-export-docx-btn')).not.toBeNull();
   });
 });
 
 describe('SessionList Copy items', () => {
+  it('copies the Markdown on K, ahead of the ID and debug items', async () => {
+    const onCopySession = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onCopySession });
+
+    await openMenu();
+    const copyItems = [...document.querySelectorAll('[role="menu"] [data-testid^="chat-copy-session-"]')];
+    expect(copyItems.map(node => node.getAttribute('data-testid'))).toEqual([
+      'chat-copy-session-markdown-btn',
+      'chat-copy-session-id-btn',
+      'chat-copy-session-debug-btn',
+    ]);
+    expect(query('chat-copy-session-markdown-btn')?.textContent).toBe('Copy as MarkdownK');
+    await press('k');
+    expect(onCopySession).toHaveBeenLastCalledWith(session, 'markdown');
+  });
+
   it('copies the session ID on C and the debug info on I', async () => {
     const onCopySession = vi.fn();
     const session = summary('a', 'Alpha');

@@ -29,7 +29,7 @@ function session(id: string, parentId: string | null, extra: Partial<ChatSession
 function call(extra: Partial<ChatToolCall> = {}): ChatToolCall {
   return {
     id: 'call-1',
-    name: 'bash',
+    name: 'bash_execute',
     input: { command: 'pnpm test' },
     status: 'awaiting-approval',
     approvalId: 'approval-1',
@@ -130,7 +130,7 @@ describe('buildWatchSnapshot', () => {
       orchestrationTitle: 'Title root',
       quick: false,
     });
-    expect(snapshot.pending[1].summary).toBe('bash $ pnpm test');
+    expect(snapshot.pending[1].summary).toBe('Run pnpm test');
     expect(snapshot.orchestrations[0].needsYouSince).toBe(T0 + 1_000);
   });
 
@@ -143,10 +143,10 @@ describe('buildWatchSnapshot', () => {
     const snapshot = buildWatchSnapshot(
       input({
         statuses: new Map([['a', 'processing']]),
-        activity: new Map([['a', { kind: 'tool', tool: 'read_file', detail: 'src/index.ts' }]]),
+        activity: new Map([['a', { kind: 'tool', tool: 'file_read', detail: 'src/index.ts' }]]),
       })
     );
-    expect(snapshot.orchestrations[0].agents[0].activity).toBe('read_file src/index.ts');
+    expect(snapshot.orchestrations[0].agents[0].activity).toBe('Reading src/index.ts');
   });
 
   it('skips archived orchestrations', () => {
@@ -186,7 +186,7 @@ describe('isQuickApproval', () => {
   });
 
   it('accepts a one-line detail that fits the summary exactly', () => {
-    const detail = `$ ${'x'.repeat(QUICK_SUMMARY_MAX - 'bash $ '.length)}`;
+    const detail = `$ ${'x'.repeat(QUICK_SUMMARY_MAX - 'Run '.length)}`;
     const fits = call({ approvalDetail: detail });
     expect(approvalSummary(fits)).toHaveLength(QUICK_SUMMARY_MAX);
     expect(isQuickApproval(fits)).toBe(true);
@@ -270,6 +270,6 @@ describe('approvalSummary', () => {
       name: 'bash_execute',
       approvalDetail: '$ node -e "1"\n\nCan send data off this computer (node -e).',
     } as Parameters<typeof approvalSummary>[0];
-    expect(approvalSummary(call)).toBe('bash_execute $ node -e "1"');
+    expect(approvalSummary(call)).toBe('Run node -e "1"');
   });
 });
