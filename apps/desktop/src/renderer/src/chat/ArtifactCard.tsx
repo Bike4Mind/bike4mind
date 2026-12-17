@@ -222,7 +222,7 @@ export function openArtifactInSessionBrowser(
 const fillSx = { flex: 1, minHeight: 0 } as const;
 
 /** Where the server's copy of this artifact ended up, in the words the outcome deserves. */
-function SaveStatus({ artifact }: { artifact: ChatArtifactView }) {
+export function SaveStatus({ artifact }: { artifact: ChatArtifactView }) {
   const save = artifact.save;
   if (!save) return null;
 
@@ -257,6 +257,7 @@ export function ArtifactCard({
   fill = false,
   showPublish = true,
   showFooter = true,
+  onFailureChange,
 }: {
   /** A reply's artifact carries the model's identifier; a library row does not. */
   artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier' | 'writing'>;
@@ -269,6 +270,8 @@ export function ArtifactCard({
   showPublish?: boolean;
   /** False where the caller has its own Source control; a type with no drawing still shows its source. */
   showFooter?: boolean;
+  /** Told why the drawing could not be shown, or undefined once it can; the pane hides Share on it. */
+  onFailureChange?: (note: string | undefined) => void;
 }) {
   const [showSource, setShowSource] = useState(() => fill && !RENDERED_TYPES.has(artifact.type));
   // Passed straight to MermaidArtifact as its failure callback: a useState setter is stable,
@@ -288,6 +291,10 @@ export function ArtifactCard({
     : diagramFailure
       ? MERMAID_FAILURE_NOTE[diagramFailure]
       : SOURCE_ONLY_NOTE[artifact.type];
+
+  useEffect(() => {
+    onFailureChange?.(previewFailure ?? (diagramFailure ? MERMAID_FAILURE_NOTE[diagramFailure] : undefined));
+  }, [onFailureChange, previewFailure, diagramFailure]);
 
   return (
     <Sheet

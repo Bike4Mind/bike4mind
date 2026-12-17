@@ -138,7 +138,7 @@ function PlainLines({ lines, line, mode }: { lines: string[]; line?: number; mod
  * Highlighting a file of a couple of thousand lines takes a few hundred ms in one synchronous
  * render, so the pane first draws it plain and highlights it in a deferred render after that.
  */
-const FileBody = memo(function FileBody({
+export const CodeBody = memo(function CodeBody({
   text,
   language,
   line,
@@ -392,7 +392,7 @@ export function FilePane({
         }}
         data-testid="file-pane-body"
       >
-        <FileBody text={view.text} language={languageFor(view.name)} line={view.line} mode={mode} />
+        <CodeBody text={view.text} language={languageFor(view.name)} line={view.line} mode={mode} />
       </Box>
     </Stack>
   );

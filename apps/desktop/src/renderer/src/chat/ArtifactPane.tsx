@@ -1,0 +1,295 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import Box from '@mui/joy/Box';
+import Button from '@mui/joy/Button';
+import IconButton from '@mui/joy/IconButton';
+import Stack from '@mui/joy/Stack';
+import ToggleButtonGroup from '@mui/joy/ToggleButtonGroup';
+import Tooltip from '@mui/joy/Tooltip';
+import Typography from '@mui/joy/Typography';
+import { useTheme } from '@mui/joy/styles';
+import type { ChatArtifact } from '@shared/chat';
+import { ArtifactCard, RENDERED_TYPES, SaveStatus, TYPE_LABEL } from './ArtifactCard';
+import { ArtifactPublishControl } from './ArtifactPublishControl';
+import { CodeBody } from './FilePane';
+import { CheckIcon, CloseIcon, CopyIcon, GlobeIcon, WarningIcon } from './icons';
+import { thinScrollbarSx } from './layout';
+import { ResizeHandle } from './ResizeHandle';
+import {
+  ARTIFACT_PANE_MIN_WIDTH,
+  ARTIFACT_PANE_WIDTH,
+  artifactPaneMaxWidth,
+  clampArtifactPaneWidth,
+  readArtifactPaneWidth,
+  writeArtifactPaneWidth,
+} from './artifactPaneWidth';
+import type { ArtifactVersion, SessionArtifact } from './sessionArtifacts';
+
+/** How long "Copied" stays on the button, in ms. */
+const COPIED_MS = 2000;
+
+const CODE_LANGUAGE: Record<string, string> = {
+  html: 'markup',
+  svg: 'markup',
+  react: 'jsx',
+  recharts: 'jsx',
+  python: 'python',
+};
+
+/** The Prism language for an artifact's source: its own language when it names one, else by type. */
+export function artifactLanguage(artifact: Pick<ChatArtifact, 'type' | 'language'>): string {
+  return artifact.language || CODE_LANGUAGE[artifact.type] || 'text';
+}
+
+/** "HTML \u00b7 v1 of 2", with "latest" on the newest; just the type when there is one version. */
+export function artifactSubLine(type: string, number: number, count: number): string {
+  const label = TYPE_LABEL[type] ?? type;
+  if (count <= 1) return label;
+  return [label, `v${number} of ${count}`, ...(number === count ? ['latest'] : [])].join(' \u00b7 ');
+}
+
+/** The version `shownId` names, or the latest when it is null or no longer among them. */
+export function shownVersion(entry: SessionArtifact, shownId: string | null): ArtifactVersion {
+  const latest = entry.versions[entry.versions.length - 1];
+  return (shownId && entry.versions.find(version => version.artifact.id === shownId)) || latest;
+}
+
+/**
+ * One artifact of the conversation, beside it: its drawing or its source, any of its versions.
+ * Read-only; ChatShell owns which artifact and version is open.
+ */
+export function ArtifactPane({
+  entry,
+  shownId,
+  conversation,
+  onSelect,
+  onClose,
+  onOpenInBrowser,
+}: {
+  entry: SessionArtifact;
+  /** The version to show, or null to follow the latest. */
+  shownId: string | null;
+  conversation: RefObject<HTMLElement | null>;
+  onSelect: (artifactId: string | null) => void;
+  onClose: () => void;
+  onOpenInBrowser?: (artifact: ChatArtifact) => void;
+}) {
+  const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
+  const version = shownVersion(entry, shownId);
+  const { artifact } = version;
+  const count = entry.versions.length;
+  const [width, setWidth] = useState(readArtifactPaneWidth);
+  const [dragging, setDragging] = useState(false);
+  const [limit, setLimit] = useState(() => artifactPaneMaxWidth(window.innerWidth, Number.POSITIVE_INFINITY));
+  const [pane, setPane] = useState<HTMLDivElement | null>(null);
+  const clamp = useCallback((next: number) => clampArtifactPaneWidth(next, limit), [limit]);
+  const [preferred, setPreferred] = useState<'preview' | 'code'>('preview');
+  // Keyed by id so a failure belongs to the version that had it, and switching versions clears it.
+  const [failure, setFailure] = useState<{ id: string; note: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const failureNote = failure?.id === artifact.id ? failure.note : undefined;
+  const canPreview = RENDERED_TYPES.has(artifact.type) && !failureNote;
+  const view = canPreview && preferred === 'preview' ? 'preview' : 'code';
+
+  const onFailureChange = useCallback(
+    (note: string | undefined) => {
+      setFailure(current => (note ? { id: artifact.id, note } : current?.id === artifact.id ? null : current));
+    },
+    [artifact.id]
+  );
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  // The pane and the conversation split what the sidebar and other panes leave; see FilePane.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const other = conversation.current?.getBoundingClientRect().width;
+      const own = pane?.getBoundingClientRect().width ?? 0;
+      setLimit(artifactPaneMaxWidth(window.innerWidth, other === undefined ? Number.POSITIVE_INFINITY : own + other));
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (conversation.current) observer?.observe(conversation.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [conversation, pane]);
+
+  const titleRef = useRef<HTMLDivElement>(null);
+  const shown = Math.min(width, limit);
+  const share = !failureNote && !version.mirrored && !!artifact.save;
+
+  return (
+    <Stack
+      ref={setPane}
+      role="complementary"
+      aria-label={`Artifact: ${artifact.title}`}
+      style={{ width: shown }}
+      sx={{
+        position: 'relative',
+        flexShrink: 0,
+        borderLeft: '1px solid',
+        borderColor: 'divider',
+        bgcolor: 'background.level1',
+        height: '100%',
+        minHeight: 0,
+      }}
+      data-testid="artifact-pane"
+      data-artifact-id={artifact.id}
+    >
+      <ResizeHandle
+        edge="left"
+        label="Resize artifact pane"
+        testId="artifact-pane-resize-handle"
+        width={shown}
+        min={Math.min(ARTIFACT_PANE_MIN_WIDTH, limit)}
+        max={limit}
+        defaultWidth={ARTIFACT_PANE_WIDTH}
+        clamp={clamp}
+        dragging={dragging}
+        onWidth={setWidth}
+        onCommit={writeArtifactPaneWidth}
+        onDraggingChange={setDragging}
+        sx={{ left: -5 }}
+      />
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 1.5, pt: 1.5, pb: 1 }}>
+        <Box ref={titleRef} tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none' }}>
+          <Typography level="title-sm" noWrap title={artifact.title} data-testid="artifact-pane-title">
+            {artifact.title}
+          </Typography>
+          <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="artifact-pane-subline">
+            {artifactSubLine(artifact.type, version.number, count)}
+          </Typography>
+        </Box>
+        {onOpenInBrowser && artifact.type === 'html' && (
+          <Tooltip size="sm" variant="soft" placement="bottom-end" title="Open in browser">
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              aria-label="Open in browser"
+              onClick={() => onOpenInBrowser(artifact)}
+              data-testid="artifact-pane-open-browser-btn"
+            >
+              <GlobeIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+        <Tooltip size="sm" variant="soft" placement="bottom-end" title={copied ? 'Copied' : 'Copy source'}>
+          <IconButton
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label={copied ? 'Copied' : 'Copy source'}
+            onClick={() => {
+              void navigator.clipboard?.writeText(artifact.content).then(
+                () => setCopied(true),
+                () => undefined
+              );
+            }}
+            data-testid="artifact-pane-copy-btn"
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+          </IconButton>
+        </Tooltip>
+        <Tooltip size="sm" variant="soft" placement="bottom-end" title="Close (Esc)">
+          <IconButton
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label="Close the artifact"
+            onClick={onClose}
+            data-testid="artifact-pane-close-btn"
+          >
+            <CloseIcon />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, pb: 1 }}>
+        <ToggleButtonGroup
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          value={view}
+          onChange={(_event, value) => value && setPreferred(value as 'preview' | 'code')}
+          aria-label="View"
+          data-testid="artifact-pane-view-toggle"
+        >
+          {canPreview ? (
+            <Button value="preview" data-testid="artifact-pane-preview-btn">
+              Preview
+            </Button>
+          ) : (
+            <Tooltip size="sm" variant="soft" title="This type shows as source">
+              <span>
+                <Button value="preview" disabled data-testid="artifact-pane-preview-btn">
+                  Preview
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+          <Button value="code" data-testid="artifact-pane-code-btn">
+            Code
+          </Button>
+        </ToggleButtonGroup>
+      </Stack>
+
+      {failureNote && (
+        <Stack
+          direction="row"
+          spacing={0.75}
+          role="alert"
+          sx={{ px: 1.5, pb: 1, color: 'warning.plainColor', '& svg': { flexShrink: 0, mt: '1px' } }}
+          data-testid="artifact-pane-error"
+        >
+          <WarningIcon />
+          <Typography level="body-xs" textColor="inherit" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {failureNote}
+          </Typography>
+        </Stack>
+      )}
+
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: view === 'code' ? 'auto' : 'hidden',
+          ...thinScrollbarSx,
+          borderTop: '1px solid',
+          borderColor: 'divider',
+          bgcolor: 'background.surface',
+        }}
+        data-testid="artifact-pane-body"
+      >
+        {view === 'preview' ? (
+          <ArtifactCard
+            key={artifact.id}
+            artifact={artifact}
+            fill
+            showFooter={false}
+            showPublish={false}
+            onFailureChange={onFailureChange}
+          />
+        ) : (
+          <CodeBody text={artifact.content} language={artifactLanguage(artifact)} mode={mode} />
+        )}
+      </Box>
+
+      {artifact.save && (
+        <Stack spacing={0.5} sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+          <SaveStatus artifact={artifact} />
+          {share && <ArtifactPublishControl artifact={artifact} />}
+        </Stack>
+      )}
+    </Stack>
+  );
+}

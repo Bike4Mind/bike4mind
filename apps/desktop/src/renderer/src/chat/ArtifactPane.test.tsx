@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { act, useEffect } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CssVarsProvider } from '@mui/joy/styles';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatArtifact } from '@shared/chat';
+import { desktopTheme } from '../theme';
+import { ArtifactPane, artifactSubLine } from './ArtifactPane';
+import type { ArtifactVersion, SessionArtifact } from './sessionArtifacts';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const failWith = vi.hoisted(() => ({ note: undefined as string | undefined }));
+
+vi.mock('./ArtifactCard', async importOriginal => {
+  const actual = await importOriginal<typeof import('./ArtifactCard')>();
+  return {
+    ...actual,
+    ArtifactCard: ({ onFailureChange }: { onFailureChange?: (note: string | undefined) => void }) => {
+      useEffect(() => onFailureChange?.(failWith.note), [onFailureChange]);
+      return <div data-testid="artifact-card-stub" />;
+    },
+  };
+});
+vi.mock('./ArtifactPublishControl', () => ({
+  ArtifactPublishControl: () => <div data-testid="artifact-publish-stub" />,
+}));
+
+window.matchMedia ??= ((query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener: () => {},
+  removeListener: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: () => false,
+})) as typeof window.matchMedia;
+
+const saved = { status: 'saved' } as ChatArtifact['save'];
+const artifact = (id: string, extra: Partial<ChatArtifact> = {}): ChatArtifact => ({
+  id,
+  type: 'html',
+  title: 'Landing page',
+  content: `<p>${id}</p>`,
+  mimeType: 'text/html',
+  save: saved,
+  ...extra,
+});
+
+function entryOf(artifacts: ChatArtifact[], mirrored = false): SessionArtifact {
+  const versions: ArtifactVersion[] = artifacts.map((a, index) => ({
+    artifact: a,
+    createdAt: `2026-11-18T1${index}:00:00Z`,
+    number: index + 1,
+    mirrored,
+  }));
+  const last = versions[versions.length - 1];
+  return { key: 'page', artifact: last.artifact, updatedAt: last.createdAt, versions };
+}
+
+describe('ArtifactPane', () => {
+  let root: Root;
+  let host: HTMLElement;
+
+  beforeEach(() => {
+    failWith.note = undefined;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const find = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  const get = (testId: string) => {
+    const found = find(testId);
+    if (!found) throw new Error(`no ${testId}`);
+    return found;
+  };
+
+  function renderPane(entry: SessionArtifact, props: Partial<Parameters<typeof ArtifactPane>[0]> = {}) {
+    const conversation = { current: null };
+    act(() =>
+      root.render(
+        <CssVarsProvider theme={desktopTheme}>
+          <ArtifactPane
+            entry={entry}
+            shownId={null}
+            conversation={conversation}
+            onSelect={() => {}}
+            onClose={() => {}}
+            {...props}
+          />
+        </CssVarsProvider>
+      )
+    );
+  }
+
+  it('words the sub line with the version, and just the type for a single one', () => {
+    expect(artifactSubLine('html', 2, 2)).toBe('HTML \u00b7 v2 of 2 \u00b7 latest');
+    expect(artifactSubLine('html', 1, 2)).toBe('HTML \u00b7 v1 of 2');
+    expect(artifactSubLine('react', 1, 1)).toBe('React');
+    expect(artifactSubLine('mystery', 1, 1)).toBe('mystery');
+  });
+
+  it('shows the latest version as a preview, titled and labelled', () => {
+    renderPane(entryOf([artifact('v1'), artifact('v2')]));
+    expect(get('artifact-pane').getAttribute('aria-label')).toBe('Artifact: Landing page');
+    expect(get('artifact-pane').dataset.artifactId).toBe('v2');
+    expect(get('artifact-pane-subline').textContent).toBe('HTML \u00b7 v2 of 2 \u00b7 latest');
+    expect(find('artifact-card-stub')).not.toBeNull();
+    expect(find('artifact-publish-stub')).not.toBeNull();
+  });
+
+  it('opens a source-only type on Code with Preview disabled', () => {
+    renderPane(entryOf([artifact('py', { type: 'python', content: 'print(1)' })]));
+    expect(find('artifact-card-stub')).toBeNull();
+    expect((get('artifact-pane-preview-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(get('artifact-pane-body').textContent).toContain('print(1)');
+  });
+
+  it('switches between Preview and Code', () => {
+    renderPane(entryOf([artifact('v1')]));
+    act(() => get('artifact-pane-code-btn').click());
+    expect(find('artifact-card-stub')).toBeNull();
+    expect(get('artifact-pane-body').textContent).toContain('<p>v1</p>');
+    act(() => get('artifact-pane-preview-btn').click());
+    expect(find('artifact-card-stub')).not.toBeNull();
+  });
+
+  it('falls back to Code with the reason and no Share when the drawing fails', () => {
+    failWith.note = 'The page could not be shown.';
+    renderPane(entryOf([artifact('v1')]));
+    expect(get('artifact-pane-error').textContent).toBe('The page could not be shown.');
+    expect(get('artifact-pane-error').getAttribute('role')).toBe('alert');
+    expect(find('artifact-card-stub')).toBeNull();
+    expect((get('artifact-pane-preview-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(find('artifact-publish-stub')).toBeNull();
+  });
+
+  it('offers no Share for a web-mirrored version or one never saved', () => {
+    renderPane(entryOf([artifact('v1')], true));
+    expect(find('artifact-publish-stub')).toBeNull();
+    renderPane(entryOf([artifact('v1', { save: undefined })]));
+    expect(find('artifact-publish-stub')).toBeNull();
+  });
+
+  it('copies the shown source', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { shownId: 'v1' });
+    await act(async () => get('artifact-pane-copy-btn').click());
+    expect(writeText).toHaveBeenCalledWith('<p>v1</p>');
+    expect(get('artifact-pane-copy-btn').getAttribute('aria-label')).toBe('Copied');
+  });
+
+  it('offers Open in browser for HTML only, and closes on Close', () => {
+    const onOpenInBrowser = vi.fn();
+    const onClose = vi.fn();
+    renderPane(entryOf([artifact('v1')]), { onOpenInBrowser, onClose });
+    act(() => get('artifact-pane-open-browser-btn').click());
+    expect(onOpenInBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'v1' }));
+    act(() => get('artifact-pane-close-btn').click());
+    expect(onClose).toHaveBeenCalled();
+    renderPane(entryOf([artifact('s', { type: 'svg' })]), { onOpenInBrowser });
+    expect(find('artifact-pane-open-browser-btn')).toBeNull();
+  });
+});
