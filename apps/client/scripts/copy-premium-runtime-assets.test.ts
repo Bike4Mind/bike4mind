@@ -87,6 +87,7 @@ describe('copyPremiumRuntimeAssets', () => {
     expect(fs.readFileSync(path.join(publicDir, 'a.wasm'), 'utf8')).toBe('app file');
     expect(fs.existsSync(path.join(publicDir, '.gitignore'))).toBe(false);
   });
+
   it('copies but never rewrites a public/.gitignore it did not generate', () => {
     fs.writeFileSync(path.join(publicDir, '.gitignore'), '/hand-written\n');
     addOverlayWithAssets(['a.wasm']);
