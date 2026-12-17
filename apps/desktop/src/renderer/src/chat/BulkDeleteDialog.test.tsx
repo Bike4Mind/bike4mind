@@ -111,13 +111,29 @@ describe('BulkDeleteDialog', () => {
     ]);
   });
 
-  it('says Remove when any selected chat is a web chat', async () => {
-    await mount([local('a'), local('b', { webChat: true }), local('c')]);
+  it('says Remove when every selected chat is a web chat', async () => {
+    await mount([local('a', { webChat: true }), local('b', { webChat: true }), local('c', { webChat: true })]);
     expect(element('bulk-delete-dialog').textContent).toContain('Remove 3 chats?');
     expect(element('bulk-delete-message').textContent).toBe(
       "Removes them from this computer. Web chats stay on Bike4Mind web. They won't come back on the next sync."
     );
     expect(element('bulk-delete-confirm-btn').textContent).toBe('Remove 3');
+  });
+
+  it('names both effects with counts when local and web chats are mixed', async () => {
+    await mount([local('a'), local('b', { webChat: true }), local('c')]);
+    expect(element('bulk-delete-dialog').textContent).toContain('Delete 3 chats?');
+    expect(element('bulk-delete-message').textContent).toBe(
+      "This permanently deletes 2 local chats. 1 web chat is only removed from this computer: it stays on Bike4Mind web and won't come back on the next sync."
+    );
+    expect(element('bulk-delete-confirm-btn').textContent).toBe('Delete 3');
+  });
+
+  it('pluralises the mixed wording for one local chat and several web chats', async () => {
+    await mount([local('a'), local('b', { webChat: true }), local('c', { webChat: true })]);
+    expect(element('bulk-delete-message').textContent).toBe(
+      "This permanently deletes 1 local chat. 2 web chats are only removed from this computer: they stay on Bike4Mind web and won't come back on the next sync."
+    );
   });
 
   it('offers worktree removal per inspected session, seeded on, and sends each choice', async () => {

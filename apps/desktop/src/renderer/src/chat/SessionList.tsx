@@ -49,6 +49,7 @@ import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
+import { titleMatches } from '@shared/sessionPage';
 import { reviewStatusLabel, type ReviewStatus } from '@shared/reviewStatus';
 import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
@@ -65,7 +66,7 @@ import {
 import { ImportedBadge } from './ImportedBadge';
 import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
 import { withRows } from './sessionPages';
-import { useSessionSearch, type SessionSearchFn } from './useSessionSearch';
+import { NO_SESSION_MATCHES, useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
@@ -119,6 +120,8 @@ import {
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
 import { useSidebarSelection } from './useSidebarSelection';
+
+const NO_HELD_HITS: ReadonlyMap<string, ChatSessionSummary> = new Map();
 
 /**
  * Shared by every session list in the sidebar so the four of them cannot drift apart.
@@ -1560,7 +1563,12 @@ export function SessionList({
   const dragFrame = useRef(0);
   const [nameRequest, setNameRequest] = useState<SectionNameRequest | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
-  const knownIds = useMemo(() => new Set([...sessions, ...matching].map(session => session.id)), [sessions, matching]);
+  // Selected title-search hits from pages not loaded yet, so a query change does not drop them.
+  const [heldHits, setHeldHits] = useState<ReadonlyMap<string, ChatSessionSummary>>(NO_HELD_HITS);
+  const knownIds = useMemo(
+    () => new Set([...sessions, ...matching].map(session => session.id).concat([...heldHits.keys()])),
+    [sessions, matching, heldHits]
+  );
   const {
     selected: selection,
     toggle: toggleSelected,
@@ -1576,11 +1584,36 @@ export function SessionList({
   const [bulkDeleteKeepWorktree, setBulkDeleteKeepWorktree] = useState(false);
   const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
+  // A held hit goes when it is unselected, loads into the list, or an uncapped host reply for a
+  // query its title matches leaves it out (the chat was removed). A reply missing a host is not
+  // proof of removal.
+  useEffect(() => {
+    setHeldHits(current => {
+      const loaded = new Set(sessions.map(session => session.id));
+      const settled =
+        query.trim() !== '' &&
+        remoteMatches !== NO_SESSION_MATCHES &&
+        !remoteMatches.partial &&
+        remoteMatches.sessions.length >= remoteMatches.total;
+      const replied = new Set(remoteMatches.sessions.map(session => session.id));
+      const next = new Map<string, ChatSessionSummary>();
+      for (const [id, hit] of current) {
+        if (!selection.has(id) || loaded.has(id)) continue;
+        if (settled && !replied.has(id) && titleMatches(hit, query)) continue;
+        next.set(id, hit);
+      }
+      for (const session of matching) {
+        if (selection.has(session.id) && !loaded.has(session.id)) next.set(session.id, session);
+      }
+      const same = next.size === current.size && [...next.keys()].every(id => current.has(id));
+      return same ? current : next;
+    });
+  }, [sessions, matching, selection, query, remoteMatches]);
   // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
   const selectedSessions = useMemo(() => {
-    const byId = new Map([...sessions, ...matching].map(session => [session.id, session]));
+    const byId = new Map([...heldHits.values(), ...sessions, ...matching].map(session => [session.id, session]));
     return [...byId.values()].filter(session => selection.has(session.id));
-  }, [sessions, matching, selection]);
+  }, [heldHits, sessions, matching, selection]);
   const [allDrawnSelected, setAllDrawnSelected] = useState(false);
   const requestRename = (section: SidebarSection) =>
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
@@ -1752,10 +1785,11 @@ export function SessionList({
 
   const deleteConfirmed = (targets: readonly BulkDeleteSession[], requests: BulkDeleteRequest[]) => {
     if (!onDeleteMany) return;
-    const web = targets.some(session => session.webChat);
+    // Same verb as the dialog: a mix with any local chat is a delete.
+    const removeOnly = targets.every(session => session.webChat);
     void runBatch(
       'delete',
-      web ? 'remove' : 'delete',
+      removeOnly ? 'remove' : 'delete',
       requests.map(request => request.id),
       async () => {
         try {

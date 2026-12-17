@@ -133,7 +133,7 @@ export interface SessionsController {
   /** Sessions in every listed host's whole list, loaded or not. */
   total: number;
   /** Title matches across every connected host's whole list, loaded or not, newest first. */
-  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number }>;
+  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number; partial?: boolean }>;
 }
 
 /** A user sidebar section to start a session in; see CreateSessionRequest. */
@@ -428,10 +428,12 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       const failure = answers.find(answer => answer.status === 'rejected');
       throw failure?.status === 'rejected' ? failure.reason : new Error('No host answered the search');
     }
-    if (found.length === 1) return found[0];
+    const partial = found.length < answers.length;
+    if (found.length === 1) return { ...found[0], partial };
     return {
       sessions: found.flatMap(result => result.sessions).sort(byUpdatedDesc),
       total: found.reduce((sum, result) => sum + result.total, 0),
+      partial,
     };
   }, []);
 

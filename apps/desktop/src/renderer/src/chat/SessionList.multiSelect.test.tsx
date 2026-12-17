@@ -244,6 +244,54 @@ describe('SessionList multi-select', () => {
     expect(selectedIds()).toEqual(['s1', 's2']);
   });
 
+  // An older chat found only by the host's title search: no loaded page holds it.
+  const OLD = summary('s9', 'Old report');
+  const waitForHostSearch = () => act(() => new Promise(resolve => setTimeout(resolve, 200)));
+  const hostSearch = (hasOld: () => boolean) => async (text: string) => {
+    const hit = hasOld() && OLD.title.toLowerCase().includes(text.toLowerCase());
+    return hit ? { sessions: [OLD], total: 1 } : { sessions: [], total: 0 };
+  };
+
+  it('keeps a selected search-only chat selected when the query changes and comes back', async () => {
+    await mount(SESSIONS, null, { searchSessions: hostSearch(() => true) });
+    await search('old');
+    await waitForHostSearch();
+    await clickRow('s9', PRIMARY);
+    expect(selectedIds()).toEqual(['s9']);
+    await search('two');
+    await waitForHostSearch();
+    expect(query('sidebar-selection-bar')?.textContent).toContain('1 selected');
+    await search('old');
+    await waitForHostSearch();
+    expect(selectedIds()).toEqual(['s9']);
+  });
+
+  it('drops a selected search-only chat once a host reply for a query it matches leaves it out', async () => {
+    let hasOld = true;
+    await mount(SESSIONS, null, { searchSessions: hostSearch(() => hasOld) });
+    await search('old');
+    await waitForHostSearch();
+    await clickRow('s9', PRIMARY);
+    hasOld = false;
+    await search('report');
+    await waitForHostSearch();
+    expect(query('sidebar-selection-bar')).toBeNull();
+  });
+
+  it('keeps a selected search-only chat when a host did not answer the reply that leaves it out', async () => {
+    let partial = false;
+    const searchSessions = async (text: string) =>
+      partial ? { sessions: [], total: 0, partial: true } : hostSearch(() => true)(text);
+    await mount(SESSIONS, null, { searchSessions });
+    await search('old');
+    await waitForHostSearch();
+    await clickRow('s9', PRIMARY);
+    partial = true;
+    await search('report');
+    await waitForHostSearch();
+    expect(query('sidebar-selection-bar')?.textContent).toContain('1 selected');
+  });
+
   it('shows a checkbox on every row once one is selected, and none once cleared', async () => {
     await mount();
     expect(document.querySelectorAll('[data-testid="chat-session-checkbox"]')).toHaveLength(0);
@@ -759,7 +807,22 @@ describe('SessionList multi-select', () => {
       expect(selectedIds()).toEqual(['s2']);
     });
 
-    it('says remove rather than delete when a web chat failed to go', async () => {
+    it('says remove rather than delete when only web chats were selected', async () => {
+      const web = (id: string, title: string) =>
+        summary(id, title, { importOrigin: { kind: 'b4m-web' } } as Partial<ChatSessionSummary>);
+      onDeleteMany = vi.fn(async () => ['s1']);
+      await mount([web('s1', 'One'), web('s2', 'Two'), ...SESSIONS.slice(2)]);
+      await clickRow('s1', PRIMARY);
+      await clickRow('s2', PRIMARY);
+      act(() => query('sidebar-selection-delete-btn')?.click());
+      await settle();
+      act(() => query('bulk-delete-confirm-btn')?.click());
+      await settle();
+      expect(query('sidebar-selection-error')?.textContent).toBe('Could not remove 1 of 2 chats. Try again.');
+      expect(selectedIds()).toEqual(['s1']);
+    });
+
+    it('says delete when a mixed selection of web and local chats failed to go', async () => {
       const web = summary('s1', 'One', { importOrigin: { kind: 'b4m-web' } } as Partial<ChatSessionSummary>);
       onDeleteMany = vi.fn(async () => ['s1']);
       await mount([web, ...SESSIONS.slice(1)]);
@@ -769,8 +832,7 @@ describe('SessionList multi-select', () => {
       await settle();
       act(() => query('bulk-delete-confirm-btn')?.click());
       await settle();
-      expect(query('sidebar-selection-error')?.textContent).toBe('Could not remove 1 of 2 chats. Try again.');
-      expect(selectedIds()).toEqual(['s1']);
+      expect(query('sidebar-selection-error')?.textContent).toBe('Could not delete 1 of 2 chats. Try again.');
     });
 
     it('moves only the selected chats a section can take', async () => {

@@ -94,21 +94,31 @@ export function BulkDeleteDialog({
   const count = sessions.length;
   const one = count === 1;
   const noun = one ? '1 chat' : `${count} chats`;
-  const web = sessions.some(session => session.webChat);
+  const webCount = sessions.filter(session => session.webChat).length;
+  const localCount = count - webCount;
+  // Remove only when every chat keeps a web copy; one local chat in the mix is a permanent delete.
+  const removeOnly = webCount > 0 && localCount === 0;
+  const chats = (n: number, kind: string) => `${n} ${kind} ${n === 1 ? 'chat' : 'chats'}`;
   const withWorktree = sessions.filter(session => inspections.has(session.id));
 
   return (
     <Modal open onClose={onClose}>
       <ModalDialog data-testid="bulk-delete-dialog" sx={{ maxWidth: 520 }}>
-        <DialogTitle>{web ? `Remove ${noun}?` : `Delete ${noun}?`}</DialogTitle>
+        <DialogTitle>{removeOnly ? `Remove ${noun}?` : `Delete ${noun}?`}</DialogTitle>
         <DialogContent data-testid="bulk-delete-message">
-          {web
-            ? one
-              ? "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
-              : "Removes them from this computer. Web chats stay on Bike4Mind web. They won't come back on the next sync."
-            : one
-              ? 'This permanently deletes the chat.'
-              : 'This permanently deletes the chats.'}
+          {webCount > 0 && localCount > 0
+            ? `This permanently deletes ${chats(localCount, 'local')}. ${chats(webCount, 'web')} ${
+                webCount === 1 ? 'is' : 'are'
+              } only removed from this computer: ${
+                webCount === 1 ? 'it stays' : 'they stay'
+              } on Bike4Mind web and won't come back on the next sync.`
+            : removeOnly
+              ? one
+                ? "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
+                : "Removes them from this computer. Web chats stay on Bike4Mind web. They won't come back on the next sync."
+              : one
+                ? 'This permanently deletes the chat.'
+                : 'This permanently deletes the chats.'}
           {hiddenCount > 0 && (
             <Typography level="body-sm" sx={{ mt: 1 }} data-testid="bulk-delete-hidden-note">
               {hiddenCount >= count
@@ -160,7 +170,7 @@ export function BulkDeleteDialog({
             onClick={confirm}
             data-testid="bulk-delete-confirm-btn"
           >
-            {web ? `Remove ${count}` : `Delete ${count}`}
+            {removeOnly ? `Remove ${count}` : `Delete ${count}`}
           </Button>
           <Button variant="plain" color="neutral" onClick={onClose} data-testid="bulk-delete-cancel-btn">
             Cancel
