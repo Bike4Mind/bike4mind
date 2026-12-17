@@ -96,6 +96,25 @@ export function listTranspilePackages(repoRoot = DEFAULT_REPO_ROOT) {
     .map(pkg => pkg.name);
 }
 
+/**
+ * One line per discovered overlay: whether it opts into transpilation and how many runtime assets
+ * it declares per target, so an overlay pin missing these manifest keys shows up in build logs.
+ *
+ * @param {string} [repoRoot]
+ * @returns {string[]}
+ */
+export function summarizePremiumContributions(repoRoot = DEFAULT_REPO_ROOT) {
+  return discoverPremiumPackages(repoRoot).map(pkg => {
+    const assets = Array.isArray(pkg.contributions?.runtimeAssets) ? pkg.contributions.runtimeAssets : [];
+    const counts = RUNTIME_ASSET_TARGETS.map(
+      target =>
+        `${target} ${assets.filter(asset => Array.isArray(asset?.targets) && asset.targets.includes(target)).length}`
+    );
+    const transpile = pkg.contributions?.nextTranspile === true ? 'yes' : 'no';
+    return `${pkg.name}: nextTranspile ${transpile}, runtimeAssets ${counts.join(', ')}`;
+  });
+}
+
 // `file` and `to` name one file in a package dir, public/ or a Lambda bundle root: a bare, non-dot
 // name only, so neither can climb out nor shadow a dotfile such as the generated public/.gitignore.
 function isPlainFileName(value) {

@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { discoverPremiumPackages, listTranspilePackages, resolveRuntimeAssets } from './premium-packages.mjs';
+import {
+  discoverPremiumPackages,
+  listTranspilePackages,
+  resolveRuntimeAssets,
+  summarizePremiumContributions,
+} from './premium-packages.mjs';
 
 let root: string;
 
@@ -204,5 +209,19 @@ describe('resolveRuntimeAssets', () => {
 
   it('throws on an unknown target', () => {
     expect(() => resolveRuntimeAssets(root, 'cdn' as 'public')).toThrow(/unknown runtime asset target/);
+  });
+});
+
+describe('summarizePremiumContributions', () => {
+  it('reports transpile opt-in and declared asset counts per target for every overlay', () => {
+    addOverlay('a', '@bike4mind/premium-a', {
+      nextTranspile: true,
+      runtimeAssets: [fakeAsset(), fakeAsset({ to: 'y.wasm', targets: ['lambda'] }), 'malformed'],
+    });
+    addOverlay('b', '@bike4mind/premium-b');
+    expect(summarizePremiumContributions(root)).toEqual([
+      '@bike4mind/premium-a: nextTranspile yes, runtimeAssets public 1, lambda 2',
+      '@bike4mind/premium-b: nextTranspile no, runtimeAssets public 0, lambda 0',
+    ]);
   });
 });

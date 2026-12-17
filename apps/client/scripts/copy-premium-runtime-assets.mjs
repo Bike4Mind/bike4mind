@@ -5,9 +5,9 @@
  * ./premium-packages.mjs.
  *
  * The copied names are recorded in a generated public/.gitignore, which keeps them out of git
- * and is the list `--clean` (the client's `clean` script) deletes. An asset whose name is already
- * taken by a file this script did not copy (one the app ships) is skipped, so neither a copy nor
- * a clean can touch a tracked file.
+ * and is the list `--clean` (the client's `clean` script) deletes. A git-tracked file (one the app
+ * ships) is never overwritten or deleted; an untracked file of the same name is replaced and from
+ * then on owned. When git cannot tell, only a name this script copied before is replaced.
  *
  * No-op on open-core installs. Runs via pnpm postinstall / predev / prebuild.
  */
@@ -17,7 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { resolveRuntimeAssets } from './premium-packages.mjs';
+import { resolveRuntimeAssets, summarizePremiumContributions } from './premium-packages.mjs';
 
 const LOG_PREFIX = '[copy-premium-runtime-assets]';
 const MANIFEST = '.gitignore';
@@ -106,7 +106,10 @@ export function cleanPremiumRuntimeAssets({ publicDir = DEFAULT_PUBLIC_DIR } = {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv.includes('--clean')) cleanPremiumRuntimeAssets();
-    else copyPremiumRuntimeAssets();
+    else {
+      for (const line of summarizePremiumContributions()) console.log(`${LOG_PREFIX} ${line}`);
+      copyPremiumRuntimeAssets();
+    }
   } catch (error) {
     console.error(`${LOG_PREFIX} failed:`, error);
     process.exit(1);
