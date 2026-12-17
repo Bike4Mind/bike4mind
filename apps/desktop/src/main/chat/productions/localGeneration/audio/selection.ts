@@ -6,6 +6,35 @@ export type PromptTags = {
   tempoBpm?: number;
   tempoBand?: 'slow' | 'medium' | 'fast';
   sfxKind?: (typeof SFX_KINDS)[number];
+  /** Plain words from the prompt that are not `key:value` tokens. */
+  words?: string[];
+};
+
+type SfxKind = (typeof SFX_KINDS)[number];
+
+const SFX_SYNONYMS: Record<string, SfxKind> = {
+  whoosh: 'whoosh',
+  swoosh: 'whoosh',
+  swish: 'whoosh',
+  swipe: 'whoosh',
+  transition: 'whoosh',
+  air: 'whoosh',
+  hit: 'hit',
+  impact: 'hit',
+  clink: 'hit',
+  clang: 'hit',
+  metal: 'hit',
+  ding: 'hit',
+  chime: 'hit',
+  slam: 'hit',
+  punch: 'hit',
+  click: 'click',
+  tap: 'click',
+  tick: 'click',
+  riser: 'riser',
+  build: 'riser',
+  rise: 'riser',
+  swell: 'riser',
 };
 
 const BANDS = { slow: [0, 90], medium: [90, 120], fast: [120, Infinity] } as const;
@@ -17,7 +46,13 @@ function bandOf(bpm: number): 'slow' | 'medium' | 'fast' {
 /** Reads `mood:calm`, `tempo:fast` or `tempo:96`, and `kind:whoosh` tokens out of a prompt. */
 export function parsePromptTags(prompt: string | undefined): PromptTags {
   const tags: PromptTags = { moods: [] };
-  for (const match of (prompt ?? '').toLowerCase().matchAll(/\b(mood|tempo|kind|bpm):([a-z0-9-]+)/g)) {
+  const text = (prompt ?? '').toLowerCase();
+  const words = text
+    .replace(/\b(?:mood|tempo|kind|bpm):[a-z0-9-]+/g, ' ')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (words.length > 0) tags.words = words;
+  for (const match of text.matchAll(/\b(mood|tempo|kind|bpm):([a-z0-9-]+)/g)) {
     const [, key, value] = match;
     if (key === 'mood') tags.moods.push(value);
     else if (key === 'kind' && (SFX_KINDS as readonly string[]).includes(value))
@@ -38,9 +73,12 @@ function cueAlignment(asset: MusicAsset, cuts: readonly number[]): number {
 }
 
 function scoreMusic(asset: MusicAsset, tags: PromptTags, cuts: readonly number[]): number {
+  const words = new Set(tags.words);
   let score = tags.moods.filter(mood => asset.moods.includes(mood)).length * 4;
+  score += asset.moods.filter(mood => words.has(mood) && !tags.moods.includes(mood)).length * 3;
   const known = asset.tempoBpm;
-  if (known !== undefined && tags.tempoBand && bandOf(known) === tags.tempoBand) score += 2;
+  const band = tags.tempoBand ?? tags.words?.find((w): w is 'slow' | 'medium' | 'fast' => w in BANDS);
+  if (known !== undefined && band && bandOf(known) === band) score += 2;
   if (known !== undefined && tags.tempoBpm !== undefined)
     score += Math.max(0, 2 - Math.abs(known - tags.tempoBpm) / 20);
   // Cue alignment only breaks ties between beds the tags rate equally.
@@ -50,6 +88,10 @@ function scoreMusic(asset: MusicAsset, tags: PromptTags, cuts: readonly number[]
 function scoreSfx(asset: SfxAsset, tags: PromptTags): number {
   let score = tags.sfxKind && asset.sfxKind === tags.sfxKind ? 4 : 0;
   score += tags.moods.filter(mood => asset.moods?.includes(mood)).length;
+  const words = tags.words ?? [];
+  if (!tags.sfxKind && words.some(word => SFX_SYNONYMS[word] === asset.sfxKind)) score += 4;
+  const descriptors = new Set([...asset.id.split('-'), ...(asset.moods ?? [])]);
+  score += words.filter(word => descriptors.has(word) && !tags.moods.includes(word)).length;
   return score;
 }
 

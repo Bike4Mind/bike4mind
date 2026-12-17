@@ -123,6 +123,21 @@ describe('tag selection', () => {
     expect(selectAsset(assets, 'sfx', parsePromptTags('kind:riser'))).toBeUndefined();
   });
 
+  it('matches plain keywords against effect kinds and tags', () => {
+    const { assets } = makeManifest();
+    expect(selectAsset(assets, 'sfx', parsePromptTags('metal impact'))?.id).toBe('fx-hit');
+    expect(selectAsset(assets, 'sfx', parsePromptTags('fast whoosh'))?.id).toBe('fx-whoosh');
+    expect(selectAsset(assets, 'sfx', parsePromptTags('a swoosh transition'))?.id).toBe('fx-whoosh');
+    expect(selectAsset(assets, 'sfx', parsePromptTags('kind:whoosh impact'))?.id).toBe('fx-whoosh');
+  });
+
+  it('lets a mood or tempo word in free text steer the music bed', () => {
+    const { assets } = makeManifest();
+    expect(selectAsset(assets, 'music', parsePromptTags('energetic montage'))?.id).toBe('bed-upbeat');
+    expect(selectAsset(assets, 'music', parsePromptTags('a fast cut'))?.id).toBe('bed-upbeat');
+    expect(selectAsset(assets, 'music', parsePromptTags('slow and calm'))?.id).toBe('bed-calm');
+  });
+
   it('rejects duplicate ids and non-CC0 licences', () => {
     const m = makeManifest();
     expect(() => parseAudioManifest({ ...m, assets: [m.assets[0], m.assets[0]] })).toThrow(/Duplicate/);
