@@ -1883,6 +1883,11 @@ export class ChatService {
         this.deps.logger.warn(`CHAT: could not delete a temporary chat: ${String(error)}`)
       );
     }
+    if (!ids) {
+      await this.deps.store
+        .removeTemporaryInOtherScopes()
+        .catch(error => this.deps.logger.warn(`CHAT: could not delete a temporary chat: ${String(error)}`));
+    }
   }
 
   /** A Chat session that directs a Studio production; see ChatSession.productionId. */

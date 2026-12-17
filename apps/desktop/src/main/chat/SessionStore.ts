@@ -493,6 +493,9 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   /** One preparation - the mkdir, and the legacy migration - per scope directory, not per call. */
   private readonly prepared = new Map<string, Promise<string>>();
 
+  /** Temporary sessions created in this run and the folder each one lives in. */
+  private readonly createdTemporary = new Map<string, string>();
+
   /** The scope directory last resolved, for id-addressed operations only. See `directoryFor`. */
   private lastDirectory: string | null = null;
 
@@ -617,7 +620,10 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     if (leftover) {
       void this.indexedSummaries(directory)
         .then(summaries => {
-          const ids = summaries.filter(summary => summary.temporary).map(summary => summary.id);
+          // One created in this run is open now, not left behind by an earlier one.
+          const ids = summaries
+            .filter(summary => summary.temporary && !this.createdTemporary.has(summary.id))
+            .map(summary => summary.id);
           if (ids.length > 0) leftover(ids);
         })
         .catch(error => console.warn(`SESSIONS: could not look for leftover temporary chats: ${String(error)}`));
@@ -793,6 +799,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     session.studioWorkspaceId = family?.workspaceId ?? session.id;
     session.studioRootSessionId = family?.rootSessionId ?? session.id;
     await this.write(directory, session);
+    if (session.temporary) this.createdTemporary.set(session.id, directory);
     return summarizeSession(session);
   }
 
@@ -1084,6 +1091,17 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const directory = await this.directoryFor(true);
     if (!directory) return [];
     return (await this.indexedSummaries(directory)).filter(summary => summary.temporary).map(summary => summary.id);
+  }
+
+  /** Deletes this run's temporary chats that live in another account's folder than the signed-in one. */
+  async removeTemporaryInOtherScopes(): Promise<void> {
+    const current = await this.directoryFor(true).catch(() => null);
+    for (const [id, directory] of [...this.createdTemporary]) {
+      this.createdTemporary.delete(id);
+      if (directory === current) continue;
+      await rm(this.filePath(directory, id), { force: true });
+      await rm(this.sessionWritesPath(directory, id), { force: true });
+    }
   }
 
   /**
