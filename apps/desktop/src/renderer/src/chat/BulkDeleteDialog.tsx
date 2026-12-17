@@ -23,19 +23,20 @@ export type BulkDeleteSession = {
 export type BulkDeleteRequest = { id: string; removeWorktree: boolean };
 
 /**
- * The bulk counterpart of DeleteSessionDialog. Each session is deleted alone, so a nested session
- * whose parent is not selected moves to the top level; worktree cleanup is offered per session.
+ * The bulk counterpart of DeleteSessionDialog. Each session is deleted alone, so the unselected
+ * nested sessions of a selected parent move to the top level; worktree cleanup is offered per session.
  */
 export function BulkDeleteDialog({
   sessions,
+  hiddenCount = 0,
   defaultRemoveWorktree = true,
-  busy = false,
   onConfirm,
   onClose,
 }: {
   sessions: readonly BulkDeleteSession[];
+  /** Selected sessions the sidebar is not drawing (a search or a closed group hides them). */
+  hiddenCount?: number;
   defaultRemoveWorktree?: boolean;
-  busy?: boolean;
   onConfirm: (requests: BulkDeleteRequest[]) => void;
   onClose: () => void;
 }) {
@@ -108,6 +109,15 @@ export function BulkDeleteDialog({
             : one
               ? 'This permanently deletes the chat.'
               : 'This permanently deletes the chats.'}
+          {hiddenCount > 0 && (
+            <Typography level="body-sm" sx={{ mt: 1 }} data-testid="bulk-delete-hidden-note">
+              {hiddenCount >= count
+                ? one
+                  ? 'This chat is not shown in the list right now.'
+                  : 'None of these chats are shown in the list right now.'
+                : `${hiddenCount} of these chats ${hiddenCount === 1 ? 'is' : 'are'} not shown in the list right now.`}
+            </Typography>
+          )}
         </DialogContent>
         {withWorktree.length > 0 && (
           <Stack gap={1} data-testid="bulk-delete-worktrees">
@@ -146,7 +156,6 @@ export function BulkDeleteDialog({
             variant="solid"
             color="danger"
             disabled={loading}
-            loading={busy}
             onClick={confirm}
             data-testid="bulk-delete-confirm-btn"
           >

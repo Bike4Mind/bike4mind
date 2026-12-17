@@ -59,10 +59,12 @@ async function mount(
     inspections = {},
     defaultRemoveWorktree,
     inspectError,
+    hiddenCount,
   }: {
     inspections?: Record<string, SessionWorktreeRemoval | null>;
     defaultRemoveWorktree?: boolean;
     inspectError?: string;
+    hiddenCount?: number;
   } = {}
 ) {
   const onConfirm = vi.fn<(requests: BulkDeleteRequest[]) => void>();
@@ -81,6 +83,7 @@ async function mount(
         <BulkDeleteDialog
           sessions={sessions}
           defaultRemoveWorktree={defaultRemoveWorktree}
+          hiddenCount={hiddenCount}
           onConfirm={onConfirm}
           onClose={onClose}
         />
@@ -163,6 +166,18 @@ describe('BulkDeleteDialog', () => {
     expect(element('bulk-delete-confirm-btn').hasAttribute('disabled')).toBe(false);
     await act(async () => element('bulk-delete-confirm-btn').click());
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([{ id: 'a', removeWorktree: false }]);
+  });
+
+  it('says how many of the chats the list is not showing', async () => {
+    await mount([local('a'), local('b'), local('c')], { hiddenCount: 2 });
+    expect(element('bulk-delete-hidden-note').textContent).toBe(
+      '2 of these chats are not shown in the list right now.'
+    );
+  });
+
+  it('says so when none of the chats are shown', async () => {
+    await mount([local('a'), local('b')], { hiddenCount: 2 });
+    expect(element('bulk-delete-hidden-note').textContent).toBe('None of these chats are shown in the list right now.');
   });
 
   it('uses singular copy for one web chat', async () => {

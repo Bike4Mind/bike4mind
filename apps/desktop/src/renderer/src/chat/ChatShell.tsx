@@ -2205,10 +2205,12 @@ export function ChatShell({
   // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
   const onDeleteMany = useCallback(
     async (requests: readonly { id: string; removeWorktree: boolean }[]) => {
+      // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
+      const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
       const results = await Promise.allSettled(
-        requests.map(({ id, removeWorktree }) => onDelete(id, removeWorktree, [], [], { quiet: true }))
+        starting.map(({ id, removeWorktree }) => onDelete(id, removeWorktree, [], [], { quiet: true }))
       );
-      return requests.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      return starting.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
     },
     [onDelete]
   );

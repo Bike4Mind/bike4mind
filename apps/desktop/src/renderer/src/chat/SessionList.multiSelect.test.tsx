@@ -419,6 +419,129 @@ describe('SessionList multi-select', () => {
     expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2'], 'w');
   });
 
+  it('dropping a selected row outside any section takes the whole selection out of its section', async () => {
+    const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+    await mount(SESSIONS, null, {
+      userSections: { sections: [{ id: 'w', name: 'Work' }], assignments: { s1: 'w', s2: 'w' } },
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany,
+        createWith: async () => [],
+      },
+    });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { getData: () => 's1', types: [] } });
+    act(() => {
+      row('s3').dispatchEvent(drop);
+    });
+    await settle();
+    expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2'], null);
+  });
+
+  it('ignores the row menu and a drop while a batch is still running', async () => {
+    let finish: (failed: string[]) => void = () => {};
+    const onArchiveMany = vi.fn(() => new Promise<string[]>(resolve => (finish = resolve)));
+    const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+    await mount(SESSIONS, null, {
+      onArchiveMany,
+      userSections: { sections: [{ id: 'w', name: 'Work' }], assignments: { s4: 'w' } },
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany,
+        createWith: async () => [],
+      },
+    });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => query('sidebar-selection-archive-btn')?.click());
+    await settle();
+
+    await openRowMenu('s2');
+    act(() => query('chat-bulk-archive-btn')?.click());
+    await settle();
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { getData: () => 's1', types: [] } });
+    act(() => {
+      row('s4').dispatchEvent(drop);
+    });
+    await settle();
+    expect(onArchiveMany).toHaveBeenCalledTimes(1);
+    expect(moveMany).not.toHaveBeenCalled();
+
+    await act(async () => finish([]));
+    expect(selectedIds()).toEqual([]);
+  });
+
+  it('counts only the chats Archive would change in a mixed selection', async () => {
+    await mount([summary('s1', 'One', { archived: true }), ...SESSIONS.slice(1)]);
+    act(() => query('sidebar-archived-btn')?.click());
+    await settle();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    await clickRow('s3', PRIMARY);
+    await openRowMenu('s2');
+    expect(query('chat-bulk-archive-btn')?.textContent).toContain('Archive 2 chats');
+    expect(query('chat-bulk-delete-btn')?.textContent).toContain('Delete 3 chats');
+  });
+
+  it('bulk Delete says how many selected chats a search is hiding', async () => {
+    await mount();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => query('sidebar-selection-delete-btn')?.click());
+    await settle();
+    expect(query('bulk-delete-hidden-note')).toBeNull();
+    act(() => query('bulk-delete-cancel-btn')?.click());
+    await settle();
+
+    await search('Two');
+    act(() => query('sidebar-selection-delete-btn')?.click());
+    await settle();
+    expect(query('bulk-delete-dialog')?.textContent).toContain('Delete 2 chats?');
+    expect(query('bulk-delete-hidden-note')?.textContent).toBe('1 of these chats is not shown in the list right now.');
+  });
+
+  it('New section from the bar creates it with the movable selected chats', async () => {
+    const createWith = vi.fn<(name: string, ids: readonly string[]) => Promise<string[]>>(async () => ['s3']);
+    await mount([summary('s1', 'One', { pinned: true }), ...SESSIONS.slice(1)], null, {
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany: async () => [],
+        createWith,
+      },
+    });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    await clickRow('s3', PRIMARY);
+    act(() => query('sidebar-selection-move-btn')?.click());
+    await settle();
+    act(() => query('sidebar-selection-new-section-btn')?.click());
+    await settle();
+    const input = query('section-name-input') as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      setValue?.call(input, 'Later');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settle();
+    act(() => query('section-name-submit-btn')?.click());
+    await settle();
+    expect(createWith).toHaveBeenCalledExactlyOnceWith('Later', ['s2', 's3']);
+    expect(query('sidebar-selection-error')?.textContent).toBe('Could not move 1 of 2 chats. Try again.');
+    expect(selectedIds()).toEqual(['s3']);
+  });
+
   it('bulk Archive archives every selected session', async () => {
     await mount();
     await clickRow('s2', PRIMARY);

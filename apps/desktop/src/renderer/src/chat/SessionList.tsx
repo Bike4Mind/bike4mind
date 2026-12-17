@@ -452,6 +452,8 @@ interface RowProps extends NestProps {
   batchCount?: number;
   /** Selected chats a section can take (not pinned, not archived); Move is disabled at 0. */
   batchMovable?: number;
+  /** Selected chats the bulk Archive/Unarchive item would change. */
+  batchArchivable?: number;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
   bulkUnarchive?: boolean;
 }
@@ -513,12 +515,14 @@ function MoveToItems({
 function BulkItems({
   count,
   movable,
+  archivable,
   unarchive,
   actions,
   onMove,
 }: {
   count: number;
   movable: number;
+  archivable: number;
   unarchive: boolean;
   actions: RowActions;
   onMove: (event: SyntheticEvent) => void;
@@ -531,7 +535,7 @@ function BulkItems({
         data-shortcut="A"
         aria-keyshortcuts="A"
       >
-        <Box sx={{ flex: 1 }}>{`${unarchive ? 'Unarchive' : 'Archive'} ${count} chats`}</Box>
+        <Box sx={{ flex: 1 }}>{`${unarchive ? 'Unarchive' : 'Archive'} ${archivable} chats`}</Box>
         <MenuShortcut letter="A" />
       </MenuItem>
       <MenuItem
@@ -694,6 +698,7 @@ const SessionRow = memo(function SessionRow({
   bulk = false,
   batchCount = 0,
   batchMovable = 0,
+  batchArchivable = 0,
   bulkUnarchive = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -807,6 +812,7 @@ const SessionRow = memo(function SessionRow({
                   <BulkItems
                     count={batchCount}
                     movable={batchMovable}
+                    archivable={batchArchivable}
                     unarchive={bulkUnarchive}
                     actions={actions}
                     onMove={event => {
@@ -1565,6 +1571,7 @@ export function SessionList({
   } = useSidebarSelection({ mode, signedIn, knownIds });
   const sidebarRoot = useRef<HTMLDivElement>(null);
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<BulkDeleteSession[] | null>(null);
+  const [bulkDeleteHidden, setBulkDeleteHidden] = useState(0);
   const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
@@ -1663,12 +1670,13 @@ export function SessionList({
     [refHits, sections, importedShown, isFolded]
   );
 
-  // Read inside the key handler so the listener is bound once rather than rebuilt on every
-  // keystroke in the search box, which re-orders this list. The row actions read it for the
-  // same reason: the shell hands down fresh callbacks on every render, and passing those to
-  // the rows would redraw all of them each time.
   // Drawn rows are only known once they are in the DOM; setting the same value again is a no-op.
+  // With nothing selected the bar is not mounted, so the DOM scan is skipped.
   useLayoutEffect(() => {
+    if (selection.size === 0) {
+      setAllDrawnSelected(false);
+      return;
+    }
     const rows = drawnRowIds(scrollRoot);
     setAllDrawnSelected(rows.length > 0 && rows.every(id => selection.has(id)));
   });
@@ -1677,6 +1685,12 @@ export function SessionList({
   const movableIds = selectedSessions
     .filter(session => !session.pinned && !session.archived)
     .map(session => session.id);
+  const archivableIds = selectedSessions
+    .filter(session => !!session.archived === selectionAllArchived)
+    .map(session => session.id);
+  // Guards every batch entry point (bar, row menu, drop): parallel moveSession writes race, and
+  // the first batch to settle would otherwise re-enable the bar and drop the other's selection.
+  const batchRunning = useRef(false);
 
   /** Keeps only the failures selected, so Try again acts on just those. */
   const runBatch = async (
@@ -1685,7 +1699,8 @@ export function SessionList({
     ids: string[],
     run: () => Promise<string[]>
   ) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || batchRunning.current) return;
+    batchRunning.current = true;
     setBatchBusy(kind);
     setBatchError(null);
     let failed: string[];
@@ -1695,6 +1710,7 @@ export function SessionList({
       console.error(`Could not ${verb} the selected chats`, cause);
       failed = ids;
     }
+    batchRunning.current = false;
     keepSelected(failed);
     setBatchBusy(null);
     if (failed.length > 0) setBatchError(`Could not ${verb} ${failed.length} of ${ids.length} chats. Try again.`);
@@ -1704,16 +1720,11 @@ export function SessionList({
   const archiveSelected = () => {
     const archive = !selectionAllArchived;
     const changing = selectedSessions.filter(session => !!session.archived !== archive);
-    void runBatch(
-      'archive',
-      archive ? 'archive' : 'unarchive',
-      changing.map(session => session.id),
-      async () => {
-        if (onArchiveMany) return onArchiveMany(changing, archive);
-        for (const session of changing) onToggleArchived(session);
-        return [];
-      }
-    );
+    void runBatch('archive', archive ? 'archive' : 'unarchive', archivableIds, async () => {
+      if (onArchiveMany) return onArchiveMany(changing, archive);
+      for (const session of changing) onToggleArchived(session);
+      return [];
+    });
   };
 
   const moveSelected = (sectionId: string | null) => {
@@ -1723,8 +1734,10 @@ export function SessionList({
 
   // Host capabilities are read once at open, not subscribed: the sidebar should not re-render on every host push.
   const requestDeleteSelected = () => {
-    if (!onDeleteMany || selectedSessions.length === 0) return;
+    if (!onDeleteMany || selectedSessions.length === 0 || batchRunning.current) return;
     const hosts = hostRegistry.entries();
+    const drawn = new Set(drawnRowIds(scrollRoot));
+    setBulkDeleteHidden(selectedSessions.filter(session => !drawn.has(session.id)).length);
     setBulkDeleteTargets(
       selectedSessions.map(session => ({
         id: session.id,
@@ -1748,6 +1761,10 @@ export function SessionList({
 
   const requestBatchSection = () => setNameRequest({ kind: 'create', sessionIds: movableIds });
 
+  // Read inside the key handler so the listener is bound once rather than rebuilt on every
+  // keystroke in the search box, which re-orders this list. The row actions read it for the
+  // same reason: the shell hands down fresh callbacks on every render, and passing those to
+  // the rows would redraw all of them each time.
   const latest = {
     archiveSelected,
     moveSelected,
@@ -1860,6 +1877,7 @@ export function SessionList({
       bulk: bulk && chosen,
       batchCount: selection.size,
       batchMovable: movableIds.length,
+      batchArchivable: archivableIds.length,
       bulkUnarchive: selectionAllArchived && chosen,
     };
   };
@@ -2518,6 +2536,7 @@ export function SessionList({
       {bulkDeleteTargets && (
         <BulkDeleteDialog
           sessions={bulkDeleteTargets}
+          hiddenCount={bulkDeleteHidden}
           onConfirm={requests => {
             deleteConfirmed(bulkDeleteTargets, requests);
             setBulkDeleteTargets(null);
