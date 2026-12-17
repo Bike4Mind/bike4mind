@@ -143,7 +143,14 @@ function stubBridge({
       host: chatBackedHostBridge(),
       chat: quietBridge({
         listSessions: async () => [session],
-        getSession: async () => ({ ...session, messageCount: messages.length, messages, replyInFlight }) as ChatSession,
+        getSession: async (id?: string) =>
+          ({
+            ...session,
+            ...(id === 'new-temporary' ? { id, temporary: true } : {}),
+            messageCount: messages.length,
+            messages,
+            replyInFlight,
+          }) as ChatSession,
         getQueuedMessages: async () => queued,
         ...(onQueueChanged && { onQueueChanged }),
         getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
@@ -656,6 +663,24 @@ describe('temporary chat', () => {
     expect(createSession).toHaveBeenCalledTimes(1);
     expect(createSession.mock.calls[0][0]).toMatchObject({ temporary: true });
     expect(createSession.mock.calls[0][0]).not.toHaveProperty('web');
+  });
+
+  it('keeps the new temporary chat open after the first send even though the list never shows it', async () => {
+    createSession.mockResolvedValue({
+      session: { ...summary('chat', HOSTED), id: 'new-temporary', temporary: true },
+    });
+    await openNewChat();
+    await click(toggle());
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(composer(), 'hello');
+      composer()?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(document.querySelector('[data-testid="chat-send-btn"]'));
+    await act(async () => undefined);
+
+    expect(chip()?.textContent).toContain('Temporary');
+    expect(leaveTemporarySession).not.toHaveBeenCalled();
   });
 
   it('marks a started temporary chat with a chip instead of the toggle', async () => {
