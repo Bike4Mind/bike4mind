@@ -33,7 +33,10 @@ export function decodeWav(bytes: Uint8Array): PcmAudio {
       };
     } else if (id === 'data') {
       if (!format) throw new Error('WAV data before fmt chunk');
-      if (format.code !== 1 || format.bits !== 16) throw new Error('Only 16-bit PCM WAV is supported');
+      if (format.code === 0xfffe)
+        throw new Error('This WAV uses the extensible format, which is not supported; re-export it as 16-bit PCM');
+      if (format.code !== 1) throw new Error('Only uncompressed 16-bit PCM WAV is supported');
+      if (format.bits !== 16) throw new Error(`${format.bits}-bit WAV is not supported; re-export it as 16-bit PCM`);
       if (format.channels < 1 || format.sampleRate < 1) throw new Error('Invalid WAV format');
       const length = Math.min(size, bytes.length - body);
       const count = Math.floor(length / 2 / format.channels) * format.channels;
@@ -77,7 +80,7 @@ export function encodeWav(audio: PcmAudio): Uint8Array {
 export function trimWithFadeOut(
   audio: PcmAudio,
   seconds: number,
-  options: { fadeOutSeconds: number; loop: boolean }
+  options: { fadeOutSeconds: number; loop: boolean; loopCrossfadeSeconds?: number }
 ): PcmAudio {
   const sourceFrames = frameCount(audio);
   if (sourceFrames === 0) throw new Error('Audio is empty');
@@ -85,10 +88,22 @@ export function trimWithFadeOut(
   const frames = options.loop ? wanted : Math.min(wanted, sourceFrames);
   const { channels } = audio;
   const samples = new Int16Array(frames * channels);
+  const crossfade = options.loop ? Math.round((options.loopCrossfadeSeconds ?? 0) * audio.sampleRate) : 0;
+  // Each pass starts `crossfade` frames early, blending the previous pass's tail into the new head.
+  const period = crossfade > 0 && sourceFrames > crossfade * 2 ? sourceFrames - crossfade : sourceFrames;
+  const blend = period < sourceFrames ? crossfade : 0;
   for (let frame = 0; frame < frames; frame++) {
-    const from = (frame % sourceFrames) * channels;
-    for (let channel = 0; channel < channels; channel++)
-      samples[frame * channels + channel] = audio.samples[from + channel];
+    const position = frame % period;
+    const from = position * channels;
+    const seam = blend > 0 && frame >= period && position < blend;
+    const mix = seam ? position / blend : 1;
+    const tail = (period + position) * channels;
+    for (let channel = 0; channel < channels; channel++) {
+      const head = audio.samples[from + channel];
+      samples[frame * channels + channel] = seam
+        ? Math.round(head * mix + audio.samples[tail + channel] * (1 - mix))
+        : head;
+    }
   }
 
   const fadeFrames = Math.min(frames, Math.round(options.fadeOutSeconds * audio.sampleRate));

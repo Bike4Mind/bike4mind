@@ -10,7 +10,7 @@ import { audioLibrary, type AudioLibrary } from './library';
 import { parsePromptTags, selectAsset } from './selection';
 import { decodeWav, durationOf, encodeWav, trimWithFadeOut } from './wav';
 
-const FADE_OUT_SECONDS = 2;
+const LOOP_CROSSFADE_SECONDS = 0.05;
 
 function cutPoints(options: Record<string, unknown> | undefined): number[] {
   const raw = options?.cutPointsSeconds;
@@ -41,7 +41,8 @@ export function createMusicGenerator(library: AudioLibrary = audioLibrary): Loca
       const source = await library.ensureAsset(asset, request.signal);
       request.signal.throwIfAborted();
       const trimmed = trimWithFadeOut(decodeWav(await readFile(source)), request.durationSeconds, {
-        fadeOutSeconds: FADE_OUT_SECONDS,
+        fadeOutSeconds: 0,
+        loopCrossfadeSeconds: LOOP_CROSSFADE_SECONDS,
         loop: true,
       });
       request.signal.throwIfAborted();

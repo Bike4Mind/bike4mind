@@ -159,6 +159,32 @@ describe('trimming', () => {
     expect(durationOf(trimWithFadeOut(tone(1), 2.5, { fadeOutSeconds: 0.2, loop: false }))).toBe(1);
   });
 
+  it('crossfades the loop seam so a looped bed does not click', () => {
+    const ramp: PcmAudio = { sampleRate: RATE, channels: 1, samples: Int16Array.from({ length: 1000 }, (_, i) => i * 10) };
+    const maxStep = (audio: PcmAudio) =>
+      Math.max(...Array.from(audio.samples.slice(1), (v, i) => Math.abs(v - audio.samples[i])));
+    const hard = trimWithFadeOut(ramp, 2.5, { fadeOutSeconds: 0, loop: true });
+    const soft = trimWithFadeOut(ramp, 2.5, { fadeOutSeconds: 0, loop: true, loopCrossfadeSeconds: 0.05 });
+    expect(maxStep(hard)).toBeGreaterThan(5000);
+    expect(maxStep(soft)).toBeLessThan(500);
+    expect(durationOf(soft)).toBe(2.5);
+  });
+
+  it('does not bake a fade into a looped music bed', async () => {
+    const result = await createMusicGenerator(makeLibrary()).generate(request({ prompt: 'mood:calm', durationSeconds: 2 }));
+    const out = decodeWav(await readFile(result.path));
+    expect(out.samples[out.samples.length - 1]).toBe(5000);
+  });
+
+  it('rejects extensible and 24-bit WAV with a clear error', () => {
+    const extensible = encodeWav(tone(0.1));
+    new DataView(extensible.buffer).setUint16(20, 0xfffe, true);
+    expect(() => decodeWav(extensible)).toThrow(/extensible/);
+    const deep = encodeWav(tone(0.1));
+    new DataView(deep.buffer).setUint16(34, 24, true);
+    expect(() => decodeWav(deep)).toThrow(/24-bit/);
+  });
+
   it('round-trips through WAV encoding', () => {
     const decoded = decodeWav(encodeWav(tone(0.1, -123)));
     expect(decoded.sampleRate).toBe(RATE);
@@ -203,12 +229,24 @@ describe('probe and generation', () => {
     await expect(createMusicGenerator(bad).generate(request({ prompt: 'mood:calm' }))).rejects.toThrow(/checksum/);
   });
 
-  it('copies the matching sound effect', async () => {
+  it('keeps the full matching sound effect when no shorter length is asked for', async () => {
     const result = await createSoundEffectsGenerator(makeLibrary()).generate(
       request({ step: 'soundEffects', prompt: 'kind:hit', shotId: 's1' })
     );
     expect(result.durationSeconds).toBe(0.25);
     expect(result.path).toContain('fx-hit');
+    expect(sha(await readFile(result.path))).toBe(sha(hitBytes));
+  });
+
+  it('trims a sound effect to the requested duration with a short fade-out', async () => {
+    const result = await createSoundEffectsGenerator(makeLibrary()).generate(
+      request({ step: 'soundEffects', prompt: 'kind:whoosh', shotId: 's1', durationSeconds: 0.2 })
+    );
+    expect(result.durationSeconds).toBe(0.2);
+    const out = decodeWav(await readFile(result.path));
+    expect(durationOf(out)).toBe(0.2);
+    expect(out.samples[0]).toBe(10000);
+    expect(out.samples[out.samples.length - 1]).toBe(0);
   });
 
   it('keeps a shot id with path characters inside the work dir', async () => {

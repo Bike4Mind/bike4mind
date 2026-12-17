@@ -1,4 +1,4 @@
-import { copyFile, readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   LocalGenerationRequest,
@@ -8,7 +8,9 @@ import type {
 } from '../LocalGenerator';
 import { audioLibrary, type AudioLibrary } from './library';
 import { parsePromptTags, selectAsset } from './selection';
-import { decodeWav, durationOf } from './wav';
+import { decodeWav, durationOf, encodeWav, trimWithFadeOut } from './wav';
+
+const FADE_OUT_SECONDS = 0.05;
 
 export function createSoundEffectsGenerator(library: AudioLibrary = audioLibrary): LocalGenerator {
   return {
@@ -30,8 +32,18 @@ export function createSoundEffectsGenerator(library: AudioLibrary = audioLibrary
       request.signal.throwIfAborted();
       const shot = (request.shotId ?? 'shot').replace(/[^A-Za-z0-9_-]/g, '_');
       const path = join(request.workDir, `sfx-${shot}-${asset.id}.wav`);
-      await copyFile(source, path);
-      return { path, mimeType: 'audio/wav', durationSeconds: durationOf(decodeWav(await readFile(path))) };
+      const bytes = await readFile(source);
+      const decoded = decodeWav(bytes);
+      if (request.durationSeconds > 0 && request.durationSeconds < durationOf(decoded)) {
+        const trimmed = trimWithFadeOut(decoded, request.durationSeconds, {
+          fadeOutSeconds: FADE_OUT_SECONDS,
+          loop: false,
+        });
+        await writeFile(path, encodeWav(trimmed));
+        return { path, mimeType: 'audio/wav', durationSeconds: durationOf(trimmed) };
+      }
+      await writeFile(path, bytes);
+      return { path, mimeType: 'audio/wav', durationSeconds: durationOf(decoded) };
     },
   };
 }
