@@ -120,15 +120,21 @@ export class LocalHistory {
 
   /**
    * The ids among `sessions` whose message row is missing, older than the chat, or written before
-   * rows carried a mode, so a backfill re-reads only those.
+   * rows carried a mode, so a backfill re-reads only those. Once the scope is at MAX_ENTRIES, a
+   * chat older than its oldest row is skipped: prune would drop it right after the write.
    */
   staleSessionIds(expectedScope: string | null, sessions: readonly { id: string; updatedAt: string }[]): string[] {
     if (!expectedScope || this.scope() !== expectedScope) return [];
     const read = this.db.prepare("SELECT captured_at, mode FROM entries WHERE id = ? AND kind = 'session'");
+    const fill = this.db
+      .prepare('SELECT COUNT(*) AS entries, MIN(captured_at) AS oldest FROM entries WHERE scope = ?')
+      .get(expectedScope) as { entries: number; oldest: string | null };
+    const cutoff = fill.entries >= MAX_ENTRIES ? fill.oldest : null;
     return sessions
       .filter(session => {
         const row = read.get(`${expectedScope}:session:${session.id}`) as
           { captured_at: string; mode: string } | undefined;
+        if (!row && cutoff !== null && session.updatedAt < cutoff) return false;
         return !row || row.captured_at !== session.updatedAt || row.mode === '';
       })
       .map(session => session.id);

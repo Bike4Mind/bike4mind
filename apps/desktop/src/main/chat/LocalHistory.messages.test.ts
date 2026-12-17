@@ -115,6 +115,27 @@ describe('LocalHistory message search', () => {
     }
   });
 
+  it('does not name chats the entry cap would prune right away, so a full index settles', () => {
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'a',
+      undefined,
+      () => true
+    );
+    const at = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+    const sessions = Array.from({ length: 10_050 }, (_, i) => ({ id: `c${i}`, updatedAt: at(i) }));
+    history.captureMany(
+      sessions.map(({ id, updatedAt }) => chat(id, { updatedAt })),
+      'a',
+      history.revision()
+    );
+    expect(history.state()).toEqual({ entries: 10_000 });
+    expect(history.staleSessionIds('a', sessions)).toEqual([]);
+    // A chat newer than the oldest kept row would stay, so it is still named.
+    expect(history.staleSessionIds('a', [{ id: 'new', updatedAt: at(20_000) }])).toEqual(['new']);
+    history.close();
+  });
+
   it('names chats whose row is missing, out of date, or from before modes', () => {
     const history = new LocalHistory(
       ':memory:',
