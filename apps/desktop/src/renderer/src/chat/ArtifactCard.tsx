@@ -77,7 +77,7 @@ export const SOURCE_ONLY_NOTE: Record<string, string> = {
  * SOURCE_ONLY_NOTE because the type is a rendered one: something specific went wrong, and
  * "open it in the web app" is only the right advice for one of the two reasons.
  */
-const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
+export const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
   invalid: 'This diagram could not be drawn - mermaid could not read its source.',
   'html-labels': 'This kind of diagram renders in the web app.',
 };

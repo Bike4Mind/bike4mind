@@ -1,22 +1,18 @@
 import { memo, useMemo, type ComponentProps } from 'react';
 import Box from '@mui/joy/Box';
-import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import type { ChatImageRef } from '@shared/chat';
-import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton } from '../CopyMessageButton';
 import { ExternalLink } from '../ExternalLink';
 import { FilePathLink } from '../FilePathLink';
 import { useImageMenu } from '../ImageContextMenu';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
-import { fastRenderer } from './highlightElements';
-import { codeBlockSx, markdownSx } from './markdownSx';
+import { CodeBlock, UNKNOWN_LANGUAGE } from './CodeBlock';
+import { markdownSx } from './markdownSx';
 import { closeOpenFence } from './streamingMarkdown';
-import { SYNTAX_THEMES } from './syntaxTheme';
 
 /**
  * Module-level so their identity never changes: react-markdown rebuilds its whole pipeline
@@ -38,89 +34,6 @@ const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
 const REHYPE_PLUGINS = [rehypeSanitize, rehypeFilePaths];
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
-
-/** What a fence with no language hint is highlighted as; it earns no label. */
-const UNKNOWN_LANGUAGE = 'text';
-
-/**
- * The toolbar as a whole is what hides, background included: hidden, it would still paint over
- * the end of the first line and catch clicks there. It stays up while the copy button is
- * reporting an outcome, as revealCopyButtonSx keeps a message's button up.
- */
-const TOOLBAR_CLASS = 'b4m-codeblock-toolbar';
-const revealToolbarSx = {
-  [`& .${TOOLBAR_CLASS}`]: { opacity: 0, pointerEvents: 'none', transition: 'opacity 120ms' },
-  [`&:hover .${TOOLBAR_CLASS}, &:focus-within .${TOOLBAR_CLASS}, & .${TOOLBAR_CLASS}:has([data-state]:not([data-state="idle"]))`]:
-    { opacity: 1, pointerEvents: 'auto' },
-} as const;
-
-/**
- * One fenced block, highlighted.
- *
- * Memoized on the code itself rather than on the message: a long reply re-renders on every
- * delta, and tokenizing every block it has already finished on every one of those is the
- * single most expensive thing this component could do. Props are all primitives, so a block
- * whose text has stopped changing re-renders exactly never, however long the reply runs.
- */
-const CodeBlock = memo(function CodeBlock({
-  code,
-  language,
-  mode,
-}: {
-  code: string;
-  language: string;
-  mode: 'light' | 'dark';
-}) {
-  return (
-    // The toolbar sits outside the scroller so it stays put while a long line scrolls under it.
-    <Box sx={{ position: 'relative', my: 1.5, ...revealToolbarSx }}>
-      <Box sx={codeBlockSx} data-testid="chat-markdown-code-block" data-language={language}>
-        {/* wrapLines stays off as it was: passing a renderer would otherwise switch it on. */}
-        <SyntaxHighlighter
-          language={language}
-          style={SYNTAX_THEMES[mode]}
-          PreTag="div"
-          renderer={fastRenderer}
-          wrapLines={false}
-        >
-          {code}
-        </SyntaxHighlighter>
-      </Box>
-      <Box
-        sx={{
-          position: 'absolute',
-          top: 4,
-          right: 4,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.5,
-          borderRadius: 'sm',
-          // Over the code it covers, so the label never reads as part of the code.
-          bgcolor: 'background.level1',
-        }}
-        className={TOOLBAR_CLASS}
-        data-testid="reply-codeblock-toolbar"
-      >
-        {language !== UNKNOWN_LANGUAGE && (
-          <Typography
-            level="body-xs"
-            textColor="text.tertiary"
-            sx={{ pl: 0.75 }}
-            data-testid="reply-codeblock-language"
-          >
-            {language}
-          </Typography>
-        )}
-        <CopyMessageButton
-          text={code}
-          label="Copy code"
-          className={BLOCK_COPY_BUTTON_CLASS}
-          testId="reply-codeblock-copy-btn"
-        />
-      </Box>
-    </Box>
-  );
-});
 
 /**
  * Whether a `code` node is inline, read from where it sits in the source.
