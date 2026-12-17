@@ -251,6 +251,12 @@ describe('send_message on stdio', () => {
     expect(resultText(res)).toMatch(text);
   });
 
+  it('does not double the period of a server message that ends in one', async () => {
+    const transport = mockTransport(async () => json(401, { error: 'Authentication failed.' }));
+    const res = await stdio({ model: 'm' }, transport);
+    expect(resultText(res)).toBe('This key cannot send the message: Authentication failed.');
+  });
+
   it('returns a chat_reply job when the reply is not ready within the wait', async () => {
     const transport = mockTransport(async op =>
       op === 'createSessionTurn' ? turnAck : json(200, { status: 'running' })
