@@ -129,6 +129,20 @@ async function search(text: string) {
   await settle();
 }
 
+const checkbox = (id: string) => {
+  const input = row(id).querySelector<HTMLInputElement>('[data-testid="chat-session-checkbox"] input');
+  if (!input) throw new Error(`no checkbox on ${id}`);
+  return input;
+};
+
+async function pressSpace(id: string, init: KeyboardEventInit = {}) {
+  act(() => {
+    row(id).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, ...init }));
+    row(id).dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true, ...init }));
+  });
+  await settle();
+}
+
 const menuItems = () =>
   Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'), node => node.dataset.testid);
 
@@ -214,6 +228,90 @@ describe('SessionList multi-select', () => {
     expect(selectedIds()).toEqual(['s2']);
     await search('');
     expect(selectedIds()).toEqual(['s1', 's2']);
+  });
+
+  it('shows a checkbox on every row once one is selected, and none once cleared', async () => {
+    await mount();
+    expect(document.querySelectorAll('[data-testid="chat-session-checkbox"]')).toHaveLength(0);
+    await clickRow('s2', PRIMARY);
+    expect(document.querySelectorAll('[data-testid="chat-session-checkbox"]')).toHaveLength(4);
+    expect(checkbox('s2').checked).toBe(true);
+    expect(checkbox('s3').checked).toBe(false);
+    expect(checkbox('s3').getAttribute('aria-label')).toBe('Select Three');
+    await clickRow('s2', PRIMARY);
+    expect(document.querySelectorAll('[data-testid="chat-session-checkbox"]')).toHaveLength(0);
+  });
+
+  it('a checkbox click toggles its row without opening it', async () => {
+    await mount();
+    await clickRow('s1', PRIMARY);
+    act(() => checkbox('s3').click());
+    await settle();
+    expect(selectedIds()).toEqual(['s1', 's3']);
+    act(() => checkbox('s1').click());
+    await settle();
+    expect(selectedIds()).toEqual(['s3']);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('Select in the row menu starts a selection', async () => {
+    await mount();
+    await openRowMenu('s2');
+    act(() => query('chat-session-select-btn')?.click());
+    await settle();
+    expect(selectedIds()).toEqual(['s2']);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('Shift+Space toggles a row; plain Space toggles only while a selection exists', async () => {
+    await mount();
+    await pressSpace('s1', { shiftKey: true });
+    expect(selectedIds()).toEqual(['s1']);
+    await pressSpace('s3');
+    expect(selectedIds()).toEqual(['s1', 's3']);
+    await pressSpace('s1');
+    await pressSpace('s3');
+    expect(selectedIds()).toEqual([]);
+    expect(onSelect).not.toHaveBeenCalled();
+    await pressSpace('s2');
+    expect(selectedIds()).toEqual([]);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('s2');
+  });
+
+  it('the primary modifier with A selects every drawn row, but not from the search box', async () => {
+    await mount();
+    act(() => {
+      row('s2').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, ...PRIMARY }));
+    });
+    await settle();
+    expect(selectedIds()).toEqual(['s1', 's2', 's3', 's4']);
+    await pressSpace('s1');
+    await pressSpace('s2');
+    act(() => {
+      query('chat-search-input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, ...PRIMARY }));
+    });
+    await settle();
+    expect(selectedIds()).toEqual(['s3', 's4']);
+  });
+
+  it('keeps Left and Right folding a parent row', async () => {
+    await mount([
+      summary('s1', 'Parent'),
+      summary('s2', 'Child', {
+        origin: { parentSessionId: 's1', depth: 1, seedPrompt: 'task' },
+      } as Partial<ChatSessionSummary>),
+    ]);
+    expect(row('s1').getAttribute('aria-expanded')).toBe('true');
+    act(() => {
+      row('s1').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    await settle();
+    expect(row('s1').getAttribute('aria-expanded')).toBe('false');
+    act(() => {
+      row('s1').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await settle();
+    expect(row('s1').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('opens a bulk menu of only Pin, Archive and Delete from a right-click or the menu button', async () => {

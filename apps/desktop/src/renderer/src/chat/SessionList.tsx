@@ -12,6 +12,7 @@ import {
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Checkbox from '@mui/joy/Checkbox';
 import Chip from '@mui/joy/Chip';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
@@ -392,6 +393,8 @@ function drawnRowIds(root: HTMLElement | null): string[] {
 interface RowActions {
   /** Shift extends the multi-selection, the primary modifier toggles a row in it; plain opens. */
   select: (sessionId: string, modifiers?: RowClickModifiers) => void;
+  /** Puts the row in the multi-selection, or takes it out. */
+  toggleSelected: (sessionId: string) => void;
   bulkPin: () => void;
   bulkArchive: () => void;
   /** Absent leaves Delete out of the bulk menu. */
@@ -433,8 +436,10 @@ interface RowProps extends NestProps {
   orchestratorAutomatic?: boolean;
   /** Badge a remote session's host on the row; off inside a project group, whose header carries it. */
   showHost?: boolean;
+  /** A multi-selection exists, so every row shows its checkbox and Space toggles the row. */
+  selecting?: boolean;
   /** In the multi-selection, which is apart from `selected`, the open session. */
-  multiSelected?: boolean;
+  checked?: boolean;
   /** One of two or more selected rows, whose menu then acts on all of them. */
   bulk?: boolean;
   /** Every selected session is pinned, so the bulk menu offers Unpin. */
@@ -654,7 +659,8 @@ const SessionRow = memo(function SessionRow({
   orchestrator = false,
   orchestratorAutomatic = false,
   showHost = false,
-  multiSelected = false,
+  selecting = false,
+  checked = false,
   bulk = false,
   bulkUnpin = false,
   bulkUnarchive = false,
@@ -663,6 +669,8 @@ const SessionRow = memo(function SessionRow({
   const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
   const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
+  // Joy clicks a div button on Space's keyup; a Space that toggled the selection must not also open the row.
+  const spaceToggled = useRef(false);
   const nestHeat: SubActivity =
     status === 'needs-action' || subActivity === 'needs-action'
       ? 'needs-action'
@@ -801,6 +809,9 @@ const SessionRow = memo(function SessionRow({
                       <Box sx={{ flex: 1 }}>Rename</Box>
                       <MenuShortcut letter="R" />
                     </MenuItem>
+                    <MenuItem onClick={() => actions.toggleSelected(session.id)} data-testid="chat-session-select-btn">
+                      {checked ? 'Deselect' : 'Select'}
+                    </MenuItem>
                     <MenuItem
                       disabled={!!session.archived}
                       onClick={() => actions.message(session)}
@@ -914,12 +925,25 @@ const SessionRow = memo(function SessionRow({
         }}
         aria-expanded={subCount > 0 ? !subFolded : undefined}
         onKeyDown={event => {
+          if (editing) return;
+          // Shift+Space always toggles; plain Space only once a selection exists, and opens the row otherwise.
+          if (event.key === ' ' && event.target === event.currentTarget && (event.shiftKey || selecting)) {
+            event.preventDefault();
+            spaceToggled.current = true;
+            actions.toggleSelected(session.id);
+            return;
+          }
           // A tree's own keys: right opens a folded parent, left folds an open one.
-          if (subCount === 0 || !subFoldable || editing) return;
+          if (subCount === 0 || !subFoldable) return;
           if (event.key === (subFolded ? 'ArrowRight' : 'ArrowLeft')) {
             event.preventDefault();
             toggleFolded(session.id);
           }
+        }}
+        onKeyUp={event => {
+          if (event.key !== ' ' || !spaceToggled.current) return;
+          spaceToggled.current = false;
+          (event as typeof event & { defaultMuiPrevented?: boolean }).defaultMuiPrevented = true;
         }}
         // Not while renaming, or selecting text in the input would pick the whole row up.
         draggable={!editing}
@@ -938,28 +962,45 @@ const SessionRow = memo(function SessionRow({
           // Paired with the opacity the button fades in on, so the title's edge travels with
           // the button instead of snapping the moment the pointer lands.
           transition: 'padding-inline-end 120ms',
-          ...(multiSelected && {
+          ...(checked && {
             bgcolor: 'primary.softBg',
-            boxShadow: 'inset 0 0 0 1px var(--joy-palette-primary-outlinedBorder)',
+            boxShadow: 'inset 2px 0 0 var(--joy-palette-primary-solidBg)',
             '&:hover': { bgcolor: 'primary.softHoverBg' },
           }),
         }}
         data-testid="chat-session-item"
         data-session-id={session.id}
-        data-multi-selected={multiSelected ? 'true' : undefined}
+        data-multi-selected={checked ? 'true' : undefined}
         data-session-status={status}
         data-session-pr-state={pr?.state}
       >
         <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0, width: '100%' }}>
           {/* One Stack child, so the glyph sits closer to the badge than the Stack's spacing would put it. */}
           <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <SessionBadge
-              status={status}
-              pr={pr}
-              outcome={session.lastOutcome}
-              deciding={pendingDecisionOf(session.workerTask) !== undefined}
-              label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
-            />
+            {selecting ? (
+              // Its own click only toggles; reaching the row's would open the session too.
+              <Box sx={{ display: 'flex' }} onClick={event => event.stopPropagation()}>
+                <Checkbox
+                  size="sm"
+                  checked={checked}
+                  onChange={() => actions.toggleSelected(session.id)}
+                  slotProps={{
+                    checkbox: { sx: { borderRadius: '4px' } },
+                    input: { tabIndex: -1, 'aria-label': `Select ${session.title}` },
+                  }}
+                  sx={{ '--Checkbox-size': '16px' }}
+                  data-testid="chat-session-checkbox"
+                />
+              </Box>
+            ) : (
+              <SessionBadge
+                status={status}
+                pr={pr}
+                outcome={session.lastOutcome}
+                deciding={pendingDecisionOf(session.workerTask) !== undefined}
+                label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
+              />
+            )}
             {orchestrator && <OrchestratorGlyph />}
           </Box>
           {editing ? (
@@ -1461,6 +1502,7 @@ export function SessionList({
     selected: selection,
     toggle: toggleSelected,
     extendTo: extendSelection,
+    setAll: selectAll,
     clear: clearSelection,
   } = useSidebarSelection({ mode, signedIn, knownIds });
   const sidebarRoot = useRef<HTMLDivElement>(null);
@@ -1645,6 +1687,7 @@ export function SessionList({
         // A plain click opens the chat and leaves the selection as it was.
         target.current.onSelect(sessionId);
       },
+      toggleSelected,
       bulkPin: () => {
         const chosen = selectedSessions();
         const pin = !chosen.every(session => session.pinned);
@@ -1697,7 +1740,8 @@ export function SessionList({
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);
     return {
-      multiSelected: chosen,
+      selecting,
+      checked: chosen,
       bulk: bulk && chosen,
       bulkUnpin: allSelectedPinned && chosen,
       bulkUnarchive: allSelectedArchived && chosen,
@@ -2110,6 +2154,14 @@ export function SessionList({
           }
         }}
         data-drop-target={dropTarget?.kind === 'default' ? 'true' : undefined}
+        onKeyDown={event => {
+          if (event.key.toLowerCase() !== 'a' || !(isMac ? event.metaKey : event.ctrlKey)) return;
+          if (event.shiftKey || event.altKey) return;
+          const from = event.target;
+          if (!(from instanceof Element) || from.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
+          event.preventDefault();
+          selectAll(drawnRowIds(scrollRoot));
+        }}
         data-testid="sidebar-session-scroll"
         ref={setScrollRoot}
       >
