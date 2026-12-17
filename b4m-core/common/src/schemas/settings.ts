@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
+import { FULL_ADMIN_SETTING_KEYS } from '../adminPermissions';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
 import {
@@ -1232,6 +1233,11 @@ export interface BaseSetting {
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
   userReadable?: boolean;
+  /**
+   * Opt-in: only a full admin may change this setting, and a `settings:manage` delegate is refused.
+   * The same rule as FULL_ADMIN_SETTING_KEYS, for a contributed setting, which cannot join that list.
+   */
+  fullAdminOnly?: boolean;
   /** Parent setting key - this setting is hidden in admin UI when the parent is off. */
   dependsOn?: SettingKey;
   /**
@@ -9624,6 +9630,11 @@ export function resetContributedSettings(): void {
 export function resolveSettingDefinition(key: string): SettingDefinition<string> | undefined {
   if (isCoreSettingKey(key)) return settingsMap[key];
   return contributedSettings.get(key);
+}
+
+/** Whether only a full admin may change `key`: it is in FULL_ADMIN_SETTING_KEYS or tagged `fullAdminOnly`. */
+export function isFullAdminOnlySetting(key: string): boolean {
+  return FULL_ADMIN_SETTING_KEYS.has(key) || resolveSettingDefinition(key)?.fullAdminOnly === true;
 }
 
 export function isRegisteredSettingKey(key: string): boolean {

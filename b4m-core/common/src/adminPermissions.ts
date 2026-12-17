@@ -144,7 +144,7 @@ export const CREDITS_ANALYTICS_READ = [
 /**
  * Settings that constrain delegated admins themselves, so `settings:manage` alone must not loosen them:
  * only a full admin may change them. Enforced by `pages/api/settings/update.ts`; the admin settings page
- * locks the same fields for delegates.
+ * locks the same fields for delegates. A contributed setting opts in with `fullAdminOnly` instead.
  */
 export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'AdminApprovalsEnabled',
