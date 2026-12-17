@@ -459,6 +459,46 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
     expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
   });
 
+  it('refetches the real session quests when the read is still running but the entry ended in error', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    useStreamingState.getState().startStreaming(realId);
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => {
+      useStreamingState.getState().errorStreaming(realId);
+      return { quest: sentQuest(), session: { id: realId } as never, streamingStarted: true };
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
+  });
+
+  it('refetches the real session quests when the read is still running but the entry was cancelled', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    useStreamingState.getState().startStreaming(realId);
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => {
+      useStreamingState.getState().cancelStreaming(realId);
+      return { quest: sentQuest(), session: { id: realId } as never, streamingStarted: true };
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
+  });
+
+  it('refetches the real session quests when the sent quest is settled even though the entry still streams', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    useStreamingState.getState().startStreaming(realId);
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
+      quest: makeQuest({ id: 'q-1', sessionId: realId, status: 'done', replies: ['ok'] }),
+      session: { id: realId } as never,
+      streamingStarted: true,
+    }));
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
+  });
+
   it('still marks the real session streaming for a send that does not start it itself', async () => {
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, 'invalidateQueries');

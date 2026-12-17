@@ -379,9 +379,6 @@ export function ChatShell({
     rename,
     renameError,
     clearRenameError,
-    exportSession,
-    exportError,
-    clearExportError,
     apply,
     hasMore,
     loadingMore,
@@ -2595,10 +2592,8 @@ export function ChatShell({
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
-            onDownload={session => void exportSession(session)}
+            onExport={(session, format) => void sessionCopy.exportSession(session, format)}
             onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
-            downloadError={exportError}
-            onDismissDownloadError={clearExportError}
             renameError={renameError}
             onDismissRenameError={clearRenameError}
             userSections={userSections}
@@ -2841,6 +2836,15 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
+                      onExport={
+                        capabilities.desktopChat
+                          ? format =>
+                              void sessionCopy.exportSession(
+                                { id: persistedId, title: conversation.session?.title ?? '' },
+                                format
+                              )
+                          : undefined
+                      }
                       artifactActions={{ artifacts: artifactsInSession, onOpen: openSessionArtifact }}
                       onCopy={kind =>
                         void sessionCopy.copy(
