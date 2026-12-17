@@ -25,9 +25,8 @@ export function createMusicGenerator(library: AudioLibrary = audioLibrary): Loca
       if (!library.manifest.assets.some(asset => asset.kind === 'music')) {
         return { available: false, reason: 'The local music library has no tracks yet.' };
       }
-      return (await library.isPresent('music'))
-        ? { available: true }
-        : { available: false, reason: 'The local music library is not downloaded yet.' };
+      // generate() downloads missing files on first use, so listing is enough to be usable.
+      return { available: true };
     },
     async generate(request: LocalGenerationRequest): Promise<LocalGenerationResult> {
       request.signal.throwIfAborted();

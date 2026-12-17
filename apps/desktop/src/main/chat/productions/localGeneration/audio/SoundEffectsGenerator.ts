@@ -20,9 +20,8 @@ export function createSoundEffectsGenerator(library: AudioLibrary = audioLibrary
       if (!library.manifest.assets.some(asset => asset.kind === 'sfx')) {
         return { available: false, reason: 'The local sound-effect library has no effects yet.' };
       }
-      return (await library.isPresent('sfx'))
-        ? { available: true }
-        : { available: false, reason: 'The local sound-effect library is not downloaded yet.' };
+      // generate() downloads missing files on first use, so listing is enough to be usable.
+      return { available: true };
     },
     async generate(request: LocalGenerationRequest): Promise<LocalGenerationResult> {
       request.signal.throwIfAborted();

@@ -25,8 +25,6 @@ const SIZE_SLACK_BYTES = 1024 * 1024;
 // Assets carry no byte size, so bound by the longest plausible PCM encoding of their duration.
 const maxBytesFor = (asset: AudioAsset) => Math.ceil(asset.durationSeconds * 48_000 * 2 * 4) + SIZE_SLACK_BYTES;
 
-const verified = new Set<string>();
-
 async function readCapped(response: Response, asset: AudioAsset, maxBytes: number): Promise<Uint8Array> {
   const tooLarge = () =>
     new Error(`Could not download ${asset.id}: the file is larger than expected, so it was not saved`);
@@ -80,6 +78,7 @@ export function createAudioLibrary(options: AudioLibraryOptions = {}): AudioLibr
   const resolveDir = options.resolveDir ?? defaultDir;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+  const verified = new Set<string>();
 
   return {
     manifest,

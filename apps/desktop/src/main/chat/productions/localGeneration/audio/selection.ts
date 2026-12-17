@@ -77,7 +77,7 @@ function scoreMusic(asset: MusicAsset, tags: PromptTags, cuts: readonly number[]
   let score = tags.moods.filter(mood => asset.moods.includes(mood)).length * 4;
   score += asset.moods.filter(mood => words.has(mood) && !tags.moods.includes(mood)).length * 3;
   const known = asset.tempoBpm;
-  const band = tags.tempoBand ?? tags.words?.find((w): w is 'slow' | 'medium' | 'fast' => w in BANDS);
+  const band = tags.tempoBand ?? tags.words?.find((w): w is 'slow' | 'medium' | 'fast' => Object.hasOwn(BANDS, w));
   if (known !== undefined && band && bandOf(known) === band) score += 2;
   if (known !== undefined && tags.tempoBpm !== undefined)
     score += Math.max(0, 2 - Math.abs(known - tags.tempoBpm) / 20);

@@ -8,6 +8,7 @@ import { parseAudioManifest, type AudioManifest } from './manifest';
 import { createMusicGenerator } from './MusicGenerator';
 import { parsePromptTags, selectAsset } from './selection';
 import { createSoundEffectsGenerator } from './SoundEffectsGenerator';
+import { pickLocalGenerator, probeLocalSteps } from '../registry';
 import { decodeWav, durationOf, encodeWav, trimWithFadeOut, type PcmAudio } from './wav';
 
 const RATE = 1000;
@@ -208,13 +209,19 @@ describe('probe and generation', () => {
     expect((await createSoundEffectsGenerator(empty).probe()).available).toBe(false);
   });
 
-  it('reports unavailable until the files are downloaded', async () => {
+  it('is available from an empty cache and downloads on the first generation', async () => {
     const library = makeLibrary();
-    const generator = createMusicGenerator(library);
-    expect(await generator.probe()).toMatchObject({ available: false });
-    await writeFile(join(dir, 'bed-upbeat.wav'), bedBytes);
-    await writeFile(join(dir, 'bed-calm.wav'), calmBytes);
-    expect(await generator.probe()).toEqual({ available: true });
+    const generators = [createMusicGenerator(library), createSoundEffectsGenerator(library)];
+    expect(await readdir(dir)).toEqual([]);
+    const probed = await probeLocalSteps(generators);
+    expect(probed.music).toEqual({ available: true });
+    expect(probed.soundEffects).toEqual({ available: true });
+    const music = await pickLocalGenerator('music', generators);
+    expect(music).not.toBeNull();
+    const result = await music!.generate(request({ prompt: 'mood:calm', durationSeconds: 2 }));
+    expect(downloads).toEqual(['https://example.invalid/bed-calm.wav']);
+    expect(result.durationSeconds).toBe(2);
+    expect(await readdir(dir)).toContain('bed-calm.wav');
   });
 
   it('downloads on first use, verifies the checksum, and trims with the measured length', async () => {
