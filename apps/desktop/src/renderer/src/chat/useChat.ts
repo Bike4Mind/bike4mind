@@ -116,7 +116,8 @@ export interface SessionsController {
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
-  toggleArchived: (session: ChatSessionSummary) => Promise<void>;
+  /** False when the host did not apply the change. */
+  toggleArchived: (session: ChatSessionSummary) => Promise<boolean>;
   /** Rename any listed session, shown at once and rolled back (with `renameError`) if main refuses. */
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
   renameError: string | null;
@@ -132,7 +133,7 @@ export interface SessionsController {
   /** Sessions in every listed host's whole list, loaded or not. */
   total: number;
   /** Title matches across every connected host's whole list, loaded or not, newest first. */
-  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number }>;
+  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number; partial?: boolean }>;
 }
 
 /** A user sidebar section to start a session in; see CreateSessionRequest. */
@@ -427,10 +428,12 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       const failure = answers.find(answer => answer.status === 'rejected');
       throw failure?.status === 'rejected' ? failure.reason : new Error('No host answered the search');
     }
-    if (found.length === 1) return found[0];
+    const partial = found.length < answers.length;
+    if (found.length === 1) return { ...found[0], partial };
     return {
       sessions: found.flatMap(result => result.sessions).sort(byUpdatedDesc),
       total: found.reduce((sum, result) => sum + result.total, 0),
+      partial,
     };
   }, []);
 
@@ -655,9 +658,10 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const toggleArchived = useCallback(
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionArchived(session.id, !session.archived);
-      if (!updated) return;
+      if (!updated) return false;
       const row = stamped(updated);
       editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
+      return true;
     },
     [editHostSessions]
   );
