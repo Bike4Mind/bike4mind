@@ -132,7 +132,11 @@ async function mount(
   mode: ChatSessionMode = 'chat'
 ) {
   bridge = fakeSidebarBridge(initial);
-  (window as unknown as { b4m: unknown }).b4m = { sidebar: bridge, host: chatBackedHostBridge() };
+  (window as unknown as { b4m: unknown }).b4m = {
+    sidebar: bridge,
+    host: chatBackedHostBridge(),
+    chat: { searchMessages: async () => ({ messages: [], pages: [] }) },
+  };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
