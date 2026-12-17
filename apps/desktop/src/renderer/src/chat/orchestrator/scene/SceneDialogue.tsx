@@ -535,6 +535,9 @@ function CommandAsk({
 
   const run = (action: DialogueKeyAction): boolean => {
     switch (action) {
+      case 'approve':
+        if (!sending) void respond({ decision: command.chatByDefault ? 'always' : 'once' });
+        return true;
       case 'once':
         if (!sending) void respond({ decision: 'once' });
         return true;
@@ -633,16 +636,6 @@ function CommandAsk({
         </Box>
       )}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4em', mt: '0.5em' }}>
-        <Box
-          component="button"
-          type="button"
-          disabled={sending}
-          onClick={() => run('once')}
-          data-testid="scene-dialogue-allow-once"
-          sx={choiceSx(colors, 'primary')}
-        >
-          Allow once <Key colors={colors}>A</Key>
-        </Box>
         {command.allowInChat && (
           <Box
             component="button"
@@ -650,11 +643,21 @@ function CommandAsk({
             disabled={sending}
             onClick={() => run('chat')}
             data-testid="scene-dialogue-allow-chat"
-            sx={choiceSx(colors)}
+            sx={choiceSx(colors, command.chatByDefault ? 'primary' : undefined)}
           >
-            {command.allowLabel} <Key colors={colors}>C</Key>
+            {command.allowLabel} <Key colors={colors}>{command.chatByDefault ? 'A' : 'C'}</Key>
           </Box>
         )}
+        <Box
+          component="button"
+          type="button"
+          disabled={sending}
+          onClick={() => run('once')}
+          data-testid="scene-dialogue-allow-once"
+          sx={choiceSx(colors, command.chatByDefault ? undefined : 'primary')}
+        >
+          Allow once <Key colors={colors}>{command.chatByDefault ? '1' : 'A'}</Key>
+        </Box>
         <Box
           component="button"
           type="button"

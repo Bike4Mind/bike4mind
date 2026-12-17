@@ -109,7 +109,8 @@ describe('commandApprovalOf', () => {
 
 describe('dialogueKeyAction', () => {
   it('maps the box keys case-insensitively', () => {
-    expect(dialogueKeyAction({ ...keys, key: 'a' })).toBe('once');
+    expect(dialogueKeyAction({ ...keys, key: 'a' })).toBe('approve');
+    expect(dialogueKeyAction({ ...keys, key: '1' })).toBe('once');
     expect(dialogueKeyAction({ ...keys, key: 'C' })).toBe('chat');
     expect(dialogueKeyAction({ ...keys, key: 'd' })).toBe('deny');
     expect(dialogueKeyAction({ ...keys, key: 'o' })).toBe('open');
