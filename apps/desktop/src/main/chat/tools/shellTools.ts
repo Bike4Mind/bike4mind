@@ -61,6 +61,7 @@ import {
   gitUnread,
   githubLoginAllowed,
   githubReadGrant,
+  gitGrantFetches,
   githubLoginUse,
   hasNpmPack,
   hasPipTargetInstall,
@@ -860,7 +861,13 @@ export async function shellApproval(
     // As for the login route: no grant for a call that runs code or hooks this session set up, or could not be checked.
     !sessionHooks &&
     !sessionCode &&
-    githubReadGrant(scan, command, (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set()) &&
+    githubReadGrant(
+      scan,
+      command,
+      (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set(),
+      process.platform,
+      remoteConfig
+    ) &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const githubLogin =
@@ -898,8 +905,10 @@ export async function shellApproval(
       github: githubLogin,
       ...(pipTarget ? { pipTarget: true } : {}),
       ...(sandboxOnly ? { sandboxOnly: true } : {}),
-      // The grant requires a read-only script, so a failed call runs again on the planned route (design 4.11).
+      // The grant requires a read-only script but for git fetches, which are safe to repeat, so a failed call runs
+      // again on the planned route (design 4.11).
       ...(githubRead ? { read: true as const } : {}),
+      ...(githubRead && gitGrantFetches(scan) ? { readGit: true as const } : {}),
       ...(installs?.kind === 'inside'
         ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
         : {}),
@@ -1719,7 +1728,7 @@ async function runProxied(
     route.github
       ? { github: true, writable: context.roots }
       : route.read
-        ? { grant: 'read', writable: context.roots }
+        ? { grant: 'read', git: route.readGit === true, writable: context.roots }
         : {}
   );
   if (!call) {

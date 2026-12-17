@@ -4,7 +4,7 @@ import type https from 'node:https';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GitHubCredentialSource } from './githubToken';
-import { GITHUB_PLACEHOLDER_TOKEN, SandboxNetworkGateway } from './sandboxNetwork';
+import { GITHUB_PLACEHOLDER_TOKEN, githubGitLaunch, SandboxNetworkGateway } from './sandboxNetwork';
 import { startSandboxProxy, type AllowedHost } from './sandboxProxy';
 
 vi.mock('./userPath', async importOriginal => ({
@@ -22,7 +22,7 @@ let base: string;
 let dataDirectory: string;
 let gateway: SandboxNetworkGateway | null = null;
 const warn = vi.fn();
-const allowlist: AllowedHost[] = [{ host: 'api.github.com' }];
+const allowlist: AllowedHost[] = [{ host: 'api.github.com' }, { host: 'github.com' }];
 const source = { enabled: async () => true, effectiveAllowlist: async () => allowlist };
 const credentials: GitHubCredentialSource = { get: async () => ({ token: LOGIN, gh: '/usr/local/bin/gh' }) };
 let remotes: string[];
@@ -30,7 +30,9 @@ let remotes: string[];
 beforeAll(async () => {
   upstream = http.createServer((request, response) => {
     // Answers like the API for a private repository: found only with the login.
-    const signedIn = request.headers.authorization === `token ${LOGIN}`;
+    const signedIn =
+      request.headers.authorization === `token ${LOGIN}` ||
+      request.headers.authorization === `Basic ${Buffer.from(`x-access-token:${LOGIN}`).toString('base64')}`;
     response.writeHead(signedIn ? 200 : 404).end(signedIn ? '{"ok":true}' : '{"message":"Not Found"}');
   });
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', () => resolve()));
@@ -135,6 +137,64 @@ describe.skipIf(process.platform === 'win32')('SandboxNetworkGateway read grant'
       await expect(stat(socket as string)).rejects.toThrow();
       await expect(stat(configDirectory)).rejects.toThrow();
     });
+  });
+
+  it('gives a read-grant call with a git fetch a loopback git server, and closes it when the call ends', async () => {
+    const network = makeGateway();
+    network.fixChatScope('s1', '/work/repo');
+    const call = await network.open(
+      { sessionId: 's1', callId: 'c1' },
+      { grant: 'read', git: true, writable: ['/work/repo'] }
+    );
+    if (!call) throw new Error('no call');
+
+    const rewrite = call.launch.gitConfig.find(([key]) => key.startsWith('url.http://127.0.0.1:'));
+    const base = /^url\.(http:\/\/127\.0\.0\.1:(\d+)\/([\w-]+)\/)\.insteadOf$/.exec(rewrite?.[0] ?? '');
+    if (!base) throw new Error(`no rewrite in ${JSON.stringify(call.launch.gitConfig)}`);
+    const [, url = '', port, secret = ''] = base;
+    expect(call.launch.gitConfig).toEqual(expect.arrayContaining([...githubGitLaunch(Number(port), secret).gitConfig]));
+    expect(call.launch.gitConfig.filter(([key]) => key === rewrite?.[0]).map(([, value]) => value)).toEqual([
+      'https://github.com/',
+      'git@github.com:',
+      'ssh://git@github.com/',
+    ]);
+    expect(call.launch.env.GIT_TERMINAL_PROMPT).toBe('0');
+    expect(call.launch.env.GH_TOKEN).toBe(GITHUB_PLACEHOLDER_TOKEN);
+    expect(JSON.stringify(call.launch)).not.toContain(LOGIN);
+
+    const status = (target: string) =>
+      new Promise<number>((resolve, reject) => {
+        http
+          .get(`${url}${target}`, response => {
+            response.resume();
+            response.on('end', () => resolve(response.statusCode ?? 0));
+          })
+          .on('error', reject);
+      });
+    expect(await status('Bike4Mind/bike4mind.git/info/refs?service=git-upload-pack')).toBe(200);
+    expect(await status('other/repo.git/info/refs?service=git-upload-pack')).toBe(404);
+    expect(call.githubRequests()).toEqual([
+      expect.objectContaining({ host: 'github.com', reason: 'read', attached: true, status: 200 }),
+      expect.objectContaining({ host: 'github.com', reason: 'out-of-scope', attached: false, status: 404 }),
+    ]);
+    expect(call.finish()).toEqual([
+      expect.objectContaining({ kind: 'socket', host: 'github.com', decision: 'allowed' }),
+      expect.objectContaining({ kind: 'socket', host: 'github.com', decision: 'allowed' }),
+    ]);
+
+    await vi.waitFor(async () => {
+      await expect(status('Bike4Mind/bike4mind.git/info/refs?service=git-upload-pack')).rejects.toThrow();
+    });
+  });
+
+  it('opens no git server for a read-grant call without a git fetch', async () => {
+    const network = makeGateway();
+    network.fixChatScope('s1', '/work/repo');
+    const call = await network.open({ sessionId: 's1', callId: 'c1' }, { grant: 'read', writable: ['/work/repo'] });
+
+    expect(call?.launch.gitConfig.some(([key]) => key.startsWith('url.'))).toBe(false);
+    expect(call?.launch.env.GIT_TERMINAL_PROMPT).toBeUndefined();
+    call?.release();
   });
 
   it('opens no socket for a call without the read grant', async () => {
