@@ -128,18 +128,21 @@ jobs:
         run: echo "size=$(du -sh build/ | cut -f1)" >> "$GITHUB_OUTPUT"
 
   comment:
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: verify-docs-build
-    if: always() && needs.verify-docs-build.outputs.has_changes == 'true'
+    # Fork PRs get a read-only GITHUB_TOKEN, so createComment would 403: skip the job instead.
+    if: >-
+      ${{ !cancelled()
+      && needs.verify-docs-build.outputs.has_changes == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       pull-requests: write
 
     steps:
       - name: Comment PR with build success
         if: needs.verify-docs-build.result == 'success'
-        # Fork PRs get a read-only GITHUB_TOKEN, so createComment 403s. Non-fatal:
-        # never let a cosmetic PR comment fail the required CI Complete check on forks.
+        # Non-fatal: a cosmetic PR comment must never fail the required CI Complete check.
         continue-on-error: true
         uses: actions/github-script@v8
         with:
@@ -192,8 +195,7 @@ jobs:
 
       - name: Comment PR with build failure
         if: needs.verify-docs-build.result == 'failure'
-        # Fork PRs get a read-only GITHUB_TOKEN, so createComment 403s. Non-fatal:
-        # never let a cosmetic PR comment fail the required CI Complete check on forks.
+        # Non-fatal: a cosmetic PR comment must never fail the required CI Complete check.
         continue-on-error: true
         uses: actions/github-script@v8
         with:
