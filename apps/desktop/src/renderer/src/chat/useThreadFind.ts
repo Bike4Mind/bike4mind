@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatMessage } from '@shared/chat';
-import { clearMatches, paintMatches, scrollRangeIntoView } from './findHighlight';
+import { clearMatches, openToRange, paintMatches, scrollRangeIntoView } from './findHighlight';
 import { isMac } from './platform';
 import type { FindTarget } from './ThreadFindContext';
 import { collectMatches, describeCount, findPattern, stepMatch, threadSegments } from './threadFind';
@@ -137,6 +137,9 @@ export function useThreadFind({
   revealRef.current = onReveal;
   const scope = target?.scope;
   const occurrence = target?.occurrence ?? 0;
+  // A ref, not a dependency: a streaming reply changes the count without moving the bar.
+  const countedRef = useRef(0);
+  countedRef.current = scope ? matches.filter(match => match.scope === scope).length : 0;
   useEffect(() => {
     const root = host.current;
     const pattern = open ? findPattern(deferredQuery, caseSensitive) : null;
@@ -146,9 +149,22 @@ export function useThreadFind({
     }
     const followUntil = Date.now() + FOLLOW_REVEAL_MS;
     let frame = 0;
+    // Once per move, so a reader who folds the match away again is not overruled on the next paint.
+    // Not used up while the scope draws fewer matches than it counts (markdown syntax the data
+    // holds but the drawing drops), since the range found then may not be the match the bar is on.
+    let revealed = false;
     const paint = () => {
       frame = 0;
-      const range = paintMatches(root, pattern, scope ? { scope, occurrence } : null);
+      const current = paintMatches(root, pattern, scope ? { scope, occurrence, counted: countedRef.current } : null);
+      const range = current?.range;
+      if (current && !revealed) {
+        // The open is a DOM change, so the observer paints again and scrolls to the shown range.
+        if (openToRange(current.range)) {
+          revealed = true;
+          return;
+        }
+        revealed = current.exact;
+      }
       if (range && Date.now() < followUntil) {
         revealRef.current();
         scrollRangeIntoView(root, range);

@@ -114,7 +114,7 @@ export const markdownSx: SxProps = {
 
 /**
  * The container a fenced block is drawn in: its own surface, scrolling sideways on its own. Its
- * vertical margin is on the wrapper ReplyMarkdown puts around it with the block's toolbar.
+ * vertical margin is on the wrapper CodeBlock puts around it with the block's toolbar.
  */
 export const codeBlockSx: SxProps = {
   p: 1.5,
