@@ -24,6 +24,8 @@ const MONO = 'Consolas';
 const MAX_LIST_LEVELS = 9;
 const QUOTE_STEP = 360;
 const LIST_INDENT = 720;
+// Text width of the default page (A4 less 1-inch margins) in twips; renderers lay out from the column grid, not the table width.
+const TABLE_WIDTH = 9026;
 const BODY_SPACING = { after: 120 };
 
 function inlineRuns(ctx: Context, nodes: readonly MdNode[], style: RunStyle = {}): Run[] {
@@ -105,7 +107,12 @@ function tableBlock(ctx: Context, node: MdNode): Block {
         ),
       })
   );
-  return new d.Table({ rows, width: { size: 100, type: d.WidthType.PERCENTAGE } });
+  const columns = Math.max(1, ...(node.children ?? []).map(row => row.children?.length ?? 0));
+  return new d.Table({
+    rows,
+    width: { size: TABLE_WIDTH, type: d.WidthType.DXA },
+    columnWidths: Array.from({ length: columns }, () => Math.floor(TABLE_WIDTH / columns)),
+  });
 }
 
 function listBlocks(ctx: Context, list: MdNode, level: number): Block[] {
