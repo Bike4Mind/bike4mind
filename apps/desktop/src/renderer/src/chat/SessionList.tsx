@@ -68,7 +68,12 @@ import { useImportedInline } from './importedInline';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
 import { MenuShortcut, onMenuShortcutKeyDown } from './menuShortcuts';
-import { CopyMarkdownItem, SessionExportEntryItem, SessionExportMenuItems } from './SessionExportMenuItems';
+import {
+  CopyMarkdownItem,
+  SessionExportEntryItem,
+  SessionExportMenuItems,
+  useExportViewFocus,
+} from './SessionExportMenuItems';
 import { MessageSessionDialog } from './MessageSessionDialog';
 import {
   AgentsIcon,
@@ -657,6 +662,7 @@ const SessionRow = memo(function SessionRow({
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
+  const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
   const nestHeat: SubActivity =
     status === 'needs-action' || subActivity === 'needs-action'
@@ -740,7 +746,14 @@ const SessionRow = memo(function SessionRow({
               >
                 <MoreIcon />
               </MenuButton>
-              <Menu size="sm" placement="bottom-end" onKeyDown={onMenuShortcutKeyDown} sx={{ minWidth: 200 }}>
+              <Menu
+                size="sm"
+                placement="bottom-end"
+                actions={exportFocus.actions}
+                onItemsChange={exportFocus.onItemsChange}
+                onKeyDown={onMenuShortcutKeyDown}
+                sx={{ minWidth: 200 }}
+              >
                 {bulk ? (
                   <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
                 ) : menuView === 'export' ? (
