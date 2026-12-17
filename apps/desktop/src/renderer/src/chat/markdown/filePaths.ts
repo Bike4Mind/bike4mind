@@ -101,6 +101,12 @@ function walk(node: HastNode): void {
         continue;
       }
       if (child.tagName === 'code') {
+        // remark-math emits math as code.language-math; rehype-katex renders it after this step.
+        const classes = child.properties?.className;
+        if (Array.isArray(classes) && classes.includes('language-math')) {
+          next.push(child);
+          continue;
+        }
         const text = codeText(child);
         const path = text === null ? null : inlineCodePath(text);
         // The code node itself is kept, position and all: ReplyMarkdown reads that to tell inline from fenced.

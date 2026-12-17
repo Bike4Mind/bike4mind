@@ -21,7 +21,12 @@ const SCOPE_ATTRIBUTE = 'data-find-scope';
 export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 
 // Text inside an element matching any entry is skipped. Add new exclusions as entries here.
-const FIND_REJECT_SELECTOR = [`[${FIND_SKIP_ATTRIBUTE}]`, `[${CITATION_CHIP_ATTRIBUTE}]`].join(', ');
+const FIND_REJECT_SELECTOR = [
+  `[${FIND_SKIP_ATTRIBUTE}]`,
+  `[${CITATION_CHIP_ATTRIBUTE}]`,
+  // KaTeX draws each formula twice (visible HTML and screen-reader MathML); count only the visible one.
+  '.katex-mathml',
+].join(', ');
 
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;
