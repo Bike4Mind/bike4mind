@@ -1767,7 +1767,8 @@ export function ChatShell({
   useEffect(() => {
     if (settling) return;
     if (draftActive && sessionDraft.session?.mode === mode && screen === 'conversation') return;
-    if (temporaryOpen) return;
+    // A temporary chat is always a Chat, so it stays open only in the Chat place; elsewhere it counts as left.
+    if (temporaryOpen && mode === 'chat') return;
     const open = sessions.find(session => session.id === activeId);
     if (open?.mode === mode) return;
     // A live Claude Code CLI session is always the newest import; landing on it would select a
