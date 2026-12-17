@@ -159,7 +159,7 @@ export const listDataLakeFeedContract = defineEndpoint({
     'finished and added files (`run_finished`). A file appears once, at its most recent join, and only ' +
     'while it is still a member. Every caller gets the same reader view, lake managers included: no ' +
     'research spend, decline reasons or pending-decision counts (read those from the research and ' +
-    'proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts ' +
+    'proposal endpoints). A `run_finished` item is timed by when the run finished. File names and hosts ' +
     'come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination ' +
     'convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items ' +
     'than `limit` while more remain.',

@@ -178,7 +178,7 @@ const DataLakeFeedFileAddedSchema = z.object({
 const DataLakeFeedRunFinishedSchema = z.object({
   type: z.literal('run_finished'),
   id: z.string(),
-  at: z.string(),
+  at: z.string().describe('When the run finished.'),
   added_count: z.number().int().nonnegative(),
 });
 
