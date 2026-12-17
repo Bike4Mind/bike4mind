@@ -1,14 +1,12 @@
-import { nodeText, parseMarkdown, safeLinkUrl, type MdNode } from './markdownTree';
+import { parseMarkdown, safeLinkUrl, type MdNode } from './markdownTree';
+
+import type { IRunOptions } from 'docx';
 
 type Docx = typeof import('docx');
 type Run = InstanceType<Docx['TextRun']> | InstanceType<Docx['ExternalHyperlink']>;
 type Block = InstanceType<Docx['Paragraph']> | InstanceType<Docx['Table']>;
 
-interface RunStyle {
-  bold?: boolean;
-  italics?: boolean;
-  strike?: boolean;
-}
+type RunStyle = Pick<IRunOptions, 'bold' | 'italics' | 'strike' | 'color' | 'underline'>;
 
 interface Context {
   d: Docx;
@@ -54,17 +52,9 @@ function inlineRuns(ctx: Context, nodes: readonly MdNode[], style: RunStyle = {}
         return [new d.TextRun({ break: 1 })];
       case 'link': {
         const link = safeLinkUrl(node.url);
-        const runs = inlineRuns(ctx, children, style);
-        return link
-          ? [
-              new d.ExternalHyperlink({
-                link,
-                children: [
-                  new d.TextRun({ text: nodeText(node), color: '0563C1', underline: { type: d.UnderlineType.SINGLE } }),
-                ],
-              }),
-            ]
-          : runs;
+        if (!link) return inlineRuns(ctx, children, style);
+        const linkStyle = { ...style, color: '0563C1', underline: { type: d.UnderlineType.SINGLE } };
+        return [new d.ExternalHyperlink({ link, children: inlineRuns(ctx, children, linkStyle) })];
       }
       case 'image':
         return [new d.TextRun({ text: `[image${node.alt ? `: ${node.alt}` : ''}]`, italics: true })];
