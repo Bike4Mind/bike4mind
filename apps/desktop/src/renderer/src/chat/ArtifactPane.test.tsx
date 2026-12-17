@@ -158,6 +158,54 @@ describe('ArtifactPane', () => {
     expect(get('artifact-pane-copy-btn').getAttribute('aria-label')).toBe('Copied');
   });
 
+  it('lists the versions newest first, the latest marked and the shown one checked', () => {
+    renderPane(entryOf([artifact('v1'), artifact('v2'), artifact('v3')]), { shownId: 'v2' });
+    expect(get('artifact-pane-version-btn').getAttribute('aria-label')).toBe('Version: v2 of 3');
+    act(() => get('artifact-pane-version-btn').click());
+    const items = [...document.querySelectorAll<HTMLElement>('[data-testid="artifact-pane-version-item"]')];
+    const labels = [...document.querySelectorAll('[data-testid="artifact-pane-version-label"]')];
+    expect(labels.map(label => label.textContent)).toEqual(['v3 \u00b7 latest', 'v2', 'v1']);
+    expect(items.map(item => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect(items.every(item => item.getAttribute('role') === 'menuitemradio')).toBe(true);
+  });
+
+  it('selects an older version by id and the latest as null', () => {
+    const onSelect = vi.fn();
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { onSelect });
+    act(() => get('artifact-pane-version-btn').click());
+    const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid="artifact-pane-version-item"]')];
+    act(() => items()[1].click());
+    expect(onSelect).toHaveBeenLastCalledWith('v1');
+    act(() => get('artifact-pane-version-btn').click());
+    act(() => items()[0].click());
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it('says an older version is shown, with a way back to the latest', () => {
+    const onSelect = vi.fn();
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { shownId: 'v1', onSelect });
+    expect(get('artifact-pane-subline').textContent).toBe('HTML \u00b7 v1 of 2');
+    expect(get('artifact-pane-older-banner').textContent).toBe(
+      'Showing v1. A newer version is in this chat. Show latest'
+    );
+    expect(get('artifact-pane-older-banner').getAttribute('role')).toBe('status');
+    act(() => get('artifact-pane-show-latest-btn').click());
+    expect(onSelect).toHaveBeenCalledWith(null);
+  });
+
+  it('has no version button or banner for a single version', () => {
+    renderPane(entryOf([artifact('v1')]));
+    expect(find('artifact-pane-version-btn')).toBeNull();
+    expect(find('artifact-pane-older-banner')).toBeNull();
+    expect(get('artifact-pane-subline').textContent).toBe('HTML');
+  });
+
+  it('shows the latest when the pinned version is no longer in the chat', () => {
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { shownId: 'gone' });
+    expect(get('artifact-pane').dataset.artifactId).toBe('v2');
+    expect(find('artifact-pane-older-banner')).toBeNull();
+  });
+
   it('offers Open in browser for HTML only, and closes on Close', () => {
     const onOpenInBrowser = vi.fn();
     const onClose = vi.fn();

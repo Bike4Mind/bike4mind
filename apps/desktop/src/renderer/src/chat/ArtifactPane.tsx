@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
+import Link from '@mui/joy/Link';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import Stack from '@mui/joy/Stack';
 import ToggleButtonGroup from '@mui/joy/ToggleButtonGroup';
 import Tooltip from '@mui/joy/Tooltip';
@@ -11,8 +17,9 @@ import type { ChatArtifact } from '@shared/chat';
 import { ArtifactCard, RENDERED_TYPES, SaveStatus, TYPE_LABEL } from './ArtifactCard';
 import { ArtifactPublishControl } from './ArtifactPublishControl';
 import { CodeBody } from './FilePane';
-import { CheckIcon, CloseIcon, CopyIcon, GlobeIcon, WarningIcon } from './icons';
+import { CaretDownIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, GlobeIcon, WarningIcon } from './icons';
 import { thinScrollbarSx } from './layout';
+import { versionTime } from './model3d/ModelVersionStrip';
 import { ResizeHandle } from './ResizeHandle';
 import {
   ARTIFACT_PANE_MIN_WIDTH,
@@ -22,7 +29,8 @@ import {
   readArtifactPaneWidth,
   writeArtifactPaneWidth,
 } from './artifactPaneWidth';
-import type { ArtifactVersion, SessionArtifact } from './sessionArtifacts';
+import { shownVersion } from './artifactPaneState';
+import type { SessionArtifact } from './sessionArtifacts';
 
 /** How long "Copied" stays on the button, in ms. */
 const COPIED_MS = 2000;
@@ -45,12 +53,6 @@ export function artifactSubLine(type: string, number: number, count: number): st
   const label = TYPE_LABEL[type] ?? type;
   if (count <= 1) return label;
   return [label, `v${number} of ${count}`, ...(number === count ? ['latest'] : [])].join(' \u00b7 ');
-}
-
-/** The version `shownId` names, or the latest when it is null or no longer among them. */
-export function shownVersion(entry: SessionArtifact, shownId: string | null): ArtifactVersion {
-  const latest = entry.versions[entry.versions.length - 1];
-  return (shownId && entry.versions.find(version => version.artifact.id === shownId)) || latest;
 }
 
 /**
@@ -77,6 +79,8 @@ export function ArtifactPane({
   const version = shownVersion(entry, shownId);
   const { artifact } = version;
   const count = entry.versions.length;
+  const isLatest = version.number === count;
+  const [menuOpen, setMenuOpen] = useState(false);
   const [width, setWidth] = useState(readArtifactPaneWidth);
   const [dragging, setDragging] = useState(false);
   const [limit, setLimit] = useState(() => artifactPaneMaxWidth(window.innerWidth, Number.POSITIVE_INFINITY));
@@ -212,7 +216,7 @@ export function ArtifactPane({
         </Tooltip>
       </Stack>
 
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, pb: 1 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ px: 1.5, pb: 1 }}>
         <ToggleButtonGroup
           size="sm"
           variant="outlined"
@@ -239,7 +243,85 @@ export function ArtifactPane({
             Code
           </Button>
         </ToggleButtonGroup>
+        {count > 1 && (
+          <Dropdown open={menuOpen} onOpenChange={(_event, open) => setMenuOpen(open)}>
+            <MenuButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              endDecorator={<CaretDownIcon />}
+              aria-label={`Version: v${version.number} of ${count}`}
+              data-testid="artifact-pane-version-btn"
+            >
+              v{version.number} of {count}
+            </MenuButton>
+            <Menu
+              size="sm"
+              placement="bottom-end"
+              sx={{ minWidth: 200, zIndex: 'tooltip' }}
+              data-testid="artifact-pane-version-menu"
+            >
+              <Typography
+                component="li"
+                role="presentation"
+                level="body-xs"
+                textColor="text.tertiary"
+                sx={{ px: 1.5, py: 0.5 }}
+              >
+                Versions in this chat
+              </Typography>
+              {[...entry.versions].reverse().map(option => {
+                const checked = option.artifact.id === artifact.id;
+                const time = Date.parse(option.createdAt);
+                return (
+                  <MenuItem
+                    key={option.artifact.id}
+                    role="menuitemradio"
+                    aria-checked={checked}
+                    selected={checked}
+                    onClick={() => onSelect(option.number === count ? null : option.artifact.id)}
+                    data-testid="artifact-pane-version-item"
+                  >
+                    <Box sx={{ width: 16, display: 'flex' }}>{checked && <CheckIcon />}</Box>
+                    <Typography level="body-sm" sx={{ flex: 1 }} data-testid="artifact-pane-version-label">
+                      {option.number === count ? `v${option.number} \u00b7 latest` : `v${option.number}`}
+                    </Typography>
+                    {Number.isFinite(time) && (
+                      <Typography level="body-xs" textColor="text.tertiary">
+                        {versionTime(time)}
+                      </Typography>
+                    )}
+                  </MenuItem>
+                );
+              })}
+            </Menu>
+          </Dropdown>
+        )}
       </Stack>
+
+      {!isLatest && (
+        <Alert
+          size="sm"
+          color="warning"
+          variant="soft"
+          role="status"
+          startDecorator={<ClockIcon />}
+          sx={{ mx: 1.5, mb: 1 }}
+          data-testid="artifact-pane-older-banner"
+        >
+          <Typography level="body-xs" textColor="inherit">
+            Showing v{version.number}. A newer version is in this chat.{' '}
+            <Link
+              component="button"
+              level="body-xs"
+              onClick={() => onSelect(null)}
+              data-testid="artifact-pane-show-latest-btn"
+            >
+              Show latest
+            </Link>
+          </Typography>
+        </Alert>
+      )}
 
       {failureNote && (
         <Stack
