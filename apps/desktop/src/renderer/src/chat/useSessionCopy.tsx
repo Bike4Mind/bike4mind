@@ -98,7 +98,7 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
     <Snackbar
       open={notice !== null}
       onClose={() => setNotice(null)}
-      autoHideDuration={2500}
+      autoHideDuration={notice?.kind === 'saved' ? 6000 : 2500}
       size="sm"
       variant="soft"
       color={notice?.kind === 'failed' ? 'danger' : 'success'}
