@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { ChatArtifact, ChatSession, ChatSessionSummary } from '@shared/chat';
+import type { ChatArtifact, ChatFileView, ChatSession, ChatSessionSummary } from '@shared/chat';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
@@ -73,7 +73,13 @@ const SESSION: ChatSession = {
   ...ACTIVE,
   messages: [
     { id: 'm1', role: 'assistant', content: '', createdAt: '2026-10-01T00:00:01.000Z', artifacts: [version('v1')] },
-    { id: 'm2', role: 'assistant', content: '', createdAt: '2026-10-01T00:00:02.000Z', artifacts: [version('v2')] },
+    {
+      id: 'm2',
+      role: 'assistant',
+      content: 'Edited src/app.ts',
+      createdAt: '2026-10-01T00:00:02.000Z',
+      artifacts: [version('v2')],
+    },
   ],
 } as ChatSession;
 
@@ -116,6 +122,16 @@ beforeEach(() => {
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => [],
         listModels: async () => ({ models: [] }),
+        checkFilePaths: async (_sessionId: string, paths: string[]) =>
+          paths.map(path => (path === 'src/app.ts' ? '/work/src/app.ts' : null)),
+        readFilePath: async (): Promise<ChatFileView> => ({
+          kind: 'text',
+          path: '/work/src/app.ts',
+          name: 'app.ts',
+          size: 13,
+          text: 'const a = 1;\n',
+          truncated: false,
+        }),
       }),
       sidebar: quietBridge({ getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
     },
@@ -209,6 +225,26 @@ describe('the artifact pane in a conversation', () => {
 
     expect(el('artifact-pane')?.dataset.artifactId).toBe('v2');
     expect(el('artifact-pane-subline')?.textContent).toContain('v2 of 2');
+  });
+
+  it('never shows beside the file pane: opening either one closes the other', async () => {
+    await openSession();
+    await act(async () => all('artifact-open-beside-btn')[1]?.click());
+    expect(el('artifact-pane')).not.toBeNull();
+
+    // File links resolve in a batch flushed on a timer.
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    await settle();
+    const link = el('chat-markdown-file-link');
+    if (!link) throw new Error('the reply has no file link');
+    await act(async () => link.click());
+    await settle();
+    expect(el('file-pane')).not.toBeNull();
+    expect(el('artifact-pane')).toBeNull();
+
+    await act(async () => all('artifact-open-beside-btn')[0]?.click());
+    expect(el('artifact-pane')?.dataset.artifactId).toBe('v1');
+    expect(el('file-pane')).toBeNull();
   });
 
   it('keeps the composer, the close fallback, inside the conversation column', async () => {
