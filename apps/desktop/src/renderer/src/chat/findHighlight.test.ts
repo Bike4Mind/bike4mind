@@ -22,6 +22,14 @@ describe('scopeRanges', () => {
     expect(scopeRanges(round!, findPattern('needle', false)!)).toHaveLength(1);
     expect(scopeRanges(tool!, findPattern('needle', false)!)).toHaveLength(2);
   });
+
+  it('counts math once, skipping the hidden MathML copy', () => {
+    const root = html(
+      '<div data-find-scope="a"><span class="katex"><span class="katex-mathml"><math><mi>x</mi></math></span>' +
+        '<span class="katex-html">x</span></span></div>'
+    );
+    expect(scopeRanges(root.firstElementChild!, findPattern('x', false)!)).toHaveLength(1);
+  });
 });
 
 describe('paintMatches', () => {

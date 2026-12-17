@@ -35,8 +35,10 @@ function highlightApi(): { registry: HighlightRegistry; Highlight: HighlightCons
 export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+    // KaTeX draws each formula twice (visible HTML and screen-reader MathML); count only the visible one.
     acceptNode: node =>
       node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
+      !node.parentElement.closest('.katex-mathml') &&
       !node.parentElement.closest(`[${CITATION_CHIP_ATTRIBUTE}]`)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
