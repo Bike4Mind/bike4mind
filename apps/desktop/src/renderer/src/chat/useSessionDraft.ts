@@ -366,7 +366,8 @@ export function useSessionDraft(
             setSession(null);
             // The pane belongs to the session now; the draft cleanup below must not keep it disabled.
             setBusy(false);
-            onCreated(id, draft.temporary ? { temporary: true } : undefined);
+            if (draft.temporary) onCreated(id, { temporary: true });
+            else onCreated(id);
           }
         }
         if (holdsAttachments(hostId)) await hostChat.discardDraftAttachments(hostId, draft.id);
