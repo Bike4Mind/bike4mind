@@ -131,6 +131,11 @@ describe('Studio live orchestration', () => {
     await sessions.create(undefined, { origin: { parentSessionId: input.sessionId, depth: 1, seedPrompt: '' } });
     await expect(live.assertDeletable(input.sessionId)).resolves.toBeUndefined();
   });
+  it('lets a temporary chat be deleted although the session list never shows it', async () => {
+    const temporary = await sessions.create(undefined, { temporary: true });
+    expect((await sessions.list()).some(session => session.id === temporary.id)).toBe(false);
+    await expect(live.assertDeletable(temporary.id)).resolves.toBeUndefined();
+  });
   it('exposes records beyond the initial hundred through a validated cursor', async () => {
     const input = await draft();
     const store = new StudioWorkspaceStore(join(directory, 'studio'), sessions);

@@ -647,7 +647,7 @@ const AssistantTurn = memo(function AssistantTurn({
             {presented.text.length > 0 && (
               <Box data-find-scope={roundScope(message.id, index)}>
                 <TurnSourcesContext.Provider value={sources}>
-                  <ReplyMarkdown text={presented.text} />
+                  <ReplyMarkdown text={presented.text} streaming={streaming} />
                 </TurnSourcesContext.Provider>
               </Box>
             )}

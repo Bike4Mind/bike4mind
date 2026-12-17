@@ -91,6 +91,7 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
 import { BrowserManager, NO_PAGE } from './browser/BrowserManager';
@@ -685,6 +686,7 @@ export function registerChat(
     logger,
   });
   const { service, store, access, approvals, approvalLog, background } = runtime;
+  store.onTemporaryLeftover = ids => void service.purgeTemporarySessions(ids);
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),
@@ -985,8 +987,9 @@ export function registerChat(
   });
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
+  registerTemporarySessionIpc(ipcMain, service);
   registerSessionCreateIpc(ipcMain, {
-    createSession: mode => runtime.createSession(mode),
+    createSession: (mode, options) => runtime.createSession(mode, options),
     createWebSession: async request => {
       try {
         return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);

@@ -6,7 +6,7 @@ import type { PlacementOutcome } from './sidebarIpc';
 
 /** What the create handlers need from main; kept apart from the IPC so they can be tested alone. */
 export interface SessionCreation {
-  createSession: (mode: PlainSessionMode) => Promise<ChatSessionSummary>;
+  createSession: (mode: PlainSessionMode, options?: { temporary: true }) => Promise<ChatSessionSummary>;
   /**
    * A chat synced with a new web notebook, or null when this send cannot start one (web sync off,
    * signed out, a skill or attachment, a model the server does not offer, the server unreachable).
@@ -44,7 +44,11 @@ export function registerSessionCreateIpc(ipc: Pick<IpcMain, 'handle'>, creation:
     IPC_CHANNELS.chatCreateSession,
     async (_event, request: CreateSessionRequest | undefined): Promise<CreatedSession> => {
       const mode = plainSessionMode(request?.mode);
-      const session = (await webSession(creation, mode, request?.web)) ?? (await creation.createSession(mode));
+      // A temporary chat never starts a web chat, whatever the draft's model could have done.
+      const temporary = mode === 'chat' && request?.temporary === true;
+      const session = temporary
+        ? await creation.createSession(mode, { temporary: true })
+        : ((await webSession(creation, mode, request?.web)) ?? (await creation.createSession(mode)));
       return { session, ...placement(await creation.place(session.id, request?.sectionId)) };
     }
   );

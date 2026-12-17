@@ -384,8 +384,8 @@ export class HostRuntime {
     return this.service.contextNoticesOf(sessionId);
   }
 
-  createSession(mode?: Exclude<ChatSessionMode, 'code'>) {
-    return this.service.createSession(mode);
+  createSession(mode?: Exclude<ChatSessionMode, 'code'>, options?: { temporary?: boolean }) {
+    return this.service.createSession(mode, options);
   }
 
   /** A Code session, with its folder remembered for the recent list when the request chose one. */

@@ -165,6 +165,14 @@ describe('MessageIndexer', () => {
     expect(h.history.removeKind).not.toHaveBeenCalled();
   });
 
+  it('never indexes a temporary chat', () => {
+    const h = harness();
+    h.indexer.written({ ...session('t'), temporary: true } as ChatSession, 'acct');
+    h.indexer.written(session('a'), 'acct');
+    vi.advanceTimersByTime(1000);
+    expect(h.captured).toEqual([['a']]);
+  });
+
   it('drops a write still waiting to be indexed when its chat is deleted', () => {
     const h = harness();
     h.indexer.written(session('a'), 'acct');

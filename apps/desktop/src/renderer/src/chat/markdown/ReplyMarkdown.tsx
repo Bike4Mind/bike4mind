@@ -1,12 +1,15 @@
-import { memo, useMemo, type ComponentProps } from 'react';
+import { memo, useEffect, useMemo, useRef, type ComponentProps } from 'react';
 import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import rehypeKatex from 'rehype-katex';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { promoteInlineLatexDollars } from '@bike4mind/common';
 import type { ChatImageRef } from '@shared/chat';
 import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton } from '../CopyMessageButton';
 import { ExternalLink } from '../ExternalLink';
@@ -17,7 +20,7 @@ import { CITATION_PROPERTY, rehypeCitations } from './citations';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
 import { fastRenderer } from './highlightElements';
 import { codeBlockSx, markdownSx } from './markdownSx';
-import { closeOpenFence } from './streamingMarkdown';
+import { closeOpenFence, splitOpenMath } from './streamingMarkdown';
 import { SYNTAX_THEMES } from './syntaxTheme';
 
 /**
@@ -35,9 +38,40 @@ import { SYNTAX_THEMES } from './syntaxTheme';
  * `language-*` class on a fence, which is what the highlighter reads the language from.
  *
  * rehypeCitations and rehypeFilePaths run after the sanitizer, which would strip the attributes they add.
+ *
+ * rehypeKatex runs last so neither the sanitizer nor the path walker touches its markup; single
+ * dollars are off in remark-math and promoteInlineLatexDollars opts real math back in, so
+ * prices and shell variables stay text. KaTeX's `trust` stays at its default (off).
  */
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
-const REHYPE_PLUGINS = [rehypeSanitize, rehypeCitations, rehypeFilePaths];
+const REMARK_PLUGINS = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]] as NonNullable<
+  ComponentProps<typeof ReactMarkdown>['remarkPlugins']
+>;
+const REHYPE_PLUGINS = [
+  rehypeSanitize,
+  rehypeCitations,
+  rehypeFilePaths,
+  // maxSize (em) caps \rule and sized boxes; markdownSx clips anything else drawn past the reply.
+  [rehypeKatex, { throwOnError: false, errorColor: 'var(--joy-palette-danger-plainColor)', maxSize: 10 }],
+] as NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
+
+/**
+ * Makes each display equation that is wider than the reply a Tab stop, so arrow keys can scroll
+ * it, and keeps that in step as the column resizes. One that fits stays out of the tab order.
+ */
+function focusOverflowingMath(root: HTMLElement | null): (() => void) | undefined {
+  if (!root) return undefined;
+  const sync = () => {
+    for (const block of root.querySelectorAll<HTMLElement>('.katex-display')) {
+      if (block.scrollWidth > block.clientWidth) block.tabIndex = 0;
+      else block.removeAttribute('tabindex');
+    }
+  };
+  sync();
+  if (typeof ResizeObserver === 'undefined') return undefined;
+  const observer = new ResizeObserver(sync);
+  observer.observe(root);
+  return () => observer.disconnect();
+}
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
 
@@ -197,15 +231,40 @@ function buildComponents(mode: 'light' | 'dark'): Components {
  * on any of the tokens that follow. A theme change still lands, because that arrives through
  * context rather than through props.
  */
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown({
+  text,
+  streaming = false,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const components = useMemo(() => buildComponents(mode), [mode]);
+  // Only a reply still being written can have a `$$` block that is about to close.
+  const { head, tail } = useMemo(() => {
+    const closed = closeOpenFence(text);
+    return streaming ? splitOpenMath(closed) : { head: closed, tail: '' };
+  }, [text, streaming]);
+  const markdown = useMemo(() => promoteInlineLatexDollars(head), [head]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => focusOverflowingMath(rootRef.current), [markdown]);
 
   return (
-    <Box sx={markdownSx} data-testid="chat-markdown">
+    <Box ref={rootRef} sx={markdownSx} data-testid="chat-markdown">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-        {closeOpenFence(text)}
+        {markdown}
       </ReactMarkdown>
+      {tail && (
+        <Typography
+          component="pre"
+          level="body-sm"
+          textColor="text.tertiary"
+          sx={{ fontFamily: 'var(--joy-fontFamily-code)', whiteSpace: 'pre-wrap', my: 1.5 }}
+          data-testid="chat-markdown-open-math"
+        >
+          {tail}
+        </Typography>
+      )}
     </Box>
   );
 });

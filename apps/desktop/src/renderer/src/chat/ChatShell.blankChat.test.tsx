@@ -101,6 +101,10 @@ let host: HTMLElement | null = null;
 const sendMessage = vi.fn(async (): Promise<SendMessageResult> => ({ ok: true, messageId: 'sent' }));
 const listCreationTools = vi.fn();
 const cancelQueuedMessage = vi.fn(async () => undefined);
+const createSession = vi.fn();
+const leaveTemporarySession = vi.fn(async (_id: string) => true);
+const undoTemporaryLeave = vi.fn(async (_id: string) => true);
+const commitTemporaryDeletion = vi.fn(async (_id: string) => undefined);
 const sendQueuedMessageNow = vi.fn(async () => undefined);
 
 function stubBridge({
@@ -113,7 +117,10 @@ function stubBridge({
   model = HOSTED,
   loadedState,
   web,
+  temporary = false,
 }: {
+  /** The on-disk session is a temporary chat. */
+  temporary?: boolean;
   tools: CreationTool[];
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
@@ -126,7 +133,7 @@ function stubBridge({
   /** Web sync for a signed-in account, and the models the server offers a synced chat. */
   web?: { enabled: boolean; offered: string[] };
 }) {
-  const session = summary(mode, model);
+  const session = { ...summary(mode, model), ...(temporary ? { temporary: true as const } : {}) };
   const last = messages.at(-1);
   const replyInFlight =
     processing && last?.role === 'assistant' ? { messageId: last.id, startedAt: Date.now() } : undefined;
@@ -136,7 +143,14 @@ function stubBridge({
       host: chatBackedHostBridge(),
       chat: quietBridge({
         listSessions: async () => [session],
-        getSession: async () => ({ ...session, messageCount: messages.length, messages, replyInFlight }) as ChatSession,
+        getSession: async (id?: string) =>
+          ({
+            ...session,
+            ...(id === 'new-temporary' ? { id, temporary: true } : {}),
+            messageCount: messages.length,
+            messages,
+            replyInFlight,
+          }) as ChatSession,
         getQueuedMessages: async () => queued,
         ...(onQueueChanged && { onQueueChanged }),
         getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
@@ -146,6 +160,10 @@ function stubBridge({
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
         sendMessage,
+        createSession,
+        leaveTemporarySession,
+        undoTemporaryLeave,
+        commitTemporaryDeletion,
         defaultsForNewSession: async () => ({ model, approvalMode: 'auto', reasoningEffort: 'default' }),
         listWebChatModels: async () => ({
           models: (web?.offered ?? []).map(id => ({ id, name: id, backend: 'anthropic' })),
@@ -194,6 +212,10 @@ beforeEach(() => {
   sendMessage.mockClear();
   cancelQueuedMessage.mockClear();
   sendQueuedMessageNow.mockClear();
+  createSession.mockReset();
+  leaveTemporarySession.mockClear();
+  undoTemporaryLeave.mockClear();
+  commitTemporaryDeletion.mockClear();
   listCreationTools.mockReset();
 });
 
@@ -557,5 +579,172 @@ describe('the context ring cold dot', () => {
     stubBridge({ tools: [], model: LOCAL, messages: [user, reply], loadedState: { kind: 'unloaded' } });
     await openBlankSession();
     expect(dot()).not.toBeNull();
+  });
+});
+
+describe('temporary chat', () => {
+  const signedIn: AuthState = {
+    status: 'signed-in',
+    environment: { preset: 'hosted', url: 'https://example.com', label: 'Production' },
+    hostedAvailable: true,
+    storage: 'available',
+    busy: 'idle',
+    user: { id: 'account-1' },
+  };
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="chat-temporary-toggle-btn"]');
+  const intro = () => document.querySelector('[data-testid="chat-temporary-intro"]');
+  const chip = () => document.querySelector('[data-testid="chat-temporary-chip"]');
+  const toast = () => document.querySelector('[data-testid="temporary-chat-toast"]');
+  const click = (element: Element | null | undefined) => act(async () => (element as HTMLElement | null)?.click());
+
+  async function openNewChat(web?: { enabled: boolean; offered: string[] }) {
+    stubBridge({ tools: ALL_TOOLS, ...(web ? { web } : {}) });
+    await openBlankSession(signedIn);
+    await click(document.querySelector('[data-testid="chat-new-session-btn"]'));
+    await act(async () => undefined);
+  }
+
+  it('offers the toggle on a new Chat, off, before anything is said', async () => {
+    await openNewChat();
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle()?.getAttribute('aria-label')).toBe('Temporary chat');
+    expect(intro()).toBeNull();
+    expect(cards().length).toBeGreaterThan(0);
+  });
+
+  it('is not offered in a Code session or in a chat that already has a message', async () => {
+    stubBridge({ tools: ALL_TOOLS, mode: 'code' });
+    await openBlankSession();
+    expect(toggle()).toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+
+    stubBridge({
+      tools: ALL_TOOLS,
+      messages: [{ id: 'u1', role: 'user', content: 'Hi', createdAt: '2026-10-01T00:00:01.000Z' }],
+    });
+    await openBlankSession();
+    expect(toggle()).toBeNull();
+  });
+
+  it('swaps the suggestion cards for the intro and the placeholder, and back again', async () => {
+    await openNewChat();
+    await click(toggle());
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(intro()?.textContent).toContain('Temporary chat');
+    expect(intro()?.textContent).toContain('is deleted as soon as you leave it');
+    expect(cards()).toHaveLength(0);
+    expect(composer()?.placeholder).toBe('Send a temporary message...');
+
+    await click(toggle());
+    expect(intro()).toBeNull();
+    expect(cards().length).toBeGreaterThan(0);
+    expect(composer()?.placeholder).toBe('Send a message...');
+  });
+
+  it('never shows the web sync note, even when this chat would otherwise sync', async () => {
+    await openNewChat({ enabled: true, offered: [HOSTED] });
+    expect(document.querySelector('[data-testid="chat-empty-web-sync-note"]')).not.toBeNull();
+    await click(toggle());
+    expect(document.querySelector('[data-testid="chat-empty-web-sync-note"]')).toBeNull();
+  });
+
+  it('creates the session as temporary and without a web chat on the first send', async () => {
+    createSession.mockResolvedValue({ session: { ...summary('chat', HOSTED), id: 'new-1', temporary: true } });
+    await openNewChat({ enabled: true, offered: [HOSTED] });
+    await click(toggle());
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(composer(), 'hello');
+      composer()?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(document.querySelector('[data-testid="chat-send-btn"]'));
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(createSession.mock.calls[0][0]).toMatchObject({ temporary: true });
+    expect(createSession.mock.calls[0][0]).not.toHaveProperty('web');
+  });
+
+  it('keeps the new temporary chat open after the first send even though the list never shows it', async () => {
+    createSession.mockResolvedValue({
+      session: { ...summary('chat', HOSTED), id: 'new-temporary', temporary: true },
+    });
+    await openNewChat();
+    await click(toggle());
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(composer(), 'hello');
+      composer()?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(document.querySelector('[data-testid="chat-send-btn"]'));
+    await act(async () => undefined);
+
+    expect(chip()?.textContent).toContain('Temporary');
+    expect(leaveTemporarySession).not.toHaveBeenCalled();
+  });
+
+  it('marks a started temporary chat with a chip instead of the toggle', async () => {
+    stubBridge({
+      tools: ALL_TOOLS,
+      temporary: true,
+      messages: [{ id: 'u1', role: 'user', content: 'Hi', createdAt: '2026-10-01T00:00:01.000Z' }],
+    });
+    await openBlankSession();
+    expect(chip()?.textContent).toContain('Temporary');
+    expect(toggle()).toBeNull();
+  });
+
+  describe('leaving', () => {
+    async function leaveTemporaryChatSetup() {
+      stubBridge({
+        tools: ALL_TOOLS,
+        temporary: true,
+        messages: [{ id: 'u1', role: 'user', content: 'Hi', createdAt: '2026-10-01T00:00:01.000Z' }],
+      });
+      await openBlankSession();
+      expect(chip()).not.toBeNull();
+    }
+
+    async function leaveTemporaryChat() {
+      await leaveTemporaryChatSetup();
+      await click(document.querySelector('[data-testid="chat-new-session-btn"]'));
+      await act(async () => undefined);
+    }
+
+    it('hides the chat and offers Undo, without deleting it yet', async () => {
+      await leaveTemporaryChat();
+      expect(leaveTemporarySession).toHaveBeenCalledExactlyOnceWith('blank-1');
+      expect(toast()?.textContent).toContain('Temporary chat deleted.');
+      expect(commitTemporaryDeletion).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-testid="temporary-chat-undo-btn"]')?.getAttribute('aria-label')).toBe(
+        'Undo: restore temporary chat'
+      );
+    });
+
+    it('Undo keeps the chat and reopens it with its chip', async () => {
+      await leaveTemporaryChat();
+      await click(document.querySelector('[data-testid="temporary-chat-undo-btn"]'));
+      await act(async () => undefined);
+
+      expect(undoTemporaryLeave).toHaveBeenCalledExactlyOnceWith('blank-1');
+      expect(commitTemporaryDeletion).not.toHaveBeenCalled();
+      expect(chip()).not.toBeNull();
+    });
+
+    it('counts switching to the Code place as leaving, since a temporary chat is always a Chat', async () => {
+      await leaveTemporaryChatSetup();
+      await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-code-btn"]')?.click());
+      await act(async () => undefined);
+      expect(leaveTemporarySession).toHaveBeenCalledExactlyOnceWith('blank-1');
+      expect(toast()?.textContent).toContain('Temporary chat deleted.');
+    });
+
+    it('leaves an ordinary chat alone', async () => {
+      stubBridge({ tools: ALL_TOOLS });
+      await openBlankSession();
+      await click(document.querySelector('[data-testid="chat-new-session-btn"]'));
+      expect(leaveTemporarySession).not.toHaveBeenCalled();
+      expect(toast()).toBeNull();
+    });
   });
 });

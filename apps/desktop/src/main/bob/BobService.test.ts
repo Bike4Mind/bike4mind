@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest';
+import { BobApiError, type BobApiClient } from './BobApiClient';
+import type { BobRunPoller } from './BobRunPoller';
+import { BobService } from './BobService';
+
+const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+
+function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null, scope: { key: string | null }) {
+  const poller = { watch: vi.fn(async () => undefined), unwatch: vi.fn(), stopAll: vi.fn() };
+  const payer = vi.fn(async () => ({ organization_id: 'org1' as string | null }));
+  const service = new BobService({
+    client: () => client as unknown as BobApiClient | null,
+    scopeKey: () => scope.key,
+    payer,
+    poller: poller as unknown as BobRunPoller,
+  });
+  return { service, poller, payer };
+}
+
+describe('BobService', () => {
+  it('reports signed-out without a session, and probes once per account', async () => {
+    expect(await serviceWith(null, { key: null }).service.availability()).toBe('signed-out');
+
+    const probe = vi.fn().mockResolvedValue('available');
+    const scope = { key: 'srv|u1' };
+    const { service } = serviceWith({ probe }, scope);
+    expect(await service.availability()).toBe('available');
+    expect(await service.availability()).toBe('available');
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    scope.key = 'srv|u2';
+    await service.availability();
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a run billed to the selected account and watches it', async () => {
+    const startRun = vi.fn().mockResolvedValue(undefined);
+    const { service, poller } = serviceWith({ startRun }, { key: 'srv|u1' });
+    const result = await service.start({ url: 'acme.io' });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.runId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(startRun).toHaveBeenCalledWith({ url: 'acme.io', runId: result.runId, organizationId: 'org1' });
+    expect(poller.watch).toHaveBeenCalledWith(result.runId, expect.anything());
+  });
+
+  it('answers a refusal as a result and does not watch', async () => {
+    const startRun = vi.fn().mockRejectedValue(new BobApiError('refused', 'No runs left today.'));
+    const { service, poller } = serviceWith({ startRun }, { key: 'srv|u1' });
+    expect(await service.start({ url: 'acme.io' })).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: 'No runs left today.',
+    });
+    expect(poller.watch).not.toHaveBeenCalled();
+  });
+
+  it('rejects payloads that fail validation before any request', async () => {
+    const getRun = vi.fn();
+    const getScreenshot = vi.fn();
+    const { service } = serviceWith({ getRun, getScreenshot }, { key: 'srv|u1' });
+    expect((await service.read('not-a-uuid')).ok).toBe(false);
+    expect((await service.start({ url: 'acme.io', extra: 1 })).ok).toBe(false);
+    expect((await service.screenshot({ runId: RUN_ID, view: 'tablet' })).ok).toBe(false);
+    expect(getRun).not.toHaveBeenCalled();
+    expect(getScreenshot).not.toHaveBeenCalled();
+  });
+
+  it('stops every poll on a scope change', () => {
+    const { service, poller } = serviceWith({}, { key: 'srv|u1' });
+    service.scopeChanged('account-switched');
+    expect(poller.stopAll).toHaveBeenCalledWith('account-switched');
+  });
+});

@@ -90,7 +90,8 @@ export class MessageIndexer implements MessageSearchControl {
   }
 
   written(session: ChatSession, scope: string | null): void {
-    if (!scope || !this.enabled() || scope !== this.deps.history.scopeKey()) return;
+    // A temporary chat is deleted once left, so it never enters the search index.
+    if (session.temporary || !scope || !this.enabled() || scope !== this.deps.history.scopeKey()) return;
     this.pending.set(session.id, { session, scope });
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), COALESCE_MS);
