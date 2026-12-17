@@ -45,14 +45,22 @@ export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
   briefing: StudioDirectorBriefing | undefined,
+  localSteps: readonly string[] = [],
   linkedFolder?: string | null
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
   const folderLine = linkedFolder
     ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
     : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${local}`,
   };
 }
+
+/** Told only when some step runs locally, so a cloud-only production's prompt is unchanged. */
+export const directLocalStepsRule = (localSteps: readonly string[]): string =>
+  `These steps run on the user's computer and spend no credits: ${localSteps.join(', ')}. ` +
+  'Do not warn about credits for them; they show no approval card. A local step that fails is reported per shot; ' +
+  'carry on with the rest.';

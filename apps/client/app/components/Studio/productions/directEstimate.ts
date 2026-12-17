@@ -106,6 +106,10 @@ const musicCredits = (model: MusicModelId, seconds: number): number => {
   });
 };
 
+/** Steps that can run on the user's computer (desktop only); a step set to local costs 0. */
+export type DirectLocalStep = 'images' | 'clips' | 'voiceover' | 'music' | 'soundEffects';
+export type DirectStepModes = Partial<Record<DirectLocalStep, 'local' | 'cloud'>>;
+
 export type DirectEstimateInput = {
   plan: DirectShotPlan;
   steps: DirectorSteps;
@@ -113,6 +117,7 @@ export type DirectEstimateInput = {
   imageCredits: number | null;
   videoModel?: VideoModelId;
   musicModel?: MusicModelId;
+  modes?: DirectStepModes;
 };
 
 /** Total credits, or null when no step could be priced; `partial` when some step that will run could not be. */
@@ -122,24 +127,30 @@ export function estimateDirectCredits({
   imageCredits,
   videoModel,
   musicModel,
+  modes,
 }: DirectEstimateInput): { credits: number; partial: boolean } | null {
   const { shots, seconds } = plan;
   const shotSeconds = seconds / shots;
-  const parts: (number | null)[] = [imageCredits === null ? null : imageCredits * shots];
+  const local = (step: DirectLocalStep) => modes?.[step] === 'local';
+  const parts: (number | null)[] = [local('images') ? 0 : imageCredits === null ? null : imageCredits * shots];
   if (directorStepOn(steps, 'clips')) {
-    const clip = videoModel ? clipCredits(videoModel, shotSeconds) : null;
+    const clip = local('clips') ? 0 : videoModel ? clipCredits(videoModel, shotSeconds) : null;
     parts.push(clip === null ? null : clip * shots);
   }
   if (directorStepOn(steps, 'voiceover')) {
     const chars = Math.ceil(shotSeconds * VOICE_CHARS_PER_SECOND);
-    parts.push(estimateTtsCreditCost('openai', TTS_DEFAULT_MODEL.openai, chars) * shots);
+    parts.push(local('voiceover') ? 0 : estimateTtsCreditCost('openai', TTS_DEFAULT_MODEL.openai, chars) * shots);
   }
   if (directorStepOn(steps, 'soundEffects')) {
     parts.push(
-      estimateSoundCreditCost('elevenlabs', { durationSeconds: Math.min(SFX_MAX_SECONDS, shotSeconds) }) * shots
+      local('soundEffects')
+        ? 0
+        : estimateSoundCreditCost('elevenlabs', { durationSeconds: Math.min(SFX_MAX_SECONDS, shotSeconds) }) * shots
     );
   }
-  if (directorStepOn(steps, 'music')) parts.push(musicModel ? musicCredits(musicModel, seconds) : null);
+  if (directorStepOn(steps, 'music')) {
+    parts.push(local('music') ? 0 : musicModel ? musicCredits(musicModel, seconds) : null);
+  }
   const priced = parts.filter((part): part is number => part !== null);
   if (priced.length === 0) return null;
   return { credits: priced.reduce((sum, part) => sum + part, 0), partial: priced.length < parts.length };

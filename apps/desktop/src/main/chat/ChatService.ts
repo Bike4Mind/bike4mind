@@ -270,6 +270,10 @@ import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
+import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { localProductionContext } from './productions/localGeneration/localContext';
+import { usableLocalModes } from './productions/localGeneration/registry';
+import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -825,6 +829,8 @@ export interface ChatServiceDeps {
    * not exercise video; generate_video then refuses rather than start a job nothing follows.
    */
   videoJobs?: VideoJobScheduler;
+  /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
+  directModes?: Pick<DirectModeStore, 'read'>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -5989,8 +5995,25 @@ export class ChatService {
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
+      const directModes =
+        api && productionId && this.deps.directModes
+          ? await this.deps.directModes
+              .read(productionId)
+              .then(modes => usableLocalModes(modes))
+              .catch((error: unknown) => {
+                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+                return {};
+              })
+          : {};
+      const localSteps = localDirectSteps(directModes);
       const production: ProductionToolContext | undefined =
-        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+        api && productionId
+          ? {
+              compositionId: productionId,
+              client: new ProductionsClient(api),
+              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+            }
+          : undefined;
       if (productionId && !production) {
         this.deps.logger.warn(
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
@@ -6321,6 +6344,7 @@ export class ChatService {
           ),
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
+          localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
@@ -6329,6 +6353,7 @@ export class ChatService {
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
               directorBriefing,
+              localSteps,
               production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
