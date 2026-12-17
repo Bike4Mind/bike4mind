@@ -496,7 +496,8 @@ export function githubReadGrant(
       continue;
     }
     if (program === 'git') {
-      if (gitGrantPart(args) === null) return false;
+      const part = gitGrantPart(args);
+      if (part === null || (part === 'fetch' && namedGitRemote(args) === null)) return false;
       continue;
     }
     const named = ghReadRepositories(args);

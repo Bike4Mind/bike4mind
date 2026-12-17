@@ -158,7 +158,14 @@ describe.skipIf(process.platform === 'win32')('SandboxNetworkGateway read grant'
       'git@github.com:',
       'ssh://git@github.com/',
     ]);
-    expect(call.launch.env.GIT_TERMINAL_PROMPT).toBe('0');
+    expect(call.launch.gitConfig).toEqual(
+      expect.arrayContaining([
+        [`http.http://127.0.0.1:${port}/.proxy`, ''],
+        ['credential.https://github.com.helper', ''],
+        [`credential.http://127.0.0.1:${port}.helper`, ''],
+      ])
+    );
+    expect(call.launch.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' });
     expect(call.launch.env.GH_TOKEN).toBe(GITHUB_PLACEHOLDER_TOKEN);
     expect(JSON.stringify(call.launch)).not.toContain(LOGIN);
 

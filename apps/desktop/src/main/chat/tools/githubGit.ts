@@ -45,6 +45,8 @@ const FORWARDED_REQUEST_HEADERS = new Set([
 
 export async function openGitHubGitServer(options: GitHubGitServerOptions): Promise<GitHubGitServer> {
   let closed = false;
+  // Requests still sent to github.com, cut when the call ends.
+  const live = new Set<http.ClientRequest>();
   const prefix = Buffer.from(`/${options.secret}/`);
   const server = http.createServer((request, response) => {
     const url = Buffer.from(request.url ?? '');
@@ -55,7 +57,7 @@ export async function openGitHubGitServer(options: GitHubGitServerOptions): Prom
     }
     // Keeps the slash that ends the prefix, so the target starts with `/`.
     const target = url.subarray(prefix.length - 1).toString();
-    void handle(request, response, target, options, () => closed).catch(() => {
+    void handle(request, response, target, options, () => closed, live).catch(() => {
       if (!response.headersSent) respond(response, 502, 'The request could not be sent.');
       else response.destroy();
     });
@@ -76,6 +78,7 @@ export async function openGitHubGitServer(options: GitHubGitServerOptions): Prom
     port: (server.address() as { port: number }).port,
     close: async () => {
       closed = true;
+      for (const upstream of live) upstream.destroy();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
     },
@@ -87,7 +90,8 @@ async function handle(
   response: http.ServerResponse,
   target: string,
   options: GitHubGitServerOptions,
-  isClosed: () => boolean
+  isClosed: () => boolean,
+  live: Set<http.ClientRequest>
 ): Promise<void> {
   const method = request.method ?? 'GET';
   const shape = gitPathShape(target);
@@ -122,6 +126,12 @@ async function handle(
       // The destination is always github.com: the target is the one the classifier rebuilt, else the client's.
       path: decision.target ?? target,
       headers,
+    });
+    live.add(upstream);
+    upstream.on('close', () => live.delete(upstream));
+    // git gone mid-answer: nothing is left to send it to.
+    response.on('close', () => {
+      if (!response.writableFinished) upstream.destroy();
     });
     let tooLarge = false;
     let size = 0;

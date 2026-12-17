@@ -1,6 +1,6 @@
 import http, { type IncomingHttpHeaders } from 'node:http';
 import type https from 'node:https';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openGitHubGitServer, type GitHubGitServer, type GitHubGitServerOptions } from './githubGit';
 import type { GitHubRequestRecord } from './githubSocket';
 
@@ -25,6 +25,8 @@ beforeAll(async () => {
     request.on('data', (chunk: Buffer) => (bytes += chunk.length));
     request.on('end', () => {
       seen.push({ method: request.method ?? '', url: request.url ?? '', headers: request.headers, bytes });
+      // Never answers.
+      if (request.url?.startsWith('/Hang/')) return;
       // A renamed repository.
       if (request.url?.startsWith('/Moved/')) {
         return response.writeHead(301, { location: 'https://github.com/elsewhere/repo.git/info/refs' }).end();
@@ -56,7 +58,7 @@ const send = (options: https.RequestOptions): http.ClientRequest => {
 
 async function open(
   overrides: Partial<GitHubGitServerOptions> = {}
-): Promise<{ port: number; records: GitHubRequestRecord[] }> {
+): Promise<{ port: number; records: GitHubRequestRecord[]; server: GitHubGitServer }> {
   seen = [];
   const records: GitHubRequestRecord[] = [];
   const server = await openGitHubGitServer({
@@ -69,7 +71,7 @@ async function open(
     ...overrides,
   });
   servers.push(server);
-  return { port: server.port, records };
+  return { port: server.port, records, server };
 }
 
 function request(
@@ -178,6 +180,18 @@ describe.skipIf(process.platform === 'win32')('openGitHubGitServer', () => {
     expect(answer.status).toBe(301);
     expect(answer.headers.location).toBe('https://github.com/elsewhere/repo.git/info/refs');
     expect(seen).toHaveLength(1);
+  });
+
+  it('cuts a request still waiting on github.com when the call ends', async () => {
+    let sent: http.ClientRequest | undefined;
+    const { port, server } = await open({ scope: new Set(['hang/repo']), send: options => (sent = send(options)) });
+    http
+      .get({ host: '127.0.0.1', port, path: `/${SECRET}/Hang/repo.git/info/refs?service=git-upload-pack` })
+      .on('error', () => undefined);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+    await server.close();
+    expect(sent?.destroyed).toBe(true);
   });
 
   it('refuses a body over the cap before sending it', async () => {
