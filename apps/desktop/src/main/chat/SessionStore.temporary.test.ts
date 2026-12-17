@@ -74,4 +74,29 @@ describe('SessionStore temporary chats', () => {
     await next.list();
     expect(leftover).toHaveBeenCalledTimes(1);
   });
+
+  it('does not report a temporary chat created in this run as left behind', async () => {
+    const scope = () => ({ environmentUrl: 'http://localhost:3000', accountId: 'account-alice' });
+    const live = new SessionStore(directory, 'test-model', 'launch-one', scope);
+    const leftover = vi.fn();
+    live.onTemporaryLeftover = leftover;
+    await live.create(undefined, { temporary: true });
+    await live.list();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(leftover).not.toHaveBeenCalled();
+  });
+
+  it('deletes a temporary chat left in another account folder, and keeps the signed-in one for the normal purge', async () => {
+    let account = 'account-alice';
+    const scope = () => ({ environmentUrl: 'http://localhost:3000', accountId: account });
+    const shared = new SessionStore(directory, 'test-model', 'launch-one', scope);
+    const alices = await shared.create(undefined, { temporary: true });
+    account = 'account-bob';
+    const bobs = await shared.create(undefined, { temporary: true });
+
+    await shared.removeTemporaryInOtherScopes();
+    expect(await shared.get(bobs.id)).not.toBeNull();
+    account = 'account-alice';
+    expect(await shared.get(alices.id)).toBeNull();
+  });
 });
