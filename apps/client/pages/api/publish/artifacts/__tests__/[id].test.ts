@@ -94,6 +94,7 @@ function makeArtifact() {
     visibility: 'public' as string,
     accessGate: null as unknown,
     embedOrigins: undefined as string[] | undefined,
+    markModified: vi.fn(),
     save: vi.fn().mockResolvedValue(undefined),
     toJSON() {
       const gate = this.accessGate as Record<string, unknown> | null;
@@ -437,6 +438,32 @@ describe('PATCH /api/publish/artifacts/[id] - discoverable (search-engine opt-in
     (artifact as unknown as { discoverable?: boolean }).discoverable = true;
     await patchBody({ discoverable: true }, artifact);
     expect(invalidatePublishCdn).not.toHaveBeenCalled();
+  });
+});
+
+describe('PATCH /api/publish/artifacts/[id] - listedInExplore', () => {
+  async function patchListing(listedInExplore: unknown) {
+    const artifact = makeArtifact() as ReturnType<typeof makeArtifact> & { listedInExplore?: boolean };
+    findOne.mockResolvedValue(artifact);
+    const { req, res } = createMocks({ method: 'PATCH' });
+    Object.assign(req, {
+      query: { id: 'pub-1' },
+      user: { id: OWNER },
+      body: { listedInExplore },
+      logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+    });
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+    return { res, artifact };
+  }
+
+  it('passes the flag through to the page', async () => {
+    const { res, artifact } = await patchListing(true);
+    expect(res._getStatusCode()).toBe(200);
+    expect(artifact.listedInExplore).toBe(true);
+  });
+
+  it('rejects a non-boolean', async () => {
+    expect((await patchListing('yes')).res._getStatusCode()).toBe(400);
   });
 });
 
