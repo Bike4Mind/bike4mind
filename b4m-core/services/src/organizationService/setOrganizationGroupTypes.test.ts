@@ -3,7 +3,7 @@ import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Besides the self-serve team type the real catalog holds one type, so these tests use a generic
-// two-type catalog to exercise priority ordering and multi-type diffs.
+// two-type catalog to exercise multi-type diffs.
 vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common')>();
   const TEST_CATALOG: Record<string, { key: string; label: string; description: string; priority: number }> = {
