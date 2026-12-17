@@ -65,7 +65,7 @@ const writeCall = () =>
   mocks.findOneAndUpdate.mock.calls[0] as [
     Record<string, unknown>,
     { $set: Record<string, unknown>; $setOnInsert: Record<string, unknown> },
-    { upsert: boolean; new: boolean },
+    { upsert: boolean; returnDocument: 'after' | 'before' },
   ];
 
 beforeEach(() => {
@@ -115,7 +115,7 @@ describe('settlePublication - first publish', () => {
     expect(publicId).toMatch(/^[0-9a-f]{12}$/);
     expect(filter).toEqual({ tier: 'user', scopeId: OWNER, slug: `f-${publicId}`, deletedAt: null });
     expect(update.$setOnInsert).toEqual({ ownerId: OWNER });
-    expect(opts).toEqual({ upsert: true, new: true });
+    expect(opts).toEqual({ upsert: true, returnDocument: 'after' });
     expect(mocks.checkPublishQuota).toHaveBeenCalledWith(expect.objectContaining({ replacing: null }));
   });
 

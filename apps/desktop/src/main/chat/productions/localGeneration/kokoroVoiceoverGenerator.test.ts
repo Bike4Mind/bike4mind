@@ -146,6 +146,18 @@ describe('probe', () => {
     expect(await createKokoroVoiceoverGenerator(deps as never).probe()).toEqual({ available: true });
   });
 
+  it('runs the model check once for repeated and concurrent probes', async () => {
+    const deps = fakes();
+    deps.run.mockResolvedValue({
+      stdout: JSON.stringify({ models: [{ engine: 'kokoro', installed: true }] }),
+      stderr: '',
+    });
+    const generator = createKokoroVoiceoverGenerator(deps as never);
+    await Promise.all([generator.probe(), generator.probe()]);
+    await generator.probe();
+    expect(deps.run).toHaveBeenCalledTimes(1);
+  });
+
   it('stays available when the CLI cannot list models', async () => {
     const deps = fakes();
     deps.run.mockRejectedValue(new Error('unknown command'));

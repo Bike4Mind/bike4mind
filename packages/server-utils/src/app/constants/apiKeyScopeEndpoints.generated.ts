@@ -534,6 +534,8 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'PATCH /api/admin/release-notes/:id',
     'POST /api/files/createFabFile',
   ],
+  [ApiKeyScope.BOB_READ]: ['POST /api/mcp'],
+  [ApiKeyScope.BOB_RUN]: ['POST /api/mcp'],
   [ApiKeyScope.SLACK_POST]: ['POST /api/v1/slack/messages'],
   [ApiKeyScope.API_KEYS_MANAGE]: [
     'GET /api/api-keys',

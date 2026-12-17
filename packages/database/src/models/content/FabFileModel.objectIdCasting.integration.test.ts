@@ -70,18 +70,12 @@ describe('choosing the predicate', () => {
   });
 
   /**
-   * Where they DO diverge: isValidObjectId accepts a number and casts it to a fabricated id that
-   * can never match a stored row. Session id arrays are declared as String so a number cannot
-   * reach them today, but isObjectIdOrHexString states the actual requirement - a stringified
-   * ObjectId - and stays correct if a caller ever hands one of these predicates a non-string.
+   * Mongoose 8's isValidObjectId accepted a number and cast it to a fabricated id that could never
+   * match a stored row; since mongoose 9 (bson 7) both predicates reject one.
    */
-  it('diverges on a number, which isValidObjectId accepts and casts to a fabricated id', async () => {
-    expect(mongoose.isValidObjectId(6)).toBe(true);
+  it('rejects a number in both predicates', () => {
+    expect(mongoose.isValidObjectId(6)).toBe(false);
     expect(isObjectIdOrHexString(6)).toBe(false);
-
-    const fabricated = String(new mongoose.Types.ObjectId(6));
-    expect(fabricated).not.toBe(liveId);
-    expect(await FabFile.find({ _id: { $in: [fabricated] } })).toEqual([]);
   });
 });
 

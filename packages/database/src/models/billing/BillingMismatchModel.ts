@@ -1,5 +1,5 @@
 import '../../registerMongoosePlugins';
-import mongoose, { Model, Schema, Types } from 'mongoose';
+import mongoose, { Model, Schema } from 'mongoose';
 import { IMongoDocument } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -60,7 +60,7 @@ export type BillingMismatchFinding = Pick<
 
 type IBillingMismatchModel = Model<IBillingMismatchDocument>;
 
-const ROWLESS = {
+const ROWLESS: mongoose.QueryFilter<IBillingMismatchDocument> = {
   $or: [{ kind: 'orphan_stripe' }, { kind: 'duplicate_live', subscriptionRowId: null }],
 };
 
@@ -197,7 +197,7 @@ export class BillingMismatchRepository extends BaseRepository<IBillingMismatchDo
   async resolveForSubscription(subscriptionRowId: string, by: BillingMismatchResolvedBy, now = new Date()) {
     await this.mismatchModel.updateMany(
       {
-        subscriptionRowId: new Types.ObjectId(subscriptionRowId),
+        subscriptionRowId,
         status: 'open',
         kind: { $ne: 'duplicate_live' },
       },
@@ -238,9 +238,7 @@ export class BillingMismatchRepository extends BaseRepository<IBillingMismatchDo
   }
 
   async findOpenBySubscriptionRowId(subscriptionRowId: string): Promise<IBillingMismatchDocument | null> {
-    return this.mismatchModel
-      .findOne({ subscriptionRowId: new Types.ObjectId(subscriptionRowId), status: 'open' })
-      .lean<IBillingMismatchDocument>();
+    return this.mismatchModel.findOne({ subscriptionRowId, status: 'open' }).lean<IBillingMismatchDocument>();
   }
 
   async findByStripeSubscriptionId(stripeSubscriptionId: string): Promise<IBillingMismatchDocument | null> {

@@ -42,7 +42,11 @@ interface OwnedPageLean {
   sha256Index?: string;
 }
 
-const liveComments = (publicIds: string[]) => ({ publicId: { $in: publicIds }, deletedAt: null, kind: 'comment' });
+const liveComments = (publicIds: string[]) => ({
+  publicId: { $in: publicIds },
+  deletedAt: null,
+  kind: 'comment' as const,
+});
 
 /** Unresolved live comments per page. Every id passed is in the map, 0 when it has none. */
 export async function countOpenComments(publicIds: string[]): Promise<Map<string, number>> {

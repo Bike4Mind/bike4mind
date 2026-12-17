@@ -10,6 +10,7 @@ import {
   type VideoProviderId,
 } from '@bike4mind/common';
 import type { VideoJobDeps } from '@bike4mind/services/videoJobs';
+import { isMediaModelAdmitted, type MediaModelCaller } from '../billing/assertMediaModelAdmission';
 
 export type VideoModelAvailabilityDeps = Pick<VideoJobDeps, 'providers' | 'getSettings' | 'resolveApiKey'>;
 
@@ -63,8 +64,15 @@ export const toPublicVideoModel = (id: VideoModelId): VideoModel => {
   };
 };
 
-/** Enabled by admin settings, registered in this deployment, and backed by a key this caller can use. */
-export async function listUsableVideoModels(userId: string, deps: VideoModelAvailabilityDeps): Promise<VideoModel[]> {
+/**
+ * Enabled by admin settings, registered in this deployment, backed by a key this caller can use, and admitted by
+ * the caller's model access rules (the rule createVideoJob asserts), so a model listed here is one a job can use.
+ */
+export async function listUsableVideoModels(
+  userId: string,
+  deps: VideoModelAvailabilityDeps,
+  caller: MediaModelCaller = {}
+): Promise<VideoModel[]> {
   const settings = await deps.getSettings();
   const keys = new Map<VideoProviderId, Promise<boolean>>();
   const usable: VideoModel[] = [];
@@ -72,7 +80,10 @@ export async function listUsableVideoModels(userId: string, deps: VideoModelAvai
     const { provider } = VIDEO_MODEL_CATALOG[id];
     if (!isVideoModelEnabled(id, settings.videoGeneration) || !deps.providers.get(provider)) continue;
     if (!keys.has(provider)) keys.set(provider, hasUsableKey(provider, userId, deps));
-    if (await keys.get(provider)) usable.push(toPublicVideoModel(id));
+    if (!(await keys.get(provider))) continue;
+    if (await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId)) {
+      usable.push(toPublicVideoModel(id));
+    }
   }
   return usable;
 }

@@ -93,3 +93,30 @@ describe('StatusManager minimal payload', () => {
     expect(sendToClient.mock.calls[0][2].quest).not.toHaveProperty('turnTiming');
   });
 });
+
+describe('StatusManager live tool steps', () => {
+  const step = { id: 't1', name: 'web_search', parameters: { query: 'lakes' }, status: 'running' as const };
+  const stored = [{ name: 'web_search', parameters: { query: 'lakes' }, returnValue: 'private result', success: true }];
+  const promptMeta = { functionCalls: stored } as unknown as IChatHistoryItemDocument['promptMeta'];
+
+  it('carries the steps while the turn runs, with no citables or artifacts, and no stored results', async () => {
+    const { manager, sendToClient } = setup();
+    manager.setLiveToolSteps(() => [step]);
+    await manager.sendStatusUpdate(makeQuest({ status: 'running', promptMeta }), null);
+    expect(sendToClient.mock.calls[0][2].quest.promptMeta).toEqual({ functionCalls: [step] });
+  });
+
+  it.each(['done', 'stopped'] as const)('leaves the steps out of a slim %s frame', async status => {
+    const { manager, sendToClient } = setup();
+    manager.setLiveToolSteps(() => [step]);
+    await manager.sendStatusUpdate(makeQuest({ status, promptMeta }), null);
+    expect(sendToClient.mock.calls[0][2].quest).not.toHaveProperty('promptMeta');
+  });
+
+  it('keeps the full steps on the full final frame', async () => {
+    const { manager, sendToClient } = setup();
+    manager.setLiveToolSteps(() => [step]);
+    await manager.sendStatusUpdate(makeQuest({ status: 'done', promptMeta }), null, { skipPayloadOptimization: true });
+    expect(sendToClient.mock.calls[0][2].quest.promptMeta.functionCalls).toEqual(stored);
+  });
+});

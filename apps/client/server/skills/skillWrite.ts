@@ -166,7 +166,7 @@ export async function applySkillUpdate(
   const isGlobal = Boolean(skill.isGlobalRead || skill.isGlobalWrite);
   // An undefined $set value is ignored by Mongoose; explicitly unset a cleared hint.
   const updateOptions: RepositoryUpdateOptions<ISkill> = {
-    new: true,
+    returnDocument: 'after',
     ...(body.argumentHint !== undefined && patch.argumentHint === undefined ? { unset: ['argumentHint'] } : {}),
   };
 

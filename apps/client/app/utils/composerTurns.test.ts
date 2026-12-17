@@ -8,6 +8,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 }));
 
 import { AxiosError } from 'axios';
+import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type { LLMApiRequestBody } from '@bike4mind/common';
 import {
   COMPOSER_VIA_TURNS_STORAGE_KEY,
@@ -73,14 +74,14 @@ describe('buildComposerTurnBody', () => {
 describe('isComposerViaTurnsEnabled', () => {
   afterEach(() => localStorage.clear());
 
-  it('is off by default and only the explicit true switch opts into the turns path', () => {
-    expect(isComposerViaTurnsEnabled()).toBe(false);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'false');
-    expect(isComposerViaTurnsEnabled()).toBe(false);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, '1');
-    expect(isComposerViaTurnsEnabled()).toBe(false);
+  it('is on by default and only the explicit false switch falls back to the legacy path', () => {
+    expect(isComposerViaTurnsEnabled()).toBe(true);
     localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'true');
     expect(isComposerViaTurnsEnabled()).toBe(true);
+    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, '1');
+    expect(isComposerViaTurnsEnabled()).toBe(true);
+    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'false');
+    expect(isComposerViaTurnsEnabled()).toBe(false);
   });
 });
 
@@ -118,7 +119,44 @@ describe('sendComposerTurn', () => {
     expect(url).toBe('/api/v1/turns');
     expect(init.headers.Authorization).toBe('Bearer jwt-1');
     expect(JSON.parse(init.body).session_id).toBe('s-new');
-    expect(result).toEqual({ session: { id: 's-new' }, quest: { id: 'q-9' } });
+    expect(result).toEqual({
+      session: { id: 's-new' },
+      quest: { id: 'q-9' },
+      streamingStarted: true,
+    });
+  });
+
+  it('falls back to a running quest stub when the quest read fails', async () => {
+    get.mockRejectedValue(new Error('read failed'));
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(result.quest).toMatchObject({ id: 'q-9', sessionId: 's-1', status: 'running' });
+    expect(result.streamingStarted).toBe(true);
+  });
+
+  it('returns the quest it reads, so a turn that already ended carries its finished state', async () => {
+    get.mockResolvedValue({ data: { id: 'q-9', status: 'done', replies: ['ok'] } });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(result.quest).toMatchObject({ id: 'q-9', status: 'done', replies: ['ok'] });
+  });
+
+  it('marks the session streaming before the turn is posted', async () => {
+    useStreamingState.getState().resetStreaming('s-new');
+    post.mockResolvedValue({ data: { id: 's-new' } });
+    let streamingAtPost: boolean | undefined;
+    fetchMock.mockImplementation(async () => {
+      streamingAtPost = useStreamingState.getState().isStreamingSession('s-new');
+      return sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n');
+    });
+
+    await sendComposerTurn({ ...payload, sessionId: undefined }, null, 1000);
+
+    expect(streamingAtPost).toBe(true);
   });
 
   it('reuses an existing session without creating one', async () => {

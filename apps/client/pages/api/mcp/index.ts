@@ -78,6 +78,8 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.WRITE_PROJECTS,
   ApiKeyScope.DATALAKE_WRITE,
   ApiKeyScope.READ_AGENTS,
+  ApiKeyScope.BOB_READ,
+  ApiKeyScope.BOB_RUN,
 ];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };

@@ -114,9 +114,9 @@ export async function importListing(user: MarketActor, listingId: string, body: 
     skill = isGlobal
       ? await skillRepository.updateGuarded(
           { id: target.id, __v: (target as { __v?: number }).__v, ...content } as Partial<ISkillDocument>,
-          { new: true }
+          { returnDocument: 'after' }
         )
-      : await skillRepository.updateIfNonGlobal({ id: target.id, ...content }, { new: true });
+      : await skillRepository.updateIfNonGlobal({ id: target.id, ...content }, { returnDocument: 'after' });
     if (!skill) throw new NotFoundError('Imported copy not found');
   } else {
     const name = body.name !== undefined ? validateSkillName(body.name) : snap.name;
@@ -146,7 +146,7 @@ export async function importListing(user: MarketActor, listingId: string, body: 
     const before = await SkillListingImport.findOneAndUpdate(
       { listingId: String(listing.id), userId },
       { $set: { skillId: String(skill!.id), version: version.version }, $setOnInsert: { importedAt: new Date() } },
-      { upsert: true, new: false }
+      { upsert: true, returnDocument: 'before' }
     );
     if (!before) await SkillListing.updateOne({ _id: listing.id }, { $inc: { importCount: 1 } });
   } catch (error) {

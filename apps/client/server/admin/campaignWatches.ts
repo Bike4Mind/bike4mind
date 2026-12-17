@@ -153,7 +153,7 @@ export async function changeCampaignWatch(
       const row = await CampaignWatchModel.findOneAndUpdate(
         { _id: id, revision: input.expectedRevision, status: input.action === 'reopen' ? 'closed' : 'open' },
         { $set: change, $inc: { revision: 1 } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       ).lean();
       if (!row) throw new ConflictError('Watch changed or is unavailable. Reload it before trying again.');
       const watch = toWatch(row);

@@ -62,6 +62,7 @@ const DATA_LAKE_RESPONSE_FIELDS = {
   origin: true,
   pendingConnector: true,
   modelInconsistencyRunAt: true,
+  lakeMemoryRehomeAt: true,
   ownerKind: true,
   releasedAt: true,
   researchBudgetMonthlyUsd: true,

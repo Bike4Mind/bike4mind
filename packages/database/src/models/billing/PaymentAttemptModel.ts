@@ -220,7 +220,7 @@ class PaymentAttemptRepository {
         $setOnInsert: { userId, kind, ipHash: null, hostingNetwork },
         ...(cardFingerprint && { $addToSet: { cardFingerprints: cardFingerprint } }),
       },
-      { upsert: true, new: false }
+      { upsert: true, returnDocument: 'before' }
     ).lean();
     const after = await PaymentAttemptModel.findOne({ paymentIntentId }).lean();
     if (!after) throw new Error(`PaymentAttempt upsert left no row for ${paymentIntentId}`);

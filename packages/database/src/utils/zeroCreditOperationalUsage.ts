@@ -3,6 +3,7 @@ import type { IUsageEventInput } from '@bike4mind/common';
 import { User } from '../models/auth/UserModel';
 import { Organization } from '../models/infra/admin/OrganizationModel';
 import { UsageEvent, type IUsageEventDocument } from '../models/billing/UsageEventModel';
+import { withinDeadline } from './operationDeadline';
 
 type CollectionModel = { db: Connection; collection: { name: string } };
 
@@ -16,13 +17,13 @@ function connectedCollection(model: CollectionModel) {
 async function findIdentity(
   model: CollectionModel,
   id: string,
-  timeoutMS: number,
+  maxTimeMS: number,
   filter: Record<string, unknown> = {}
 ): Promise<{ id: string } | null> {
   if (!mongoose.isObjectIdOrHexString(id)) return null;
-  const result = await connectedCollection(model).findOne(
-    { ...filter, _id: new mongoose.Types.ObjectId(id) },
-    { projection: { _id: 1 }, timeoutMS }
+  const collection = connectedCollection(model);
+  const result = await withinDeadline(maxTimeMS, () =>
+    collection.findOne({ ...filter, _id: new mongoose.Types.ObjectId(id) }, { projection: { _id: 1 }, maxTimeMS })
   );
   return result ? { id: result._id.toHexString() } : null;
 }
@@ -52,10 +53,11 @@ export function createBoundedZeroCreditOperationalUsageStore({
         document.set({ createdAt: now, updatedAt: now, __v: 0 });
         const validationError = document.validateSync();
         if (validationError) throw validationError;
-        // Mongoose save drops timeoutMS and may buffer; native operations preserve the driver deadline.
-        await connectedCollection(UsageEvent).insertOne(document.toObject({ virtuals: false }), {
-          timeoutMS: writeTimeoutMS,
-        });
+        // Mongoose save drops maxTimeMS and may buffer while disconnected, so this inserts natively.
+        const collection = connectedCollection(UsageEvent);
+        await withinDeadline(writeTimeoutMS, () =>
+          collection.insertOne(document.toObject({ virtuals: false }), { maxTimeMS: writeTimeoutMS })
+        );
         return document.toObject();
       },
     },

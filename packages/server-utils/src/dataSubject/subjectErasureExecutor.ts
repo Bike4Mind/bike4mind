@@ -294,7 +294,7 @@ export class SubjectErasureExecutor {
       return { update: { $pull: { [positional(segments.slice(0, lastArray + 1), arrays, null)]: condition } } };
     }
 
-    const unique = uniqueIndexPaths(mongoose.model(model).schema).has(reference.path);
+    const unique = uniqueIndexPaths(mongoose.model<unknown>(model).schema).has(reference.path);
     const placeholder = deletedUserValue(values[0], reference.matchBy, unique ? document._id : undefined);
     if (lastArray === undefined) {
       const redactions = this.redactions(model, reference.alsoRedact ?? [], null);

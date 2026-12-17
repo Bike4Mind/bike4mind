@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { type ValidationViolation, BLESSED_SCRIPT_PATHS } from '@bike4mind/common';
+import { PUBLISH_HOST, SERVER_DOMAIN } from './publishHost';
 
 /**
  * Publish - bundle validation. Ported from Polaris Publish v1 via the
@@ -27,15 +28,7 @@ import { type ValidationViolation, BLESSED_SCRIPT_PATHS } from '@bike4mind/commo
  * SERVER_DOMAIN - no brand fallback, so a fork never trusts another deployment's hosts.
  */
 
-/** Deployment domain (e.g. `example.com`, `staging.example.com`); empty when unset. */
-const SERVER_DOMAIN = process.env.SERVER_DOMAIN ?? '';
-
-/**
- * Public app host the published bundles are served from - `app.<SERVER_DOMAIN>`.
- * Empty when SERVER_DOMAIN is unconfigured, which makes the host allowlists below (and
- * the viewer host check in viewerSecurity.ts) fail closed rather than trust a brand host.
- */
-export const PUBLISH_HOST = SERVER_DOMAIN ? `app.${SERVER_DOMAIN}` : '';
+export { PUBLISH_HOST };
 
 /**
  * Trusted Host suffix for same-deployment subdomains (staging/preview), e.g.

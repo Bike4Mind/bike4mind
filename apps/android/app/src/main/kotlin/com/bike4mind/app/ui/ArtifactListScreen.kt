@@ -70,7 +70,7 @@ fun ArtifactListRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = 
 
     openId?.let { id ->
         BackHandler { openId = null }
-        ArtifactDetailScreen(graph = graph, id = id, onBack = { openId = null })
+        ArtifactDetailRoute(graph = graph, id = id, onBack = { openId = null })
         return
     }
 

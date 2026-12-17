@@ -13,7 +13,7 @@ import { readModelAccessRevision } from '@bike4mind/server-utils/modelDiscovery/
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { assertFullAdmin, saveModelAccess } from '@server/modelAccess/modelAccess';
-import { indexEntries, stampOf } from '@server/modelAccess/modelAccessEntries';
+import { ACCESS_SETTING_FILTER, indexEntries, stampOf } from '@server/modelAccess/modelAccessEntries';
 
 // Pickers retain the array body. Full admins additionally receive their editor's loaded stamps.
 const getHandler = asyncHandler(async (req, res) => {
@@ -22,7 +22,7 @@ const getHandler = asyncHandler(async (req, res) => {
   // Read before the entries: a concurrent write may cause a conservative refetch, never a false fresh header.
   const revision = await readModelAccessRevision().catch(() => null);
   if (revision) res.setHeader(MODEL_ACCESS_REVISION_HEADER, revision);
-  const setting = await AdminSettings.findOne({ settingName: 'llmModelConfigurations' });
+  const setting = await AdminSettings.findOne(ACCESS_SETTING_FILTER);
   const rawEntries = setting ? z.array(z.unknown()).parse(setting.settingValue) : [];
   const configurations = [...indexEntries(rawEntries).values()].map(entry => ({
     id: entry.id,

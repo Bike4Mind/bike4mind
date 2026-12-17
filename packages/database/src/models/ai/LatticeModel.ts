@@ -557,7 +557,11 @@ export class LatticeModelRepository extends BaseRepository<ILatticeModelDocument
    * Update model version atomically
    */
   async incrementVersion(modelId: string) {
-    return this.model.findByIdAndUpdate(modelId, { $inc: { version: 1 }, updatedAt: new Date() }, { new: true });
+    return this.model.findByIdAndUpdate(
+      modelId,
+      { $inc: { version: 1 }, updatedAt: new Date() },
+      { returnDocument: 'after' }
+    );
   }
 }
 

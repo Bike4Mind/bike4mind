@@ -11,6 +11,7 @@ import type {
 
 const TTS_TIMEOUT_MS = 5 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
+const PROBE_CACHE_MS = 30_000;
 const VOICE_PATTERN = /^[a-z]{2}_[a-z0-9]+$/;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2;
@@ -80,7 +81,15 @@ function safeName(value: string | undefined): string {
 export function createKokoroVoiceoverGenerator(overrides: Partial<KokoroDeps> = {}): LocalGenerator {
   const deps: KokoroDeps = { ...defaultDeps, ...overrides };
 
-  async function probe(): Promise<LocalGeneratorAvailability> {
+  let cached: { at: number; result: Promise<LocalGeneratorAvailability> } | undefined;
+
+  // The model check spawns the CLI; the registry probes on every dialog open, so keep the answer briefly.
+  function probe(): Promise<LocalGeneratorAvailability> {
+    if (!cached || Date.now() - cached.at > PROBE_CACHE_MS) cached = { at: Date.now(), result: checkAvailability() };
+    return cached.result;
+  }
+
+  async function checkAvailability(): Promise<LocalGeneratorAvailability> {
     const cli = await deps.find();
     if (!cli) {
       return {

@@ -64,16 +64,20 @@ const handler = baseApi()
     // prior admin takedown to 'reported' - crucially this also catches legacy rows
     // published before this field existed (moderationStatus undefined), which an
     // equality filter on 'active' would have silently skipped.
-    await PublishedArtifact.updateOne({ publicId, deletedAt: null }, [
-      {
-        $set: {
-          reportCount: { $add: [{ $ifNull: ['$reportCount', 0] }, 1] },
-          moderationStatus: {
-            $cond: [{ $eq: ['$moderationStatus', 'taken_down'] }, 'taken_down', 'reported'],
+    await PublishedArtifact.updateOne(
+      { publicId, deletedAt: null },
+      [
+        {
+          $set: {
+            reportCount: { $add: [{ $ifNull: ['$reportCount', 0] }, 1] },
+            moderationStatus: {
+              $cond: [{ $eq: ['$moderationStatus', 'taken_down'] }, 'taken_down', 'reported'],
+            },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
 
     req.logger.info(`[PUBLISH] report ${publicId} reason=${parsed.data.reason} reporter=${reporterId}`);
     return res.status(200).json({ ok: true });

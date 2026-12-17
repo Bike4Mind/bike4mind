@@ -26,7 +26,7 @@ export async function getOverview(req: StatusRequest) {
   const now = new Date();
   const live = { retracted: { $exists: false } };
   // Drafts of a security-classified incident are counted only for readers who may see them.
-  const draftScope = canSeeSecurityDetail(req) ? {} : { classification: { $ne: 'security' } };
+  const draftScope = canSeeSecurityDetail(req) ? {} : { classification: { $ne: 'security' as const } };
   const [runState, summary, components, overrides, active, drafts, autoDrafts, scheduled] = await Promise.all([
     StatusRunState.findOne({ _id: STATUS_RUN_STATE_ID }).lean(),
     StatusSnapshot.findOne({ key: 'summary.json' })

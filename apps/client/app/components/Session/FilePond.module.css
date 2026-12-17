@@ -31,6 +31,6 @@
 }
 
 .bike4mind .filepond--item {
-  border-radius: 10px;
+  border-radius: 0.625rem;
   background-color: 'red';
 }

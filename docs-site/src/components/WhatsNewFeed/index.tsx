@@ -16,9 +16,10 @@ import styles from './styles.module.css';
 export type Product = 'web' | 'desktop' | 'cli';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
-// Desktop refetches only its newest page: 90 days of releases is several MB and the unauthenticated GitHub API
-// allows 60 requests per hour per IP, so older days come from the snapshot. The web feed is small, so it is read
-// across the whole window and a successful refresh replaces the snapshot.
+// Desktop refetches only what is newer than the snapshot, in pages of 30: 90 days of releases is several MB and the
+// unauthenticated GitHub API allows 60 requests per hour per IP, so older days come from the snapshot. A fresh
+// snapshot needs one page; a stale one pages on until it reaches the day the snapshot was fetched. The web feed is
+// small, so it is read across the whole window and a successful refresh replaces the snapshot.
 const DESKTOP_REFRESH_PAGE_SIZE = 30;
 
 const cacheKey = (product: Product) => `whats-new:${product}`;
@@ -45,8 +46,15 @@ async function refresh(product: Product, current: FeedEntry[]): Promise<FeedEntr
   const now = new Date();
   let fresh: FetchResult;
   if (product === 'web') fresh = await fetchWeb({ now });
-  else if (product === 'desktop') fresh = await fetchDesktop({ now, pageSize: DESKTOP_REFRESH_PAGE_SIZE, maxPages: 1 });
-  else {
+  else if (product === 'desktop') {
+    const since = snapshot.desktop.fetchedAt;
+    fresh = await fetchDesktop({
+      now,
+      pageSize: DESKTOP_REFRESH_PAGE_SIZE,
+      since,
+      ...(!since && { maxPages: 1 }),
+    });
+  } else {
     fresh = await fetchCli({
       now,
       publishTimes: snapshot.cli.dates,

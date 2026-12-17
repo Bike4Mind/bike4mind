@@ -34,7 +34,7 @@ export class EmbeddingCacheRepository
           lastAccessedAt: new Date(),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     return result.toJSON() as IEmbeddingCacheDocument;

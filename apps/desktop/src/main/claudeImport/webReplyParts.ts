@@ -91,8 +91,9 @@ export function webFileIdsOf(quest: Json): string[] {
 }
 
 /**
- * The server's tool steps (`promptMeta.functionCalls`) as finished tool rows. A malformed entry
- * (no name) is dropped rather than drawn as a nameless row.
+ * The server's tool steps (`promptMeta.functionCalls`) as tool rows: finished ones, or a running
+ * one when a streaming frame marks it so. A malformed entry (no name) is dropped rather than drawn
+ * as a nameless row.
  */
 export function webToolCallsOf(quest: Json, idPrefix: string): ChatToolCall[] {
   const meta = quest.promptMeta;
@@ -111,7 +112,7 @@ export function webToolCallsOf(quest: Json, idPrefix: string): ChatToolCall[] {
       id: `${idPrefix}${index}`,
       name,
       input: parameters && typeof parameters === 'object' && !Array.isArray(parameters) ? (parameters as Json) : {},
-      status: call.success === false || error ? 'error' : 'done',
+      status: call.status === 'running' ? 'running' : call.success === false || error ? 'error' : 'done',
       ...(returnValue ? { preview: capOutput(returnValue) } : {}),
       ...(error ? { error } : {}),
     });

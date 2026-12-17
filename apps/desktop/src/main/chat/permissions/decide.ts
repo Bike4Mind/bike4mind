@@ -144,6 +144,8 @@ export interface DecisionInput {
    * is the call's only reason to ask. The waiver covers a part whose one guarded effect is `identity`.
    */
   namedSite?: boolean;
+  sandboxEscapeRule?: string;
+  outboundWriteRule?: string;
 }
 
 export type PartVerdict = 'allow' | 'ask' | 'deny';
@@ -190,6 +192,12 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
   }
   if (asksByRule) return { verdict: 'ask', step: 'ask-rule', effect, rule: part.rule?.text };
+  if (input.sandboxEscapeRule && effect === 'escape') {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sandboxEscapeRule };
+  }
+  if (input.outboundWriteRule && effect === 'remote-write') {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.outboundWriteRule };
+  }
   if (part.rule?.list === 'allow' && cover.rule) {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: part.rule.text };
   }
@@ -203,8 +211,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   if (input.mode === 'auto' && effect === 'identity' && input.namedSite && onlyIdentity(part)) {
     return { verdict: 'allow', step: 'named-site', effect };
   }
-  const answer = MODE_TABLE[effect][input.mode];
-  return { verdict: answer, step: 'mode', effect };
+  return { verdict: MODE_TABLE[effect][input.mode], step: 'mode', effect };
 }
 
 /** A part whose effects beyond its base read or write are `identity` alone. */

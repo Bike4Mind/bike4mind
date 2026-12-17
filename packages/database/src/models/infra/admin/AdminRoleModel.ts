@@ -109,7 +109,7 @@ class AdminRoleRepository implements IAdminRoleRepository {
 
   async update(id: string, patch: AdminRolePatch): Promise<AdminRole | null> {
     const document = await this.roleModel
-      .findByIdAndUpdate(new Types.ObjectId(id), { $set: patch }, { new: true, runValidators: true })
+      .findByIdAndUpdate(new Types.ObjectId(id), { $set: patch }, { returnDocument: 'after', runValidators: true })
       .lean<AdminRoleDocumentShape>();
     return document ? toAdminRole(document) : null;
   }

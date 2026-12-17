@@ -24,11 +24,13 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
@@ -38,6 +40,11 @@ import { hostForSession, useSessionHost } from '../../host/sessionHost';
 import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons';
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
+import { caretInCode, caretInFencedBlock, codeRanges } from '../composerMarkdown';
+import { composerEscapeAction, composerMenuAction } from '../composerInput';
+import { insertSkill, matchSkills, skillQuery } from '../skillMenu';
+import { SkillPicker } from '../SkillPicker';
+import type { SkillsController } from '../useSkills';
 import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
@@ -257,6 +264,8 @@ export function ReplyBox({
   onSent,
   renderHistory,
   canSendQueuedNow = false,
+  stopTurn,
+  skills,
 }: {
   agentId: string;
   hostId: string;
@@ -265,9 +274,18 @@ export function ReplyBox({
   onSent(): void;
   renderHistory?: (queuedMessages: ReactNode) => ReactNode;
   canSendQueuedNow?: boolean;
+  /** Opts the input into Escape stopping a running turn; omitted, Escape is left alone. */
+  stopTurn?: { streaming: boolean; stop(): void };
+  /** Opts in to the `/` skill picker; without it `/` is an ordinary character. */
+  skills?: SkillsController;
 }) {
   const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const pendingCaret = useRef<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [queue, setQueue] = useState<readonly ChatQueuedMessage[]>([]);
   const showQueueInHistory = renderHistory !== undefined;
@@ -284,8 +302,8 @@ export function ReplyBox({
   const restoreQueued = useCallback(
     (id: string, returned: NonNullable<ChatQueueEvent['returned']>) => {
       const message = returned.messages.find(entry => entry.id === id);
-      if (!message?.attachments?.length) return;
-      restore(message.attachments);
+      if (!message) return;
+      if (message.attachments?.length) restore(message.attachments);
       setText(current => [message.text, current].filter(Boolean).join('\n\n'));
       if (returned.detail) setError(returned.detail);
     },
@@ -304,20 +322,32 @@ export function ReplyBox({
         for (const message of event.returned.messages) earlyReturns.current.set(message.id, event.returned);
       }
       const id = queuedId.current;
-      if (id && !ids.has(id)) {
+      if (!showQueueInHistory && event.returned && !sendingRef.current) {
+        // The host hands back the whole batch, which may include drafts queued before this box
+        // mounted or a return that lands before the first queue read resolves. Reversed so the
+        // restored text keeps its original order.
+        const { returned } = event;
+        for (const message of [...returned.messages].reverse()) {
+          if (!ids.has(message.id)) restoreQueued(message.id, returned);
+        }
+        if (id && !ids.has(id)) queuedId.current = null;
+      } else if (id && !ids.has(id)) {
         queuedId.current = null;
         if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
       }
       setQueue(event.queued);
     });
-    if (showQueueInHistory) {
-      void hostChat.getQueuedMessages(agentId).then(
-        messages => {
-          if (active && latestQueue.current.version === 0 && !sendingRef.current) setQueue(messages);
-        },
-        () => undefined
-      );
-    }
+    void hostChat.getQueuedMessages(agentId).then(
+      messages => {
+        if (!active || latestQueue.current.version !== 0 || sendingRef.current) return;
+        setQueue(messages);
+        // A box mounted over an existing queue (Direct reopened mid-turn) must still own the newest
+        // entry, or a Stop that hands it back would be dropped.
+        const newest = messages.at(-1);
+        if (!showQueueInHistory && newest && !queuedId.current) queuedId.current = newest.id;
+      },
+      () => undefined
+    );
     return () => {
       active = false;
       unsubscribe();
@@ -362,8 +392,19 @@ export function ReplyBox({
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      const restored = new Set<string>();
+      if (!showQueueInHistory) {
+        // Direct restores the whole batch a return carried while Send was pending, once, in order.
+        for (const returned of new Set(earlyReturns.current.values())) {
+          for (const message of [...returned.messages].reverse()) {
+            if (restored.has(message.id) || latestQueue.current.ids.has(message.id)) continue;
+            restored.add(message.id);
+            restoreQueued(message.id, returned);
+          }
+        }
+      }
       for (const id of new Set([previousQueueId, acceptedQueueId])) {
-        if (!id) continue;
+        if (!id || restored.has(id)) continue;
         const returned = earlyReturns.current.get(id);
         if (returned) restoreQueued(id, returned);
       }
@@ -384,15 +425,95 @@ export function ReplyBox({
     }
   };
 
+  const code = useMemo(() => codeRanges(text), [text]);
+  const inCode = caretInCode(text, caret, code, caretInFencedBlock(text, caret));
+  const token = skills && !inCode ? skillQuery(text, caret) : null;
+  const query = token?.query ?? null;
+  const wholeDraft = token?.wholeDraft;
+  const matches = useMemo(
+    () => (skills && query !== null ? matchSkills(skills.skills, query, !wholeDraft) : []),
+    [skills, query, wholeDraft]
+  );
+  const pickerOpen = query !== null && dismissed !== text;
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  const justOpened = useRef(false);
+  useEffect(() => {
+    if (!pickerOpen) {
+      justOpened.current = false;
+      return;
+    }
+    if (justOpened.current) return;
+    justOpened.current = true;
+    void skills?.refresh();
+  }, [pickerOpen, skills]);
+
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    const el = textareaRef.current;
+    if (at === null || !el) return;
+    pendingCaret.current = null;
+    el.setSelectionRange(at, at);
+  }, [text]);
+
+  const pickSkill = (name: string) => {
+    if (!token) return;
+    const next = insertSkill(text, token, name);
+    pendingCaret.current = next.caret;
+    setText(next.text);
+    setCaret(next.caret);
+    setDismissed(null);
+    textareaRef.current?.focus();
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      const escape = composerEscapeAction({ pickerOpen, streaming: stopTurn?.streaming ?? false });
+      if (escape === 'dismiss-picker') {
+        event.preventDefault();
+        setDismissed(text);
+      } else if (escape === 'stop' && stopTurn) {
+        event.preventDefault();
+        stopTurn.stop();
+      }
+      return;
+    }
+    const menu = composerMenuAction(event.key, event.shiftKey, { open: pickerOpen, count: matches.length });
+    if (menu !== 'default') {
+      event.preventDefault();
+      if (menu === 'next') setActiveIndex(current => (current + 1) % matches.length);
+      else if (menu === 'previous') setActiveIndex(current => (current - 1 + matches.length) % matches.length);
+      else {
+        const skill = matches[Math.min(activeIndex, matches.length - 1)];
+        if (skill) pickSkill(skill.name);
+      }
+      return;
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void send();
   };
 
   const queued = showQueueInHistory ? null : queue.find(message => message.id === queuedId.current);
   const composer = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, position: 'relative' }}>
+      {skills && pickerOpen && (
+        <Box sx={{ position: 'absolute', bottom: '100%', insetInline: 0, zIndex: 'popup', mb: 0.5 }}>
+          <SkillPicker
+            skills={matches}
+            installedCount={skills.skills.length}
+            query={query ?? ''}
+            activeIndex={activeIndex}
+            untrustedProject={skills.untrustedProject}
+            skillsUnavailable={skills.unavailable}
+            onPick={skill => pickSkill(skill.name)}
+            onTrustProject={() => void skills.trustProject()}
+          />
+        </Box>
+      )}
       {(draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 112, overflowY: 'auto' }}>
           <AttachmentRow
@@ -425,9 +546,18 @@ export function ReplyBox({
         maxRows={6}
         placeholder="Reply to this agent"
         value={text}
-        onChange={event => setText(event.target.value)}
+        onChange={event => {
+          setText(event.target.value);
+          setCaret(event.target.selectionStart);
+        }}
         onKeyDown={onKeyDown}
-        slotProps={{ textarea: { 'data-testid': 'orchestrator-peek-reply-input' } }}
+        slotProps={{
+          textarea: {
+            'data-testid': 'orchestrator-peek-reply-input',
+            ref: textareaRef,
+            onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => setCaret(event.currentTarget.selectionStart),
+          },
+        }}
       />
       {error && (
         <Typography level="body-xs" color="danger" data-testid="orchestrator-peek-error">

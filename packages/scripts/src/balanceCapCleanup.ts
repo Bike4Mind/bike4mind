@@ -53,10 +53,18 @@ async function lowerBalance(ownerType: CappedHolderType, id: string, cap: number
   const projection = { currentCredits: 1 };
   const before =
     ownerType === CreditHolderType.User
-      ? await User.findOneAndUpdate(filter, update, { new: false, runValidators: true, projection }).lean<{
+      ? await User.findOneAndUpdate(filter, update, {
+          returnDocument: 'before',
+          runValidators: true,
+          projection,
+        }).lean<{
           currentCredits: number;
         } | null>()
-      : await Organization.findOneAndUpdate(filter, update, { new: false, runValidators: true, projection }).lean<{
+      : await Organization.findOneAndUpdate(filter, update, {
+          returnDocument: 'before',
+          runValidators: true,
+          projection,
+        }).lean<{
           currentCredits: number;
         } | null>();
   return before ? before.currentCredits : null;

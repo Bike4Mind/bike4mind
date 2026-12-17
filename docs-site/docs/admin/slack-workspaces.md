@@ -2,16 +2,19 @@
 title: Slack Workspaces
 description: Manage Slack workspace connections, bot installations, channel exports, and app manifest updates from the admin panel
 sidebar_position: 26
+last_reviewed: 2026-12-16
 tags: [admin, slack, integrations, workspaces]
 ---
 
 # Slack Workspaces
 
-The Slack Workspaces tab provides administrators with a centralized interface for managing all Slack workspaces connected to the platform via OAuth. From this tab you can view connected workspaces, create new Slack apps, install bots, export channel message history, manage app manifests, and deactivate workspaces.
+The **Slack workspaces** tab lists the active Slack workspaces connected to the platform through OAuth, plus Slack apps created here that are not installed yet. From this tab you create new Slack apps, install or reinstall bots, export channel message history, manage app manifests, and deactivate workspaces.
+
+You need full admin access or the **Manage settings** admin permission (`settings:manage`) to load the list and to use every action on this tab.
 
 ## Workspace Table
 
-The main view displays a table of all connected workspaces. The page title shows the number of connected workspaces in parentheses, and the table lists every one of them on a single page. Click the **Workspace** column header to sort by name. On a narrow screen the table keeps its columns and scrolls sideways inside its own frame.
+The main view displays a table of the active workspaces. The page title shows their number in parentheses, and the table lists every one of them on a single page. A deactivated workspace is not listed. Click the **Workspace** column header to sort by name. On a narrow screen the table keeps its columns and scrolls sideways inside its own frame.
 
 | Column | Description |
 |--------|-------------|
@@ -20,24 +23,26 @@ The main view displays a table of all connected workspaces. The page title shows
 | **App ID** | The Slack application identifier (monospace) |
 | **Bot name** | The name of the installed bot |
 | **Installed** | The date the bot was installed, or a "Not installed" chip with an **Install** button |
-| **Status** | An "Active" (green) or "Inactive" (grey) status chip |
+| **Status** | An "Active" (green) status chip |
 | **Manifest** | Current manifest status with actionable indicators |
 
-Hover over or focus a row to show its **More actions** (...) menu. It holds **Export channel history** on an installed workspace and **Deactivate workspace**; both are greyed out on an inactive workspace.
+Hover over or focus a row to show its **More actions** (...) menu; on a touch screen the menu button is always shown. On an installed workspace the menu holds **Export channel history** and **Reinstall in Slack**; every row has **Deactivate workspace**.
 
-When no workspaces are connected, an empty state explains that workspaces appear after users install the bot via OAuth at `/integrations/slack/install`, with a **Create Slack app** button. While the list loads you see a loading indicator, and if it fails to load you see an error with a **Try again** button. **Refresh** reloads the list and keeps the current rows on screen while it does.
+When no workspaces are connected, an empty state explains that a workspace appears once someone installs the bot at `/integrations/slack/install`, with a **Create Slack app** button. While the list loads you see a loading indicator, and if it fails to load you see an error with a **Try again** button. **Refresh** reloads the list and keeps the current rows on screen while it does.
 
 ## Creating a Slack App
 
-Click the **Create Slack app** button in the header to open the creation modal. This launches the `CreateSlackAppModal` component which guides you through setting up a new Slack application. After successful creation, the workspace list automatically refreshes.
+Click the **Create Slack app** button in the header to open the **Create Slack app from manifest** dialog. Fill in **App Name**, **Description**, **Background Color**, **Base URL** (prefilled with the current site) and **Slack Config Token**, choose whether to turn on **Workflow Steps** (on by default), review the **Manifest Preview**, and click **Create Slack App**. After successful creation, the workspace list refreshes and the new app shows "Not installed" until you install it.
+
+If saving the new app fails after Slack has created it, the app stays in Slack and is not added to the list.
 
 ## Installing a Bot
 
-For workspaces that show "Not installed", an **Install** button appears next to the chip in the Installed column. Clicking it navigates to `/integrations/slack/install?workspaceId={id}` to initiate the OAuth installation flow.
+For workspaces that show "Not installed", an **Install** button appears next to the chip in the Installed column. Clicking it navigates to `/integrations/slack/install?workspaceId={id}` to start the OAuth installation flow. On an installed workspace, **Reinstall in Slack** in the **More actions** menu opens the same address.
 
 ## Manifest Management
 
-The system automatically checks the manifest status of each workspace on load. Manifest checks run in parallel for all workspaces.
+The manifest status of each workspace is checked when the list loads or refreshes, and again after you update a manifest or reconnect a token. The checks for all workspaces run in parallel.
 
 | Manifest Status | Indicator | Action |
 |----------------|-----------|--------|
@@ -47,94 +52,101 @@ The system automatically checks the manifest status of each workspace on load. M
 | **Reconnect needed** | Red "Reconnect needed" chip | Click the reconnect icon to provide a new configuration token |
 | **Check failed** | Grey "Check failed" chip with tooltip | Hover for error details |
 
+"Reconnect needed" appears when no configuration token is stored for the app, or when Slack rejects the stored token as expired or invalid.
+
 ### Updating a Manifest
 
-When a manifest update is available, clicking the update icon opens a confirmation dialog that shows:
+When a manifest update is available, clicking the update icon opens the **Update manifest** dialog, which shows:
 
 - The workspace name being updated
-- A scrollable list of specific differences between the current and expected manifest (field name, current value, and new value)
-- A note that the update affects scopes, events, commands, and interactivity settings but preserves the app's name, description, and color
+- A scrollable **Changes to apply** list of the differences between the current and expected manifest (field name, current value, and new value)
+- A note that the update changes scopes, events, commands, interactivity settings, and workflow steps but keeps the app's name, description, and color, and that a workflow already using a workflow step whose inputs changed needs that step re-added in Workflow Builder
 
 ### Reconnecting a Configuration Token
 
-When the manifest status shows "Reconnect needed" (missing token), clicking the reconnect icon opens a dialog to provide a Slack app configuration token. The dialog includes instructions for generating a token from `api.slack.com/apps`. Configuration tokens expire after 12 hours.
+When the manifest status shows "Reconnect needed", clicking the reconnect icon opens the **Reconnect configuration token** dialog. The dialog explains how to generate a token under **Your App Configuration Tokens** at `api.slack.com/apps`. The token is checked against Slack before it is stored; a token Slack rejects shows an error in the dialog. Slack app configuration tokens expire 12 hours after they are generated.
 
 ## Channel Message Export
 
-Open the **More actions** menu on any active, installed workspace and choose **Export channel history** to open the export dialog. The export feature supports both synchronous (immediate download) and asynchronous (background processing) modes.
+Open the **More actions** menu on an installed workspace and choose **Export channel history** to open the export dialog. The export runs either as an immediate download or as a background job.
 
 ### Export Configuration
 
 | Field | Description |
 |-------|-------------|
-| **Channel ID** | Required. The Slack channel ID to export (e.g., `C01234ABCDE`). A "Check" button validates the channel before export. |
+| **Channel ID** | Required. The Slack channel ID to export (e.g., `C01234ABCDE`). A **Check** button validates the channel before export. |
 | **Export format** | JSON (structured data), CSV (spreadsheet), or Markdown (readable) |
-| **Date range** | Optional date filtering with preset shortcuts and custom date pickers |
-| **Include thread replies** | Checkbox to include threaded message replies (enabled by default) |
-| **Include user names** | Checkbox to resolve user IDs to display names (enabled by default) |
-| **Background export** | Toggle for asynchronous processing of large channels (up to 15 minutes) |
+| **Date range** | Optional date filtering with preset chips and **Start date** and **End date** pickers. Dates are UTC days: the export starts at the beginning of **Start date** and stops at the beginning of **End date**, so messages posted on **End date** itself are not included. |
+| **Include thread replies** | Checkbox to include threaded message replies (on by default) |
+| **Include user names (resolves user IDs)** | Checkbox to resolve user IDs to names (on by default) |
+| **Background export** | Switch for background processing of large channels (up to 15 minutes); off by default |
 
 ### Date Range Presets
 
-Quick-select chips are available for common date ranges:
-
 | Preset | Description |
 |--------|-------------|
-| **Last 7 days** | Previous 7 days through today |
-| **Last 30 days** | Previous 30 days through today |
-| **This month** | First day of current month through today |
-| **Last month** | First through last day of previous month |
+| **Last 7 days** | Start date 7 days before today, End date today |
+| **Last 30 days** | Start date 30 days before today, End date today |
+| **This month** | Start date the first day of the current month, End date today |
+| **Last month** | Start date the first day and End date the last day of the previous month |
 | **All time** | No date filtering (clears both start and end) |
+
+The month presets work out the month in your browser's time zone and then take the UTC date, so east of UTC their dates can land one day earlier.
 
 A warning is displayed when no date filter is set, advising that exports without date filters may time out on large channels.
 
 ### Channel Pre-Validation
 
-After entering a channel ID, click **Check** to validate the channel before exporting. The validation response displays:
+After entering a channel ID, click **Check** to validate the channel before exporting. The result shows:
 
-- Channel name and visibility (public/private)
-- Archived status if applicable
-- Estimated message count
+- The channel name, with a "Private" chip for a private channel
+- An "Archived" chip if the channel is archived
+- Estimated message count ("Unknown" when it cannot be estimated)
 - Member count
-- Date of the first message
+- The date of the first message, when known
+- A warning, when the check returns one
 
-If the channel has more than 10,000 estimated messages and no date filter is set, the system automatically applies the "Last 30 days" preset.
+If the estimated message count is above 10,000 and no date filter is set, the **Last 30 days** preset is applied automatically.
 
-The bot must be a member of the target channel. The dialog displays guidance on how to invite the bot using `/invite @BotName` in Slack.
+The bot must be a member of the target channel. The dialog tells you to invite it by typing `/invite @BotName` in the channel in Slack; for a private channel you need permission to invite bots.
 
-### Synchronous Export
+### Immediate Export
 
-With Background export off, the export downloads immediately as a file. The system handles partial exports gracefully, notifying the user if warnings occurred during export.
+With **Background export** off, click **Export** and the file downloads when the export finishes. If the export is partial, a warning tells you how many warnings occurred and to check the exported file for details. An immediate export stops with an error once the channel reaches 50,000 messages in the chosen range; narrow the date range and export in batches.
 
-### Asynchronous (Background) Export
+### Background Export
 
-With Background export on, the export runs in the background with real-time progress tracking:
+With **Background export** on, click **Start export** and the export runs in the background with progress shown in the dialog. You can have one background export in progress at a time; starting another while one runs shows an error. While the export is running, the dialog stays open until it finishes or you cancel it.
 
-| Job Status | Description |
-|------------|-------------|
-| **Pending** | Job is queued and starting |
-| **Processing** | Export is in progress with a progress bar and message count |
-| **Completed** | Export finished; a download button with file size and expiration time is shown |
-| **Failed** | Export failed; error message is displayed |
-| **Cancelled** | Export was cancelled by the user |
+| Dialog status | Description |
+|---------------|-------------|
+| **Starting...** | The job is queued |
+| **Exporting...** | Export is in progress with a progress bar and message count |
+| **Export complete** | The message count, file size, a **Download export** button and the link's expiry time are shown |
+| **Export failed** | The error message is shown |
+| **Export cancelled** | The export was cancelled |
 
-Progress is polled every 2 seconds. To stop an active background export, click **Cancel export**, pick or write a reason in the confirmation dialog, and confirm. The reason is not stored yet: the cancel request does not take one. The download link for completed exports has an expiration time (displayed in the UI).
+Progress is polled every 2 seconds. To stop a running background export, click **Cancel export**, pick or write a reason in the confirmation dialog, and confirm. The reason is not sent to the server. The download link of a completed export expires one hour after the export finishes, and the dialog shows the expiry time.
 
 ### Export Error Handling
 
-The system provides specific error messages and suggestions for common failure scenarios including gateway timeouts (504), request timeouts (408), payload-too-large errors (413), and CloudFront HTML error pages.
+When an immediate export fails, the error message names the cause, with a suggestion such as turning on **Background export** or narrowing the date range, for gateway timeouts (504), request timeouts (408), payload-too-large errors (413), and HTML error pages from the server.
 
 ## Deactivating a Workspace
 
-Open the **More actions** menu on an active workspace and choose **Deactivate workspace**. A confirmation dialog asks you to pick or write a reason before you confirm. The reason is not stored yet: the deactivate request does not take one. Deactivating a workspace stops the bot from responding to messages in that workspace. The workspace can be reconnected later by reinstalling via OAuth. Deactivation events are logged for audit purposes.
+Open the **More actions** menu on a workspace and choose **Deactivate workspace**. A confirmation dialog asks you to pick or write a reason before you confirm. The reason is not sent to the server. Deactivating a workspace stops the bot from responding to messages in that workspace, and the workspace leaves the list. This tab has no action that reactivates a deactivated workspace.
+
+## Audit log
+
+These actions are recorded in the admin audit log: creating a Slack app, updating a manifest, reconnecting a configuration token, each channel export (immediate or background), and deactivating a workspace.
 
 ## Best Practices
 
-- Always validate a channel with the **Check** button before exporting, especially for large channels.
+- Validate a channel with the **Check** button before exporting, especially for large channels.
 - Use date range filters for channels with more than 10,000 messages to avoid timeouts.
-- Turn on **Background export** for large channels rather than relying on synchronous downloads.
+- Turn on **Background export** for large channels rather than relying on immediate downloads.
 - Keep app manifests up to date by applying updates when the "Update available" indicator appears.
-- Regenerate configuration tokens promptly when the "Reconnect needed" status appears, as tokens expire after 12 hours.
+- Generate a new configuration token when the "Reconnect needed" status appears.
 
 ---
 

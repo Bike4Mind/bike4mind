@@ -1,3 +1,4 @@
+import { realPx } from '@client/app/utils/pxToRem';
 import NotebookSplash from '@client/app/components/Session/NotebookSplash';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
@@ -79,7 +80,10 @@ const ScrollToBottomButton = memo(
           // Hangs down into the composer's status line (its empty middle) and stops 16px above the
           // composer box. That line is 36px tall, 44px on phones (ComposerStatusLine) - keep in sync.
           // Account notes above the line push this pane's bottom up by their height, so add it back.
-          bottom: { xs: `${-28 - composerNotesHeight}px`, sm: `${-20 - composerNotesHeight}px` },
+          bottom: {
+            xs: `calc(-28px - ${realPx(composerNotesHeight)})`,
+            sm: `calc(-20px - ${realPx(composerNotesHeight)})`,
+          },
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 1100,

@@ -7,27 +7,39 @@ const migration: MigrationFile = {
 
   up: async () => {
     const [questUpdateResult, fabFileUpdateResult, fabFileChunkUpdateResult] = await Promise.all([
-      Quest.updateMany({ sessionId: { $type: 'objectId' } }, [
-        {
-          $set: {
-            sessionId: { $toString: '$sessionId' }, // Convert ObjectIds to strings
+      Quest.updateMany(
+        { sessionId: { $type: 'objectId' } },
+        [
+          {
+            $set: {
+              sessionId: { $toString: '$sessionId' }, // Convert ObjectIds to strings
+            },
           },
-        },
-      ]),
-      FabFile.updateMany({ userId: { $type: 'objectId' } }, [
-        {
-          $set: {
-            userId: { $toString: '$userId' }, // Convert ObjectIds to strings
+        ],
+        { updatePipeline: true }
+      ),
+      FabFile.updateMany(
+        { userId: { $type: 'objectId' } },
+        [
+          {
+            $set: {
+              userId: { $toString: '$userId' }, // Convert ObjectIds to strings
+            },
           },
-        },
-      ]),
-      FabFileChunk.updateMany({ fabFileId: { $type: 'objectId' } }, [
-        {
-          $set: {
-            fabFileId: { $toString: '$fabFileId' }, // Convert ObjectIds to strings
+        ],
+        { updatePipeline: true }
+      ),
+      FabFileChunk.updateMany(
+        { fabFileId: { $type: 'objectId' } },
+        [
+          {
+            $set: {
+              fabFileId: { $toString: '$fabFileId' }, // Convert ObjectIds to strings
+            },
           },
-        },
-      ]),
+        ],
+        { updatePipeline: true }
+      ),
     ]);
 
     console.log(`Quests: matched ${questUpdateResult.matchedCount}, modified ${questUpdateResult.modifiedCount}`);
@@ -39,27 +51,39 @@ const migration: MigrationFile = {
 
   down: async () => {
     const [questUpdateResult, fabFileUpdateResult, fabFileChunkUpdateResult] = await Promise.all([
-      Quest.updateMany({ sessionId: { $type: 'string' } }, [
-        {
-          $set: {
-            sessionId: { $toObjectId: '$sessionId' }, // Convert strings back to ObjectIds
+      Quest.updateMany(
+        { sessionId: { $type: 'string' } },
+        [
+          {
+            $set: {
+              sessionId: { $toObjectId: '$sessionId' }, // Convert strings back to ObjectIds
+            },
           },
-        },
-      ]),
-      FabFile.updateMany({ userId: { $type: 'string' } }, [
-        {
-          $set: {
-            userId: { $toObjectId: '$userId' }, // Convert strings back to ObjectIds
+        ],
+        { updatePipeline: true }
+      ),
+      FabFile.updateMany(
+        { userId: { $type: 'string' } },
+        [
+          {
+            $set: {
+              userId: { $toObjectId: '$userId' }, // Convert strings back to ObjectIds
+            },
           },
-        },
-      ]),
-      FabFileChunk.updateMany({ fabFileId: { $type: 'string' } }, [
-        {
-          $set: {
-            fabFileId: { $toObjectId: '$fabFileId' }, // Convert strings back to ObjectIds
+        ],
+        { updatePipeline: true }
+      ),
+      FabFileChunk.updateMany(
+        { fabFileId: { $type: 'string' } },
+        [
+          {
+            $set: {
+              fabFileId: { $toObjectId: '$fabFileId' }, // Convert strings back to ObjectIds
+            },
           },
-        },
-      ]),
+        ],
+        { updatePipeline: true }
+      ),
     ]);
 
     console.log(`Quests: matched ${questUpdateResult.matchedCount}, modified ${questUpdateResult.modifiedCount}`);

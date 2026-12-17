@@ -293,7 +293,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
         },
         data,
         {
-          new: true,
+          returnDocument: 'after',
         }
       )
       .lean({ virtuals: true });
@@ -303,7 +303,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   clearCustomCreditsPerCycle(subscriptionId: string): Promise<ISubscription | null> {
     if (!subscriptionId) return Promise.resolve(null);
     return this.model
-      .findOneAndUpdate({ subscriptionId }, { $unset: { customCreditsPerCycle: 1 } }, { new: true })
+      .findOneAndUpdate({ subscriptionId }, { $unset: { customCreditsPerCycle: 1 } }, { returnDocument: 'after' })
       .lean({ virtuals: true });
   }
 
@@ -321,7 +321,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   ): Promise<ISubscription | null> {
     if (!subscriptionId) return Promise.resolve(null);
     const filter = expectedUpdatedAt ? { subscriptionId, updatedAt: expectedUpdatedAt } : { subscriptionId };
-    return this.model.findOneAndUpdate(filter, data, { new: false }).lean({ virtuals: true });
+    return this.model.findOneAndUpdate(filter, data, { returnDocument: 'before' }).lean({ virtuals: true });
   }
 
   /**
@@ -329,14 +329,16 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
    * own listing. Admin grants have no Stripe subscription and are left out.
    */
   async findNonTerminalStripeRows(): Promise<ReconciliationSubscriptionRow[]> {
+    // Legacy rows carry no source or an empty one, which SubscriptionSource does not type.
+    const legacyStripe: Record<string, unknown> = {
+      source: { $in: [null, ''] },
+      subscriptionId: { $not: /^admin_granted_/ },
+    };
     const rows = await this.model
       .find({
         status: { $nin: [...TERMINAL_SUBSCRIPTION_STATUSES] },
         subscriptionId: { $exists: true, $nin: ['', null] },
-        $or: [
-          { source: SubscriptionSource.Stripe },
-          { source: { $in: [null, ''] }, subscriptionId: { $not: /^admin_granted_/ } },
-        ],
+        $or: [{ source: SubscriptionSource.Stripe }, legacyStripe],
       })
       .select(
         'ownerType ownerId subscriptionId source status priceId quantity periodEndsAt cancelAtPeriodEnd unitAmount updatedAt'
@@ -357,7 +359,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
       .findOneAndUpdate(
         { subscriptionId, status: { $nin: [...TERMINAL_SUBSCRIPTION_STATUSES] } },
         { status: 'past_due' },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean({ virtuals: true });
   }
@@ -663,9 +665,9 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   flipAdminGrantToStripe(adminGrantId: string, data: Partial<ISubscription>): Promise<ISubscription | null> {
     return this.model
       .findOneAndUpdate(
-        { _id: new mongoose.Types.ObjectId(adminGrantId), source: 'admin_grant' },
+        { _id: new mongoose.Types.ObjectId(adminGrantId), source: SubscriptionSource.AdminGrant },
         { $set: data },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean({ virtuals: true });
   }
