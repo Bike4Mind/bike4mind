@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
 import { ReplyMarkdown } from './ReplyMarkdown';
 import { splitOpenMath } from './streamingMarkdown';
 
 // Emotion's <style> tags carry the CSS rules (which name katex and data-file-path); assert on the markup only.
-const render = (text: string) =>
-  renderToStaticMarkup(<ReplyMarkdown text={text} />).replace(/<style[\s\S]*?<\/style>/g, '');
+const render = (text: string, streaming = false) =>
+  renderToStaticMarkup(<ReplyMarkdown text={text} streaming={streaming} />).replace(/<style[\s\S]*?<\/style>/g, '');
 
 describe('ReplyMarkdown math', () => {
   it('renders a display block with KaTeX', () => {
@@ -29,18 +30,41 @@ describe('ReplyMarkdown math', () => {
 
   it('keeps invalid TeX as source instead of throwing', () => {
     const html = render('Bad $$\\notacommand{$$ here');
-    expect(html).toContain('katex');
+    expect(html).toContain('katex-error');
+    expect(html).toContain('\\notacommand{');
   });
 
-  it('does not turn a path-like formula into a file link', () => {
-    const html = render('$$\nsrc/index.ts\n$$');
-    expect(html).not.toContain('data-file-path');
+  it('does not turn path-like inline math into a file link', () => {
+    const code = (className: string[]) => ({
+      type: 'element',
+      tagName: 'code',
+      properties: { className },
+      children: [{ type: 'text', value: 'src/index.ts' }],
+    });
+    const paragraph = { type: 'element', tagName: 'p', children: [code(['language-math']), code([])] };
+    rehypeFilePaths()({ type: 'root', children: [paragraph] });
+    const [math, plain] = paragraph.children as { tagName: string; properties?: Record<string, unknown> }[];
+    expect(math?.tagName).toBe('code');
+    expect(plain?.properties?.[FILE_PATH_PROPERTY]).toBe('src/index.ts');
   });
 
-  it('shows an unclosed display block as plain source', () => {
-    const html = render('Intro\n\n$$\nx = \\frac{1');
+  it('keeps trust off: no link or custom class from TeX', () => {
+    const link = render('$$\\href{javascript:alert(1)}{x}$$');
+    expect(link).not.toMatch(/<a\b/);
+    expect(link).not.toContain('href=');
+    const cls = render('$$\\htmlClass{evil}{x}$$');
+    expect(cls).not.toMatch(/class="[^"]*\bevil\b/);
+  });
+
+  it('shows an unclosed display block as plain source while streaming', () => {
+    const html = render('Intro\n\n$$\nx = \\frac{1', true);
     expect(html).toContain('chat-markdown-open-math');
     expect(html).not.toContain('katex');
+  });
+
+  it('does not split a finished message at a stray $$', () => {
+    const html = render('Intro\n\n$$\nx = 1\n\nmore prose');
+    expect(html).not.toContain('chat-markdown-open-math');
   });
 });
 
@@ -56,5 +80,14 @@ describe('splitOpenMath', () => {
   it('ignores $$ inside a fence', () => {
     const text = '```\n$$\n```\nafter';
     expect(splitOpenMath(text)).toEqual({ head: text, tail: '' });
+  });
+
+  it('does not treat a backtick fence with a backtick in its info string as a fence', () => {
+    expect(splitOpenMath('```a`b\n$$\nx')).toEqual({ head: '```a`b\n', tail: '$$\nx' });
+  });
+
+  it('splits at an unclosed opener inside a blockquote', () => {
+    expect(splitOpenMath('> a\n> $$\n> x')).toEqual({ head: '> a\n', tail: '> $$\n> x' });
+    expect(splitOpenMath('> $$\n> x\n> $$')).toEqual({ head: '> $$\n> x\n> $$', tail: '' });
   });
 });

@@ -47,7 +47,8 @@ const REMARK_PLUGINS = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarText
 const REHYPE_PLUGINS = [
   rehypeSanitize,
   rehypeFilePaths,
-  [rehypeKatex, { throwOnError: false, errorColor: 'var(--joy-palette-danger-plainColor)' }],
+  // maxSize (em) caps \rule and sized boxes; markdownSx clips anything else drawn past the reply.
+  [rehypeKatex, { throwOnError: false, errorColor: 'var(--joy-palette-danger-plainColor)', maxSize: 10 }],
 ] as NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
@@ -206,10 +207,20 @@ function buildComponents(mode: 'light' | 'dark'): Components {
  * on any of the tokens that follow. A theme change still lands, because that arrives through
  * context rather than through props.
  */
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown({
+  text,
+  streaming = false,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const components = useMemo(() => buildComponents(mode), [mode]);
-  const { head, tail } = useMemo(() => splitOpenMath(closeOpenFence(text)), [text]);
+  // Only a reply still being written can have a `$$` block that is about to close.
+  const { head, tail } = useMemo(() => {
+    const closed = closeOpenFence(text);
+    return streaming ? splitOpenMath(closed) : { head: closed, tail: '' };
+  }, [text, streaming]);
   const markdown = useMemo(() => promoteInlineLatexDollars(head), [head]);
 
   return (

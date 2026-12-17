@@ -18,6 +18,8 @@ export const markdownSx: SxProps = {
   fontSize: 'var(--joy-fontSize-sm)',
   lineHeight: 'var(--joy-lineHeight-md)',
   wordBreak: 'break-word',
+  // Keeps math with negative kerns or raised boxes from drawing over the UI around the reply.
+  overflow: 'clip',
 
   '& > *:first-of-type': { mt: 0 },
   '& > *:last-child': { mb: 0 },
@@ -100,6 +102,8 @@ export const markdownSx: SxProps = {
   // A wide equation scrolls inside its own block rather than widening the thread.
   '& .katex-display': { my: 1.5, overflowX: 'auto', overflowY: 'hidden', ...thinScrollbarSx },
   '& .katex-display > .katex': { whiteSpace: 'nowrap' },
+  // KaTeX's hidden MathML copy would otherwise land in a selection, and so in a quote or copy.
+  '& .katex-mathml': { userSelect: 'none' },
 };
 
 /**

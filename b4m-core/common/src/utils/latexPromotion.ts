@@ -156,7 +156,7 @@ function normalizeLatexBrackets(segment: string, startsLine: boolean, endsLine: 
 /**
  * Normalizes LLM math into the `$$` forms `remark-math` renders, before markdown is parsed:
  * - single-dollar spans (`$17 \times 24$`, `$x^2 = 9$`) become inline `$$...$$`, so they render
- *   even with `singleDollarTextMath: false` (see `remarkGfmNoSingleTilde` above for why that is off);
+ *   even with `singleDollarTextMath: false`, which renderers set so currency prose stays text;
  * - LaTeX `\( ... \)` becomes inline `$$...$$`;
  * - LaTeX `\[ ... \]` becomes a fenced, centred `$$` block when it opens and closes its own lines,
  *   and inline `$$...$$` when it sits mid-sentence (splitting the sentence would be worse).

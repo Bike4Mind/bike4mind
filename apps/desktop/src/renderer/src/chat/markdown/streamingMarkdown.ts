@@ -1,5 +1,15 @@
 /** Up to three spaces of indent, then the fence itself, then whatever the line carries after it. */
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const BLOCKQUOTE_PREFIX = /^(?: {0,3}> ?)*/;
+
+/** The fence open after a fence line, given the one open before it (null for none). */
+function nextFence(open: string | null, match: RegExpExecArray): string | null {
+  const [, marker = '', rest = ''] = match;
+  // An info string may not contain a backtick, which is what stops "```a`b" opening a block.
+  if (open === null) return marker.startsWith('`') && rest.includes('`') ? null : marker;
+  // A closing fence is the same character, at least as long, and carries nothing else.
+  return marker[0] === open[0] && marker.length >= open.length && rest.trim() === '' ? null : open;
+}
 
 /**
  * The same text with an unterminated code fence closed off.
@@ -23,18 +33,7 @@ export function closeOpenFence(text: string): string {
 
   for (const line of text.split('\n')) {
     const match = FENCE_LINE.exec(line);
-    if (!match) continue;
-    const [, marker, rest] = match;
-
-    if (open === null) {
-      // An info string may not contain a backtick, which is what stops "```a`b" opening a block.
-      if (marker.startsWith('`') && rest.includes('`')) continue;
-      open = marker;
-      continue;
-    }
-
-    // A closing fence is the same character, at least as long, and carries nothing else.
-    if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === '') open = null;
+    if (match) open = nextFence(open, match);
   }
 
   if (open === null) return text;
@@ -44,19 +43,19 @@ export function closeOpenFence(text: string): string {
 /**
  * The text split at a `$$` display block that has opened but not closed yet, so the caller can
  * draw that tail as plain source instead of letting KaTeX parse half an equation. Fenced code is
- * skipped so a `$$` inside a block does not count.
+ * skipped so a `$$` inside a block does not count; blockquote markers are looked through, since
+ * remark-math opens a block at `> $$` too.
  */
 export function splitOpenMath(text: string): { head: string; tail: string } {
   let fence: string | null = null;
   let openAt = -1;
   let offset = 0;
   for (const line of text.split('\n')) {
-    const match = FENCE_LINE.exec(line);
+    const body = line.replace(BLOCKQUOTE_PREFIX, '');
+    const match = FENCE_LINE.exec(body);
     if (match) {
-      const marker = match[1] as string;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length && (match[2] ?? '').trim() === '') fence = null;
-    } else if (fence === null && line.trim() === '$$') {
+      fence = nextFence(fence, match);
+    } else if (fence === null && body.trim() === '$$') {
       openAt = openAt < 0 ? offset : -1;
     }
     offset += line.length + 1;
