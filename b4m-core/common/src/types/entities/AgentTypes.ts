@@ -4,6 +4,7 @@ import { IBaseRepository } from './BaseTypes';
 import { ICreditHolder, ICreditHolderMethods } from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
 import { IShareableDocument, IShareableStaticMethods } from './ShareableDocumentTypes';
+import type { IUserDocument } from './UserTypes';
 
 export interface IAgentMethods {
   // Add instance methods here...
@@ -31,9 +32,9 @@ export interface IAgentRepository extends IBaseRepository<IAgentDocument>, ICred
   findByTriggerWords: (triggerWords: string[], userId: string) => Promise<IAgentDocument[]>;
 
   /**
-   * Search for accessible agents
+   * Search for accessible agents: owned, or shared through a `users[]` or `groups[]` row with read.
    *
-   * @param userId - The user ID
+   * @param user - The caller; its groups (and any org-key reach on it) feed the group arm
    * @param search - The search query
    * @param filters - The filters
    * @param pagination - The pagination
@@ -41,7 +42,7 @@ export interface IAgentRepository extends IBaseRepository<IAgentDocument>, ICred
    * @returns The agents
    */
   searchAccessible: (
-    userId: string,
+    user: Pick<IUserDocument, 'id' | 'groups'>,
     search: string,
     filters: { isPublic?: boolean; query?: Record<string, unknown> },
     pagination: { page: number; limit: number },
@@ -64,7 +65,7 @@ export interface IAgentRepository extends IBaseRepository<IAgentDocument>, ICred
   countByUserId(userId: string): Promise<number>;
   /** Owned or shared agents in ascending `_id` order after `afterId`; throws on a non-ObjectId `afterId`. */
   listAccessibleAfterId(
-    userId: string,
+    user: Pick<IUserDocument, 'id' | 'groups'>,
     page: { afterId?: string; limit: number }
   ): Promise<{ data: IAgent[]; hasMore: boolean }>;
 

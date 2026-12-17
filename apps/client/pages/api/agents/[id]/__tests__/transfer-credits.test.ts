@@ -33,7 +33,7 @@ vi.mock('@server/agents/agentScopes', () => ({ AGENTS_WRITE_SCOPES: [] }));
 import '@pages/api/agents/[id]/transfer-credits';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 
-const AGENT = { id: 'a1', name: 'Scout', userId: 'owner', users: [{ userId: 'u1' }] };
+const AGENT = { id: 'a1', name: 'Scout', userId: 'owner', users: [{ userId: 'u1', permissions: ['read'] }] };
 
 function invoke(userId: string) {
   const { req, res } = createMocks({ method: 'POST', query: { id: 'a1' }, body: { amount: 10 } });

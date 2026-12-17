@@ -25,7 +25,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
 
     // Search for agents
     const result = await agentRepository.searchAccessible(
-      req.user!.id,
+      req.user!,
       query,
       {},
       { page: pageNum, limit: limitNum },

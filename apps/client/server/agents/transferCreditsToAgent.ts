@@ -28,7 +28,7 @@ export async function transferCreditsToAgent(
 ): Promise<TransferCreditsResult> {
   return withTransaction(async () => {
     const agent = await agentRepository.findById(agentId);
-    assertAgentAccess(agent, userId, 'own', "You don't have permission to transfer credits to this agent");
+    assertAgentAccess(agent, { id: userId }, 'own', "You don't have permission to transfer credits to this agent");
 
     const user = await userRepository.findById(userId);
     if (!user) {
