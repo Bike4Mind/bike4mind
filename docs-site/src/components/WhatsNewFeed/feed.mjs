@@ -297,8 +297,15 @@ export async function fetchWeb({ fetchImpl = fetch, now = new Date(), pageSize =
   };
 }
 
-/** @param {{ fetchImpl?: typeof fetch, now?: Date, pageSize?: number, maxPages?: number }} [options] @returns {Promise<FetchResult>} */
-export async function fetchDesktop({ fetchImpl = fetch, now = new Date(), pageSize = 100, maxPages = 8 } = {}) {
+/**
+ * @param {{ fetchImpl?: typeof fetch, now?: Date, pageSize?: number, maxPages?: number, since?: string | null }} [options]
+ * `since` is when the snapshot the result will be laid over was fetched. Paging then continues until a page reaches a
+ * day before it, so no day between the snapshot and the newest release is left out, and stops there instead of
+ * walking the whole window.
+ * @returns {Promise<FetchResult>}
+ */
+export async function fetchDesktop({ fetchImpl = fetch, now = new Date(), pageSize = 100, maxPages = 8, since = null } = {}) {
+  const sinceDay = hasText(since) ? dayOf(since) : null;
   const releases = [];
   let floorDate = null;
   for (let page = 1; page <= maxPages; page++) {
@@ -314,6 +321,8 @@ export async function fetchDesktop({ fetchImpl = fetch, now = new Date(), pageSi
       break;
     }
     floorDate = dayOf(oldest.published_at);
+    // The snapshot is complete for every day before the one it was fetched on, and the floor day itself comes from it.
+    if (sinceDay !== null && floorDate < sinceDay) break;
   }
   return { entries: pruneWindow(buildDesktopEntries(releases), now), floorDate };
 }
