@@ -11,7 +11,7 @@ import type { ChatArtifact, ChatArtifactView } from '@shared/chat';
 import { ArtifactPublishControl } from './ArtifactPublishControl';
 import { HtmlArtifactFrame } from './HtmlArtifactFrame';
 import { CompiledArtifactFrame, isCompiledType } from './CompiledArtifactFrame';
-import { ChevronIcon, GlobeIcon, WarningIcon } from './icons';
+import { ChevronIcon, GlobeIcon, PanelRightIcon, WarningIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 import { type MermaidFailure, renderMermaidDiagram } from './mermaidDiagram';
 
@@ -198,6 +198,18 @@ type OpenableArtifact = Pick<ChatArtifact, 'title' | 'content' | 'identifier'>;
 export const ArtifactBrowserContext = createContext<((artifact: OpenableArtifact) => void) | undefined>(undefined);
 
 /**
+ * Opens a transcript artifact in the pane beside the conversation (ChatShell's ArtifactPane), and
+ * says where each one sits among its key's versions. Absent, as in the library, the card offers neither.
+ */
+export const ArtifactPaneContext = createContext<
+  | {
+      open: (artifactId: string, opener: HTMLElement) => void;
+      versionOf: (artifactId: string) => { number: number; count: number } | undefined;
+    }
+  | undefined
+>(undefined);
+
+/**
  * Show `sessionId`'s pane, then hand main the artifact; main picks the url (see
  * BrowserManager.openArtifact). The pane is shown first because the open resolves only once the
  * page has loaded. A failed load arrives as the pane's own error state.
@@ -279,6 +291,8 @@ export function ArtifactCard({
   const [diagramFailure, setDiagramFailure] = useState<MermaidFailure | undefined>(undefined);
   const [previewFailure, setPreviewFailure] = useState<string | undefined>(undefined);
   const openInBrowser = useContext(ArtifactBrowserContext);
+  const pane = useContext(ArtifactPaneContext);
+  const paneVersion = pane && !artifact.writing ? pane.versionOf(artifact.id) : undefined;
 
   const handlePreviewFailure = useCallback((failure: string | undefined) => {
     setPreviewFailure(failure);
@@ -317,9 +331,29 @@ export function ArtifactCard({
           <Typography level="body-sm" fontWeight="lg" noWrap sx={{ flex: 1, minWidth: 0 }}>
             {artifact.title}
           </Typography>
+          {paneVersion && paneVersion.count > 1 && (
+            <Chip size="sm" variant="outlined" color="neutral" data-testid="chat-artifact-version-chip">
+              v{paneVersion.number}
+            </Chip>
+          )}
           <Chip size="sm" variant="soft" color="neutral" data-testid="chat-artifact-type">
             {TYPE_LABEL[artifact.type] ?? artifact.type}
           </Chip>
+          {pane && paneVersion && (
+            <Tooltip title="Open beside the chat" size="sm">
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="neutral"
+                aria-label={`Open ${artifact.title} beside the chat`}
+                sx={{ my: -0.75 }}
+                onClick={event => pane.open(artifact.id, event.currentTarget)}
+                data-testid="artifact-open-beside-btn"
+              >
+                <PanelRightIcon />
+              </IconButton>
+            </Tooltip>
+          )}
           {openInBrowser && artifact.type === 'html' && !artifact.writing && (
             <Tooltip title="Open in browser" size="sm">
               <IconButton
