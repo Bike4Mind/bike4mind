@@ -51,10 +51,18 @@ export function SessionExportMenuItems({
   onExport: (format: ChatSessionExportFormat) => void;
 }) {
   const first = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLDivElement>(null);
   // Joy's list moves focus to the first row after every items change, a few ms after a frame callback; the
-  // second pass wins that race.
+  // second pass wins that race, but never overrides a format the user has already moved to.
   useEffect(() => {
-    const focusWord = () => first.current?.focus();
+    const focusWord = () => {
+      const word = first.current;
+      if (!word) return;
+      const active = document.activeElement;
+      const movedOn =
+        active && word.closest('[role="menu"]')?.contains(active) && active !== back.current && active !== word;
+      if (!movedOn) word.focus();
+    };
     const frame = requestAnimationFrame(focusWord);
     const timer = window.setTimeout(focusWord, 80);
     return () => {
@@ -66,6 +74,7 @@ export function SessionExportMenuItems({
   return (
     <>
       <MenuItem
+        ref={back}
         onClick={onBack}
         onKeyDown={event => onExportBackKeyDown(event, onBack)}
         data-testid="chat-export-back-btn"
