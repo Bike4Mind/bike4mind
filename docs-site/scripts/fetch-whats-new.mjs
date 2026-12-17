@@ -58,7 +58,7 @@ async function main() {
       console.warn(`[whats-new] ${name}: fetch failed, keeping the last snapshot (${reason})`);
       // stdout, so the runner turns it into a job annotation instead of leaving it buried in the log
       if (process.env.GITHUB_ACTIONS === 'true') {
-        console.log(`::warning title=whats-new snapshot fallback::${name} fetch failed, kept the committed snapshot (${reason.replace(/\s+/g, ' ')})`);
+        console.log(`::warning title=whats-new snapshot fallback::${name} fetch failed, kept the committed snapshot (${reason.replace(/%/g, '%25').replace(/\s+/g, ' ')})`);
       }
       return;
     }
