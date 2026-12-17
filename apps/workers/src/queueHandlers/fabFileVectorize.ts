@@ -655,8 +655,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
     const indexesToOpenSearch = selfHostOpenSearchEnabled();
 
-    // Write this message's chunk vectors in a transaction, one at a time: MongoDB does not support
-    // parallel operations in a single transaction, and the driver fails them.
+    // Write this message's chunk vectors in a transaction, one at a time: run in parallel, each first
+    // operation carries startTransaction and the server rejects all but one, so no Promise.all here.
     await withTransaction(async () => {
       for (const [index, chunk] of embeddableChunks.entries()) {
         chunk.vector = vectors[index];
