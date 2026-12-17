@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import Box from '@mui/joy/Box';
+import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
@@ -70,6 +71,8 @@ export function DirectPanel({
     seen.current = { changes, inFlight };
     if (before && (before.changes !== changes || (before.inFlight && !inFlight))) changedRef.current();
   }, [changes, inFlight]);
+
+  const stop = () => void hostChat.stopReply(sessionId);
 
   return (
     <Box
@@ -187,7 +190,20 @@ export function DirectPanel({
         canAttach={capabilities.attachments}
         skills={skills}
         onSent={() => undefined}
-        actionButton={null}
+        actionButton={
+          inFlight ? (
+            <Button
+              size="sm"
+              variant="outlined"
+              color="danger"
+              onClick={stop}
+              data-testid="studio-production-direct-stop-btn"
+            >
+              Stop
+            </Button>
+          ) : null
+        }
+        stopTurn={{ streaming: inFlight, stop }}
       />
     </Box>
   );

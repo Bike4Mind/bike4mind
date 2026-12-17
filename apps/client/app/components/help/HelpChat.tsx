@@ -13,6 +13,7 @@ import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import type { HelpFeedbackRating } from '@bike4mind/common';
 import ThumbUpIcon from '@mui/icons-material/ThumbUp';
 import ThumbDownIcon from '@mui/icons-material/ThumbDown';
+import { realPx } from '@client/app/utils/pxToRem';
 import { useHelpChat, HelpChatMessage } from '@client/app/hooks/useHelpChat';
 import { useHelpPanel } from '@client/app/hooks/useHelpPanel';
 import MarkdownViewer from '@client/app/components/Knowledge/MarkdownViewer';
@@ -360,7 +361,7 @@ const HelpChat: React.FC<HelpChatProps> = ({ currentHelpSlug, height }) => {
       sx={{
         display: 'flex',
         flexDirection: 'column',
-        height: height ?? 400,
+        height: realPx(height ?? 400),
         borderTop: '1px solid',
         borderColor: 'divider',
       }}

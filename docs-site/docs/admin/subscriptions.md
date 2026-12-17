@@ -1,106 +1,106 @@
 ---
 title: Subscriptions
-description: Monitor and manage user subscription plans, billing status, and subscription lifecycle metrics
+description: Review Stripe plans and admin comps for users and organizations, find subscriptions that differ from Stripe, and sync them.
 sidebar_position: 10
+last_reviewed: 2026-12-16
 tags: [admin, subscriptions, billing]
 ---
 
 # Subscriptions
 
-The Subscriptions tab provides a centralized view of all user subscription plans on the platform. Administrators can monitor subscription health through summary statistics, search for specific subscriptions, filter by status, and review detailed billing information for each subscriber.
+The **Subscriptions** tab lists Stripe plans and admin comps for users and organizations, with totals, saved views, filters and a CSV export.
 
-## Acquisition attribution
+## Who can open it
 
-Individual checkout can record the consenting buyer's first and last campaign
-touches. These are available on the subscription record and in the admin
-subscription API; the table does not yet display acquisition columns. See
-[telemetry data classification](https://github.com/Bike4Mind/bike4mind/blob/main/docs-site/docs/security/telemetry-data-classification.md)
-for consent rules, retention, and troubleshooting missing attribution.
+Admins can open the tab. A delegated admin needs the `support:read` or `credits:adjust` permission. Syncing a subscription from Stripe needs `credits:adjust`.
 
-## Stats Cards
+## Totals
 
-Four summary cards are displayed at the top of the page, providing an at-a-glance overview of subscription health:
+Four tiles at the top count the subscriptions that match the current filters:
 
-| Card | Description |
-|------|-------------|
-| **Total Subscriptions** | The total number of subscriptions across all statuses. |
-| **Active Subscriptions** | The count of currently active subscriptions. |
-| **Expiring This Month** | The number of subscriptions set to expire within the current calendar month. |
-| **Canceled Subscriptions** | The total count of canceled subscriptions. |
+| Tile | What it shows |
+|------|---------------|
+| **Paying** | Stripe subscriptions that are active or past due. |
+| **MRR** | Monthly recurring revenue of active and past due Stripe subscriptions, before discounts. Comps, trials and other statuses are not counted. The total is in USD: subscriptions billed in another currency or with no billed amount are left out and counted underneath as "Not in total". A help icon gives the full definition. |
+| **Past due** | Subscriptions that are past due, unpaid or incomplete, with the MRR at risk underneath. |
+| **Canceling** | Subscriptions with a cancellation requested that are still running. It shows a dash while the **Cancellation** filter is set to **In the last 30 days**. |
 
-## Filters and Search
+On the **Paying** and **All** views with no search, the **Paying**, **MRR** and **Past due** tiles also show a 30-day daily trend line once the revenue snapshots cover at least two days; a delegated admin needs `analytics:read` to see it. If the totals cannot load, a warning appears with a **Retry totals** button.
 
-A filter bar above the table provides the following controls:
+## Views
 
-| Control | Description |
-|---------|-------------|
-| **Search** | Filter subscriptions by user email or name. Search is debounced for performance. |
-| **Status Filter** | A dropdown to filter by subscription status. Available options: All Status, Active, Canceled, Past Due, Trialing, Incomplete, Unpaid. |
-| **Refresh** | Reloads subscription data, stats, and plan information from the server. |
+Tabs above the table open built-in views. Each view clears the search and filters and applies its own. A first visit opens the **Paying** view, sorted by **Started**, newest first.
 
-Changing the status filter or search resets the pagination back to the first page.
+| View | What it lists |
+|------|---------------|
+| **Paying, no recorded usage (28d)** | Paying subscriptions with no recorded usage in the last 28 days. |
+| **Canceling, recent usage (28d)** | Paying subscriptions with a scheduled cancellation that recorded successful usage in the last 28 days. |
+| **Paying** | Stripe subscriptions that are active or past due. |
+| **Past due** | Subscriptions that are past due, unpaid or incomplete. |
+| **Mismatched** | Subscriptions that differ from Stripe. See [Mismatches with Stripe](#mismatches-with-stripe). |
+| **Canceling** | Subscriptions with a cancellation scheduled. |
+| **Comped** | Plans an admin granted without billing that have not ended. |
+| **Churned (30 days)** | Canceled subscriptions whose cancellation was requested in the last 30 days. |
+| **All** | Every subscription. |
 
-## Subscription Table
+A note above the table explains the usage figures: they cover the last 28 days, billed to the listed user or organization rather than its seats. New subscriptions, internal or test billing owners and incomplete history are left out of the usage views. The usage views do not load when there are more than 2,000 paying subscriptions.
 
-The main table displays subscription records with the following columns:
+## Search and filters
 
-| Column | Description |
-|--------|-------------|
-| **User** | The subscriber's username and email address. |
-| **Plan** | The subscription plan name (e.g., Pro, Team) and billing interval (e.g., monthly, yearly). |
-| **Status** | A color-coded status chip. Active subscriptions that have been canceled show an additional clock icon indicating the cancellation date. Hovering reveals a tooltip with additional context. |
-| **Period Start** | The start date of the current billing period, formatted as "MMM D, YYYY". |
-| **Period End** | The end date of the current billing period, formatted as "MMM D, YYYY". |
-| **Price** | The subscription price displayed as amount per interval (e.g., "$9.99/monthly"). |
+- **Search** matches part of a user's name, username or email or an organization's name, or an exact Stripe subscription or customer ID. If a search matches more than 500 users or organizations, a warning asks you to narrow it.
+- **Status**, **Source** (Stripe or Comped) and **Plan** filters are always shown.
+- **Filter** adds more: **Usage (28 days)**, **Owner** (users or organizations), **Interval** (monthly or yearly), **Renews or ends** (next 7 days, next 30 days or overdue) and **Cancellation** (scheduled, or in the last 30 days).
+- **Clear filters** removes every filter.
 
-### Status Indicators
+Changing a filter returns the table to the first page.
 
-Subscriptions display color-coded status chips:
+## Table
 
-| Status | Color | Description |
-|--------|-------|-------------|
-| **Active** | Success (green) | Subscription is currently active and in good standing. |
-| **Canceled** | Neutral (gray) | Subscription has been canceled. |
-| **Past Due** | Warning (yellow) | Payment is overdue. |
-| **Trialing** | Primary (blue) | Subscription is in a trial period. |
-| **Incomplete** | Warning (yellow) | Subscription setup is incomplete. |
-| **Unpaid** | Danger (red) | Subscription is unpaid. |
+| Column | What it shows |
+|--------|---------------|
+| **Customer** | The user or organization that owns the subscription. When the owner no longer exists, it shows **Deleted account** or **Deleted organization** with the owner ID. |
+| **Plan** | The plan name and billing interval. A price that is not in the plan catalog shows **Unknown plan**. |
+| **Status** | A status chip, plus **Comped** for an admin grant, and **Owner deleted** or **Owner blocked** when Stripe still bills a deleted, banned or suspended account. |
+| **MRR (USD)** | The subscription's monthly amount. An amount in another currency is shown greyed out and is not in the MRR total. Comps never show an amount, and a price with no fixed amount shows **No amount**. |
+| **Billed-owner usage (28 days)** | Recorded usage for the owner over the last 28 days. |
+| **Seats** | For an organization, members used out of paid seats, highlighted when members exceed paid seats. |
+| **Renews** | When the current period ends, or when the subscription ends or ended. |
+| **Credits / cycle** | Credits per billing cycle, marked **custom** when an admin set a custom amount. |
+| **Started** | When the subscription was created, with a **New** chip on Stripe subscriptions created since your last visit in this browser. |
 
-Active subscriptions that have a cancellation date set display an additional schedule icon, with a tooltip indicating when the subscription will cancel (e.g., "Subscription will cancel on Jan 15, 2026").
+You can sort by **Renews** and **Started**. The table shows 25, 50 or 100 rows per page.
+
+The status chip shows one of **Active**, **Trial**, **Past due**, **Unpaid**, **Incomplete**, **Expired**, **Canceled** or **Paused**. An active or trialing subscription with a cancellation scheduled shows **Canceling** instead.
+
+Select a row to open the subscription. The row menu has **Open subscription**, **Open customer** (when the owner still exists), **Copy Stripe subscription ID** (Stripe subscriptions only) and **Copy owner ID**.
+
+## Export
+
+**Export CSV** downloads the subscriptions that match the current search and filters. It is disabled when nothing matches, and you can run it up to 6 times a minute. The export stops at 10,000 rows; if it hits that cap, you are told to narrow the filters.
 
 ## Mismatches with Stripe
 
-Each night the platform compares every Stripe subscription with its own record. It only reads from Stripe and never changes anything there. Differences in status, plan, quantity, renewal date, scheduled cancellation, price or an organization's seat count are recorded as open findings.
+A check runs every day at 06:30 UTC. It compares the Stripe subscriptions that are not canceled with the platform's records and records each difference as an open finding. It only reads from Stripe and never changes anything there. It compares status, price, quantity, period end, the cancel flag, amount and an organization's seat count. When one customer has more than one live Stripe subscription for the same product or plan family, it flags every one but the oldest as a duplicate. A finding resolves on a later run once the two agree. If a run hits its time limit, the subscriptions it did not reach are left unchecked until the next run.
 
-When findings are open, a banner above the views shows how many subscriptions differ from Stripe. Select **Review mismatches** to open the **Mismatched** view, which lists only those subscriptions. Dismissing the banner hides it until the count changes.
+When findings are open, a banner shows how many subscriptions differ from Stripe. Select **Review mismatches** to open the **Mismatched** view. Dismissing the banner hides it while the page stays open, until the count changes.
 
-The Mismatched view also lists Stripe subscriptions that have no record on the platform, each with a link to open it in Stripe. Those need to be resolved in Stripe or by the customer's owner, because there is nothing to sync.
+The Mismatched view also lists Stripe subscriptions that have no record on the platform (up to 20), each with a link to open it in Stripe.
 
 ### Sync from Stripe
 
-A subscription with an open mismatch shows a **Mismatch** chip on its detail page. To fix it:
+A subscription with an open finding shows a **Mismatch** chip on its detail page, or **Duplicate Stripe subscription** for a duplicate. Sync is available only for subscriptions billed through Stripe, not for comps. To sync:
 
-1. Open **More** and select **Sync from Stripe**.
-2. Review the preview. It is read from Stripe at that moment and lists each value that will change, from the current value to Stripe's value.
+1. Open the **More actions** menu and select **Sync from Stripe**.
+2. Review the preview. It is read from Stripe at that moment and lists each value that will change, from the current value to Stripe's value. If nothing differs, it says "Already in sync with Stripe."
 3. Choose a reason and confirm.
 
-Sync copies Stripe's values onto the platform record and, for an organization, its seat count. If Stripe no longer has the subscription, the record is marked canceled. Stripe is never changed. If someone else changed the record after you opened the dialog, the sync stops and you reopen it to see the current values. Every sync is written to the admin log with the before and after values.
+Sync copies Stripe's values onto the platform record and, for an organization whose Stripe subscription is active, trialing or past due, its seat count. Stripe is never changed. If Stripe no longer has the subscription, the record is marked canceled (a record that has already ended stays as it is). When a user's subscription ends this way, the user's plan storage allowance is released. If the record changed after you opened the dialog, the sync stops with "This subscription changed; reload and try again."
 
-## Pagination
+You cannot sync your own subscription, including while impersonating its owner. A delegated admin also cannot sync the subscription of an account with admin access or of an organization they belong to. Previews and syncs are limited to 10 a minute. Every sync is written to the admin log with the before and after values, and it resolves the subscription's open findings. If the admin log entry cannot be written, the sync is rolled back.
 
-Pagination controls appear both above and below the subscription table:
+## Acquisition attribution
 
-- **Previous / Next** buttons for page navigation
-- **Page indicator** showing "Page X of Y"
-- **Items per page** selector with options: 5, 10, or 20 per page
-- **Total Items** count
-
-## Best Practices
-
-- Use the "Expiring This Month" stat card to proactively identify subscriptions that may need attention or renewal outreach.
-- Filter by "Past Due" or "Unpaid" statuses regularly to catch billing issues before they lead to churn.
-- Use the search field to quickly locate specific users when handling support requests about their subscription.
-- Monitor the ratio of active to canceled subscriptions over time as a health metric for the platform.
+Individual and organization checkouts record the buyer's first and last campaign touches when the buyer consented to attribution. They are stored on the subscription record; the table does not show them.
 
 ## Related Articles
 

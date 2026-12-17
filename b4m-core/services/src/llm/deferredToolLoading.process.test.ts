@@ -260,7 +260,10 @@ const runTurn = async (input: TurnInput): Promise<{ primary?: Call; hop?: Call }
     workspaceDeniedTools: {},
     workspaceSessionSettings: {},
   } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-  (service as unknown as { statusManager: unknown }).statusManager = { sendStatusUpdate: vi.fn() };
+  (service as unknown as { statusManager: unknown }).statusManager = {
+    sendStatusUpdate: vi.fn(),
+    setLiveToolSteps: vi.fn(),
+  };
   vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
   const internals = service as unknown as {
     loadAdminSettingsAsync: () => Promise<unknown>;

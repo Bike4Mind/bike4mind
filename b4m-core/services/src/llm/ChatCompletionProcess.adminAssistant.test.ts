@@ -275,7 +275,10 @@ describe('ChatCompletionProcess admin assistant gate', () => {
       workspaceDeniedTools: {},
       workspaceSessionSettings: {},
     } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-    (service as unknown as { statusManager: unknown }).statusManager = { sendStatusUpdate: vi.fn() };
+    (service as unknown as { statusManager: unknown }).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as never, 'loadAdminSettingsAsync').mockResolvedValue({} as never);
     vi.spyOn(service as never, 'fabFilesToMessages').mockResolvedValue({

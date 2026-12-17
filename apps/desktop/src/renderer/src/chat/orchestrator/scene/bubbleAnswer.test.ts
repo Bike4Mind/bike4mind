@@ -23,8 +23,14 @@ describe('bubbleAnswer', () => {
   const decision = { via: 'decision', decisionId: 'd-1' } as const;
 
   describe('planForCall', () => {
-    it('offers Approve / Deny for a plain approval, naming the call', () => {
-      expect(planForCall(call())).toEqual({ kind: 'approve', approvalId: 'ap-1', summary: 'bash pnpm test' });
+    it('offers chat approval as the primary action for a plain approval', () => {
+      expect(planForCall(call())).toEqual({
+        kind: 'approve',
+        approvalId: 'ap-1',
+        summary: 'bash pnpm test',
+        chatLabel: 'Allow in this chat',
+      });
+      expect(planForCall(call({ approvalOnceOnly: true }))).not.toHaveProperty('chatLabel');
     });
 
     it('sends every approval that needs the full card to Open', () => {

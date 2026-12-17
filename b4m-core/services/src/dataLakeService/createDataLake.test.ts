@@ -1,13 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { IDataLakeDocument } from '@bike4mind/common';
+import type { AccessContext, IDataLakeDocument } from '@bike4mind/common';
 import {
   DATA_LAKES,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   MAX_DATA_LAKE_SLUG_LENGTH,
   MIN_DATA_LAKE_SLUG_LENGTH,
   DATA_LAKE_SLUG_REGEX,
 } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 import { buildDatalakeTag, createDataLake, isDatalakeTagWellFormed, previewDataLakeSlug } from './createDataLake';
+import { classifyLakeAccess } from './classifyLakeAccess';
+import { canManageLake } from './manageRule';
 import { assertLakeCountWithinCap } from './assertLakeCountWithinCap';
 
 // The cap has its own unit tests (assertLakeCountWithinCap.test.ts); these mocks keep it out of
@@ -274,6 +277,123 @@ describe('createDataLake records a create row in the config history', () => {
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({ principalKind: 'apiKey', principalId: 'key-1', onBehalfOfUserId: 'creator' })
     );
+  });
+});
+
+describe('createDataLake for a platform lake', () => {
+  const makeDb = () => {
+    const create = vi.fn(async (doc: Record<string, unknown>) => ({ id: 'newLakeId', ...doc }) as IDataLakeDocument);
+    const upsertGrant = vi.fn(async () => ({}) as never);
+    const record = vi.fn(async () => ({}) as never);
+    const findById = vi.fn(async () => ({ id: PLATFORM_LAKES_SYSTEM_USER_ID }) as never);
+    return {
+      create,
+      upsertGrant,
+      record,
+      findById,
+      db: {
+        dataLakes: { find: vi.fn(async () => []), findOne: vi.fn(async () => null), create },
+        dataLakeAccessGrants: { upsertGrant },
+        lakeConfigChangeEvents: { record },
+        users: { findById, findByEmail: vi.fn(), findOrCreateByEmail: vi.fn() },
+      },
+    };
+  };
+  const params = { name: 'Sales', slug: 'sales', fileTagPrefix: 'sl:' };
+  const platform = { ownerKind: 'platform' as const, isAdmin: true };
+
+  it('persists ownerKind, keeps the admin as creator and seeds only the principal owner grant', async () => {
+    const { db, create, upsertGrant } = makeDb();
+    await createDataLake('admin-1', params, { db } as never, undefined, undefined, platform);
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerKind: 'platform', createdByUserId: 'admin-1', status: 'draft' })
+    );
+    expect(create.mock.calls[0][0]).not.toHaveProperty('releasedAt');
+    expect(upsertGrant).toHaveBeenCalledTimes(1);
+    expect(upsertGrant).toHaveBeenCalledWith({
+      dataLakeId: 'newLakeId',
+      principalType: 'user',
+      principalId: PLATFORM_LAKES_SYSTEM_USER_ID,
+      role: 'owner',
+      grantedByUserId: 'admin-1',
+    });
+  });
+
+  it('materialises the principal user before the insert, for platform creates only', async () => {
+    const { db, create, findById } = makeDb();
+    findById.mockImplementation((async () => {
+      expect(create).not.toHaveBeenCalled();
+      return { id: PLATFORM_LAKES_SYSTEM_USER_ID };
+    }) as never);
+    await createDataLake('admin-1', params, { db } as never, undefined, undefined, platform);
+    expect(findById).toHaveBeenCalledWith(PLATFORM_LAKES_SYSTEM_USER_ID);
+
+    findById.mockClear();
+    await createDataLake('user-1', params, { db } as never);
+    expect(findById).not.toHaveBeenCalled();
+  });
+
+  it('stores no organizationId and the org-less tag even when an org is passed, so org admins cannot manage it', async () => {
+    const { db, create } = makeDb();
+    await createDataLake('admin-1', params, { db } as never, 'org-1', undefined, platform);
+
+    const doc = create.mock.calls[0][0] as unknown as IDataLakeDocument;
+    expect(doc.organizationId).toBeUndefined();
+    expect(doc.datalakeTag).toBe('datalake:sales');
+    const orgAdmin = { userId: 'org-admin', isAdmin: false, administeredOrgIds: ['org-1'] };
+    expect(canManageLake({ ...doc, ownerKind: 'platform' }, orgAdmin, [])).toBe(false);
+  });
+
+  it('fails the create when the principal grant cannot be written', async () => {
+    const { db, upsertGrant } = makeDb();
+    upsertGrant.mockRejectedValueOnce(new Error('grant write failed'));
+    await expect(createDataLake('admin-1', params, { db } as never, undefined, undefined, platform)).rejects.toThrow(
+      'grant write failed'
+    );
+  });
+
+  it('refuses a caller who is not an admin', async () => {
+    const { db, create } = makeDb();
+    await expect(
+      createDataLake('user-1', params, { db } as never, undefined, undefined, { ownerKind: 'platform' })
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('records the real isAdmin on the create row', async () => {
+    const { db, record } = makeDb();
+    await createDataLake('admin-1', params, { db } as never, undefined, undefined, platform);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ action: 'create', manageRung: 'platform-admin' }));
+  });
+
+  it('records isAdmin false for an ordinary create and ignores a body ownerKind', async () => {
+    const { db, create, record, upsertGrant } = makeDb();
+    await createDataLake('user-1', { ...params, ownerKind: 'platform' }, { db } as never);
+    expect(create.mock.calls[0][0]).not.toHaveProperty('ownerKind');
+    expect(upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ principalId: 'user-1' }));
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ manageRung: 'creator' }));
+  });
+
+  it('leaves the new lake unreadable to a non-admin gate holder until it is released', async () => {
+    const { db, create } = makeDb();
+    await createDataLake(
+      'admin-1',
+      { ...params, requiredUserTag: 'clinician' },
+      { db } as never,
+      undefined,
+      undefined,
+      platform
+    );
+    const lake = create.mock.results[0] ? await create.mock.results[0].value : null;
+    const reader: AccessContext = { userId: 'reader', isAdmin: false, userTags: ['clinician'], organizationIds: [] };
+
+    expect(classifyLakeAccess(lake, reader)).toEqual({ allowed: false, arm: 'platform-private' });
+    expect(classifyLakeAccess(lake, { ...reader, userId: 'admin-1' })).toMatchObject({ allowed: false });
+    expect(classifyLakeAccess(lake, { ...reader, isAdmin: true })).toMatchObject({ allowed: true });
+    expect(classifyLakeAccess({ ...lake, releasedAt: new Date('2026-01-01') }, reader)).toMatchObject({
+      allowed: true,
+    });
   });
 });
 

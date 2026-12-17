@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
-import { DIRECT_ONE_TURN_RULE, loadDirectorBriefing, withDirectorContext } from './directedSession';
+import {
+  DIRECT_ONE_TURN_RULE,
+  directLocalStepsRule,
+  loadDirectorBriefing,
+  withDirectorContext,
+} from './directedSession';
 
 const ID = 'a'.repeat(24);
 
@@ -19,13 +24,21 @@ describe('directed session', () => {
   });
 
   it('appends the project kit after the director context', () => {
-    const message = withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, null, 'Project kit: x');
+    const message = withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], null, 'Project kit: x');
     expect(message.content).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}\n\nProject kit: x`);
   });
 
   it('carries no project kit for an undirected session', () => {
     const message = { role: 'system' as const, content: 'base' };
-    expect(withDirectorContext(message, undefined, undefined, '/tmp/app', 'Project kit: x')).toBe(message);
+    expect(withDirectorContext(message, undefined, undefined, [], '/tmp/app', 'Project kit: x')).toBe(message);
+  });
+
+  it('tells the director which steps run locally, and nothing when none do', () => {
+    const local = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, ['clips']).content);
+    expect(local.endsWith(directLocalStepsRule(['clips']))).toBe(true);
+    expect(local).toMatch(/run on the user's computer and spend no credits: clips/);
+    const cloud = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, []).content);
+    expect(cloud).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
   });
 
   it('leaves an undirected session alone', () => {

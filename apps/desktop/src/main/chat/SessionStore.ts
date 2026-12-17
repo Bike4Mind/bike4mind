@@ -400,6 +400,13 @@ function changeModel(session: ChatSession, model: string): boolean {
   return true;
 }
 
+function changeEngine(session: ChatSession, engine: string | undefined): boolean {
+  if (session.engine === engine) return false;
+  if (engine) session.engine = engine;
+  else delete session.engine;
+  return true;
+}
+
 /** For a session with a worker selection; throws for a canceled task, which cannot restart. */
 function changeWorkerModel(session: ChatSession, model: string): boolean {
   if (!session.workerSelection) throw new Error('This session has no worker selection.');
@@ -1330,6 +1337,11 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return this.mutate(id, session => changeModel(session, model));
   }
 
+  /** Records the engine the session's turn runs on; undefined clears it. Leaves `updatedAt` alone. */
+  async setEngine(id: string, engine: string | undefined): Promise<ChatSessionSummary | null> {
+    return this.mutate(id, session => changeEngine(session, engine));
+  }
+
   async setHistoryEnabled(
     id: string,
     enabled: boolean,
@@ -1957,7 +1969,15 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       const session = await this.read(directory, id);
       const target = session?.messages.find(message => message.id === messageId);
       if (!session || !target?.web || target.web.questId !== web.questId) return null;
-      target.web = web;
+      // Merged by id, not replaced: a live write may have added items while the resolve ran.
+      const files = new Map((web.files ?? []).map(file => [file.id, file]));
+      const media = new Map((web.media ?? []).map(entry => [entry.key, entry]));
+      const stored = target.web;
+      target.web = {
+        ...stored,
+        ...(stored.files ? { files: stored.files.map(file => files.get(file.id) ?? file) } : {}),
+        ...(stored.media ? { media: stored.media.map(entry => media.get(entry.key) ?? entry) } : {}),
+      };
       await this.write(directory, session);
       return session;
     });
@@ -2186,6 +2206,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       ...(parsed.titleLocked && (parsed.titleSource === 'user' || parsed.titleSource === 'agent')
         ? { titleSource: parsed.titleSource }
         : {}),
+      ...(typeof parsed.engine === 'string' && parsed.engine ? { engine: parsed.engine } : {}),
       ...(parsed.pinned ? { pinned: true } : {}),
       ...(parsed.orchestrate === true ? { orchestrate: true } : {}),
       // A file from before `orchestrator` existed still says it was orchestrating when it was last written.

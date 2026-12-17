@@ -77,12 +77,15 @@ function webPartArg(value: unknown): string | null {
 /** The thread's channels for the files and media of mirrored web chats; see webParts.ts. */
 export function registerWebParts(ipcMain: Pick<IpcMain, 'handle'>, deps: WebPartsDeps): WebPartsResolver {
   const resolver = new WebPartsResolver(deps);
-  ipcMain.handle(IPC_CHANNELS.claudeImportResolveWebParts, (_event, sessionId: unknown, messageId: unknown) => {
-    const session = webPartArg(sessionId);
-    const message = webPartArg(messageId);
-    if (!session || !message) return { web: null, failed: [], offline: false };
-    return resolver.resolve(session, message);
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.claudeImportResolveWebParts,
+    (_event, sessionId: unknown, messageId: unknown, retry: unknown) => {
+      const session = webPartArg(sessionId);
+      const message = webPartArg(messageId);
+      if (!session || !message) return { web: null, failed: [], offline: false };
+      return resolver.resolve(session, message, { retry: retry === true });
+    }
+  );
   ipcMain.handle(
     IPC_CHANNELS.claudeImportOpenWebPart,
     (_event, sessionId: unknown, messageId: unknown, ref: unknown) => {

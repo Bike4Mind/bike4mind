@@ -622,6 +622,9 @@ importers:
       stripe:
         specifier: ^22.6.2
         version: 22.6.2(@types/node@24.12.3)
+      stylis:
+        specifier: 4.2.0
+        version: 4.2.0
       tiktoken:
         specifier: ^1.0.22
         version: 1.0.22
@@ -743,6 +746,9 @@ importers:
       '@types/sanitize-html':
         specifier: ^2.16.1
         version: 2.16.1
+      '@types/stylis':
+        specifier: ^4.2.7
+        version: 4.2.7
       '@types/topojson-client':
         specifier: 3.1.5
         version: 3.1.5
@@ -840,6 +846,9 @@ importers:
       '@bike4mind/local-models':
         specifier: workspace:*
         version: link:../../b4m-core/local-models
+      '@bike4mind/server-utils':
+        specifier: workspace:*
+        version: link:../../packages/server-utils
       '@bike4mind/tsgo':
         specifier: workspace:*
         version: link:../../packages/tsgo
@@ -6823,6 +6832,9 @@ packages:
 
   '@types/statuses@2.0.6':
     resolution: {integrity: sha512-xMAgYwceFhRA2zY+XbEA7mxYbA093wdiW8Vu6gZPGWy9cmOyU9XesH1tNcEWsKFd5Vzrqx5T3D38PWx1FIIXkA==}
+
+  '@types/stylis@4.2.7':
+    resolution: {integrity: sha512-VgDNokpBoKF+wrdvhAAfS55OMQpL6QRglwTwNC3kIgBrzZxA4WsFj+2eLfEA/uMUDzBcEhYmjSbwQakn/i3ajA==}
 
   '@types/three@0.187.0':
     resolution: {integrity: sha512-v+vKNarUtk4n2QRZ4+CN5ygMM0ARUjXjIQl0R/unMUfmStFeVqGbgqarbrpoGTXRZoulSH16ePrVJVxPJEbMUA==}
@@ -18556,6 +18568,8 @@ snapshots:
   '@types/stats.js@0.17.4': {}
 
   '@types/statuses@2.0.6': {}
+
+  '@types/stylis@4.2.7': {}
 
   '@types/three@0.187.0':
     dependencies:

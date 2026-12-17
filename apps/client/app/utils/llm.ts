@@ -10,7 +10,13 @@ import { isAxiosError } from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { QueryClient } from '@tanstack/react-query';
 import perfLogger from './performanceLogger';
-import { replaceQueryData, setOptimisticQueryData, updateSingleQueryDataFast, type Optimistic } from './react-query';
+import {
+  isSettledQuest,
+  replaceQueryData,
+  setOptimisticQueryData,
+  updateSingleQueryDataFast,
+  type Optimistic,
+} from './react-query';
 import { useStreamingState } from '../hooks/useStreamingState';
 import { randomUuid } from '@bike4mind/common';
 
@@ -291,11 +297,17 @@ export function buildOptimisticQuest(sessionId: string, prompt: string): Optimis
   };
 }
 
+function isQuestSettledInCache(queryClient: QueryClient, sessionId: string, questId: string): boolean {
+  const cached = queryClient.getQueryData<SessionQuestPages>(['quests', 'session', sessionId]);
+  const quest = cached?.pages?.flatMap(page => page.data).find(item => item.id === questId);
+  return !!quest && isSettledQuest(quest);
+}
+
 export async function createOptimisticQuest(
   queryClient: QueryClient,
   sessionId: string,
   prompt: string,
-  callback: () => Promise<{ quest: IChatHistoryItemDocument; session: ISessionDocument }>
+  callback: () => Promise<{ quest: IChatHistoryItemDocument; session: ISessionDocument; streamingStarted?: boolean }>
 ) {
   const optimisticQuest = buildOptimisticQuest(sessionId, prompt);
 
@@ -319,7 +331,17 @@ export async function createOptimisticQuest(
       replaceQueryData(queryClient, ['quests', 'session', data.session.id], optimisticQuest.id, data.quest);
       // Clean up old session streaming state and mark the real session as streaming
       useStreamingState.getState().resetStreaming(sessionId);
-      useStreamingState.getState().startStreaming(data.session.id);
+      // A caller that already marked the real session streaming before posting owns that state: the
+      // turn may have finished since, and restarting it here would never be ended.
+      if (!data.streamingStarted) {
+        useStreamingState.getState().startStreaming(data.session.id);
+      }
+      // A finished quest gets no further frame and the quest read omits creditsUsed, so the credits chip
+      // would wait for a reload. This only takes effect when the real list already exists (the
+      // session.created migration ran first); otherwise migrateQuests refetches it after seeding.
+      if (isSettledQuest(data.quest)) {
+        void queryClient.invalidateQueries({ queryKey: ['quests', 'session', data.session.id], exact: true });
+      }
     }
     return data;
   } catch (error) {
@@ -370,9 +392,12 @@ export async function updateOptimisticQuest(
       useStreamingState.getState().startStreaming(data.quest.sessionId);
     }
 
-    updateSingleQueryDataFast(queryClient, ['quests', 'session', data.quest.sessionId], 'write', data.quest, {
-      keysAllowedToCreate: [],
-    });
+    // A stub or stale response must not regress a quest the stream already finished.
+    if (!isQuestSettledInCache(queryClient, data.quest.sessionId, data.quest.id) || isSettledQuest(data.quest)) {
+      updateSingleQueryDataFast(queryClient, ['quests', 'session', data.quest.sessionId], 'write', data.quest, {
+        keysAllowedToCreate: [],
+      });
+    }
 
     return data;
   } catch (error) {

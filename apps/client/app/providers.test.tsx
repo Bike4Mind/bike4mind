@@ -86,9 +86,12 @@ describe('ClientProviders mounts the outdated-client banner', () => {
 // its menu, search and new chat buttons at y 12-44. jsdom runs no CSS, so the top toast list's phone offset is read
 // from the vars sonner puts on the list (its max-width 600px query uses them) and resolved against globals.css.
 const HEADER_BUTTONS_BOTTOM_PX = 44;
-const headerHeightPx = Number(
-  /--notebook-header-height:\s*(\d+)px/.exec(readFileSync(path.resolve(__dirname, 'globals.css'), 'utf8'))?.[1]
-);
+const PX_PER_REM = 16;
+const headerHeightPx =
+  PX_PER_REM *
+  Number(
+    /--notebook-header-height:\s*([\d.]+)rem/.exec(readFileSync(path.resolve(__dirname, 'globals.css'), 'utf8'))?.[1]
+  );
 
 // Resolves `Npx` or `calc(var(--notebook-header-height) + Npx)`; anything else fails the test rather than guess.
 const toPx = (value: string) => {

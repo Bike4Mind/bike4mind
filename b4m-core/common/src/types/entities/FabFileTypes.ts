@@ -2302,6 +2302,21 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * it twice. `false` means the row was already gone.
    */
   hardDeleteOneById(fabFileId: string): Promise<boolean>;
+  /**
+   * Live members of the lake (either arm) whose `userId` is not `ownerUserId`: the total, and up to
+   * `limit` of them by name. The transfer-to-platform eligibility check reads this.
+   */
+  findLiveDataLakeMembersNotOwnedBy(
+    scope: DataLakeMembershipScope,
+    ownerUserId: string,
+    limit: number
+  ): Promise<{ total: number; files: Array<{ id: string; fileName: string; userId: string }> }>;
+  /**
+   * Add the lake's meta-tag to every member that is in only through the `fileTagPrefix` arm
+   * (tombstones included). Idempotent: a member that already carries it is not matched. Returns the
+   * number of files stamped.
+   */
+  stampDataLakeTagOnPrefixOnlyMembers(scope: DataLakeMembershipScope, strength: number): Promise<number>;
   /** All member file ids (including soft-deleted), for chunk/index cleanup. */
   findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]>;
   /**

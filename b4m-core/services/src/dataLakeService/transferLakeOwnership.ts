@@ -75,6 +75,39 @@ export interface TransferLakeOwnershipResult {
 }
 
 /**
+ * Demote each of `priorOwners` (except `keepUserId`) to a non-expiring `curator` grant and cancel
+ * any reader offer addressed to them. Idempotent: re-running rewrites the same rows.
+ */
+export async function demotePriorOwnersToCurator(
+  actor: Pick<ManageActor, 'userId'>,
+  dataLakeId: string,
+  priorOwners: readonly string[],
+  keepUserId: string,
+  db: {
+    dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
+  }
+): Promise<string[]> {
+  const demotedUserIds: string[] = [];
+  for (const priorOwnerUserId of priorOwners) {
+    if (priorOwnerUserId === keepUserId) continue;
+    await cancelPendingOffer(dataLakeId, 'user', priorOwnerUserId, db);
+    await db.dataLakeAccessGrants.upsertGrant({
+      dataLakeId,
+      principalType: 'user',
+      principalId: priorOwnerUserId,
+      role: 'curator',
+      grantedByUserId: actor.userId,
+      expiresAt: null,
+      // Their own lake until now: no keep-or-leave notice for access they already had.
+      recipientAcknowledgedAt: new Date(),
+    });
+    demotedUserIds.push(priorOwnerUserId);
+  }
+  return demotedUserIds;
+}
+
+/**
  * The AUTHORIZE half of a lake ownership transfer: decide whether `actor` may hand `lake` to
  * `newOwnerUserId`, and name the rung that allowed it. Writes nothing.
  *
@@ -235,22 +268,7 @@ export async function applyLakeOwnershipTransfer(
     expiresAt: null,
   });
 
-  const demotedUserIds: string[] = [];
-  for (const priorOwnerUserId of priorOwners) {
-    if (priorOwnerUserId === newOwnerUserId) continue;
-    await cancelPendingOffer(lake.id, 'user', priorOwnerUserId, db);
-    await db.dataLakeAccessGrants.upsertGrant({
-      dataLakeId: lake.id,
-      principalType: 'user',
-      principalId: priorOwnerUserId,
-      role: 'curator',
-      grantedByUserId: actor.userId,
-      expiresAt: null,
-      // Their own lake until now: no keep-or-leave notice for access they already had.
-      recipientAcknowledgedAt: new Date(),
-    });
-    demotedUserIds.push(priorOwnerUserId);
-  }
+  const demotedUserIds = await demotePriorOwnersToCurator(actor, lake.id, priorOwners, newOwnerUserId, db);
 
   // Ownership lives in the grants, not on the document, so this is the one config write that would
   // otherwise leave the lake itself untouched - and a transfer is the change most worth attributing.

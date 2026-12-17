@@ -25,11 +25,13 @@ const Box = styled('div')({
 });
 
 const HANDLE_PX = 14;
-const HANDLE_POSITION: Record<CropCorner, { top?: number; bottom?: number; left?: number; right?: number }> = {
-  nw: { top: -HANDLE_PX / 2, left: -HANDLE_PX / 2 },
-  ne: { top: -HANDLE_PX / 2, right: -HANDLE_PX / 2 },
-  sw: { bottom: -HANDLE_PX / 2, left: -HANDLE_PX / 2 },
-  se: { bottom: -HANDLE_PX / 2, right: -HANDLE_PX / 2 },
+// rem: these go to an inline style, which pxToRem does not convert.
+const HANDLE_OFFSET = `${-HANDLE_PX / 2 / 16}rem`;
+const HANDLE_POSITION: Record<CropCorner, { top?: string; bottom?: string; left?: string; right?: string }> = {
+  nw: { top: HANDLE_OFFSET, left: HANDLE_OFFSET },
+  ne: { top: HANDLE_OFFSET, right: HANDLE_OFFSET },
+  sw: { bottom: HANDLE_OFFSET, left: HANDLE_OFFSET },
+  se: { bottom: HANDLE_OFFSET, right: HANDLE_OFFSET },
 };
 const HANDLE_CURSOR: Record<CropCorner, string> = {
   nw: 'nwse-resize',

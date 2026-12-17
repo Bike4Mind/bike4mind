@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Chip from '@mui/joy/Chip';
 import IconButton from '@mui/joy/IconButton';
@@ -10,7 +10,8 @@ import { useTheme } from '@mui/joy/styles';
 import type { ChatArtifact, ChatArtifactView } from '@shared/chat';
 import { ArtifactPublishControl } from './ArtifactPublishControl';
 import { HtmlArtifactFrame } from './HtmlArtifactFrame';
-import { ChevronIcon, GlobeIcon } from './icons';
+import { CompiledArtifactFrame, isCompiledType } from './CompiledArtifactFrame';
+import { ChevronIcon, GlobeIcon, WarningIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 import { type MermaidFailure, renderMermaidDiagram } from './mermaidDiagram';
 
@@ -28,17 +29,16 @@ import { type MermaidFailure, renderMermaidDiagram } from './mermaidDiagram';
  *    <script> or an onload= inside one is inert without needing a sanitizer to have caught it.
  *  - 'mermaid' is compiled to an SVG string in this process and then loaded through that same
  *    <img>, so it inherits the property rather than earning a second one.
+ *  - 'react' and 'recharts' are compiled in main to an HTML document that needs no string evaluation,
+ *    and that document runs in the same frame as 'html' (CompiledArtifactFrame). Its libraries are this
+ *    app's own files, so the frame still admits no remote origin and no 'unsafe-eval'.
  *
- * Everything else is source text, which React escapes. 'react' and 'recharts' are the notable
- * absences: rendering them needs React and a JSX transpiler INSIDE the sandbox, which the web
- * app gets from a CDN (/api/react-artifact-sandbox) and this client cannot - its frame admits
- * no remote origin, and a bundled transpiler would mean 'unsafe-eval' inside the sandbox. They
- * are stored, so the web app renders them properly; here they read as source.
+ * Everything else is source text, which React escapes.
  *
  * MUST STAY IN STEP with DESKTOP_ARTIFACT_PROMPT in main/chat/artifacts/prompt.ts, which
  * advertises the MIME types this app can show.
  */
-export const RENDERED_TYPES = new Set(['html', 'svg', 'mermaid']);
+export const RENDERED_TYPES = new Set(['html', 'svg', 'mermaid', 'react', 'recharts']);
 
 /**
  * What the type chip says. An unlisted type shows its raw value rather than being hidden.
@@ -68,8 +68,6 @@ export const TYPE_LABEL: Record<string, string> = {
  * remedy. A plain code or python artifact gets nothing, because source is what it IS.
  */
 export const SOURCE_ONLY_NOTE: Record<string, string> = {
-  react: 'Interactive React artifacts render in the web app.',
-  recharts: 'Charts render in the web app.',
   chess: 'Chess boards render in the web app.',
   lattice: 'Financial models render in the web app.',
 };
@@ -276,9 +274,15 @@ export function ArtifactCard({
   // Passed straight to MermaidArtifact as its failure callback: a useState setter is stable,
   // so the compile effect is not re-run by this component re-rendering.
   const [diagramFailure, setDiagramFailure] = useState<MermaidFailure | undefined>(undefined);
+  const [previewFailure, setPreviewFailure] = useState<string | undefined>(undefined);
   const openInBrowser = useContext(ArtifactBrowserContext);
 
-  const rendered = RENDERED_TYPES.has(artifact.type) && !diagramFailure;
+  const handlePreviewFailure = useCallback((failure: string | undefined) => {
+    setPreviewFailure(failure);
+    if (failure) setShowSource(true);
+  }, []);
+
+  const rendered = RENDERED_TYPES.has(artifact.type) && !diagramFailure && !previewFailure;
   const note = rendered
     ? undefined
     : diagramFailure
@@ -347,7 +351,10 @@ export function ArtifactCard({
           rendered={rendered}
           note={note}
           showFooter={showFooter}
-          showPublish={showPublish}
+          // A broken artifact is not offered for sharing: the recipient would open an error page.
+          showPublish={showPublish && !previewFailure}
+          previewFailure={previewFailure}
+          onPreviewFailure={handlePreviewFailure}
           showSource={showSource}
           setShowSource={setShowSource}
           setDiagramFailure={setDiagramFailure}
@@ -364,6 +371,8 @@ function ArtifactBody({
   note,
   showFooter,
   showPublish,
+  previewFailure,
+  onPreviewFailure,
   showSource,
   setShowSource,
   setDiagramFailure,
@@ -374,14 +383,16 @@ function ArtifactBody({
   note: string | undefined;
   showFooter: boolean;
   showPublish: boolean;
+  previewFailure: string | undefined;
+  onPreviewFailure: (note: string | undefined) => void;
   showSource: boolean;
   setShowSource: (open: boolean) => void;
   setDiagramFailure: (failure: MermaidFailure | undefined) => void;
 }) {
   return (
     <>
-      {/* Mermaid stays mounted through a failure, unlike the other two: its verdict comes from
-          compiling the source, and a streaming artifact's source is malformed until the last
+      {/* Mermaid and the compiled types stay mounted through a failure, unlike the other two: the
+          verdict comes from compiling the source, and a streaming artifact's source is malformed until the last
           line lands. Unmounting on the first bad parse would leave the finished diagram
           showing its own error note. */}
       {artifact.type === 'mermaid' ? (
@@ -391,6 +402,16 @@ function ArtifactBody({
             title={artifact.title}
             fill={fill}
             onFailure={setDiagramFailure}
+          />
+        </Box>
+      ) : isCompiledType(artifact.type) ? (
+        <Box sx={{ bgcolor: rendered ? 'background.level1' : undefined, ...(fill && rendered ? fillSx : {}) }}>
+          <CompiledArtifactFrame
+            type={artifact.type}
+            content={artifact.content}
+            title={artifact.title}
+            fill={fill}
+            onFailure={onPreviewFailure}
           />
         </Box>
       ) : (
@@ -419,6 +440,21 @@ function ArtifactBody({
             ...(fill && rendered ? { borderTop: '1px solid', borderColor: 'divider' } : {}),
           }}
         >
+          {previewFailure && (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              role="alert"
+              sx={{ mb: 0.5, color: 'warning.plainColor', '& svg': { flexShrink: 0, mt: '1px' } }}
+              data-testid="chat-artifact-error"
+            >
+              <WarningIcon />
+              <Typography level="body-xs" textColor="inherit" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                {previewFailure}
+              </Typography>
+            </Stack>
+          )}
+
           {note && (
             <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 0.5 }} data-testid="chat-artifact-note">
               {note}

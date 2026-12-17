@@ -740,6 +740,8 @@ export interface IMcpConnectionRepository extends IBaseRepository<IMcpConnection
   countForUser(userId: string): Promise<number>;
   /** Every platform connector regardless of state, for the admin list and the member list. */
   listPlatform(): Promise<IMcpConnectionSummary[]>;
+  /** The platform connectors to one host, regardless of state. */
+  listPlatformByHost(urlHost: string): Promise<IMcpConnectionSummary[]>;
   /** The slugs platform connectors hold, which a new user connection must not take. */
   listPlatformSlugs(): Promise<string[]>;
   /** Org-published definitions. */

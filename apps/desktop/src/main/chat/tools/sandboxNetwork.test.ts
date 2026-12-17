@@ -108,7 +108,13 @@ describe('proxyLaunch', () => {
       cleanup: async () => undefined,
     });
     expect(child[SANDBOX_NETWORK_ENV]).toBeUndefined();
-    expect(Object.values(child).some(value => value?.includes('call-'))).toBe(false);
+    // Compare against what the process already had: scanning for 'call-' would trip on any inherited value
+    // (a branch name in GITHUB_HEAD_REF, a checkout path in PWD).
+    const { env: proxyEnv } = proxyLaunch(URL, GITHUB);
+    for (const name of Object.keys(proxyEnv)) {
+      expect(child[name]).toBe(process.env[name]);
+    }
+    expect(Object.values(child).some(value => value?.includes(URL))).toBe(false);
   });
 });
 

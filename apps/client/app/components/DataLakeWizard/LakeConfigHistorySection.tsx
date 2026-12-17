@@ -45,6 +45,9 @@ const FIELD_LABEL: Record<LakeConfigChangeField, string> = {
   status: 'Status',
   origin: 'Origin',
   createdByUserId: 'Created by',
+  ownerKind: 'Owner kind',
+  releasedAt: 'Released at',
+  researchBudgetMonthlyUsd: 'Monthly research budget (USD)',
   effectiveOwnerUserId: 'Owner',
   accessGrant: 'Access grant',
   proposalReview: 'Proposal review',
@@ -58,6 +61,7 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   update: 'Settings updated',
   visibility: 'Visibility changed',
   'transfer-ownership': 'Ownership transferred',
+  'transfer-to-platform': 'Transferred to the platform',
   archive: 'Archived',
   unarchive: 'Unarchived',
   delete: 'Deleted',
@@ -86,6 +90,10 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   'complete-research-run': 'Research run finished',
   create: 'Data lake created',
   'upload-files': 'Files uploaded',
+  'platform-access': 'Platform access changed',
+  release: 'Released',
+  'pull-back': 'Pulled back',
+  'platform-budget': 'Research budget changed',
 };
 
 /**
