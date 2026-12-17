@@ -174,7 +174,7 @@ describe('LocalHistory', () => {
     const database = new DatabaseSync(path);
     database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
       title TEXT NOT NULL, url TEXT NOT NULL, content TEXT NOT NULL, captured_at TEXT NOT NULL);
-      INSERT INTO entries VALUES ('session:s', 'session', 's', 'Legacy', '', 'moon', '2026-01-01');
+      INSERT INTO entries VALUES ('page:s', 'page', 's', 'Legacy', 'https://example.com/', 'moon', '2026-01-01');
       CREATE TRIGGER fail_update BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT, 'migration failed'); END;
       PRAGMA user_version = 1;`);
     database.close();
