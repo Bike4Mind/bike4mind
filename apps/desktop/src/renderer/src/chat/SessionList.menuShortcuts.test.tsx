@@ -246,40 +246,29 @@ describe('SessionList Export', () => {
       'chat-export-json-btn',
     ]);
     expect(query('chat-export-docx-btn')?.textContent).toBe('Word (.docx)W');
-    await act(async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-    });
     expect(document.activeElement).toBe(query('chat-export-docx-btn'));
   });
 
-  it('takes focus back to Word when the list moves it to the first row after the swap', async () => {
+  it('has Word focused as soon as the swap settles, with no timer involved', async () => {
     await mount([summary('a', 'Alpha')]);
     await openMenu();
     await click(query('chat-export-session-btn') as HTMLElement);
-    await act(async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-    });
-    // What Joy does in the real app a few ms after the first frame.
-    act(() => query('chat-export-back-btn')?.focus());
-    expect(document.activeElement).toBe(query('chat-export-back-btn'));
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 120));
-    });
     expect(document.activeElement).toBe(query('chat-export-docx-btn'));
   });
 
-  it('leaves focus alone when the user already moved to another format', async () => {
+  it('still moves focus with the arrow keys after the swap', async () => {
     await mount([summary('a', 'Alpha')]);
     await openMenu();
     await click(query('chat-export-session-btn') as HTMLElement);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(query('chat-export-html-btn'));
     await act(async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-    });
-    act(() => query('chat-export-html-btn')?.focus());
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 120));
+      await new Promise(resolve => setTimeout(resolve, 150));
     });
     expect(document.activeElement).toBe(query('chat-export-html-btn'));
+    await press('ArrowUp');
+    await press('ArrowUp');
+    expect(document.activeElement).toBe(query('chat-export-back-btn'));
   });
 
   it('hands the session and the picked format to the action, by click or by letter', async () => {
