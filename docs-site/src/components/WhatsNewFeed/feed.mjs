@@ -327,6 +327,18 @@ export async function fetchDesktop({ fetchImpl = fetch, now = new Date(), pageSi
   return { entries: pruneWindow(buildDesktopEntries(releases), now), floorDate };
 }
 
+/**
+ * The entries the build stores for a source. A source that stopped at its page cap (`floorDate` set) keeps the previous
+ * snapshot from the floor day down; the web feed is authoritative, so it never does.
+ * @param {string} name
+ * @param {FeedEntry[]} previous
+ * @param {FetchResult} result
+ * @param {Date} now
+ */
+export function entriesForSnapshot(name, previous, result, now) {
+  return pruneWindow(mergeRefresh(previous, result, { authoritative: name === 'web' }), now);
+}
+
 /** Publish time per version for the CLI. The packument is about 78 MB, so only the build script calls this. */
 export async function fetchCliPublishTimes(fetchImpl = fetch) {
   const packument = await getJson(fetchImpl, NPM_PACKUMENT_URL, { headers: { Accept: 'application/json' } });
