@@ -224,14 +224,14 @@ describe('find over a reply holding a drawn fence', () => {
     const details = one('chat-markdown-mermaid-source') as HTMLDetailsElement;
     expect(details.open).toBe(false);
 
-    const inSource = paintMatches(container, pattern, { scope: 'r', occurrence: 0 })!;
+    const inSource = paintMatches(container, pattern, { scope: 'r', occurrence: 0 })!.range;
     expect(details.contains(inSource.startContainer)).toBe(true);
     await act(async () => {
       expect(openToRange(inSource)).toBe(true);
     });
     expect(details.open).toBe(true);
 
-    const inProse = paintMatches(container, pattern, { scope: 'r', occurrence: 1 })!;
+    const inProse = paintMatches(container, pattern, { scope: 'r', occurrence: 1 })!.range;
     expect(details.contains(inProse.startContainer)).toBe(false);
     expect(inProse.startContainer.textContent).toContain('Its Source is');
   });

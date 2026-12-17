@@ -103,7 +103,9 @@ describe('paintMatches', () => {
   it('paints every drawn match and returns the current one, clamped to what its scope draws', () => {
     stubHighlightApi();
     const root = html('<p data-find-scope="a">needle</p><p data-find-scope="b">needle and needle</p><p>needle</p>');
-    const current = paintMatches(root, findPattern('needle', false)!, { scope: 'b', occurrence: 5 });
+    const painted = paintMatches(root, findPattern('needle', false)!, { scope: 'b', occurrence: 5 });
+    const current = painted?.range;
+    expect(painted?.exact).toBe(false);
     expect(registry.get(FIND_HIGHLIGHT)).toHaveLength(3);
     expect(registry.get(FIND_CURRENT_HIGHLIGHT)).toEqual([current]);
     expect(current?.startContainer.parentElement?.getAttribute('data-find-scope')).toBe('b');
@@ -116,6 +118,11 @@ describe('paintMatches', () => {
   it('returns null while the current scope is not drawn yet, and is a no-op without the API', () => {
     const root = html('<p data-find-scope="a">needle</p>');
     expect(paintMatches(root, findPattern('needle', false)!, { scope: 'missing', occurrence: 0 })).toBeNull();
-    expect(paintMatches(root, findPattern('needle', false)!, { scope: 'a', occurrence: 0 })?.toString()).toBe('needle');
+    expect(paintMatches(root, findPattern('needle', false)!, { scope: 'a', occurrence: 0 })).toMatchObject({
+      exact: true,
+    });
+    expect(paintMatches(root, findPattern('needle', false)!, { scope: 'a', occurrence: 0 })?.range.toString()).toBe(
+      'needle'
+    );
   });
 });

@@ -18,6 +18,9 @@ const SCOPE_ATTRIBUTE = 'data-find-scope';
  */
 export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 
+// Text inside an element matching any entry is skipped. Add new exclusions as entries here.
+const FIND_REJECT_SELECTOR = [`[${FIND_SKIP_ATTRIBUTE}]`].join(', ');
+
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;
   delete(name: string): void;
@@ -40,8 +43,7 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
-      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
-      !node.parentElement.closest(`[${FIND_SKIP_ATTRIBUTE}]`)
+      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope && !node.parentElement.closest(FIND_REJECT_SELECTOR)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });
@@ -75,7 +77,8 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
 
 /**
  * Every match drawn under `root`, and the current one by its scope and occurrence. Returns the
- * current range, or null when that scope is not drawn (yet). The occurrence is clamped: a reply's
+ * current range, or null when that scope is not drawn (yet). `exact` is false when the scope draws
+ * fewer matches than `counted` (default: fewer than the occurrence needs). The occurrence is clamped: a reply's
  * data can hold markdown syntax its drawing does not, and a mermaid fence shows no source while it
  * is still drawing, so a scope can draw fewer than it counts. Text in a closed <details> body is
  * walked like any other, so its matches keep their place in the count; see openToRange.
@@ -83,15 +86,17 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
 export function paintMatches(
   root: Element,
   pattern: RegExp,
-  current: { scope: string; occurrence: number } | null
-): Range | null {
+  current: { scope: string; occurrence: number; counted?: number } | null
+): { range: Range; exact: boolean } | null {
   const all: Range[] = [];
   let currentRange: Range | null = null;
+  let exact = false;
   for (const element of root.querySelectorAll(`[${SCOPE_ATTRIBUTE}]`)) {
     const ranges = scopeRanges(element, pattern);
     all.push(...ranges);
     if (current && element.getAttribute(SCOPE_ATTRIBUTE) === current.scope && ranges.length > 0) {
       currentRange = ranges[Math.min(current.occurrence, ranges.length - 1)]!;
+      exact = ranges.length >= (current.counted ?? current.occurrence + 1);
     }
   }
 
@@ -101,7 +106,7 @@ export function paintMatches(
     if (currentRange) api.registry.set(FIND_CURRENT_HIGHLIGHT, new api.Highlight(currentRange));
     else api.registry.delete(FIND_CURRENT_HIGHLIGHT);
   }
-  return currentRange;
+  return currentRange ? { range: currentRange, exact } : null;
 }
 
 /**

@@ -679,6 +679,34 @@ describe('find', () => {
       expect(source().open).toBe(true);
     });
 
+    it('opens a fence source whose match the bar reached while the diagram was still drawing', async () => {
+      let draw: (result: unknown) => void = () => undefined;
+      drawMermaid.mockReturnValueOnce(new Promise(resolve => (draw = resolve)));
+      const at = '2026-11-25T00:00:00.000Z';
+      await act(async () =>
+        render(true, [
+          { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: 'Here.\n\n```mermaid\nflowchart TD\n  Source --> B\n```\n\nIts Source is above.',
+            createdAt: at,
+          },
+        ])
+      );
+      const frames = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      chord('f');
+      type('source');
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+
+      await act(async () => draw({ ok: true, svg: '<svg />' }));
+      await frames();
+      expect((one('chat-markdown-mermaid-source') as HTMLDetailsElement).open).toBe(true);
+    });
+
     it('cycles with Enter, Shift+Enter and Mod+G, opening the tool row and expanding its clipped output', () => {
       render();
       chord('f');
