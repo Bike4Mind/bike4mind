@@ -27,7 +27,7 @@ export type GitHubGitServerOptions = {
 
 export type GitHubGitServer = { port: number; close: () => Promise<void> };
 
-/** An upload-pack request body (the wants and haves) larger than this is not sent (bytes). */
+/** What an upload-pack request body (the wants and haves) is capped at (bytes); nothing past it is sent. */
 const MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024;
 /** A connection idle this long is cut (ms); a large pack may take far longer in total. */
 const IDLE_TIMEOUT_MS = 60_000;
@@ -152,7 +152,8 @@ async function handle(
         return;
       }
       if (tooLarge) {
-        recordOnce('too-large', false, 413);
+        // The cap trips mid-stream, so the request, login and all, is already with github.com.
+        recordOnce('too-large', login !== null, 413);
         respond(response, 413, 'The request body is too large to send from inside the sandbox.');
         resolve();
         return;

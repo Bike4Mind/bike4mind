@@ -92,6 +92,28 @@ function request(
   });
 }
 
+/** Sends a body in chunks with no content-length, as git does for an upload-pack request over `http.postBuffer`. */
+function streamed(port: number, path: string, bytes: number): Promise<{ status: number }> {
+  return new Promise((resolve, reject) => {
+    const sent = http.request({ host: '127.0.0.1', port, method: 'POST', path });
+    sent.on('response', response => {
+      response.resume();
+      response.on('end', () => resolve({ status: response.statusCode ?? 0 }));
+    });
+    sent.on('error', reject);
+    const chunk = Buffer.alloc(4 * 1024 * 1024, 1);
+    let written = 0;
+    const pump = (): void => {
+      while (written < bytes) {
+        written += chunk.length;
+        if (!sent.write(chunk)) return void sent.once('drain', pump);
+      }
+      sent.end();
+    };
+    pump();
+  });
+}
+
 describe.skipIf(process.platform === 'win32')('openGitHubGitServer', () => {
   it('attaches the login to an in-scope fetch and streams the pack back', async () => {
     const { port, records } = await open();
@@ -117,7 +139,14 @@ describe.skipIf(process.platform === 'win32')('openGitHubGitServer', () => {
     expect(seen[1]?.headers.cookie).toBeUndefined();
     expect(seen[1]?.bytes).toBe('0011command=fetch0000'.length);
     expect(records).toEqual([
-      { host: 'github.com', method: 'GET', shape: '/{owner}/{repo}/info/refs', reason: 'read', attached: true, status: 200 },
+      {
+        host: 'github.com',
+        method: 'GET',
+        shape: '/{owner}/{repo}/info/refs',
+        reason: 'read',
+        attached: true,
+        status: 200,
+      },
       {
         host: 'github.com',
         method: 'POST',
@@ -221,6 +250,15 @@ describe.skipIf(process.platform === 'win32')('openGitHubGitServer', () => {
 
     expect(answer.status).toBe(413);
     expect(seen).toEqual([]);
-    expect(records).toEqual([expect.objectContaining({ reason: 'too-large', status: 413 })]);
+    expect(records).toEqual([expect.objectContaining({ reason: 'too-large', attached: false, status: 413 })]);
+  });
+
+  it('cuts a body with no content-length at the cap, and records that the login had gone', async () => {
+    const { port, records } = await open();
+    const answer = await streamed(port, `/${SECRET}/Bike4Mind/bike4mind.git/git-upload-pack`, 65 * 1024 * 1024);
+
+    // The cap can only trip once the body is streaming, by which point github.com has the request and the login.
+    expect(answer.status).toBe(413);
+    expect(records).toEqual([expect.objectContaining({ reason: 'too-large', attached: true, status: 413 })]);
   });
 });
