@@ -1346,6 +1346,7 @@ export function SessionList({
   paging,
   searchSessions,
   onTurnOnWebSync,
+  onOpenMessageResult,
 }: {
   sessions: ChatSessionSummary[];
   mode: ChatSessionMode;
@@ -1360,6 +1361,8 @@ export function SessionList({
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
+  /** Opens a sidebar message-search hit with the chat's find bar filled with the query. */
+  onOpenMessageResult?: (sessionId: string, query: string) => void;
   onCreate: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
@@ -1569,6 +1572,7 @@ export function SessionList({
       titlesShown={titlesShown}
       indexing={localHistory.indexing}
       onSelect={onSelect}
+      onOpenMessageResult={onOpenMessageResult}
       onTurnOnMessageSearch={
         offerMessageSearch ? () => void localHistory.setMessageSearch({ enabled: true }) : undefined
       }
@@ -2055,10 +2059,13 @@ export function SessionList({
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
-              const first = ordered[0]?.id ?? messageHits[0]?.sessionId;
-              if (event.key === 'Enter' && query.trim() && first) {
+              const titleHit = ordered[0]?.id;
+              const messageHit = messageHits[0]?.sessionId;
+              if (event.key === 'Enter' && query.trim() && (titleHit ?? messageHit)) {
                 event.preventDefault();
-                onSelect(first);
+                if (titleHit) onSelect(titleHit);
+                else if (messageHit && onOpenMessageResult) onOpenMessageResult(messageHit, query.trim());
+                else if (messageHit) onSelect(messageHit);
               } else if (event.key === 'ArrowDown' && query.trim()) {
                 const row = scrollRoot?.querySelector<HTMLElement>('[role="button"], button, [tabindex="0"]');
                 if (row) {

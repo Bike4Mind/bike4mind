@@ -1443,6 +1443,25 @@ export function ChatShell({
     },
     [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
+  // A sidebar message hit opens its chat with the find bar on the query. Leaving for a third chat
+  // before it loads drops the request, so it never fires on a later visit.
+  const [pendingFind, setPendingFind] = useState<{
+    sessionId: string;
+    from: string | null;
+    query: string;
+    nonce: number;
+  } | null>(null);
+  if (pendingFind && activeId !== pendingFind.sessionId && activeId !== pendingFind.from) setPendingFind(null);
+  const findNonce = useRef(0);
+  const openMessageResult = useCallback(
+    (sessionId: string, query: string) => {
+      findNonce.current += 1;
+      setPendingFind({ sessionId, from: activeId, query, nonce: findNonce.current });
+      selectSessionInSurface(sessionId);
+    },
+    [activeId, selectSessionInSurface]
+  );
+  const clearPendingFind = useCallback(() => setPendingFind(null), []);
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
     if (!sessions.some(session => session.id === rootId)) return;
@@ -2330,6 +2349,8 @@ export function ChatShell({
                     autoCompaction={conversation.autoCompaction}
                     onCompactStatusInView={setCompactRowInView}
                     scrollToLatest={latestRequest}
+                    openFind={pendingFind?.sessionId === activeId ? pendingFind : null}
+                    onFindConsumed={clearPendingFind}
                     queuedMessages={
                       conversation.queued.length > 0 && (
                         <QueuedMessageList
@@ -2579,6 +2600,7 @@ export function ChatShell({
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSessionInSurface}
+            onOpenMessageResult={openMessageResult}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}

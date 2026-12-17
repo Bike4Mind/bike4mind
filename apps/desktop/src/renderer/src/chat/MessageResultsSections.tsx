@@ -119,6 +119,7 @@ export function MessageResultsSections({
   titlesShown,
   indexing,
   onSelect,
+  onOpenMessageResult,
   onTurnOnMessageSearch,
   onDismissNudge,
   onTurnOnWebSync,
@@ -130,6 +131,8 @@ export function MessageResultsSections({
   titlesShown: boolean;
   indexing: IndexingProgress | null;
   onSelect: (sessionId: string) => void;
+  /** Opens a message hit with the chat's find bar filled with `query`; falls back to onSelect. */
+  onOpenMessageResult?: (sessionId: string, query: string) => void;
   /** Set while the user has never chosen and message search is off: offers it once. */
   onTurnOnMessageSearch?: () => void;
   onDismissNudge?: () => void;
@@ -142,7 +145,12 @@ export function MessageResultsSections({
       {messages.length > 0 && (
         <>
           {titlesShown && <ListDivider role="separator" sx={DIVIDER_SX} data-testid="message-results-divider" />}
-          <ResultSection label="In messages" results={messages} onSelect={onSelect} testId="message-results" />
+          <ResultSection
+            label="In messages"
+            results={messages}
+            onSelect={onOpenMessageResult ? sessionId => onOpenMessageResult(sessionId, query) : onSelect}
+            testId="message-results"
+          />
         </>
       )}
       {pages.length > 0 && (

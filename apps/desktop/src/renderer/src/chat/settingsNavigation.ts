@@ -113,7 +113,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'shell-sandbox': 'sandbox seatbelt bubblewrap contain isolate shell commands bash network approve for me',
   'sandbox-network': 'sandbox proxy allowlist hosts domains git npm registry network allow',
   permissions: 'allow deny approve rules access',
-  'local-history': 'offline history search device local storage',
+  'local-history': 'offline history search device local storage search message text messages index',
   'local-data-export': 'export backup download bundle',
   'claude-import': 'claude migrate import',
   server: 'environment staging url remote backend',

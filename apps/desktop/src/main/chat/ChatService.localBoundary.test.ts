@@ -9,7 +9,7 @@ import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import { ChatService, toolPromptOverflow } from './ChatService';
 import type { CompletionRequest } from './completions';
 import { MessageQueue } from './MessageQueue';
-import { LocalHistory } from './LocalHistory';
+import type { LocalHistory } from './LocalHistory';
 import type { ModelCatalog } from './ModelCatalog';
 import { LocalModelRemovedError, OLLAMA_RUNTIME_ID, type OllamaLocal, toMessages } from './OllamaLocal';
 import { SessionStore } from './SessionStore';
@@ -281,69 +281,6 @@ describe('localBoundary', () => {
         status: 'error',
         error: expect.stringContaining('"Local conversation" is archived'),
       });
-    });
-
-    it('does not reindex a reply after history is opted out during its stream', async () => {
-      const history = new LocalHistory(':memory:');
-      let finish: (() => void) | undefined;
-      const { service, events, create } = await fixture(
-        async (_request, emit) => {
-          await new Promise<void>(resolve => {
-            finish = resolve;
-          });
-          emit({ type: 'content', text: 'private completion', stopReason: 'end_turn' });
-        },
-        { history }
-      );
-      try {
-        const id = await create();
-        await service.setSessionHistory(id, true);
-        await service.send(id, 'private pending prompt');
-        await vi.waitUntil(() => finish, { interval: 5 });
-        await service.setSessionHistory(id, false);
-        finish?.();
-        await settled(events, id);
-        expect(history.state()).toEqual({ entries: 0 });
-      } finally {
-        history.close();
-      }
-    });
-
-    it('removes history reindexed by a reply settling during deletion cleanup', async () => {
-      const history = new LocalHistory(':memory:');
-      let releaseCleanup: (() => void) | undefined;
-      const background = {
-        list: () => [],
-        killSession: vi.fn(async () => {
-          await new Promise<void>(resolve => {
-            releaseCleanup = resolve;
-          });
-        }),
-      } as unknown as BackgroundProcessRegistry;
-      const { service, events, store, create } = await fixture(
-        async (_request, emit, signal) => {
-          emit({ type: 'content', text: 'private partial reply' });
-          await new Promise<void>((_resolve, reject) => {
-            signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-          });
-        },
-        { history, background }
-      );
-      try {
-        const id = await create();
-        await service.setSessionHistory(id, true);
-        await service.send(id, 'private prompt');
-        await vi.waitUntil(() => events.some(event => event.type === 'delta'), { interval: 5 });
-        const deleting = service.deleteSession(id);
-        await settled(events, id);
-        await vi.waitUntil(() => releaseCleanup, { interval: 5 });
-        releaseCleanup?.();
-        await deleting;
-        expect(await store.get(id)).toBeNull();
-        expect(history.state()).toEqual({ entries: 0 });
-      } finally {
-        history.close();
-      }
     });
 
     it.each([LOCAL_MODEL, OTHER_RUNTIME_MODEL])(

@@ -1226,6 +1226,8 @@ export function MessageThread({
   autoCompaction = null,
   onCompactStatusInView,
   scrollToLatest = 0,
+  openFind = null,
+  onFindConsumed,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1287,6 +1289,10 @@ export function MessageThread({
   onCompactStatusInView?: (inView: boolean) => void;
   /** Bumped to bring the foot of the thread into view and follow it again. */
   scrollToLatest?: number;
+  /** Opens the find bar on `query` once the transcript has loaded; one request per `nonce`. */
+  openFind?: { query: string; nonce: number } | null;
+  /** Called once openFind has been applied, so the owner can drop it. */
+  onFindConsumed?: () => void;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1452,6 +1458,16 @@ export function MessageThread({
       pinned.current = false;
     },
   });
+
+  const consumedFind = useRef<number | null>(null);
+  const hasMessages = messages.length > 0;
+  const { openWith } = find;
+  useEffect(() => {
+    if (!openFind || !findable || !hasMessages || consumedFind.current === openFind.nonce) return;
+    consumedFind.current = openFind.nonce;
+    openWith(openFind.query);
+    onFindConsumed?.();
+  }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
 
   const sendAlert = sendError && (
     <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">

@@ -39,6 +39,7 @@ interface Props {
   mode?: ChatSessionMode;
   userSections?: SidebarSectionsState;
   onSelect?: (sessionId: string) => void;
+  onOpenMessageResult?: (sessionId: string, query: string) => void;
   onTurnOnWebSync?: () => void;
 }
 
@@ -53,6 +54,7 @@ function render({
   mode = 'chat',
   userSections = EMPTY_SIDEBAR_SECTIONS,
   onSelect = () => {},
+  onOpenMessageResult,
   onTurnOnWebSync,
 }: Props) {
   act(() => {
@@ -68,6 +70,7 @@ function render({
           collapsed={collapsed}
           onToggleCollapsed={() => {}}
           onSelect={onSelect}
+          onOpenMessageResult={onOpenMessageResult}
           onCreate={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
@@ -312,6 +315,23 @@ describe('SessionList message results', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSelect).toHaveBeenCalledWith('m1');
+  });
+
+  it('opens a message hit with its query for the find bar, by click and by Enter', async () => {
+    const onSelect = vi.fn();
+    const onOpenMessageResult = vi.fn();
+    searchMessages.mockResolvedValue({ messages: [hit('m1'), hit('m2')], pages: [] });
+    render({ sessions: chats(['Groceries']), onSelect, onOpenMessageResult });
+    await search('budget');
+    click(rows()[1]);
+    expect(onOpenMessageResult).toHaveBeenLastCalledWith('m2', 'budget');
+    act(() => {
+      (query('chat-search-input') as HTMLInputElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+      );
+    });
+    expect(onOpenMessageResult).toHaveBeenLastCalledWith('m1', 'budget');
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('points at web sync in Chat only', async () => {

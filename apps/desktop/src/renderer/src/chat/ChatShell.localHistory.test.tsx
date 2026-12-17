@@ -293,6 +293,30 @@ describe('local model and history reachability', () => {
     expect(el('chat-session-title').textContent).toBe('Second');
   });
 
+  it('opens a message result with the find bar on the query once, and only in that chat', async () => {
+    const withNeedle = (id: string) =>
+      ({
+        ...SESSIONS.find(entry => entry.id === id),
+        model,
+        messages: [
+          { id: `${id}-m1`, role: 'user', content: 'where is the needle', createdAt: '2026-10-01T00:00:01.000Z' },
+        ],
+      }) as unknown as ChatSession;
+    getSession.mockImplementation(async id => withNeedle(id));
+    await renderShell();
+    expect(document.querySelector('[data-testid="chat-find-bar"]')).toBeNull();
+    await searchHistory('needle');
+    await act(async () => el('message-results-row').click());
+    await act(async () => undefined);
+    expect(el('chat-session-title').textContent).toBe('Second');
+    expect((el('chat-find-input') as HTMLInputElement).value).toBe('needle');
+    // Consumed: once closed, later renders of the same chat leave the bar shut.
+    await act(async () => el('chat-find-close-btn').click());
+    await act(async () => typeInto('chat-search-input', 'needle again'));
+    await act(async () => undefined);
+    expect(document.querySelector('[data-testid="chat-find-bar"]')).toBeNull();
+  });
+
   it('hides the history status while a picked session is loading', async () => {
     getSession.mockImplementation(
       async id =>

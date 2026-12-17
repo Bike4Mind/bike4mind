@@ -133,6 +133,14 @@ describe('MessageIndexer', () => {
     expect(h.history.removeKind).not.toHaveBeenCalled();
   });
 
+  it('drops a write still waiting to be indexed when its chat is deleted', () => {
+    const h = harness();
+    h.indexer.written(session('a'), 'acct');
+    h.indexer.removed('a', 'acct');
+    vi.advanceTimersByTime(1000);
+    expect(h.captured).toEqual([]);
+  });
+
   it('removes a deleted chat from its own scope', () => {
     const h = harness();
     h.indexer.removed('a', 'acct');

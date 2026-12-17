@@ -204,7 +204,7 @@ export function PanesMenu({
             <ListDivider />
             <Box
               role="note"
-              aria-label="Local history is on"
+              aria-label="Visited pages kept in search"
               data-testid="chat-history-indicator"
               sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: 1.5, py: 0.75, color: 'text.tertiary' }}
             >
@@ -213,7 +213,7 @@ export function PanesMenu({
               </Box>
               <Box sx={{ minWidth: 0 }}>
                 <Typography level="body-xs" textColor="text.secondary">
-                  Local history is on
+                  Visited pages kept in search
                 </Typography>
                 <Typography level="body-xs" textColor="text.tertiary">
                   Change it in the browser&apos;s ... menu.
