@@ -16,12 +16,13 @@ export const TRANSIT_STOP_LABEL: Record<TransitStop, string> = {
 };
 
 // Activity text is activityLabel's present tense ("Running pnpm test", "Editing a.ts"), or a phase label.
-const SHELL_ACTIVITY = /^(running|starting in the background:)\s+(.*)$/i;
+// "Running an agent:" (Task) and "Running a script in the page" are not shell commands.
+const SHELL_ACTIVITY = /^(running|starting in the background:)\s+(?!an agent:|a script in the page)(.*)$/i;
 // Matched only against a shell command, never a file path: "Editing check.ts" is editing, not verifying.
 const VERIFY_COMMAND = /\b(test|tests|vitest|jest|lint|typecheck|tsc|check|verify)\b/i;
 const PLANNING = /^(thinking|planning)\b/i;
 const WORKING =
-  /^(editing|writing|reading|running|searching|patching|exploring|starting in the background|preparing|recalling|saving|sending|messaging|listing|checking background output)\b/i;
+  /^(editing|writing|reading|running|searching|patching|exploring|starting in the background|preparing|recalling|saving|sending|messaging|listing|checking background output|suggesting|updating|withdrawing|archiving|renaming|deleting)\b/i;
 
 /**
  * The stop an agent belongs at, from its state and the one-line activity the snapshot carries (the

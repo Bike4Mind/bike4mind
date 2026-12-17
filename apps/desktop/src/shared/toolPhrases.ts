@@ -730,7 +730,7 @@ export function phrasesFor(name: string): ToolPhrases {
 
 /** A phrase with its argument: appended, or put in place of `{}` ("Used the {} skill"). */
 export function withArgument(phrase: string, argument: string): string {
-  return phrase.includes('{}') ? phrase.replace('{}', argument) : `${phrase} ${argument}`;
+  return phrase.includes('{}') ? phrase.replace('{}', () => argument) : `${phrase} ${argument}`;
 }
 
 const LEADING_CD = /^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*/;

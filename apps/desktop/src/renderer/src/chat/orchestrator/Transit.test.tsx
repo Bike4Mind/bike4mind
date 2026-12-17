@@ -107,6 +107,9 @@ describe('transitPhase', () => {
       ['Editing check.ts', 'working'],
       ['Reading lint.config.ts', 'working'],
       ['Writing test.ts', 'working'],
+      ['Suggesting a session', 'working'],
+      ['Running an agent: Run the tests', 'working'],
+      ['Starting in the background: pnpm test', 'reviewing'],
     ] as const)('reads a working agent doing "%s" as %s', (text, expected) => {
       expect(transitPhase('working', text)).toBe(expected);
     });

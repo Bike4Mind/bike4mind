@@ -177,7 +177,8 @@ export function toolRowLabel(call: ChatToolCall): string {
   // Not the past tense either: the command did not finish here, it is still going in the task
   // panel, so "Ran x" would report an outcome this row never saw.
   if (call.status === 'moved') {
-    const moved = argument.replace(/^:\s*/, '');
+    const command = call.input?.command;
+    const moved = typeof command === 'string' ? shortenArgument(cleanCommand(command)) : '';
     return moved ? `Moved ${moved} to the background` : 'Moved a command to the background';
   }
 

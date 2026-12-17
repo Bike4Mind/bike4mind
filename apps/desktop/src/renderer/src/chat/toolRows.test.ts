@@ -17,6 +17,7 @@ describe('toolRowLabel phrases', () => {
     expect(toolRowLabel(call('1', 'skill', { skill: 'my-create-pr' }))).toBe('Used the my-create-pr skill');
     expect(toolRowLabel(call('2', 'skill', { skill: '/review' }))).toBe('Used the review skill');
     expect(toolRowLabel(call('3', 'skill', { skill: 'review' }, 'error'))).toBe('Failed to use the review skill');
+    expect(toolRowLabel(call('4', 'skill', { skill: 'a$&b' }))).toBe('Used the a$&b skill');
   });
 
   it('speaks about deferred tool loading and engine tools', () => {
@@ -66,6 +67,8 @@ describe('command rows', () => {
       'Ran pnpm test'
     );
     expect(toolRowLabel(call('2', 'bash_execute', { command: 'ls -la' }))).toBe('Ran ls');
+    const moved = call('3', 'bash_execute', { command: 'pnpm build', description: 'Builds the app' }, 'moved');
+    expect(toolRowLabel(moved)).toBe('Moved pnpm build to the background');
   });
 
   it('cleans a command down to its program and subcommand', () => {
