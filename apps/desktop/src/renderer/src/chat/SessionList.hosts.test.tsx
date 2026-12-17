@@ -71,7 +71,7 @@ function list(
       onSetOrchestratorLabel={() => {}}
       onToggleArchived={() => {}}
       onRename={() => {}}
-      onDownload={() => {}}
+      onExport={() => {}}
       userSections={EMPTY_SIDEBAR_SECTIONS}
       sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
       hostListings={hostListings}
