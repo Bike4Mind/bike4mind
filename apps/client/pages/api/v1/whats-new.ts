@@ -2,6 +2,7 @@ import { releaseNoteRepository, type IReleaseNoteDocument } from '@bike4mind/dat
 import { listWhatsNewContract, type PublicReleaseNote } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { setAllowOrigin } from '@server/utils/allowOrigin';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import {
   decodeCursor,
@@ -50,6 +51,8 @@ const handler = nextRouteForContract(listWhatsNewContract, {
   // No user on a public route, so the limiter keys on the client IP.
   rateLimit: rateLimit({ limit: 60, windowMs: 60_000, bucket: 'GET /api/v1/whats-new' }),
 }).get(async (req, res) => {
+  // The CDN caches by URL alone, so the header must not depend on whether this request sent an Origin.
+  setAllowOrigin(req, res, '*');
   const { limit, cursor } = req.validatedQuery;
   const page = parsePageCursor(cursor);
   // A malformed config is served as disabled (loadReleaseNotesConfig logs it).
