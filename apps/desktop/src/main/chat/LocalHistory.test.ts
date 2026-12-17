@@ -142,7 +142,7 @@ describe('LocalHistory', () => {
     history.close();
   });
 
-  it.each([1, 2])('keeps legacy v%i rows inaccessible instead of guessing their account owner', version => {
+  it.each([1, 2])('drops legacy v%i message rows instead of guessing their account owner', version => {
     const path = join(tmpdir(), `b4m-history-legacy-${version}-${crypto.randomUUID()}.sqlite`);
     const database = new DatabaseSync(path);
     database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
@@ -164,7 +164,7 @@ describe('LocalHistory', () => {
     expect(history.search('moon')).toHaveLength(1);
     history.close();
     const migrated = new DatabaseSync(path);
-    expect(migrated.prepare("SELECT scope FROM entries WHERE id = 'session:s'").get()?.scope).toBe('');
+    expect(migrated.prepare("SELECT scope FROM entries WHERE id = 'session:s'").get()).toBeUndefined();
     expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     migrated.close();
   });

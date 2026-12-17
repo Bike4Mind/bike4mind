@@ -337,7 +337,7 @@ export class LocalHistory {
       if (version > 0 && version < 4) {
         this.db.exec("ALTER TABLE entries ADD COLUMN mode TEXT NOT NULL DEFAULT ''");
         this.db.exec('ALTER TABLE entries ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
-        if (version === 3) this.db.exec("DELETE FROM entries WHERE kind = 'session'");
+        this.db.exec("DELETE FROM entries WHERE kind = 'session'");
       }
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
