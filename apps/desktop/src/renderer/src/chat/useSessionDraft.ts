@@ -368,6 +368,13 @@ export function useSessionDraft(
             setBusy(false);
             if (draft.temporary) onCreated(id, { temporary: true });
             else onCreated(id);
+          } else if (draft.temporary) {
+            // The user moved on while the send was out, so nothing will open this chat or see it leave.
+            const retired = id;
+            void window.b4m.chat
+              .leaveTemporarySession(retired)
+              .then(() => window.b4m.chat.commitTemporaryDeletion(retired))
+              .catch((error: unknown) => console.warn('Could not delete a temporary chat', error));
           }
         }
         if (holdsAttachments(hostId)) await hostChat.discardDraftAttachments(hostId, draft.id);
