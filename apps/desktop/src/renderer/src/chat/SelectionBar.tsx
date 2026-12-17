@@ -14,6 +14,17 @@ import { CloseIcon, PlusIcon } from './icons';
 
 export type SelectionBusy = 'archive' | 'move' | 'delete' | null;
 
+// Sized to the mockup (28px, 8px inline padding, 13px) so the three actions fit one line at the
+// default sidebar width; flexWrap only takes over when the sidebar is narrower than ~250px.
+const actionSx = {
+  minHeight: 28,
+  px: '8px',
+  fontSize: '13px',
+  fontWeight: 600,
+  borderRadius: '6px',
+  whiteSpace: 'nowrap',
+} as const;
+
 const rise = keyframes({
   from: { opacity: 0, transform: 'translateY(8px)' },
   to: { opacity: 1, transform: 'translateY(0)' },
@@ -59,8 +70,9 @@ export function SelectionBar({
       data-testid="sidebar-selection-bar"
       sx={{
         flexShrink: 0,
-        px: 1,
-        py: 0.75,
+        pt: 1,
+        px: 1.25,
+        pb: 1.25,
         bgcolor: 'background.level1',
         borderTop: '1px solid',
         borderColor: 'divider',
@@ -68,8 +80,13 @@ export function SelectionBar({
         '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-        <Typography level="body-sm" aria-live="polite" sx={{ flex: 1 }} data-testid="sidebar-selection-count">
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+        <Typography
+          level="body-sm"
+          aria-live="polite"
+          sx={{ flex: 1, fontWeight: 600, color: 'text.primary' }}
+          data-testid="sidebar-selection-count"
+        >
           {count} selected
         </Typography>
         {!allSelected && (
@@ -78,6 +95,7 @@ export function SelectionBar({
             variant="plain"
             onClick={onSelectAll}
             disabled={disabled}
+            sx={{ minHeight: 28, px: '6px', fontSize: '13px', fontWeight: 600 }}
             data-testid="sidebar-selection-select-all-btn"
           >
             Select all
@@ -87,6 +105,7 @@ export function SelectionBar({
           size="sm"
           variant="plain"
           aria-label="Clear selection"
+          sx={{ '--IconButton-size': '28px' }}
           onClick={onClear}
           disabled={disabled}
           data-testid="sidebar-selection-clear-btn"
@@ -94,7 +113,7 @@ export function SelectionBar({
           <CloseIcon />
         </IconButton>
       </Box>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
         <Button
           size="sm"
           variant="outlined"
@@ -102,6 +121,7 @@ export function SelectionBar({
           onClick={onArchive}
           loading={busy === 'archive'}
           disabled={disabled}
+          sx={actionSx}
           data-testid="sidebar-selection-archive-btn"
         >
           {allArchived ? 'Unarchive' : 'Archive'}
@@ -113,6 +133,7 @@ export function SelectionBar({
             color="neutral"
             loading={busy === 'move'}
             disabled={disabled || movable === 0}
+            sx={actionSx}
             data-testid="sidebar-selection-move-btn"
           >
             Move to section
@@ -145,6 +166,7 @@ export function SelectionBar({
             onClick={onDelete}
             loading={busy === 'delete'}
             disabled={disabled}
+            sx={actionSx}
             data-testid="sidebar-selection-delete-btn"
           >
             Delete

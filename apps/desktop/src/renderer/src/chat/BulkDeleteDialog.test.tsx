@@ -187,4 +187,20 @@ describe('BulkDeleteDialog', () => {
       "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
     );
   });
+  it('puts the confirm first and a plain Cancel after it, in a non-reversed row', async () => {
+    await mount([local('a'), local('b')]);
+    const confirm = element('bulk-delete-confirm-btn');
+    const cancel = element('bulk-delete-cancel-btn');
+    expect(confirm.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // jsdom does not compute flex-direction, so read the emotion rule for the actions row.
+    const actionsClass = [...(confirm.parentElement as HTMLElement).classList].find(name => name.startsWith('css-'));
+    const rules = [...document.querySelectorAll('style')]
+      .map(style => style.textContent ?? '')
+      .join('')
+      .split('}')
+      .filter(rule => actionsClass && rule.includes(`.${actionsClass}{`));
+    expect(rules.join('')).toContain('flex-direction:row;');
+    expect(rules.join('')).not.toContain('row-reverse');
+    expect(cancel.className).toContain('variantPlain');
+  });
 });

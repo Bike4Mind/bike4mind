@@ -151,7 +151,8 @@ export function BulkDeleteDialog({
             {error}
           </Alert>
         )}
-        <DialogActions>
+        {/* Joy reverses DialogActions by default; the design puts the confirm first, then Cancel. */}
+        <DialogActions orientation="horizontal" sx={{ justifyContent: 'flex-end' }}>
           <Button
             variant="solid"
             color="danger"
@@ -161,7 +162,7 @@ export function BulkDeleteDialog({
           >
             {web ? `Remove ${count}` : `Delete ${count}`}
           </Button>
-          <Button variant="outlined" color="neutral" onClick={onClose} data-testid="bulk-delete-cancel-btn">
+          <Button variant="plain" color="neutral" onClick={onClose} data-testid="bulk-delete-cancel-btn">
             Cancel
           </Button>
         </DialogActions>

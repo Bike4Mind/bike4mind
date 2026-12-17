@@ -86,4 +86,16 @@ describe('SelectionBar', () => {
     expect(el('sidebar-selection-archive-btn')?.disabled).toBe(false);
     expect(el('sidebar-selection-delete-btn')).toBeNull();
   });
+  it('sizes the actions to fit one line at the default sidebar width and wraps when narrower', () => {
+    render();
+    for (const id of ['sidebar-selection-archive-btn', 'sidebar-selection-move-btn', 'sidebar-selection-delete-btn']) {
+      const style = getComputedStyle(el(id) as HTMLElement);
+      expect(style.fontSize).toBe('13px');
+      expect(style.minHeight).toBe('28px');
+      expect(style.paddingLeft).toBe('8px');
+      expect(style.paddingRight).toBe('8px');
+      expect(style.whiteSpace).toBe('nowrap');
+    }
+    expect(getComputedStyle(el('sidebar-selection-archive-btn')?.parentElement as HTMLElement).flexWrap).toBe('wrap');
+  });
 });

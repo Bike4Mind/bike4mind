@@ -549,6 +549,7 @@ function BulkItems({
       >
         <Box sx={{ flex: 1 }}>{`Move ${movable} to section`}</Box>
         <MenuShortcut letter="M" />
+        <ChevronIcon open={false} />
       </MenuItem>
       <MenuItem onClick={actions.clearSelection} data-testid="chat-bulk-clear-btn">
         Clear selection
