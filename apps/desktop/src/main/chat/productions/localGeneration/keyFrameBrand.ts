@@ -1,13 +1,24 @@
 import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Readable } from 'node:stream';
+import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FileResponse, StudioBrandKit } from '@bike4mind/common';
 import type { KeyFrameBrand, KeyFrameBrandSource } from './renderedFrameGenerator';
 
 /** bytes. A logo is a small image; anything bigger is left off the frame. */
 const MAX_LOGO_BYTES = 10 * 1024 * 1024;
+
+/** Errors the stream once more than `max` bytes pass, whatever size the file declared. */
+const byteLimit = (max: number) => {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.length;
+      callback(seen > max ? new Error('The brand logo is larger than the limit.') : null, chunk);
+    },
+  });
+};
 
 const LOGO_EXTENSION: Record<string, string> = {
   'image/png': '.png',
@@ -36,7 +47,7 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
       const opened = await deps.openDownload(file.download_url, signal);
       await mkdir(workDir, { recursive: true });
       const logoPath = join(workDir, `brand-logo${extension}`);
-      await pipeline(opened.stream, createWriteStream(logoPath), { signal });
+      await pipeline(opened.stream, byteLimit(MAX_LOGO_BYTES), createWriteStream(logoPath), { signal });
       return { ...brand, logoPath };
     } catch {
       signal.throwIfAborted();

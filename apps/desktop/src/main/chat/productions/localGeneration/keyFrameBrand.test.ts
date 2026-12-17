@@ -49,4 +49,15 @@ describe('key frame brand source', () => {
     const failing = deps({ getFile: async () => Promise.reject(new Error('gone')) });
     expect((await createKeyFrameBrandSource(failing)('p1', workDir, signal)).logoPath).toBeUndefined();
   });
+
+  it('leaves the logo off when the stream outgrows the cap its metadata declared', async () => {
+    const oversized = deps({
+      openDownload: async () => ({
+        stream: Readable.from([Buffer.alloc(6 * 1024 * 1024), Buffer.alloc(6 * 1024 * 1024)]),
+        contentType: 'image/png',
+      }),
+    });
+    const brand = await createKeyFrameBrandSource(oversized)('p1', workDir, new AbortController().signal);
+    expect(brand).toEqual({ colors: ['#123456'], fontFamily: 'Inter' });
+  });
 });
