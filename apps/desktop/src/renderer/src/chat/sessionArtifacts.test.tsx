@@ -5,7 +5,13 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
-import { type SessionArtifact, paneDocument, sessionArtifacts, updatedLabel } from './sessionArtifacts';
+import {
+  type SessionArtifact,
+  artifactVersionIndex,
+  paneDocument,
+  sessionArtifacts,
+  updatedLabel,
+} from './sessionArtifacts';
 import type { ChatArtifact, ChatMessage } from '@shared/chat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,11 +45,11 @@ describe('Session overflow artifacts', () => {
     return found;
   };
 
-  const entry = (key: string, title: string, type = 'html'): SessionArtifact => ({
-    key,
-    artifact: { id: `${key}-id`, type, title, content: '<p></p>', mimeType: 'text/html' },
-    updatedAt: '2026-11-18T10:00:00Z',
-  });
+  const entry = (key: string, title: string, type = 'html'): SessionArtifact => {
+    const artifact = { id: `${key}-id`, type, title, content: '<p></p>', mimeType: 'text/html' };
+    const updatedAt = '2026-11-18T10:00:00Z';
+    return { key, artifact, updatedAt, versions: [{ artifact, createdAt: updatedAt, number: 1, mirrored: false }] };
+  };
 
   async function mount(artifacts: SessionArtifact[], onOpen = vi.fn()) {
     host = document.createElement('div');
@@ -132,6 +138,51 @@ describe('sessionArtifacts', () => {
         ['chart', 'Chart v2'],
         ['other', 'other'],
       ]);
+    });
+
+    it('keeps every version of a keyed artifact, oldest first and numbered', () => {
+      const rows = sessionArtifacts([
+        reply('2026-11-18T10:00:00Z', [artifact('v1', { identifier: 'chart' })]),
+        reply('2026-11-18T11:00:00Z', [artifact('w', { identifier: 'chart', writing: true })]),
+        reply('2026-11-18T12:00:00Z', [artifact('v2', { identifier: 'chart' })]),
+      ]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].versions.map(v => [v.artifact.id, v.number, v.createdAt])).toEqual([
+        ['v1', 1, '2026-11-18T10:00:00Z'],
+        ['v2', 2, '2026-11-18T12:00:00Z'],
+      ]);
+      expect(rows[0].artifact.id).toBe('v2');
+    });
+
+    it('gives an artifact without an identifier a single version of its own', () => {
+      const rows = sessionArtifacts([
+        reply('2026-11-18T10:00:00Z', [artifact('a')]),
+        reply('2026-11-18T11:00:00Z', [artifact('b')]),
+      ]);
+      expect(rows.map(row => row.versions.length)).toEqual([1, 1]);
+    });
+
+    it('marks a version carried by a synced web reply as mirrored', () => {
+      const rows = sessionArtifacts([
+        { ...reply('2026-11-18T10:00:00Z', [artifact('a')]), web: {} } as ChatMessage,
+        reply('2026-11-18T11:00:00Z', [artifact('b')]),
+      ]);
+      expect(rows.map(row => [row.key, row.versions[0].mirrored])).toEqual([
+        ['b', false],
+        ['a', true],
+      ]);
+    });
+
+    it('indexes each artifact id by its key, number and count', () => {
+      const index = artifactVersionIndex(
+        sessionArtifacts([
+          reply('2026-11-18T10:00:00Z', [artifact('v1', { identifier: 'chart' }), artifact('solo')]),
+          reply('2026-11-18T12:00:00Z', [artifact('v2', { identifier: 'chart' })]),
+        ])
+      );
+      expect(index.get('v1')).toEqual({ key: 'chart', number: 1, count: 2 });
+      expect(index.get('v2')).toEqual({ key: 'chart', number: 2, count: 2 });
+      expect(index.get('solo')).toEqual({ key: 'solo', number: 1, count: 1 });
     });
 
     it('is empty for a conversation with no artifacts', () => {
