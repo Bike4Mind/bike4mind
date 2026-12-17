@@ -123,7 +123,7 @@ export async function claimSkillVersionScan(versionId: string, claimedAt: Date, 
       $or: [{ scanStatus: 'error' }, { scanStatus: 'scanning', scanClaimedAt: { $lt: staleBefore } }],
     },
     { $set: { scanStatus: 'scanning', scanClaimedAt: claimedAt, scanFindings: [] }, $unset: { scanError: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 

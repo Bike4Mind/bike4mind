@@ -748,7 +748,7 @@ class ShadowDetectionRepository {
     const updated = await ShadowDetectionModel.findOneAndUpdate(
       { _id: input.id, revision: input.expectedRevision },
       { $push: { verdicts: entry }, $set: { verdict: input.verdict }, $inc: { revision: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanShadowDetection>();
     if (updated) return { status: 'updated', item: toItem(updated) };
 
@@ -848,7 +848,7 @@ class ShadowDetectionRepository {
     const updated = await ShadowDetectionModel.findOneAndUpdate(
       { _id: input.id, revision: input.expectedRevision, verdict: null },
       { $push: { verdicts: entry }, $set: { verdict: input.verdict }, $inc: { revision: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanShadowDetection>();
     return updated ? toItem(updated) : null;
   }
@@ -858,7 +858,7 @@ class ShadowDetectionRepository {
    * is graded confirmed_abuse, including one an earlier reinstatement set to legitimate_human. Returns the records it graded.
    */
   async gradeForSuspension(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'confirmed_abuse' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'confirmed_abuse' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();
@@ -872,7 +872,7 @@ class ShadowDetectionRepository {
    * is still suspended (one reinstated member does not clear a burst). Returns the records it graded.
    */
   async gradeForReinstatement(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'legitimate_human' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'legitimate_human' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();
@@ -902,7 +902,7 @@ class ShadowDetectionRepository {
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision },
         { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean<LeanShadowDetection>();
       if (updated) reverted.push(toItem(updated));
     }
@@ -950,7 +950,7 @@ class ShadowDetectionRepository {
         const updated = await ShadowDetectionModel.findOneAndUpdate(
           { _id: id, revision: expectedRevision, verdict: { $ne: 'confirmed_abuse' }, userIds: { $in: input.userIds } },
           { $push: { verdicts: entry }, $set: { verdict: 'confirmed_abuse' }, $inc: { revision: 1 } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         ).lean<LeanShadowDetection>();
         if (updated) {
           result.graded.push(toItem(updated));
@@ -996,7 +996,7 @@ class ShadowDetectionRepository {
         const updated: LeanShadowDetection | null = await ShadowDetectionModel.findOneAndUpdate(
           { _id: doc._id, revision: doc.revision },
           { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         ).lean<LeanShadowDetection>();
         if (updated) {
           reverted.push(toItem(updated));
@@ -1051,7 +1051,7 @@ class ShadowDetectionRepository {
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision, ...stillOpen },
         { $push: { verdicts: entry }, $set: { verdict }, $inc: { revision: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean<LeanShadowDetection>();
       if (updated) graded.push(toItem(updated));
     }

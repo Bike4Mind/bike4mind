@@ -36,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
       return true;
     },
     releaseLakeMemoryExtraction: async () => undefined,
+    getLakeMemoryRehomeAt: async () => h.lake.lakeMemoryRehomeAt ?? null,
     getLakeMemoryFence: async () => ({ exists: true, purgedAt: h.lake.lakeMemoryPurgedAt ?? null }),
     setLakeMemoryProgressIfOwned: async (
       _id: string,
@@ -217,6 +218,14 @@ describe('incremental lake memory coverage', () => {
     expect(h.factory.mock.calls[0][3]).not.toHaveProperty('recordOnly');
   });
 
+  it('refuses retryably, claiming nothing, while the lake memory write fence is held', async () => {
+    h.lake = { ...h.lake, lakeMemoryRehomeAt: new Date() } as IDataLakeDocument;
+    add(1);
+
+    await expect(run()).rejects.toMatchObject({ name: 'LakeMemoryFencedError', statusCode: 409 });
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.rows.size).toBe(0);
+  });
   it('walks again without creating a meter, reservation or provider work for identical input', async () => {
     add(1);
     await run();

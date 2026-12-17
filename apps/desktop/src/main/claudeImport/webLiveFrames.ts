@@ -24,6 +24,10 @@ export type LiveQuestUpdate = {
   settled: boolean;
   /** The reply so far; empty while the model has not written anything yet. */
   replyText: string;
+  /** True when the frame names generated media or tool steps, which show before any text. */
+  hasParts: boolean;
+  /** The frame's quest as sent, for the shared reply mapping (webSessionMapper.webLiveReplyMessage). */
+  quest: Record<string, unknown>;
 };
 
 const SETTLED_STATUSES: ReadonlySet<string> = new Set(['done', 'stopped']);
@@ -40,12 +44,26 @@ export function readLiveQuestFrame(raw: string): LiveQuestUpdate | null {
   const frame = LiveQuestFrame.safeParse(parsed);
   if (!frame.success) return null;
   const { quest } = frame.data;
+  // The schema strips unknown keys; the mapper reads the quest as sent (images, promptMeta, ...).
+  const sent = (parsed as { quest: Record<string, unknown> }).quest;
   return {
     questId: quest.id,
     notebookId: quest.sessionId,
     settled: SETTLED_STATUSES.has(quest.status ?? ''),
     replyText: liveReplyText(quest.reply, quest.replies),
+    hasParts: hasParts(sent),
+    quest: sent,
   };
+}
+
+function hasParts(quest: Record<string, unknown>): boolean {
+  const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0;
+  const meta = quest.promptMeta;
+  return (
+    nonEmpty(quest.images) ||
+    nonEmpty(quest.videos) ||
+    (!!meta && typeof meta === 'object' && nonEmpty((meta as Record<string, unknown>).functionCalls))
+  );
 }
 
 /** Must agree with `replyOf` in webSessionMapper.ts, or a live reply would jump when the re-read lands. */

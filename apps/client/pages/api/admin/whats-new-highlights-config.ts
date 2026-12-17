@@ -13,6 +13,8 @@ const ADMIN_CONFIG_RATE_LIMIT = 10; // requests per minute
 const ONE_MINUTE_MS = 60 * 1000;
 
 const SETTING_NAME = 'whatsNewHighlightsConfig';
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+const SETTING_FILTER: Record<string, unknown> = { settingName: SETTING_NAME };
 
 // Slack ID validation patterns
 // Channel IDs start with C (public) or D (DM) followed by alphanumeric
@@ -52,7 +54,7 @@ const handler = adminApi({
   .use(rateLimit({ limit: ADMIN_CONFIG_RATE_LIMIT, windowMs: ONE_MINUTE_MS }))
   .get(async (req: Request, res: Response) => {
     try {
-      const setting = await AdminSettings.findOne({ settingName: SETTING_NAME });
+      const setting = await AdminSettings.findOne(SETTING_FILTER);
       const config = setting?.settingValue || {
         enabled: false,
         slackChannelId: null,
@@ -97,12 +99,12 @@ const handler = adminApi({
       }
 
       // Get existing setting to preserve other fields
-      const existing = await AdminSettings.findOne({ settingName: SETTING_NAME });
+      const existing = await AdminSettings.findOne(SETTING_FILTER);
       const existingValue = (existing?.settingValue as unknown as Record<string, unknown>) || {};
 
       // Update the configuration
       await AdminSettings.findOneAndUpdate(
-        { settingName: SETTING_NAME },
+        SETTING_FILTER,
         {
           $set: {
             settingValue: {

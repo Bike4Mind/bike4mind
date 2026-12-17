@@ -1,10 +1,19 @@
+import type { ForbiddenError } from '@bike4mind/common';
 import type { ToolContext } from '../base/types';
 import {
+  isModelNotAccessibleError,
   isModelRequiresSubscriptionError,
   isOrgModelNotAllowedError,
   type ModelAdmission,
   type ModelAdmissionCallOptions,
 } from '../../modelAdmission';
+
+/** Any refusal of the caller's access to a model: plan, organization policy or model configuration. */
+export function isModelAccessRefusal(error: unknown): error is ForbiddenError {
+  return (
+    isModelRequiresSubscriptionError(error) || isOrgModelNotAllowedError(error) || isModelNotAccessibleError(error)
+  );
+}
 
 /**
  * A free-tier or org-policy refusal is the caller's plan or org choice, not a fault: it becomes the tool result

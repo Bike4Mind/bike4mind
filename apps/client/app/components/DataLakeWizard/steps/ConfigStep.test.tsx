@@ -4,6 +4,7 @@ import { act, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
+import { useUser } from '@client/app/contexts/UserContext';
 import ConfigStep from './ConfigStep';
 
 // Stub only the hooks; the pure slug helpers live in the unmocked dataLakeSlug
@@ -469,5 +470,37 @@ describe('ConfigStep - a prefix held by a lake the form cannot see', () => {
     expect(useDataLakeWizardStore.getState().config.tagPrefix).toBe('acme-1:');
     expect(prefixPreview.calls.every(call => !call.enabled)).toBe(true);
     expect(help()).not.toHaveTextContent('held by another lake');
+  });
+});
+
+describe('ConfigStep - platform lake option', () => {
+  const checkbox = () => screen.queryByTestId('datalake-config-platform-checkbox');
+
+  afterEach(() => {
+    useUser.setState({ isAdmin: false });
+  });
+
+  it('is hidden from a non-admin', () => {
+    useUser.setState({ isAdmin: false });
+    seedConfig({});
+    renderStep();
+    expect(checkbox()).toBeNull();
+  });
+
+  it('is shown to an admin and writes platformLake to the wizard config', () => {
+    useUser.setState({ isAdmin: true });
+    seedConfig({});
+    renderStep();
+    const input = checkbox()!.querySelector('input') as HTMLInputElement;
+    expect(input.checked).toBe(false);
+    act(() => input.click());
+    expect(useDataLakeWizardStore.getState().config.platformLake).toBe(true);
+  });
+
+  it('is hidden for an admin appending to an existing lake', () => {
+    useUser.setState({ isAdmin: true });
+    seedConfig({ targetLake: { id: 'l1', slug: 's', name: 'L', fileTagPrefix: 'p:' } });
+    renderStep();
+    expect(checkbox()).toBeNull();
   });
 });

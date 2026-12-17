@@ -40,8 +40,8 @@ ${tools ? '        tool_call_json = None\n' : ''}`;
 
 /**
  * Module `b4m_tools` for one run. Answers replay from the journal (`[{request, answer}]`, both JSON text) in call
- * order; the first request past the journal stops the run, and the dispatcher makes the call on the caller's
- * connection and runs the function again with the answer appended
+ * order; the first request past the journal stops the run, and the dispatcher makes the call
+ * and runs the function again with the answer appended
  * (`packages/server-utils/src/callableFunctions/functionToolRuns.ts`).
  */
 const toolHelperPy = (toolLimit: number): string => `${TOOL_OUTSIDE_RUN_CLASS_PY}_B4M_TOOL_LIMIT = ${toolLimit}

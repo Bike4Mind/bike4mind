@@ -63,7 +63,7 @@ async function acquireManualProbeLease(owner: string, now: Date, actorId?: strin
       },
       ...(actorId ? {} : { $unset: { lastManualActorId: '' } }),
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).lean<IStatusRunStateDoc>();
 }
 

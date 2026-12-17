@@ -1,3 +1,4 @@
+import { localDirectSteps, usableDirectModes, type DirectStepModes } from '@shared/directSteps';
 import { hyperframesClipGenerator } from './hyperframesClipGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
 
@@ -46,4 +47,16 @@ export async function probeLocalSteps(
       ];
     })
   ) as Record<LocalStepKey, LocalGeneratorAvailability>;
+}
+
+/**
+ * The saved modes with every step no generator can run now put back on the cloud, so it keeps its credit card.
+ * Probes nothing when no step is local.
+ */
+export async function usableLocalModes(
+  modes: DirectStepModes,
+  generators: readonly LocalGenerator[] = localGenerators
+): Promise<DirectStepModes> {
+  if (localDirectSteps(modes).length === 0) return {};
+  return usableDirectModes(modes, await probeLocalSteps(generators));
 }

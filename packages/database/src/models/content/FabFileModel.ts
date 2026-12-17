@@ -701,9 +701,11 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
    */
   async backfillCharLengthByIds(chunkIds: string[]): Promise<number> {
     if (chunkIds.length === 0) return 0;
-    const result = await this.fabFileChunkModel.updateMany({ _id: { $in: chunkIds } }, [
-      { $set: { charLength: { $strLenCP: '$text' } } },
-    ]);
+    const result = await this.fabFileChunkModel.updateMany(
+      { _id: { $in: chunkIds } },
+      [{ $set: { charLength: { $strLenCP: '$text' } } }],
+      { updatePipeline: true }
+    );
     return result.modifiedCount;
   }
 
@@ -1508,12 +1510,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     set: Record<string, unknown>,
     filter: Record<string, unknown> = {}
   ): Promise<FabFileChargeState | null> {
-    // new: false is load-bearing - the caller's storage delta is computed from the pre-image.
+    // returnDocument: 'before' is load-bearing - the caller's storage delta is computed from the pre-image.
     const pre = await this.fabFileModel
       .findOneAndUpdate(
         { ...filter, _id: id, deletedAt: null },
         { $set: { ...set, storageChargedAt: new Date() } },
-        { new: false, projection: CHARGE_STATE_PROJECTION }
+        { returnDocument: 'before', projection: CHARGE_STATE_PROJECTION }
       )
       .lean();
     return pre ? toChargeState(pre) : null;
@@ -1943,12 +1945,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       ? await this.fabFileModel.findOneAndUpdate(
           filter,
           { $set: { 'tags.$[elem].name': newTag } },
-          { new: false, projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
+          { returnDocument: 'before', projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
         )
       : await this.fabFileModel.findOneAndUpdate(
           filter,
           { $pull: { tags: { name: nameRegex } } },
-          { new: false, projection: 'userId tags' }
+          { returnDocument: 'before', projection: 'userId tags' }
         );
     return prior ? prior.toJSON() : null;
   }
@@ -2042,7 +2044,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, $or: [{ error: null }, { error: { $exists: false } }, { error: '' }] },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -2057,7 +2059,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const previous = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return previous?.error ?? null;
   }
@@ -2122,7 +2124,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           },
         },
       ],
-      { new: false }
+      { returnDocument: 'before', updatePipeline: true }
     );
     return result !== null;
   }
@@ -2141,7 +2143,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, chunkClaimedAt },
       { $set: { chunkClaimedAt, chunkClaimConfirmedAt: new Date() } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -2245,7 +2247,10 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /** Shared by a connector's finder and count so the disconnect dialog and the purge agree. */
-  private connectorInDataLakeFilter(connectorFilter: Record<string, string>, datalakeTag: string) {
+  private connectorInDataLakeFilter(
+    connectorFilter: Record<string, string>,
+    datalakeTag: string
+  ): mongoose.QueryFilter<IFabFileDocument> {
     return {
       ...connectorFilter,
       tags: { $elemMatch: { name: datalakeTag } },
@@ -3148,20 +3153,24 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // nulled and would otherwise downgrade the accurate "passages removed" reason to the
     // never-chunked one. fabFileChunkQueue's visibility timeout is 60 minutes with `dlq: {retry: 3}`,
     // so a second delivery is an ordinary occurrence. An existing chunk-arm reason is kept as-is.
-    await this.fabFileModel.updateOne({ _id: id }, [
-      {
-        $set: {
-          chunkStallReason: {
-            $cond: [
-              { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
-              '$chunkStallReason',
-              { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
-            ],
+    await this.fabFileModel.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            chunkStallReason: {
+              $cond: [
+                { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
+                '$chunkStallReason',
+                { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
+              ],
+            },
+            chunkRebuildRequestedAt: null,
           },
-          chunkRebuildRequestedAt: null,
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async resetChunkStateByIds(ids: string[], options: { concurrency?: number } = {}): Promise<string[]> {
@@ -3546,16 +3555,20 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       // lake's own archive gets both cleared, any other value (a different lake's stamp, or none)
       // only un-deletes and keeps its archive marker - the equality bound that stops this freeing
       // a prefix-sharing sibling's independently-archived files.
-      const result = await this.fabFileModel.updateOne({ ...base, _id: candidate._id }, [
-        {
-          $set: {
-            deletedAt: null,
-            ...(archiveStampToClear
-              ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
-              : {}),
+      const result = await this.fabFileModel.updateOne(
+        { ...base, _id: candidate._id },
+        [
+          {
+            $set: {
+              deletedAt: null,
+              ...(archiveStampToClear
+                ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
+                : {}),
+            },
           },
-        },
-      ]);
+        ],
+        { updatePipeline: true }
+      );
       if (result.modifiedCount === 1) {
         restored.push(toSweptFile(candidate));
       }
@@ -3693,14 +3706,14 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return this.hardDeleteByIds(docs.map(d => d._id.toString()));
+    return this.hardDeleteByIds(docs.map(d => d.id));
   }
 
   async findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]> {
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
   }
 
   async findTeardownIdsByDataLakeTag(
@@ -3710,7 +3723,28 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find({ ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: { $ne: null } }, { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
+  }
+
+  async findLiveDataLakeMembersNotOwnedBy(scope: DataLakeMembershipScope, ownerUserId: string, limit: number) {
+    const filter = buildDataLakeMembershipQuery(scope, { deletedAt: null, userId: { $ne: ownerUserId } });
+    const [total, docs] = await Promise.all([
+      this.fabFileModel.countDocuments(filter),
+      this.fabFileModel.find(filter, { fileName: 1, userId: 1 }).sort({ _id: 1 }).limit(limit).lean(),
+    ]);
+    return {
+      total,
+      files: docs.map(d => ({ id: String(d._id), fileName: d.fileName ?? '', userId: String(d.userId) })),
+    };
+  }
+
+  async stampDataLakeTagOnPrefixOnlyMembers(scope: DataLakeMembershipScope, strength: number): Promise<number> {
+    const prefixOnly = buildDataLakePrefixOnlyMembershipFilter(scope);
+    if (!prefixOnly) return 0;
+    const result = await this.fabFileModel
+      .updateMany(prefixOnly, { $addToSet: { tags: { name: scope.datalakeTag, strength } } })
+      .setOptions({ includeDeleted: true, runValidators: true });
+    return result.modifiedCount;
   }
 
   async findLiveMembersByDataLakeTag(scope: DataLakeMembershipScope): Promise<DataLakeLiveMember[]> {
@@ -3839,7 +3873,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
               },
             },
           },
-        ]
+        ],
+        { updatePipeline: true }
       )
       // Must reach the same tombstones updateTagsByUserId renamed, or they keep both copies.
       .setOptions({ includeDeleted: true });
@@ -3885,7 +3920,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const prior = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, 'tags.name': { $ne: tagName } },
       { $push: { tags: { name: tagName, strength } } },
-      { new: false, projection: 'userId tags' }
+      { returnDocument: 'before', projection: 'userId tags' }
     );
     return prior ? prior.toJSON() : null;
   }

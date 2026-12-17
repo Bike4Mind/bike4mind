@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { checkArtifactSandbox } from './artifact-sandbox-probe.mjs';
 
 const release = resolve('apps/desktop/release');
 const output = resolve('apps/desktop/smoke-results');
@@ -35,28 +36,44 @@ const home = await mkdtemp(join(tmpdir(), 'desktop-smoke-'));
 let logs = '';
 let socket;
 const env = {
-  ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
-  XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'),
+  ...process.env,
+  HOME: home,
+  XDG_CONFIG_HOME: join(home, 'config'),
+  XDG_CACHE_HOME: join(home, 'cache'),
+  XDG_DATA_HOME: join(home, 'data'),
   ...(process.platform === 'win32' && {
-    APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    USERPROFILE: home,
   }),
 };
 // Delete rather than blank: Windows treats an empty variable as set, so ELECTRON_RUN_AS_NODE=''
 // still starts the exe as plain Node, which rejects every Chromium flag.
 delete env.ELECTRON_RENDERER_URL;
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(executable, [
-  ...platformArgs,
-  '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${port}`,
-  `--user-data-dir=${join(home, 'profile')}`,
-], {
-  detached: true,
-  env,
+const child = spawn(
+  executable,
+  [
+    ...platformArgs,
+    '--remote-debugging-address=127.0.0.1',
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${join(home, 'profile')}`,
+  ],
+  {
+    detached: true,
+    env,
+  }
+);
+child.stdout.on('data', chunk => {
+  logs += chunk;
 });
-child.stdout.on('data', chunk => { logs += chunk; });
-child.stderr.on('data', chunk => { logs += chunk; });
+child.stderr.on('data', chunk => {
+  logs += chunk;
+});
 let launchError;
-child.on('error', error => { launchError = error; });
+child.on('error', error => {
+  launchError = error;
+});
 
 try {
   const deadline = Date.now() + 90_000;
@@ -68,7 +85,9 @@ try {
       const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then(r => r.json());
       target = pages.find(page => page.type === 'page' && page.url.startsWith('file://'));
       if (target) break;
-    } catch { /* The debugger starts after Electron initializes. */ }
+    } catch {
+      /* The debugger starts after Electron initializes. */
+    }
     await delay(500);
   }
   assert.ok(target, `Packaged renderer did not start: ${logs}`);
@@ -91,15 +110,16 @@ try {
       else resolveResult(message.result);
     }
   });
-  const call = (method, params = {}) => new Promise((resolveResult, reject) => {
-    const requestId = ++id;
-    const timer = setTimeout(() => {
-      pending.delete(requestId);
-      reject(new Error(`Debugger timed out: ${method}`));
-    }, 10_000);
-    pending.set(requestId, { resolveResult, reject, timer });
-    socket.send(JSON.stringify({ id: requestId, method, params }));
-  });
+  const call = (method, params = {}, timeoutMs = 10_000) =>
+    new Promise((resolveResult, reject) => {
+      const requestId = ++id;
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`Debugger timed out: ${method}`));
+      }, timeoutMs);
+      pending.set(requestId, { resolveResult, reject, timer });
+      socket.send(JSON.stringify({ id: requestId, method, params }));
+    });
   await call('Runtime.enable');
   let state;
   while (Date.now() < deadline) {
@@ -112,7 +132,8 @@ try {
           update: (await window.b4m.update.getState()).status,
           heading: document.body.innerText.includes('Bike4Mind Desktop') };
       })()`,
-      awaitPromise: true, returnByValue: true,
+      awaitPromise: true,
+      returnByValue: true,
     });
     assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
     state = result.result.value;
@@ -130,18 +151,31 @@ try {
   if (process.env.EXPECT_UPDATES_ENABLED === 'true') {
     assert.notEqual(state.update, 'unsupported', 'Feed-enabled builds must enable in-app updates');
   }
+  await checkArtifactSandbox(async expression => {
+    const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, 45_000);
+    assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  });
   assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
   assert.equal(child.exitCode, null, 'App exited during startup verification');
   await writeFile(join(output, 'result.json'), JSON.stringify(state, null, 2));
-  console.log('Packaged app rendered its auth screen and passed main/preload IPC checks.');
+  console.log('Packaged app rendered its auth screen and passed main/preload IPC and artifact sandbox checks.');
 } finally {
   socket?.close();
   if (child.pid && process.platform === 'win32') {
     spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
   } else if (child.pid) {
-    try { process.kill(-child.pid, 'SIGTERM'); } catch { /* Already exited. */ }
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      /* Already exited. */
+    }
     await delay(1000);
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already exited. */ }
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      /* Already exited. */
+    }
   }
   await writeFile(join(output, 'app.log'), logs);
   // Windows can hold handles in the profile briefly after taskkill returns.

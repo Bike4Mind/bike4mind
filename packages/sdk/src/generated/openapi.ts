@@ -14017,6 +14017,7 @@ export interface components {
                 | 'update'
                 | 'visibility'
                 | 'transfer-ownership'
+                | 'transfer-to-platform'
                 | 'archive'
                 | 'unarchive'
                 | 'delete'
@@ -14038,7 +14039,11 @@ export interface components {
                 | 'start-research-run'
                 | 'complete-research-run'
                 | 'create'
-                | 'upload-files';
+                | 'upload-files'
+                | 'platform-access'
+                | 'release'
+                | 'pull-back'
+                | 'platform-budget';
               changes: {
                 field: string;
                 /** @enum {string} */
@@ -14137,6 +14142,7 @@ export interface components {
               | 'update'
               | 'visibility'
               | 'transfer-ownership'
+              | 'transfer-to-platform'
               | 'archive'
               | 'unarchive'
               | 'delete'
@@ -14158,7 +14164,11 @@ export interface components {
               | 'start-research-run'
               | 'complete-research-run'
               | 'create'
-              | 'upload-files';
+              | 'upload-files'
+              | 'platform-access'
+              | 'release'
+              | 'pull-back'
+              | 'platform-budget';
             changes: {
               field: string;
               /** @enum {string} */
@@ -19959,7 +19969,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call, by server host: on the key owner's connection to that host or, with none, on a platform connector to it. Empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];
@@ -20011,7 +20021,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call, by server host: on the key owner's connection to that host or, with none, on a platform connector to it. Empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];

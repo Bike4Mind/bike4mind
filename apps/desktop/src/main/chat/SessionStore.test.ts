@@ -774,6 +774,38 @@ describe('effort', () => {
   });
 });
 
+describe('engine', () => {
+  const MODEL = 'test-model';
+
+  async function root(): Promise<string> {
+    return mkdtemp(join(tmpdir(), 'b4m-engine-'));
+  }
+
+  it('survives a restart', async () => {
+    const directory = await root();
+    const store = new SessionStore(directory, MODEL);
+    const created = await store.create();
+    await store.setEngine(created.id, 'local-ollama');
+
+    expect((await new SessionStore(directory, MODEL).get(created.id))?.engine).toBe('local-ollama');
+  });
+
+  it('is cleared by undefined and left unset on a session that never had one', async () => {
+    const store = new SessionStore(await root(), MODEL);
+    const created = await store.create();
+    expect((await store.get(created.id))?.engine).toBeUndefined();
+
+    await store.setEngine(created.id, 'local-ollama');
+    await store.setEngine(created.id, undefined);
+    expect((await store.get(created.id))?.engine).toBeUndefined();
+  });
+
+  it('answers null for a session that is gone', async () => {
+    const store = new SessionStore(await root(), MODEL);
+    expect(await store.setEngine('d4a2c1b0-0000-4000-8000-000000000000', 'local-ollama')).toBeNull();
+  });
+});
+
 describe('generation', () => {
   const MODEL = 'test-model';
 

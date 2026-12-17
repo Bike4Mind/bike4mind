@@ -78,6 +78,8 @@ export interface EditableLake {
    * Origin, Required passage size).
    */
   canManage: boolean;
+  /** Platform lakes take their visibility and read gate from the Platform section, never from this form. */
+  ownerKind?: 'platform';
   /** Owner per isEffectiveOwner, server-computed (see ManageableDataLakeConfig.isOwn). Gates who may widen sharing. */
   isOwn: boolean;
   /** Lifecycle status; absent reads as live. */
@@ -246,13 +248,14 @@ export function useLakeSettingsForm({
     afterCloseRef.current = null;
   }, [lake?.id]);
 
+  const isPlatform = lake?.ownerKind === 'platform';
   const fieldsDirty =
     !!lake &&
     !!seed &&
     (name !== seed.name ||
       description !== seed.description ||
-      requiredUserTag !== seed.requiredUserTag ||
-      requiredEntitlement !== seed.requiredEntitlement ||
+      (!isPlatform && requiredUserTag !== seed.requiredUserTag) ||
+      (!isPlatform && requiredEntitlement !== seed.requiredEntitlement) ||
       systemPrompt !== seed.systemPrompt ||
       injectPromptForReaders !== seed.injectPromptForReaders ||
       preferredSystemPromptId !== seed.preferredSystemPromptId ||
@@ -260,7 +263,7 @@ export function useLakeSettingsForm({
       origin !== seed.origin ||
       lakeMemoryEnabled !== seed.lakeMemoryEnabled ||
       requiredPassageTokenTarget !== seed.requiredPassageTokenTarget);
-  const settingsDirty = fieldsDirty || (!!lake && draftVisibility !== visibility);
+  const settingsDirty = fieldsDirty || (!!lake && !isPlatform && draftVisibility !== visibility);
   // Escape, the backdrop and the close button all come through here; Cancel and a successful save
   // close directly, since both are the user deciding what happens to the edits. `then` runs once the
   // form has closed, after the confirm when there is one.
@@ -310,6 +313,7 @@ export function useLakeSettingsForm({
   // Mirrors the server rule in updateDataLake: a non-owner may narrow a gate but not widen readership.
   const widensAsNonOwner =
     !!lake &&
+    !isPlatform &&
     !lake.isOwn &&
     gateWriteWidensReadership(lake, {
       requiredUserTag: requiredUserTag.trim(),
@@ -326,7 +330,7 @@ export function useLakeSettingsForm({
     if (widensAsNonOwner) return;
     if (!name.trim()) return;
     if (targetInvalid) return;
-    if (draftVisibility === 'public' && visibility !== 'public') {
+    if (!isPlatform && draftVisibility === 'public' && visibility !== 'public') {
       if (draftHasGate) {
         setVisibilityError(GATED_PUBLIC_REASON);
         return;
@@ -342,7 +346,7 @@ export function useLakeSettingsForm({
   const runSave = () => {
     if (!lake) return;
     const trimmedName = name.trim();
-    const visibilityChanged = draftVisibility !== visibility;
+    const visibilityChanged = !isPlatform && draftVisibility !== visibility;
     const reseedFromForm = () =>
       setSeed(prev =>
         prev
@@ -372,9 +376,11 @@ export function useLakeSettingsForm({
           id: lake.id,
           name: trimmedName,
           description: description.trim(),
-          // Sent even when blank - '' is the backend's "remove this gate" sentinel.
-          requiredUserTag: requiredUserTag.trim(),
-          requiredEntitlement: requiredEntitlement.trim(),
+          // Sent even when blank - '' is the backend's "remove this gate" sentinel. Never for a
+          // platform lake: the Platform section owns the gate and this form's draft may be stale.
+          ...(isPlatform
+            ? {}
+            : { requiredUserTag: requiredUserTag.trim(), requiredEntitlement: requiredEntitlement.trim() }),
           // Only when the field was actually shown. Defense in depth for a state that should be
           // unreachable: the gear button is gated on canManage too, and updateDataLake rejects a
           // non-manager's whole request with a 400 rather than applying part of it - so this branch

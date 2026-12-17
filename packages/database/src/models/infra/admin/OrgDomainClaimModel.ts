@@ -102,13 +102,13 @@ export class OrgDomainClaimRepository
       const first = await this.model.findOneAndUpdate(
         { _id: id, ...ownerFilter(owner), verifiedAt: null },
         { $set: { status: 'verified', verifiedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (first) return first.toJSON();
       const existing = await this.model.findOneAndUpdate(
         { _id: id, ...ownerFilter(owner), verifiedAt: { $ne: null } },
         { $set: { status: 'verified' } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       return existing?.toJSON() ?? null;
     } catch (err) {
@@ -122,7 +122,7 @@ export class OrgDomainClaimRepository
     const doc = await this.model.findOneAndUpdate(
       { _id: id, organizationId: organizationIdFilter(organizationId) },
       { $set: { policy: update.policy } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return doc?.toJSON() ?? null;
   }
@@ -158,7 +158,7 @@ export class OrgDomainClaimRepository
     const doc = await this.model.findOneAndUpdate(
       { _id: id, spaceId },
       { $set: { policy: update.policy } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return doc?.toJSON() ?? null;
   }

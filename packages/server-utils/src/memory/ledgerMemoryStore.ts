@@ -263,7 +263,9 @@ export async function listPrincipalLedger(deps: {
         d.seq !== i ||
         d.principalKind !== deps.principal.kind ||
         d.principalId !== deps.principal.id ||
-        d.ownerUserId !== deps.ownerUserId
+        // A lake chain is keyed by its principal alone (see `ownerScope` in MemoryLedgerEventModel), so a
+        // caller holding a stale owner reads the chain the re-home moved instead of failing here.
+        (deps.principal.kind !== 'lake' && d.ownerUserId !== deps.ownerUserId)
     )
   ) {
     throw integrityError(LEDGER_INTEGRITY_MESSAGE, 'Memory ledger contains an incomplete or mismatched chain');

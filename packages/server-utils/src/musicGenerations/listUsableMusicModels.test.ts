@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MUSIC_MODEL_CATALOG,
   MUSIC_MODEL_STRENGTHS,
@@ -8,6 +8,9 @@ import {
   type MusicProviderId,
 } from '@bike4mind/common';
 import { createMusicProviderRegistry, TestMusicProvider, type MusicProvider } from '@bike4mind/utils/musicProviders';
+vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
+
+import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
 import { listUsableMusicModels, toPublicMusicModel } from './listUsableMusicModels';
 
 // The listing only needs registered providers that serve their catalog models; no real adapter is exercised.
@@ -107,6 +110,17 @@ describe('toPublicMusicModel card copy', () => {
 });
 
 describe('listUsableMusicModels', () => {
+  beforeEach(() => {
+    vi.mocked(isMediaModelAdmitted).mockReset().mockResolvedValue(true);
+  });
+
+  it('skips a model the caller is refused', async () => {
+    vi.mocked(isMediaModelAdmitted).mockImplementation(async (_user, modelId) => modelId !== 'lyria-3.5');
+    const models = await listUsableMusicModels('u1', deps(), { organizationId: 'org-1' });
+    expect(models.map(m => m.id)).toEqual(['lyria-3-clip-preview']);
+    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'lyria-3-clip-preview', undefined, 'org-1');
+  });
+
   it('lists enabled, registered models with a usable key, in catalog order', async () => {
     const models = await listUsableMusicModels('u1', deps({ withTest: true }));
     expect(models.map(m => m.id)).toEqual(['test-music', 'lyria-3.5', 'lyria-3-clip-preview']);

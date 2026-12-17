@@ -35,7 +35,7 @@ export function buildKnowledgeModerationDeps(
       const claimed = await FabFile.findOneAndUpdate(
         { filePath, moderationStatus: { $in: ['pending', null] } },
         { $set: { moderationStatus: 'scanning', moderationClaimedAt: claimedAt } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       return claimed
         ? {

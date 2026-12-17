@@ -321,7 +321,7 @@ class OrgGoogleDriveConnectionRepository
           },
         },
       ],
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
   }
 
@@ -341,7 +341,11 @@ class OrgGoogleDriveConnectionRepository
     // An ingest run ending its OWN claim goes through releaseSyncClaim instead, which is. Either way
     // the chain id/token goes with the claim, or a stale continuation could adopt one nobody holds.
     const unset = update.status === 'syncing' ? undefined : { activeIngestBatchId: '', ingestClaimToken: '' };
-    return this.model.findByIdAndUpdate(id, { $set: set, ...(unset && { $unset: unset }) }, { new: true });
+    return this.model.findByIdAndUpdate(
+      id,
+      { $set: set, ...(unset && { $unset: unset }) },
+      { returnDocument: 'after' }
+    );
   }
 
   /**
@@ -358,7 +362,7 @@ class OrgGoogleDriveConnectionRepository
     return this.model.findByIdAndUpdate(
       id,
       { $set: { syncCursor, lastPolledAt: polledAt, ...(opts?.fullWalk && { lastFullWalkAt: polledAt }) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -594,7 +598,7 @@ class OrgGoogleDriveConnectionRepository
         },
         $unset: { activeIngestBatchId: '', ingestClaimToken: '' },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

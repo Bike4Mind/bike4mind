@@ -5,6 +5,7 @@ import { withTransaction } from '@bike4mind/db-core';
 import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 import {
+  ACCESS_SETTING_FILTER,
   ACCESS_SETTING_NAME,
   accessFieldsOf,
   indexEntries,
@@ -15,7 +16,7 @@ import {
 type AuditRequest = Parameters<typeof recordAdminSettingChange>[0];
 
 export async function readAccessEntries(): Promise<Map<string, StoredAccessEntry>> {
-  const doc = await AdminSettings.findOne({ settingName: ACCESS_SETTING_NAME }).lean();
+  const doc = await AdminSettings.findOne(ACCESS_SETTING_FILTER).lean();
   return indexEntries((doc as { settingValue?: unknown } | null)?.settingValue);
 }
 
@@ -47,7 +48,10 @@ export async function claimDryRun(jti: string, actor: string, ttlMs: number): Pr
 // the query filter: in arrayFilters alone a stale write still matches the document and reports matched 1.
 // A null `expected` also matches an entry stored before stamps, which carries no updatedAt.
 async function writeEntry(id: string, expected: Date | null, next: StoredAccessEntry | null): Promise<void> {
-  const filter = { settingName: ACCESS_SETTING_NAME, settingValue: { $elemMatch: { id, updatedAt: expected } } };
+  const filter: Record<string, unknown> = {
+    ...ACCESS_SETTING_FILTER,
+    settingValue: { $elemMatch: { id, updatedAt: expected } },
+  };
   if (next === null) {
     const removed = await AdminSettings.updateOne(filter, { $pull: { settingValue: { id, updatedAt: expected } } });
     if (removed.matchedCount !== 1) throw new StaleAccessEntryError();
@@ -64,7 +68,7 @@ async function writeEntry(id: string, expected: Date | null, next: StoredAccessE
   // filter misses and the upsert collides on the unique settingName index.
   try {
     await AdminSettings.updateOne(
-      { settingName: ACCESS_SETTING_NAME, 'settingValue.id': { $ne: id } },
+      { ...ACCESS_SETTING_FILTER, 'settingValue.id': { $ne: id } },
       { $push: { settingValue: toEntryDocument(next) } },
       { upsert: true }
     );

@@ -1,3 +1,4 @@
+import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
 import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
@@ -249,6 +250,9 @@ export const IPC_CHANNELS = {
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',
   productionsUploadImage: 'productions:upload-image',
+  productionsAddContext: 'productions:add-context',
+  productionsClearLinkedFolder: 'productions:clear-linked-folder',
+  productionsLinkedFolder: 'productions:linked-folder',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
@@ -369,6 +373,7 @@ export const IPC_CHANNELS = {
   chatDownloadArtifact: 'chat:download-artifact',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
+  artifactsCompile: 'artifacts:compile',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -1425,6 +1430,13 @@ export interface DesktopApi {
     onState(listener: (state: SimulatorViewState) => void): () => void;
     onFrame(listener: (frame: SimulatorFrame) => void): () => void;
   };
+  artifacts: {
+    /**
+     * Compile a React or recharts artifact into the document its sandboxed frame shows. The same
+     * content is compiled once. Never rejects: what stopped it comes back as the failure's kind.
+     */
+    compile(request: ArtifactCompileRequest): Promise<ArtifactCompileResult>;
+  };
   browser: {
     /** Draw this conversation's page at these bounds, or nothing. Returns what the bar draws. */
     setPane(request: BrowserPaneRequest): Promise<BrowserPaneState>;
@@ -1570,8 +1582,15 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
-    /** Fetches the files and media of one mirrored web message that are not local yet; see main/claudeImport/webParts. */
-    resolveWebParts(sessionId: string, messageId: string): Promise<import('./chat').ChatWebPartsResult>;
+    /**
+     * Fetches the files and media of one mirrored web message that are not local yet; see
+     * main/claudeImport/webParts. An item that failed lately waits out a backoff unless `retry`.
+     */
+    resolveWebParts(
+      sessionId: string,
+      messageId: string,
+      retry?: boolean
+    ): Promise<import('./chat').ChatWebPartsResult>;
     /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
     openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;

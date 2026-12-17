@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { PermissionList } from '@shared/permissions';
+import { isDesktopWideShellRule, type PermissionList } from '@shared/permissions';
 import { MCP_TOOL_PREFIX, serverSlug } from '../mcp/names';
 import { own } from '@shared/ownKeys';
 import {
@@ -88,6 +88,7 @@ export type ParseResult = { ok: true; rule: ParsedRule } | { ok: false; reason: 
 const SHAPE = /^([A-Za-z_][A-Za-z0-9_*-]*)(?:\((.*)\))?$/s;
 /** A desktop tool's own name, which only the desktop's own rules may use. */
 export const NATIVE_NAME = /^[a-z][a-z0-9_]*$/;
+export const DESKTOP_USER_SOURCE_ID = 'desktop-user';
 
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
@@ -151,6 +152,13 @@ export function parseRule(text: string, options: { native?: boolean; list?: Perm
   const shape = SHAPE.exec(trimmed);
   if (!shape) return { ok: false, reason: 'not a rule: expected Tool or Tool(specifier)' };
   const [, name, spec] = shape;
+
+  if (isDesktopWideShellRule(name)) {
+    if (!options.native || spec !== undefined || (options.list !== undefined && options.list !== 'allow')) {
+      return { ok: false, reason: `${name} is a Desktop allow rule and takes no specifier` };
+    }
+    return { ok: true, rule: { text: trimmed, tools: [], matcher: { kind: 'any' } } };
+  }
 
   if (name.startsWith(MCP_TOOL_PREFIX)) {
     if (spec !== undefined) return { ok: false, reason: 'MCP rules take no specifier' };

@@ -55,7 +55,7 @@ const handler = baseApi()
         createdAt: { $gte: tenMinutesAgo },
       },
       { $set: { rating } },
-      { sort: { createdAt: -1 }, new: true }
+      { sort: { createdAt: -1 }, returnDocument: 'after' }
     );
 
     const event =

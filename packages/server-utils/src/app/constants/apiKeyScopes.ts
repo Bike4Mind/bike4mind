@@ -224,7 +224,12 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Bob: Read',
     description:
       "Read the key owner's own Bob reports - site reads, comparisons and re-checks - plus the recent-reports list and runs left. Starts nothing and spends no credits",
-    endpoints: ['GET /api/premium-bob/bob-run', 'GET /api/premium-bob/bob-compare', 'GET /api/premium-bob/bob-recheck'],
+    endpoints: [
+      'GET /api/premium-bob/bob-run',
+      'GET /api/premium-bob/bob-compare',
+      'GET /api/premium-bob/bob-recheck',
+      MCP_ENDPOINT,
+    ],
   },
   {
     value: ApiKeyScope.BOB_RUN,
@@ -235,6 +240,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
       'POST /api/premium-bob/bob-run',
       'POST /api/premium-bob/bob-compare',
       'POST /api/premium-bob/bob-recheck',
+      MCP_ENDPOINT,
     ],
   },
   {

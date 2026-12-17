@@ -156,7 +156,7 @@ export class SystemPromptRepository extends BaseRepository<IAdminSystemPromptDoc
         $set: setFields,
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     return updated?.toJSON() as IAdminSystemPrompt | null;
@@ -166,7 +166,11 @@ export class SystemPromptRepository extends BaseRepository<IAdminSystemPromptDoc
    * Toggle enabled status
    */
   async toggleEnabled(promptId: string, enabled: boolean): Promise<IAdminSystemPrompt | null> {
-    const updated = await this.systemPromptModel.findOneAndUpdate({ promptId }, { $set: { enabled } }, { new: true });
+    const updated = await this.systemPromptModel.findOneAndUpdate(
+      { promptId },
+      { $set: { enabled } },
+      { returnDocument: 'after' }
+    );
 
     return updated?.toJSON() as IAdminSystemPrompt | null;
   }
@@ -338,7 +342,11 @@ export class SystemPromptRepository extends BaseRepository<IAdminSystemPromptDoc
       updateSet.content = newContent;
     }
 
-    const updated = await this.systemPromptModel.findOneAndUpdate({ promptId }, { $set: updateSet }, { new: true });
+    const updated = await this.systemPromptModel.findOneAndUpdate(
+      { promptId },
+      { $set: updateSet },
+      { returnDocument: 'after' }
+    );
 
     return updated?.toJSON() as IAdminSystemPrompt | null;
   }

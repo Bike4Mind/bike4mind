@@ -165,20 +165,48 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
         web: { questId: id, ...(files.length > 0 ? { files } : {}) },
       });
     }
-    const reply = replyOf(quest);
-    const toolCalls = webToolCallsOf(quest, `${PREFIX}${id}-t`);
-    const media = webMediaOfQuest(quest);
-    if (reply || toolCalls.length > 0 || media.length > 0) {
-      messages.push(
-        webReplyMessage(id, reply, iso(quest.updatedAt) ?? at, {
-          toolCalls,
-          media,
-          streaming: quest.status === 'running',
-        })
-      );
-    }
+    const reply = webReplyOfQuest(id, quest, iso(quest.updatedAt) ?? at);
+    if (reply) messages.push(reply);
   }
   return { messages, settled };
+}
+
+/**
+ * A quest's reply message, or null while it has nothing to show. The one mapping both the sync
+ * (mapQuests) and the live frames (webLiveReplyMessage) use, so a streaming reply and its settled
+ * copy carry the same parts.
+ */
+export function webReplyOfQuest(questId: string, quest: Json, createdAt: string): ChatMessage | null {
+  const reply = replyOf(quest);
+  const toolCalls = webToolCallsOf(quest, `${PREFIX}${questId}-t`);
+  const media = webMediaOfQuest(quest);
+  if (!reply && toolCalls.length === 0 && media.length === 0) return null;
+  return webReplyMessage(questId, reply, createdAt, { toolCalls, media, streaming: quest.status === 'running' });
+}
+
+/**
+ * A live frame's quest as its reply message, merged onto the copy already stored. Streaming frames
+ * leave out the tool steps (StatusManager's optimized payload), so their rows normally join at the
+ * settled read; a part the stored copy has and a frame lacks is kept, as is a downloaded image.
+ */
+export function webLiveReplyMessage(
+  questId: string,
+  quest: Json,
+  createdAt: string,
+  current: ChatMessage | undefined
+): ChatMessage | null {
+  const reply = replyOf(quest);
+  const frameCalls = webToolCallsOf(quest, `${PREFIX}${questId}-t`);
+  const frameMedia = webMediaOfQuest(quest);
+  const toolCalls = frameCalls.length > 0 ? frameCalls : (current?.toolCalls ?? []);
+  const media = frameMedia.length > 0 ? frameMedia : (current?.web?.media ?? []);
+  if (!reply && toolCalls.length === 0 && media.length === 0) return null;
+  const message = webReplyMessage(questId, reply, current?.createdAt ?? createdAt, {
+    toolCalls,
+    media,
+    streaming: true,
+  });
+  return carryWebParts([message], current ? [current] : undefined)[0];
 }
 
 /**

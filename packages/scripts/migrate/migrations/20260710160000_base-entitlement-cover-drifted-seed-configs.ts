@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 /**
  * Migration: extend the reserved `base` entitlement to default-seed LLM model configs
@@ -68,7 +69,7 @@ const migration: MigrationFile = {
   name: 'base-entitlement-cover-drifted-seed-configs',
 
   up: async () => {
-    const setting = await AdminSettings.findOne({ settingName: 'llmModelConfigurations' });
+    const setting = await AdminSettings.findOne(settingNameFilter('llmModelConfigurations'));
     if (!setting) {
       console.log('[base-entitlement-cover-drifted-seed-configs] no llmModelConfigurations doc - nothing to do');
       return;
@@ -99,7 +100,7 @@ const migration: MigrationFile = {
   },
 
   down: async () => {
-    const setting = await AdminSettings.findOne({ settingName: 'llmModelConfigurations' });
+    const setting = await AdminSettings.findOne(settingNameFilter('llmModelConfigurations'));
     if (!setting || !Array.isArray(setting.settingValue)) return;
 
     const configs = setting.settingValue;

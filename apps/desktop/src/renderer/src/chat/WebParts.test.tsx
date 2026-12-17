@@ -200,7 +200,7 @@ describe('resolving a mirrored message when it is drawn', () => {
       offline: false,
     });
     await render(<WebMediaList sessionId="s1" message={reply} caption="Hero image" />);
-    expect(resolveWebParts).toHaveBeenCalledWith('s1', 'bw-q1-r');
+    expect(resolveWebParts).toHaveBeenCalledWith('s1', 'bw-q1-r', false);
     expect(byTestId('chat-media-image')?.querySelector('img')?.getAttribute('src')).toBe('b4m-media://media/s1/x.png');
     expect(byTestId('web-generated-file-download-btn')?.getAttribute('aria-label')).toBe('Download tiers.xlsx');
   });
@@ -211,6 +211,8 @@ describe('resolving a mirrored message when it is drawn', () => {
     expect(byTestId('web-image-failed')).not.toBeNull();
     await act(async () => byTestId('web-image-retry-btn')?.click());
     expect(resolveWebParts).toHaveBeenCalledTimes(2);
+    // Try again skips main's failure backoff; the first view did not.
+    expect(resolveWebParts.mock.calls.map(call => (call as unknown[])[2])).toEqual([false, true]);
   });
 
   it('shows the offline placeholder without asking main when there is no network', async () => {
@@ -233,6 +235,22 @@ describe('resolving a mirrored message when it is drawn', () => {
     await render(<WebMediaList sessionId="s1" message={reply} caption="Hero image" />);
     expect(byTestId('web-image-offline')).not.toBeNull();
     await act(async () => window.dispatchEvent(new Event('online')));
+    expect(resolveWebParts).toHaveBeenCalledTimes(2);
+    expect((resolveWebParts.mock.calls[1] as unknown[])[2]).toBe(false);
+  });
+
+  it('asks main again when a new item arrives while one is still loading', async () => {
+    const { resolveWebParts } = stubBridge({ web: reply.web!, failed: [], offline: false });
+    const first: ChatMessage = {
+      ...reply,
+      web: { questId: 'q1', media: [{ key: 'a.png', kind: 'image', mimeType: 'image/png' }] },
+    };
+    await render(<WebMediaList sessionId="s1" message={first} caption="Hero image" />);
+    const second: ChatMessage = {
+      ...first,
+      web: { questId: 'q1', media: [...first.web!.media!, { key: 'b.png', kind: 'image', mimeType: 'image/png' }] },
+    };
+    await render(<WebMediaList sessionId="s1" message={second} caption="Hero image" />);
     expect(resolveWebParts).toHaveBeenCalledTimes(2);
   });
 
