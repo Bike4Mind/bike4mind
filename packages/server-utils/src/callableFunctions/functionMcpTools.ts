@@ -3,11 +3,13 @@ import {
   FUNCTION_MCP_LIMITS,
   MCP_DISPLAY_URL_MASK_MIN_SEGMENT,
   NotFoundError,
+  PLATFORM_MCP_OWNER,
   TooManyRequestsError,
   functionJsonBytes,
   isReadOnlyMcpConnectionTool,
   type FunctionContract,
   type IMcpConnectionDocument,
+  type McpConnectionOwner,
 } from '@bike4mind/common';
 import { mcpConnectionRepository } from '@bike4mind/database/models/ai/McpConnectionModel';
 import { RemoteMcpError, type RemoteMcpCallToolResult } from '@bike4mind/mcp/remote';
@@ -20,6 +22,7 @@ import {
   type InvokeRemoteMcpCallTool,
   type InvokeRemoteMcpOptions,
 } from '../mcpConnections/invokeRemoteMcp';
+import { listReachableMcpConnections } from '../mcpConnections/reachableConnections';
 import { decryptToken } from '../security/tokenEncryption';
 import type { CallableFunctionToolRequest } from './runtimeParent';
 
@@ -62,9 +65,13 @@ export interface FunctionToolCallInput {
 export interface FunctionMcpToolDeps {
   /** The caller's enabled, connected connections; never a platform connector or another user's. */
   listOwnConnections: (userId: string) => Promise<IMcpConnectionDocument[]>;
+  /** The hosts of every connection the caller owns, in any state. */
+  listOwnConnectionHosts: (userId: string) => Promise<string[]>;
+  /** The platform connectors to `host` the caller may reach, by the rule chat lists them under. */
+  listPlatformConnections: (userId: string, host: string) => Promise<IMcpConnectionDocument[]>;
   callTool: (request: InvokeRemoteMcpCallTool, options?: InvokeRemoteMcpOptions) => Promise<RemoteMcpCallToolResult>;
   /** Every credential string the connection holds and what its URL carries, decrypted, read owner-scoped. */
-  connectionSecrets: (connectionId: string, userId: string) => Promise<string[]>;
+  connectionSecrets: (connectionId: string, owner: McpConnectionOwner) => Promise<string[]>;
   decrypt: (valueEnc: string | null | undefined) => string | null;
 }
 
@@ -121,11 +128,8 @@ function secretForms(secret: string): string[] {
   return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), ...base64Forms(secret)];
 }
 
-async function storedSecrets(connectionId: string, userId: string): Promise<string[]> {
-  const connection = await mcpConnectionRepository.findByIdWithCredentials(connectionId, {
-    ownerType: 'user',
-    ownerKey: userId,
-  });
+async function storedSecrets(connectionId: string, owner: McpConnectionOwner): Promise<string[]> {
+  const connection = await mcpConnectionRepository.findByIdWithCredentials(connectionId, owner);
   if (!connection) return [];
   const { apiKey, oauth } = connection.auth;
   const credentials = [
@@ -141,8 +145,24 @@ async function storedSecrets(connectionId: string, userId: string): Promise<stri
   return [...credentials, ...(url ? connectionUrlSecrets(url) : [])];
 }
 
+/**
+ * Chat lists a platform connector only on a composer turn that names it, and gives API-key turns and agent
+ * runs none (`apps/client/server/chatCompletion/turns/sessionTurnCore.ts`, `apps/workers/src/utils/loadAgentMcpTools.ts`). Here the function's
+ * declaration of the host stands in for that switch on every surface; the settings, policy, state and slug
+ * conditions are chat's (`listReachableMcpConnections`).
+ */
+export async function reachablePlatformConnections(userId: string, host: string): Promise<IMcpConnectionDocument[]> {
+  const ids = (await mcpConnectionRepository.listPlatformByHost(host)).map(connection => connection.id);
+  if (ids.length === 0) return [];
+  const { connections } = await listReachableMcpConnections(userId, ids);
+  return connections.filter(connection => connection.ownerType === 'platform');
+}
+
 const defaultDeps: FunctionMcpToolDeps = {
   listOwnConnections: userId => mcpConnectionRepository.listForUser(userId),
+  listOwnConnectionHosts: async userId =>
+    (await mcpConnectionRepository.listAllForUser(userId)).map(connection => connection.urlHost),
+  listPlatformConnections: reachablePlatformConnections,
   callTool: (request, options) => invokeRemoteMcp(request, options),
   connectionSecrets: storedSecrets,
   decrypt: valueEnc => decryptToken(valueEnc),
@@ -178,21 +198,26 @@ export function redactSecrets(text: string, secrets: string[]): string {
 }
 
 /**
- * Makes one tool call a function asked for, on the caller's connection to the declared server, and returns the
- * answer Python receives. Refusals come back as values; nothing here throws. The answer is redacted of every
- * credential the connection holds before it is serialized, since it is the only thing that enters the sandbox.
+ * Makes one tool call a function asked for and returns the answer Python receives. The call goes on the caller's
+ * connection to the declared server, or with none, on a platform connector to it that the caller may reach; through
+ * a platform connector only a read-only tool is ever called. Refusals come back as values; nothing here throws.
+ * The answer is redacted of every credential the connection holds before it is serialized, since it is the only
+ * thing that enters the sandbox.
  */
 export async function callFunctionMcpTool(
   input: FunctionToolCallInput,
   deps: Partial<FunctionMcpToolDeps> = {}
 ): Promise<FunctionToolAnswer> {
-  const { listOwnConnections, callTool, connectionSecrets, decrypt } = { ...defaultDeps, ...deps };
+  const { listOwnConnections, listOwnConnectionHosts, listPlatformConnections, callTool, connectionSecrets, decrypt } =
+    { ...defaultDeps, ...deps };
   const { callerUserId, functionId, contract, request } = input;
+  let connection: IMcpConnectionDocument | undefined;
   const log = (outcome: string, extra: Record<string, unknown> = {}) =>
     Logger.info('[CALLABLE_FUNCTION_TOOL_CALL]', {
       functionId,
       server: request.server,
       tool: request.tool,
+      ...(connection ? { connection: connection.ownerType } : {}),
       outcome,
       ...extra,
     });
@@ -204,13 +229,23 @@ export async function callFunctionMcpTool(
   }
 
   let answer: FunctionToolAnswer;
-  let connection: IMcpConnectionDocument | undefined;
   const sentSecrets: string[] = [];
   try {
-    const matches = (await listOwnConnections(callerUserId)).filter(
+    const own = (await listOwnConnections(callerUserId)).filter(
       candidate =>
         candidate.ownerType === 'user' && candidate.ownerKey === callerUserId && candidate.urlHost === request.server
     );
+    // A caller with a connection of their own to the host, in any state, never falls back to a platform connector.
+    if (own.length === 0 && (await listOwnConnectionHosts(callerUserId)).includes(request.server)) {
+      log('connection_not_ready');
+      return refuse('connection_not_ready');
+    }
+    const matches =
+      own.length > 0
+        ? own
+        : (await listPlatformConnections(callerUserId, request.server)).filter(
+            candidate => candidate.ownerType === 'platform' && candidate.urlHost === request.server
+          );
     if (matches.length !== 1) {
       const reason = matches.length === 0 ? 'no_connection' : 'ambiguous_connection';
       log(reason);
@@ -237,6 +272,7 @@ export async function callFunctionMcpTool(
         approved: false,
         // Checked again on the credentialed row, which may differ from the listing read above.
         requireReadOnly: true,
+        ...(connection.ownerType === 'platform' ? { platformConnectionIds: [connection.id] } : {}),
         limits: { callTimeoutMs: FUNCTION_MCP_LIMITS.callTimeoutMs, maxBodyBytes: 2 * FUNCTION_MCP_LIMITS.answerBytes },
       },
       {
@@ -272,7 +308,9 @@ export async function callFunctionMcpTool(
   let bytes: number;
   try {
     // What was sent, then what is stored: a token rotated or a row deleted after the call is still covered.
-    const secrets = [...sentSecrets, ...(await connectionSecrets(connection.id, callerUserId))].filter(Boolean);
+    const owner: McpConnectionOwner =
+      connection.ownerType === 'platform' ? PLATFORM_MCP_OWNER : { ownerType: 'user', ownerKey: callerUserId };
+    const secrets = [...sentSecrets, ...(await connectionSecrets(connection.id, owner))].filter(Boolean);
     if (connection.auth.kind === 'oauth' && secrets.length === 0) {
       log('tool_failed');
       return refuse('tool_failed');
