@@ -178,7 +178,7 @@ export interface IDataLakeAccessGrantRepository extends IBaseRepository<IDataLak
   listSpaceReaderLakes(
     spaceIds: string[],
     opts?: { activeAsOf?: Date }
-  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null }[]>;
+  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null; spaceIds: string[] }[]>;
   /** Stamp `recipientAcknowledgedAt` on an existing grant. Returns whether a row matched. */
   acknowledgeGrant(
     dataLakeId: string,
