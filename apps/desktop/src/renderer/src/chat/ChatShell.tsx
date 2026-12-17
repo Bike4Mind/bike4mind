@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Chip from '@mui/joy/Chip';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import Snackbar from '@mui/joy/Snackbar';
@@ -102,7 +103,7 @@ import type { ComposerFill } from './composerInput';
 import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
-import { ConversationIcon, PanelRightIcon, StatsIcon } from './icons';
+import { ConversationIcon, PanelRightIcon, StatsIcon, TemporaryChatIcon } from './icons';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
@@ -191,6 +192,8 @@ import { useFileDrop } from './useFileDrop';
 import { skillsSourceFor, useSkills } from './useSkills';
 import { useSessionStartTiming } from './useSessionStartTiming';
 import { SpawnFailureToast } from './SpawnFailureToast';
+import { TemporaryChatToast } from './TemporaryChatToast';
+import { useTemporaryChatLeave } from './useTemporaryChatLeave';
 import { useCreationTools } from './useCreationTools';
 import { OrchestratePill } from './orchestrator/OrchestratePill';
 import { OrchestrateToggle } from './orchestrator/OrchestrateToggle';
@@ -666,6 +669,21 @@ export function ChatShell({
   const fillComposer = useCallback((text: string) => setComposerFill({ id: ++fillSeq.current, text }), []);
   const clearComposerFill = useCallback(() => setComposerFill(null), []);
   const [composerFocus, setComposerFocus] = useState(0);
+  const temporaryChat = conversation.session?.temporary === true;
+  const reopenTemporary = useCallback(
+    (id: string) => {
+      setScreen('conversation');
+      setMode('chat');
+      setActiveId(id);
+      setComposerFocus(request => request + 1);
+    },
+    [setMode]
+  );
+  const temporaryLeave = useTemporaryChatLeave(
+    persistedId,
+    temporaryChat && conversation.session?.id === persistedId,
+    reopenTemporary
+  );
   // Per conversation, like the composer's own drafts: a quote waits in the one it was taken in.
   // One quote at a time - a second Reply replaces the first, so "Regarding:" always names exactly
   // one passage; to discuss a longer stretch, highlight the longer stretch.
@@ -1472,7 +1490,9 @@ export function ChatShell({
         : 'No agents yet. Describe the work and it will be split across agents.'
       : conversation.session?.mode === 'code'
         ? 'Describe a task or ask a question'
-        : 'Send a message...';
+        : temporaryChat
+          ? 'Send a temporary message...'
+          : 'Send a message...';
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
   const panelDocked = panelLayout !== 'overlay';
   const panelShown = panelAvailable && (panelDocked ? panelPrefs.open : panelPopoverOpen);
@@ -2250,6 +2270,7 @@ export function ChatShell({
                           tools={creationTools}
                           onPick={fillComposer}
                           syncsWithWeb={blankChatSyncsWithWeb}
+                          temporary={temporaryChat}
                         />
                       ) : undefined
                     }
@@ -2668,30 +2689,44 @@ export function ChatShell({
               sx={{ borderBottom: '1px solid', borderColor: 'divider', display: fillWindow.on ? 'none' : undefined }}
             >
               <Box sx={{ ...contentColumnSx, py: 1.25, display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
-                  {openFailed && activeSummary ? (
-                    <Typography level="title-sm" noWrap data-testid="chat-session-title">
-                      {activeSummary.title}
-                    </Typography>
-                  ) : conversation.session ? (
-                    presentingStage ? (
-                      <Typography level="title-sm" noWrap data-testid="chat-session-title">
-                        Orchestrator
-                      </Typography>
-                    ) : (
-                      <SessionHeader
-                        title={activeSummary?.title ?? conversation.session.title}
-                        onRename={title =>
-                          void (activeSummary ? rename(activeSummary, title) : conversation.rename(title))
-                        }
-                      />
-                    )
-                  ) : opening ? null : (
-                    <Typography level="title-sm" textColor="text.tertiary">
-                      No conversation open
-                    </Typography>
+                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1 }}>
+                  {temporaryChat && !draftActive && !opening && (
+                    <Chip
+                      size="sm"
+                      variant="soft"
+                      color="neutral"
+                      startDecorator={<TemporaryChatIcon size={14} />}
+                      sx={{ flexShrink: 0 }}
+                      data-testid="chat-temporary-chip"
+                    >
+                      Temporary
+                    </Chip>
                   )}
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
+                    {openFailed && activeSummary ? (
+                      <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                        {activeSummary.title}
+                      </Typography>
+                    ) : conversation.session ? (
+                      presentingStage ? (
+                        <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                          Orchestrator
+                        </Typography>
+                      ) : (
+                        <SessionHeader
+                          title={activeSummary?.title ?? conversation.session.title}
+                          onRename={title =>
+                            void (activeSummary ? rename(activeSummary, title) : conversation.rename(title))
+                          }
+                        />
+                      )
+                    ) : opening ? null : (
+                      <Typography level="title-sm" textColor="text.tertiary">
+                        No conversation open
+                      </Typography>
+                    )}
+                  </Box>
                 </Box>
                 <OrchestrateToggle
                   states={spawnedStates}
@@ -2715,6 +2750,26 @@ export function ChatShell({
                     },
                   }}
                 >
+                  {blankChatId && draftActive && draftSession?.mode === 'chat' && (
+                    <Tooltip
+                      size="sm"
+                      variant="soft"
+                      placement="bottom-end"
+                      title={temporaryChat ? 'Turn off temporary chat' : 'Turn on temporary chat'}
+                    >
+                      <IconButton
+                        size="sm"
+                        variant={temporaryChat ? 'soft' : 'plain'}
+                        color={temporaryChat ? 'primary' : 'neutral'}
+                        aria-pressed={temporaryChat}
+                        aria-label="Temporary chat"
+                        onClick={() => sessionDraft.setTemporary(!temporaryChat)}
+                        data-testid="chat-temporary-toggle-btn"
+                      >
+                        <TemporaryChatIcon />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <LoopHeaderControls
                       state={loop}
@@ -3423,11 +3478,15 @@ export function ChatShell({
           sessionId={activeId}
           suspended={drop.over || (panelShown && !panelDocked)}
           conversation={studioContainer}
-          historyEnabled={!opening && conversation.session ? conversation.session.historyEnabled === true : null}
+          historyEnabled={
+            !opening && conversation.session && !temporaryChat ? conversation.session.historyEnabled === true : null
+          }
           onHistory={onHistory}
           agentTurn={turnOpen}
         />
       )}
+      {/* Last in the document, so Tab from the composer reaches Undo while the toast is open. */}
+      <TemporaryChatToast {...temporaryLeave} />
     </Box>
   );
 }
