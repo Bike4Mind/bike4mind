@@ -695,7 +695,7 @@ describe('temporary chat', () => {
   });
 
   describe('leaving', () => {
-    async function leaveTemporaryChat() {
+    async function leaveTemporaryChatSetup() {
       stubBridge({
         tools: ALL_TOOLS,
         temporary: true,
@@ -703,6 +703,10 @@ describe('temporary chat', () => {
       });
       await openBlankSession();
       expect(chip()).not.toBeNull();
+    }
+
+    async function leaveTemporaryChat() {
+      await leaveTemporaryChatSetup();
       await click(document.querySelector('[data-testid="chat-new-session-btn"]'));
       await act(async () => undefined);
     }
@@ -725,6 +729,14 @@ describe('temporary chat', () => {
       expect(undoTemporaryLeave).toHaveBeenCalledExactlyOnceWith('blank-1');
       expect(commitTemporaryDeletion).not.toHaveBeenCalled();
       expect(chip()).not.toBeNull();
+    });
+
+    it('counts switching to the Code place as leaving, since a temporary chat is always a Chat', async () => {
+      await leaveTemporaryChatSetup();
+      await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-code-btn"]')?.click());
+      await act(async () => undefined);
+      expect(leaveTemporarySession).toHaveBeenCalledExactlyOnceWith('blank-1');
+      expect(toast()?.textContent).toContain('Temporary chat deleted.');
     });
 
     it('leaves an ordinary chat alone', async () => {
