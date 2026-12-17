@@ -608,6 +608,24 @@ describe('approval', () => {
       expect(await store.approvalMode(run.id)).toBe('auto');
     });
 
+    it('reads a mode a loop run set back as ask in a later launch, but keeps it within the launch', async () => {
+      const first = new SessionStore(directory, 'test-model', 'launch-one');
+      const run = await first.create();
+      await first.setLoopRunApprovalMode(run.id, 'auto');
+
+      expect(await new SessionStore(directory, 'test-model', 'launch-one').approvalMode(run.id)).toBe('auto');
+      expect(await new SessionStore(directory, 'test-model', 'launch-two').approvalMode(run.id)).toBe('ask');
+    });
+
+    it('does not reset a mode the user picked over a loop run mode in a later launch', async () => {
+      const first = new SessionStore(directory, 'test-model', 'launch-one');
+      const run = await first.create();
+      await first.setLoopRunApprovalMode(run.id, 'auto');
+      await first.setApprovalMode(run.id, 'auto');
+
+      expect(await new SessionStore(directory, 'test-model', 'launch-two').approvalMode(run.id)).toBe('auto');
+    });
+
     it('leaves a conversation already on disk at the mode it was given', async () => {
       const existing = await store.create();
       await store.setApprovalMode(existing.id, 'auto');

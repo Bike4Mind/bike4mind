@@ -159,6 +159,29 @@ describe('ChatService loop runner sessions', () => {
     await vi.waitUntil(async () => (await store.approvalMode(session.id)) === 'ask', { timeout: 5000, interval: 10 });
   });
 
+  it('resets the mode a side chat of a run session inherited once the run ends', async () => {
+    const session = await service.createSession();
+    await service.setLoopRunApprovalMode(session.id, 'full');
+    await service.startAutomaticTurn(session.id, 'work the ticket', origin);
+    (await nextStream(1)).write(frame('[DONE]'));
+    await store.appendMessage(session.id, {
+      id: 'a1',
+      role: 'assistant',
+      content: 'Opened a pull request.',
+      createdAt: '2026-01-01T00:00:01.000Z',
+    });
+
+    const result = await service.startSideChat({ sessionId: session.id, selection: 'pull request' });
+    if (!result.ok) throw new Error(result.error);
+    expect(await store.approvalMode(result.session.id)).toBe('full');
+
+    service.endLoopRun('run-1');
+    await vi.waitUntil(async () => (await store.approvalMode(result.session.id)) === 'ask', {
+      timeout: 5000,
+      interval: 10,
+    });
+  });
+
   it('keeps a mode the user picked during the run', async () => {
     const session = await service.createSession();
     await service.setLoopRunApprovalMode(session.id, 'full');

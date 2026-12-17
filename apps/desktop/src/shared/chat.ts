@@ -1891,6 +1891,12 @@ interface ChatSessionMeta {
    */
   approvalMode: ChatApprovalMode;
   /**
+   * The mode a loop run gave this session, while that run's mode is still in place. The store clears it when the
+   * user picks a mode or the run resets it, and reads the session back as 'ask' in a later launch, so a mode the
+   * runner set cannot outlive the run, including after a crash. Not part of the summary.
+   */
+  loopRunApprovalMode?: ChatApprovalMode;
+  /**
    * Per conversation for the same reason `model` is: comparing a cheap fast answer against a
    * careful one is a thing to do WITHIN one app, and reopening a thread should resume the
    * effort it was held at rather than whatever the last conversation was set to.

@@ -1431,8 +1431,12 @@ export class ChatService {
    * tag: its id means nothing to the server.
    */
   private readonly loopRuns = new Map<string, { runId: string; local?: true }>();
-  /** The mode setLoopRunApprovalMode gave a run's session, reset to 'ask' when the run ends unless the user changed it. */
-  private readonly loopRunApprovalModes = new Map<string, ChatApprovalMode>();
+  /**
+   * The mode a loop run gave a session, reset to 'ask' when the run ends unless the user changed it. A session
+   * that inherited it (a spawned session or side chat) names the session it inherited from, so ending the run
+   * reaches it at any depth, whether or not it counts as a loop run session.
+   */
+  private readonly loopRunApprovalModes = new Map<string, { mode: ChatApprovalMode; inheritedFrom?: string }>();
 
   /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
   private readonly autoReviewTurns = new Set<string>();
@@ -2661,7 +2665,7 @@ export class ChatService {
   /** A loop run's approval mode, from its loop. Unlike setApprovalMode it is not remembered as the user's pick. */
   async setLoopRunApprovalMode(sessionId: string, mode: ChatApprovalMode): Promise<ChatSessionSummary | null> {
     const updated = await this.deps.store.setLoopRunApprovalMode(sessionId, mode);
-    if (updated) this.loopRunApprovalModes.set(sessionId, mode);
+    if (updated) this.loopRunApprovalModes.set(sessionId, { mode });
     return updated;
   }
 
@@ -4255,13 +4259,37 @@ export class ChatService {
    * conversations the user can pick up: no runner guard, priority, credit tag or unattended cards.
    */
   endLoopRun(runId: string): void {
-    for (const sessionId of this.loopRunSessions(runId)) {
+    const sessions = new Set(this.loopRunSessions(runId));
+    // Sessions that inherited the run's mode from one of these, at any depth.
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [sessionId, entry] of this.loopRunApprovalModes) {
+        if (entry.inheritedFrom && sessions.has(entry.inheritedFrom) && !sessions.has(sessionId)) {
+          sessions.add(sessionId);
+          grew = true;
+        }
+      }
+    }
+    for (const sessionId of sessions) {
       this.loopRuns.delete(sessionId);
       this.deps.approvals?.setUnattended(sessionId, false);
       // The runner set auto or full for the run; a later wake must not inherit it.
-      const loopMode = this.loopRunApprovalModes.get(sessionId);
+      const loopMode = this.loopRunApprovalModes.get(sessionId)?.mode;
       this.loopRunApprovalModes.delete(sessionId);
       if (loopMode) void this.deps.store.setLoopRunApprovalMode(sessionId, 'ask', loopMode).catch(() => undefined);
+    }
+  }
+
+  /**
+   * A session created from `parentId` starts in its mode. When a loop run set that mode, the run's end resets it
+   * here too, and the store marks it so a crash cannot leave it on.
+   */
+  private async inheritLoopRunApprovalMode(parentId: string, childId: string): Promise<void> {
+    const parent = this.loopRunApprovalModes.get(parentId);
+    if (!parent) return;
+    this.loopRunApprovalModes.set(childId, { mode: parent.mode, inheritedFrom: parentId });
+    if (parent.mode !== 'ask' && (await this.deps.store.approvalMode(childId)) === parent.mode) {
+      await this.deps.store.setLoopRunApprovalMode(childId, parent.mode).catch(() => undefined);
     }
   }
 
@@ -8489,6 +8517,7 @@ export class ChatService {
         // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
         approvalMode: parent.approvalMode,
       });
+      await this.inheritLoopRunApprovalMode(parent.id, child.id);
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
         role: 'user',
@@ -9306,6 +9335,7 @@ export class ChatService {
       this.spawnWatch.set(child.id, { parentSessionId: parent.id });
       const loopRun = this.loopRuns.get(parent.id);
       if (loopRun) this.markLoopRun(child.id, loopRun);
+      await this.inheritLoopRunApprovalMode(parent.id, child.id);
       const seedHops = this.turnRelay.get(parent.id)?.hops ?? 0;
       lease.launched = true;
       void this.launchSpawned(parent.id, project.directory, child, brief, worktree, {
