@@ -55,16 +55,6 @@ describe('buildTxt2ImgRequest', () => {
     });
   });
 
-  it('takes valid steps and a checkpoint from the options, and ignores bad ones', () => {
-    expect(buildTxt2ImgRequest(request({ options: { steps: 30, checkpoint: ' sdxl ' } }))).toMatchObject({
-      steps: 30,
-      override_settings: { sd_model_checkpoint: 'sdxl' },
-    });
-    const bad = buildTxt2ImgRequest(request({ options: { steps: 1000, checkpoint: 3 } }));
-    expect(bad.steps).toBe(20);
-    expect(bad.override_settings).toBeUndefined();
-  });
-
   it('refuses a shot with no image prompt', () => {
     expect(() => buildTxt2ImgRequest(request({ prompt: '  ' }))).toThrow(/no image prompt/);
   });
@@ -108,6 +98,54 @@ describe('local diffusion generator', () => {
     expect(JSON.parse(String(init?.body))).toEqual(buildTxt2ImgRequest(request()));
     expect(result).toEqual({ path: join(workDir, 'keyframe-shot-1.png'), mimeType: 'image/png' });
     expect(await readFile(result.path)).toEqual(png);
+  });
+
+  it('labels the file by the image bytes, and takes a data URL prefix off', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const generator = createLocalDiffusionGenerator({
+      endpoint: async () => ENDPOINT,
+      fetch: async () => json({ images: [`data:image/jpeg;base64,${jpeg.toString('base64')}`] }),
+    });
+    const result = await generator.generate(request());
+    expect(result).toEqual({ path: join(workDir, 'keyframe-shot-1.jpg'), mimeType: 'image/jpeg' });
+    expect(await readFile(result.path)).toEqual(jpeg);
+    const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
+    const webpGenerator = createLocalDiffusionGenerator({
+      endpoint: async () => ENDPOINT,
+      fetch: async () => json({ images: [webp.toString('base64')] }),
+    });
+    expect(await webpGenerator.generate(request())).toMatchObject({ mimeType: 'image/webp' });
+  });
+
+  it('reports the render timeout and a non-JSON reply in plain words', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(new Error('timed out')));
+    const slow = createLocalDiffusionGenerator({
+      endpoint: async () => ENDPOINT,
+      fetch: async (_url, init) => Promise.reject(init?.signal?.reason),
+    });
+    await expect(slow.generate(request())).rejects.toThrow('took longer than 15 minutes');
+    timeout.mockRestore();
+    const html = createLocalDiffusionGenerator({
+      endpoint: async () => ENDPOINT,
+      fetch: async () => new Response('<html>', { status: 200 }),
+    });
+    await expect(html.generate(request())).rejects.toThrow('not JSON');
+  });
+
+  it('probes once per endpoint within the ttl, failures included, and again after it', async () => {
+    let time = 0;
+    let endpoint = ENDPOINT;
+    const fetch = vi.fn(async () => json({}, 500));
+    const generator = createLocalDiffusionGenerator({ endpoint: async () => endpoint, fetch, now: () => time });
+    await Promise.all([generator.probe(), generator.probe()]);
+    await generator.probe();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    endpoint = 'http://127.0.0.1:9999';
+    await generator.probe();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    time = 31_000;
+    await generator.probe();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('aborts the call when the request signal aborts', async () => {

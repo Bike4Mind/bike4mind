@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
 
 const findHyperframes = vi.fn();
@@ -10,6 +10,13 @@ const { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps
 const { localImageBackendLabel } = await import('./keyFrameBackend');
 const { LOCAL_DIFFUSION_ID } = await import('./localDiffusionGenerator');
 const { RENDERED_FRAMES_ID } = await import('./renderedFrameGenerator');
+
+// The shipped generators keep probe results for a while; each test starts past that.
+let clock = Date.now();
+beforeEach(() => {
+  clock += 10 * 60_000;
+  vi.spyOn(Date, 'now').mockReturnValue(clock);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

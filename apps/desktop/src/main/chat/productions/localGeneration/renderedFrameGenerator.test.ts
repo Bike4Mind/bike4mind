@@ -10,6 +10,8 @@ import {
   keyFrameSize,
   keyFrameSnapshotArgs,
   keyFrameText,
+  memoizeBrandSource,
+  setKeyFrameBrandSource,
 } from './renderedFrameGenerator';
 
 let workDir: string;
@@ -136,5 +138,50 @@ describe('rendered frame generator', () => {
   it('fails when HyperFrames writes no still', async () => {
     const generator = createRenderedFrameGenerator({ runCli: async () => ({ stdout: '', stderr: '' }) });
     await expect(generator.generate(request())).rejects.toThrow(/without writing/);
+  });
+});
+
+describe('rendered frame probe and brand caching', () => {
+  it('looks for the CLI once within the ttl and again after it', async () => {
+    let time = 0;
+    const findCli = vi.fn(async () => null);
+    const generator = createRenderedFrameGenerator({ findCli, now: () => time });
+    await generator.probe();
+    await generator.probe();
+    expect(findCli).toHaveBeenCalledTimes(1);
+    time = 31_000;
+    await generator.probe();
+    expect(findCli).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetches a production brand once, but not a failure or a default', async () => {
+    const signal = new AbortController().signal;
+    const source = vi.fn(async () => ({ colors: ['#123456'] }));
+    const current = vi.fn<() => typeof source | null>(() => null);
+    const brand = memoizeBrandSource(current);
+    expect(await brand('memo-p1', workDir, signal)).toEqual({ colors: [] });
+    current.mockReturnValue(source);
+    await brand('memo-p1', workDir, signal);
+    await brand('memo-p1', workDir, signal);
+    expect(source).toHaveBeenCalledTimes(1);
+    await brand('memo-p2', workDir, signal);
+    expect(source).toHaveBeenCalledTimes(2);
+    current.mockReturnValue(vi.fn().mockRejectedValueOnce(new Error('signed-out')).mockResolvedValue({ colors: [] }));
+    await expect(brand('memo-p3', workDir, signal)).rejects.toThrow('signed-out');
+    await expect(brand('memo-p3', workDir, signal)).resolves.toEqual({ colors: [] });
+    current.mockReturnValue(source);
+    setKeyFrameBrandSource(null);
+    await brand('memo-p1', workDir, signal);
+    expect(source).toHaveBeenCalledTimes(3);
+  });
+
+  it('fetches again when the cached logo file is gone', async () => {
+    const signal = new AbortController().signal;
+    const logo = join(workDir, 'gone.png');
+    const source = vi.fn(async () => ({ colors: [], logoPath: logo }));
+    const brand = memoizeBrandSource(() => source);
+    await brand('memo-p4', workDir, signal);
+    await brand('memo-p4', workDir, signal);
+    expect(source).toHaveBeenCalledTimes(3);
   });
 });

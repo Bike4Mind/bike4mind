@@ -1,8 +1,10 @@
 import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
-import type { LocalGenerationRequest, LocalGenerator } from './LocalGenerator';
+import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
+import { fileSlug } from './fileSlug';
 import { findHyperframes, runHyperframes } from './hyperframesCli';
+import { createTtlMemo } from './ttlMemo';
 
 export const RENDERED_FRAMES_ID = 'rendered-frames';
 
@@ -31,6 +33,9 @@ const DEFAULT_BACKGROUND = '#101418';
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const LOGO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
 const COMPOSITION_ID = 'keyframe';
+/** ms. */
+const PROBE_TTL_MS = 30_000;
+const BRAND_TTL_MS = 5 * 60_000;
 
 const optionText = (options: Record<string, unknown> | undefined, key: string): string | undefined => {
   const value = options?.[key];
@@ -141,26 +146,28 @@ export interface RenderedFrameDeps {
   brand?: KeyFrameBrandSource;
   findCli?: typeof findHyperframes;
   runCli?: typeof runHyperframes;
+  now?: () => number;
 }
-
-const slug = (shotId: string | undefined) => (shotId ?? 'shot').replace(/[^a-zA-Z0-9_-]/g, '-') || 'shot';
 
 /** Key frames laid out from the shot's words and the brand kit and rendered with HyperFrames; needs no GPU. */
 export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): LocalGenerator {
   const findCli = deps.findCli ?? findHyperframes;
   const runCli = deps.runCli ?? runHyperframes;
+  const probes = createTtlMemo<LocalGeneratorAvailability>(PROBE_TTL_MS, deps.now);
   return {
     id: RENDERED_FRAMES_ID,
     step: 'images',
-    async probe() {
-      return (await findCli())
-        ? { available: true }
-        : { available: false, reason: 'Rendering key frames needs Node.js 22 or newer (for npx hyperframes).' };
+    probe() {
+      return probes.get('cli', async () =>
+        (await findCli())
+          ? { available: true }
+          : { available: false, reason: 'Rendering key frames needs Node.js 22 or newer (for npx hyperframes).' }
+      );
     },
     async generate(request) {
       const text = keyFrameText(request);
       if (!text.headline) throw new Error('This shot has no title or line to put on its key frame.');
-      const frameDir = join(request.workDir, `keyframe-${slug(request.shotId)}`);
+      const frameDir = join(request.workDir, `keyframe-${fileSlug(request.shotId)}`);
       const outDir = join(frameDir, 'out');
       await mkdir(outDir, { recursive: true });
       const brand: KeyFrameBrand = deps.brand
@@ -187,13 +194,29 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
 }
 
 let brandSource: KeyFrameBrandSource | null = null;
+const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS);
 
 /** Main sets this once signed-in calls are possible; until then frames use the default palette. */
 export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null): void {
   brandSource = source;
+  brands.clear();
 }
 
-export const renderedFrameGenerator = createRenderedFrameGenerator({
-  brand: (productionId, workDir, signal) =>
-    brandSource ? brandSource(productionId, workDir, signal) : Promise.resolve({ colors: [] }),
-});
+/**
+ * A production's brand is fetched once for a few minutes, not per shot. The logo file lives in the work dir of the
+ * run that fetched it, so a cached brand whose logo is gone is fetched again.
+ */
+export function memoizeBrandSource(source: () => KeyFrameBrandSource | null): KeyFrameBrandSource {
+  return async (productionId, workDir, signal) => {
+    const current = source();
+    if (!current) return { colors: [] };
+    const brand = await brands.get(productionId, () => current(productionId, workDir, signal));
+    if (brand.logoPath && !(await stat(brand.logoPath).catch(() => null))) {
+      brands.delete(productionId);
+      return brands.get(productionId, () => current(productionId, workDir, signal));
+    }
+    return brand;
+  };
+}
+
+export const renderedFrameGenerator = createRenderedFrameGenerator({ brand: memoizeBrandSource(() => brandSource) });
