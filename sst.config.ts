@@ -242,7 +242,8 @@ export default $config({
     contributeInfra(overwatchInfraContext);
 
     // Bob premium infra. Same generated-glue pattern as the overlays above: a no-op when the
-    // overlay is absent. Bob's infra uses the cluster and its run worker.
+    // overlay is absent. Bob's infra uses the cluster, its run worker and the alarm topic (undefined on a
+    // stage without monitoring).
     const { contributeInfra: contributeBobInfra } = await import('./infra/premium-generated/bob-infra.generated');
     contributeBobInfra({
       lambdaVpc,
@@ -251,6 +252,7 @@ export default $config({
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       cluster,
       runWorker: bobRunQueueSubscription,
+      alarmTopic: dlqAlarmTopic,
     });
 
     const { contributeInfra: contributePiInfra } = await import('./infra/premium-generated/pi-infra.generated');
