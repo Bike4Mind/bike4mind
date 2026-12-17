@@ -160,7 +160,11 @@ describe('trimming', () => {
   });
 
   it('crossfades the loop seam so a looped bed does not click', () => {
-    const ramp: PcmAudio = { sampleRate: RATE, channels: 1, samples: Int16Array.from({ length: 1000 }, (_, i) => i * 10) };
+    const ramp: PcmAudio = {
+      sampleRate: RATE,
+      channels: 1,
+      samples: Int16Array.from({ length: 1000 }, (_, i) => i * 10),
+    };
     const maxStep = (audio: PcmAudio) =>
       Math.max(...Array.from(audio.samples.slice(1), (v, i) => Math.abs(v - audio.samples[i])));
     const hard = trimWithFadeOut(ramp, 2.5, { fadeOutSeconds: 0, loop: true });
@@ -171,7 +175,9 @@ describe('trimming', () => {
   });
 
   it('does not bake a fade into a looped music bed', async () => {
-    const result = await createMusicGenerator(makeLibrary()).generate(request({ prompt: 'mood:calm', durationSeconds: 2 }));
+    const result = await createMusicGenerator(makeLibrary()).generate(
+      request({ prompt: 'mood:calm', durationSeconds: 2 })
+    );
     const out = decodeWav(await readFile(result.path));
     expect(out.samples[out.samples.length - 1]).toBe(5000);
   });
@@ -275,7 +281,11 @@ describe('library downloads', () => {
 
   it('rejects and leaves no file when aborted mid-download', async () => {
     const controller = new AbortController();
-    const library = createAudioLibrary({ manifest: makeManifest(), resolveDir: async () => dir, fetchImpl: waitForAbort });
+    const library = createAudioLibrary({
+      manifest: makeManifest(),
+      resolveDir: async () => dir,
+      fetchImpl: waitForAbort,
+    });
     const pending = library.ensureAsset(calmAsset(), controller.signal);
     setTimeout(() => controller.abort(), 10);
     await expect(pending).rejects.toThrow();
