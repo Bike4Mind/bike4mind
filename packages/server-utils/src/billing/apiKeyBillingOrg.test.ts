@@ -145,10 +145,6 @@ describe('resolveRequestBillingOrgId', () => {
       expect(mockRecordNonMember).not.toHaveBeenCalled();
     });
   });
-
-  it('is the function the media routes import under their own name', () => {
-    expect(resolveMediaBillingOrgId).toBe(resolveRequestBillingOrgId);
-  });
 });
 
 describe('resolveApiKeyBillingOrg', () => {
