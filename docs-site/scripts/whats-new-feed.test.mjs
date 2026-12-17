@@ -5,6 +5,7 @@ import {
   buildDesktopEntries,
   buildWebEntries,
   compareVersions,
+  entriesForSnapshot,
   fetchCli,
   fetchDesktop,
   fetchWeb,
@@ -474,4 +475,15 @@ test('mergeRefresh keeps the snapshot from the floor day down and the refresh ab
     ['new-15', 'old-12', 'old-10', 'old-09']
   );
   assert.deepEqual(mergeRefresh(snapshot, { entries: fresh.entries, floorDate: null }), fresh.entries);
+});
+
+test('entriesForSnapshot keeps older snapshot days at the page cap, except for the authoritative web feed', () => {
+  const day = (date, headline) => ({ date, headline, items: [], links: [] });
+  const previous = [day('2026-12-12', 'old-12'), day('2026-12-10', 'old-10')];
+  const capped = { entries: [day('2026-12-15', 'new-15'), day('2026-12-12', 'new-12')], floorDate: '2026-12-12' };
+  const headlines = (entries) => entries.map((entry) => entry.headline);
+  assert.deepEqual(headlines(entriesForSnapshot('desktop', previous, capped, NOW)), ['new-15', 'old-12', 'old-10']);
+  assert.deepEqual(headlines(entriesForSnapshot('web', previous, capped, NOW)), ['new-15', 'new-12']);
+  const complete = { entries: capped.entries, floorDate: null };
+  assert.deepEqual(headlines(entriesForSnapshot('desktop', previous, complete, NOW)), ['new-15', 'new-12']);
 });
