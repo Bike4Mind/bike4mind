@@ -73,6 +73,7 @@ import type {
   CreationTool,
   ChatHeldRelay,
   ChatSessionMode,
+  ChatSessionExportFormat,
   ChatSessionExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
@@ -325,6 +326,8 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatRevealExport: 'chat:reveal-export',
+  chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
@@ -1144,8 +1147,12 @@ export interface DesktopApi {
      * with; null when they cancel. Local only, whichever host the session lives on.
      */
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
-    /** Save a conversation as Markdown or JSON, by the extension picked in the save dialog. Rejects on a write failure. */
-    exportSession(sessionId: string): Promise<ChatSessionExportResult>;
+    /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
+    exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
+    /** Show a file `exportSession` just saved in the OS file manager. Rejects for any other path. */
+    revealExport(path: string): Promise<void>;
+    /** The conversation as Markdown, the same text the Markdown export saves. */
+    sessionMarkdown(sessionId: string): Promise<string>;
     /** Export this account's local conversations, their files, and project memories into a selected folder. */
     exportLocalData(): Promise<ChatSessionExportResult>;
     listSessions(): Promise<ChatSessionSummary[]>;
