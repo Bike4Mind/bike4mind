@@ -7,6 +7,8 @@
  * NEAREST scope, so a reply round's scope does not also count the tool rows drawn inside it.
  */
 
+import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
+
 export const FIND_HIGHLIGHT = 'chat-find';
 export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
 
@@ -19,7 +21,7 @@ const SCOPE_ATTRIBUTE = 'data-find-scope';
 export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 
 // Text inside an element matching any entry is skipped. Add new exclusions as entries here.
-const FIND_REJECT_SELECTOR = [`[${FIND_SKIP_ATTRIBUTE}]`].join(', ');
+const FIND_REJECT_SELECTOR = [`[${FIND_SKIP_ATTRIBUTE}]`, `[${CITATION_CHIP_ATTRIBUTE}]`].join(', ');
 
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;

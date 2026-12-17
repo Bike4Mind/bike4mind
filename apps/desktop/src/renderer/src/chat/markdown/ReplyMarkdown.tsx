@@ -9,6 +9,8 @@ import type { ChatImageRef } from '@shared/chat';
 import { ExternalLink } from '../ExternalLink';
 import { FilePathLink } from '../FilePathLink';
 import { useImageMenu } from '../ImageContextMenu';
+import { CitationMarker } from '../CitationChip';
+import { CITATION_PROPERTY, rehypeCitations } from './citations';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
 import { CodeBlock, UNKNOWN_LANGUAGE } from './CodeBlock';
 import { MermaidFence } from './MermaidFence';
@@ -30,10 +32,10 @@ import { closeOpenFence } from './streamingMarkdown';
  * second lock rather than the only one; its default schema is also what preserves the
  * `language-*` class on a fence, which is what the highlighter reads the language from.
  *
- * rehypeFilePaths runs after the sanitizer, which would strip the attribute it adds.
+ * rehypeCitations and rehypeFilePaths run after the sanitizer, which would strip the attributes they add.
  */
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
-const REHYPE_PLUGINS = [rehypeSanitize, rehypeFilePaths];
+const REHYPE_PLUGINS = [rehypeSanitize, rehypeCitations, rehypeFilePaths];
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
 
@@ -90,6 +92,8 @@ function buildComponents(mode: 'light' | 'dark'): Components {
 
     // A reply cannot write a span (raw HTML is never parsed, see above), so this is rehypeFilePaths' marker.
     span({ node, children, ...props }) {
+      const citation = node?.properties?.[CITATION_PROPERTY];
+      if (typeof citation === 'string') return <CitationMarker numbers={citation}>{children}</CitationMarker>;
       const path = node?.properties?.[FILE_PATH_PROPERTY];
       if (typeof path === 'string') return <FilePathLink path={path}>{children}</FilePathLink>;
       return <span {...props}>{children}</span>;
