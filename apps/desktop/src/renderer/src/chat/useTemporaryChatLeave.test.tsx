@@ -154,6 +154,19 @@ describe('useTemporaryChatLeave', () => {
     expect(commitTemporaryDeletion).toHaveBeenCalledExactlyOnceWith('a');
   });
 
+  it('gives a second toast its own full timer instead of what the first had left', async () => {
+    await leave('a');
+    await elapse(TEMPORARY_CHAT_TOAST_MS - 1000);
+    await show('b', true);
+    await show('other', false);
+    expect(commitTemporaryDeletion).toHaveBeenCalledExactlyOnceWith('a');
+
+    await elapse(TEMPORARY_CHAT_TOAST_MS - 1000);
+    expect(commitTemporaryDeletion).toHaveBeenCalledTimes(1);
+    await elapse(1000);
+    expect(commitTemporaryDeletion).toHaveBeenLastCalledWith('b');
+  });
+
   it('a restored chat is left again like any other', async () => {
     await leave();
     await act(async () => undoButton().click());
