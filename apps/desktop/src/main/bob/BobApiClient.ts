@@ -63,8 +63,8 @@ export class BobApiClient {
   constructor(private readonly api: AuthenticatedApiClient) {}
 
   /**
-   * Whether this server serves Bob, from a read with no side effects (`?reportCount`). Any answer
-   * Bob words itself, refusal included, means Bob is there; a bare 404 means it is not.
+   * Whether this server serves Bob, from a read with no side effects (`?reportCount`). That read has
+   * no resource to miss, so any 404 means Bob is not there; any other answer below 500 means it is.
    */
   async probe(): Promise<'available' | 'unavailable'> {
     try {
@@ -72,7 +72,7 @@ export class BobApiClient {
       return 'available';
     } catch (error) {
       const failure = toBobError(error, 'Checking for Bob');
-      if (failure.kind === 'unavailable') return 'unavailable';
+      if (failure.kind === 'unavailable' || failure.status === 404) return 'unavailable';
       if (failure.kind === 'failed' && failure.status !== undefined && failure.status < 500) return 'available';
       throw failure;
     }
@@ -171,6 +171,9 @@ function decodeArrayBufferErrorBody(error: unknown): unknown {
   return error;
 }
 
+/** Must stay in sync with apps/client/pages/api/[...unmatchedApiPath].ts, the host's answer when no Bob route is installed. */
+const HOST_UNMATCHED_ROUTE_ERROR = 'No API route matches this path';
+
 const errorBodySchema = z.object({
   error: z.string().max(2000).optional().catch(undefined),
   message: z.string().max(2000).optional().catch(undefined),
@@ -203,7 +206,7 @@ export function toBobError(error: unknown, action: string): BobApiError {
   const retryAfterMs = body.retryAfterMs ?? retryAfterHeaderMs(error.response?.headers?.['retry-after']);
 
   if (status === 401) return new BobApiError('signed-out', 'You are signed out. Sign in again to use Bob.', 401);
-  if (status === 404 && !message) {
+  if (status === 404 && (!message || message === HOST_UNMATCHED_ROUTE_ERROR)) {
     return new BobApiError('unavailable', 'Bob is not available on this server.', 404);
   }
   if (!error.response) {

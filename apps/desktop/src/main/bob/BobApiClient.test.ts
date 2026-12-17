@@ -34,6 +34,11 @@ function httpError(status: number, data?: unknown, headers: Record<string, strin
   });
 }
 
+/** The host's shared error envelope for an /api path no route serves. */
+function hostUnmatchedRoute() {
+  return httpError(404, { error: 'No API route matches this path', request_id: 'r' });
+}
+
 async function failureOf(promise: Promise<unknown>): Promise<BobApiError> {
   const error = await promise.catch((caught: unknown) => caught);
   if (!(error instanceof BobApiError)) throw new Error(`expected a BobApiError, got ${String(error)}`);
@@ -129,6 +134,12 @@ describe('BobApiClient', () => {
   it('reads a 404 with no error body as Bob unavailable, and one with a body as a missing run', async () => {
     const bare = vi.fn().mockRejectedValue(httpError(404, '<html>Not Found</html>'));
     expect((await failureOf(clientWith({ get: bare }).getRun(RUN_ID))).kind).toBe('unavailable');
+    const hostMiss = vi.fn().mockRejectedValue(hostUnmatchedRoute());
+    expect((await failureOf(clientWith({ get: hostMiss }).getRun(RUN_ID))).kind).toBe('unavailable');
+    const hostMissPost = vi.fn().mockRejectedValue(hostUnmatchedRoute());
+    expect((await failureOf(clientWith({ post: hostMissPost }).startRun({ url: 'acme.io', runId: RUN_ID }))).kind).toBe(
+      'unavailable'
+    );
     const missing = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Run not found.' }));
     expect(await failureOf(clientWith({ get: missing }).getRun(RUN_ID))).toMatchObject({
       kind: 'failed',
@@ -155,5 +166,11 @@ describe('BobApiClient', () => {
     expect(get.mock.calls[0][1].params).toEqual({ reportCount: '' });
     const absent = vi.fn().mockRejectedValue(httpError(404));
     expect(await clientWith({ get: absent }).probe()).toBe('unavailable');
+    const hostMiss = vi.fn().mockRejectedValue(hostUnmatchedRoute());
+    expect(await clientWith({ get: hostMiss }).probe()).toBe('unavailable');
+    const otherMiss = vi.fn().mockRejectedValue(httpError(404, { error: 'Not found', request_id: 'r' }));
+    expect(await clientWith({ get: otherMiss }).probe()).toBe('unavailable');
+    const refused = vi.fn().mockRejectedValue(httpError(403, { ok: false, error: 'Bob is not enabled for you.' }));
+    expect(await clientWith({ get: refused }).probe()).toBe('available');
   });
 });
