@@ -6,7 +6,10 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import ChatSettingsMenu from './ChatSettingsMenu';
 
-const h = vi.hoisted(() => ({ copyMarkdown: vi.fn() }));
+const h = vi.hoisted(() => ({ copyMarkdown: vi.fn(), updatePreferences: vi.fn() }));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({
+  useUserSettings: () => ({ settings: { textSize: 100 }, updatePreferences: h.updatePreferences }),
+}));
 vi.mock('./useCopySessionMarkdown', () => ({
   useCopySessionMarkdown: () => ({ copyMarkdown: h.copyMarkdown, copied: false }),
 }));
@@ -32,6 +35,7 @@ const openMenu = () => fireEvent.click(screen.getByTestId('chat-settings-btn'));
 describe('ChatSettingsMenu', () => {
   beforeEach(() => {
     h.copyMarkdown.mockReset();
+    h.updatePreferences.mockReset();
     useNotebookSearch.setState({ showPinnedOnly: false });
   });
 
@@ -79,11 +83,24 @@ describe('ChatSettingsMenu', () => {
     expect(screen.getByTestId('chat-settings-menu')).toBeInTheDocument();
   });
 
-  it('lists copy, width, then pinned only', () => {
+  it('lists copy, width, pinned only, then text size', () => {
     render(<Harness />);
     openMenu();
     const rows = screen.getAllByRole('listitem').map(row => row.textContent);
-    expect(rows).toEqual(['Copy chat as Markdown', 'Expand chat width', 'Show only pinned replies']);
+    expect(rows).toEqual([
+      'Copy chat as Markdown',
+      'Expand chat width',
+      'Show only pinned replies',
+      'Text sizeApplies to the whole app100%',
+    ]);
+  });
+
+  it.each([false, true])('changes the account text size and stays open (phone: %s)', async compact => {
+    render(<Harness compact={compact} />);
+    openMenu();
+    fireEvent.click(await screen.findByRole('button', { name: 'Larger text' }));
+    expect(h.updatePreferences).toHaveBeenCalledWith({ textSize: 110 });
+    expect(screen.getByTestId('chat-settings-text-size')).toBeInTheDocument();
   });
 
   it('drives the pinned-only filter the transcript reads', () => {

@@ -3,6 +3,7 @@ import { keyframes, styled } from '@mui/system';
 import { useTheme } from '@mui/joy/styles';
 import Close from '@mui/icons-material/Close';
 import type { RealtimeVoiceOption } from './realtimeVoices';
+import { scaledPx } from '@client/app/utils/pxToRem';
 import { usePresence } from './usePresence';
 
 const CARD = 162;
@@ -329,7 +330,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
     if (!mounted || !open) return;
     // Only on opening: afterwards the carousel is the source of the selection.
     setActive(selectedIndexRef.current);
-    if (trackRef.current) trackRef.current.scrollLeft = selectedIndexRef.current * STEP;
+    if (trackRef.current) trackRef.current.scrollLeft = selectedIndexRef.current * scaledPx(STEP);
   }, [mounted, open]);
 
   useEffect(() => {
@@ -367,7 +368,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
   const handleScroll = () => {
     const track = trackRef.current;
     if (!track) return;
-    choose(Math.min(voices.length - 1, Math.max(0, Math.round(track.scrollLeft / STEP))));
+    choose(Math.min(voices.length - 1, Math.max(0, Math.round(track.scrollLeft / scaledPx(STEP)))));
   };
 
   const handleCard = (index: number) => {
@@ -379,7 +380,8 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
     }
     const track = trackRef.current;
     // The scroll then moves the selection; without a scrollable track the tap sets it directly.
-    if (track && track.scrollWidth > track.clientWidth) track.scrollTo({ left: index * STEP, behavior: 'smooth' });
+    if (track && track.scrollWidth > track.clientWidth)
+      track.scrollTo({ left: index * scaledPx(STEP), behavior: 'smooth' });
     else choose(index);
   };
 

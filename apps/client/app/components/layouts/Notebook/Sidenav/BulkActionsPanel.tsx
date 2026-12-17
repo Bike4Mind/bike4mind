@@ -10,6 +10,7 @@ import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import LabelIcon from '@mui/icons-material/LabelOutlined';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
+import { realPx } from '@client/app/utils/pxToRem';
 import DeleteIcon from '@mui/icons-material/DeleteOutlined';
 
 interface BulkActionsPanelProps {
@@ -86,8 +87,8 @@ const BulkActionsPanel = forwardRef<HTMLDivElement, BulkActionsPanelProps>(funct
         aria-label={t('sidenav.selectNotebooks', 'SELECT NOTEBOOKS')}
         sx={theme => ({
           position: 'fixed',
-          top: pos.top,
-          left: pos.left,
+          top: realPx(pos.top),
+          left: realPx(pos.left),
           minWidth: 240,
           zIndex: 10001,
           backgroundColor: theme.palette.background.surface,
