@@ -13,7 +13,7 @@ vi.mock('@bike4mind/infra', () => import('../../b4m-core/infra/src/stageGating')
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const readInfra = (file: string) =>
-  readFileSync(path.join(REPO_ROOT, 'infra', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  readFileSync(path.join(REPO_ROOT, 'infra', file), 'utf8').replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, '');
 
 async function load(stage: string, isPreview?: string) {
   vi.resetModules();

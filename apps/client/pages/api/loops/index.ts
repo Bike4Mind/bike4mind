@@ -136,7 +136,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
       status: 'draft',
     } as Omit<ILoop, 'id' | 'createdAt' | 'updatedAt'>);
 
-    res.status(201).json(created);
+    // The same shape the list returns, so a new loop reads like any other (nothing spent yet).
+    const response: ILoopWithUsage = { ...created, creditsUsed: 0, creditsToday: 0, blockedTickets: 0 };
+    res.status(201).json(response);
   });
 
 export default handler;
