@@ -47,12 +47,17 @@ function parsePageCursor(cursor: string | undefined): PageCursor | undefined {
   }
 }
 
+// No user on a public route, so the limiter keys on the client IP.
+const limiter = rateLimit({ limit: 60, windowMs: 60_000, bucket: 'GET /api/v1/whats-new' });
+
 const handler = nextRouteForContract(listWhatsNewContract, {
-  // No user on a public route, so the limiter keys on the client IP.
-  rateLimit: rateLimit({ limit: 60, windowMs: 60_000, bucket: 'GET /api/v1/whats-new' }),
+  // Set ahead of the limiter so a 429 or a validation error stays readable cross-origin. The CDN caches
+  // by URL alone, so the header must not depend on whether this request sent an Origin.
+  rateLimit: (req, res, next) => {
+    setAllowOrigin(req, res, '*');
+    return limiter(req, res, next);
+  },
 }).get(async (req, res) => {
-  // The CDN caches by URL alone, so the header must not depend on whether this request sent an Origin.
-  setAllowOrigin(req, res, '*');
   const { limit, cursor } = req.validatedQuery;
   const page = parsePageCursor(cursor);
   // A malformed config is served as disabled (loadReleaseNotesConfig logs it).
