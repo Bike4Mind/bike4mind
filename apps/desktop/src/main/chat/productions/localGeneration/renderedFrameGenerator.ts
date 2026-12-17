@@ -3,7 +3,7 @@ import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
 import { fileSlug } from './fileSlug';
-import { findHyperframes, runHyperframes } from './hyperframesCli';
+import { HYPERFRAMES_NOT_INSTALLED, findHyperframes, runHyperframes } from './hyperframesCli';
 import { createTtlMemo } from './ttlMemo';
 
 export const RENDERED_FRAMES_ID = 'rendered-frames';
@@ -159,9 +159,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
     step: 'images',
     probe() {
       return probes.get('cli', async () =>
-        (await findCli())
-          ? { available: true }
-          : { available: false, reason: 'Rendering key frames needs Node.js 22 or newer (for npx hyperframes).' }
+        (await findCli()) ? { available: true } : { available: false, reason: HYPERFRAMES_NOT_INSTALLED }
       );
     },
     async generate(request) {

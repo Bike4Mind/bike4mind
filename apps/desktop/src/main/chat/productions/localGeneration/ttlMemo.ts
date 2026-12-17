@@ -1,20 +1,29 @@
 interface Entry<T> {
   at: number;
+  ttl: number;
   value: Promise<T>;
 }
 
-/** Keeps one async result per key for `ttlMs`, sharing an in-flight call; a rejected call is not kept. */
-export function createTtlMemo<T>(ttlMs: number, now: () => number = () => Date.now()) {
+/**
+ * Keeps one async result per key for `ttlMs` (or `ttlFor(value)` once it resolves), sharing an in-flight call; a
+ * rejected call is not kept.
+ */
+export function createTtlMemo<T>(ttlMs: number, now: () => number = () => Date.now(), ttlFor?: (value: T) => number) {
   const entries = new Map<string, Entry<T>>();
   return {
     get(key: string, load: () => Promise<T>): Promise<T> {
       const hit = entries.get(key);
-      if (hit && now() - hit.at < ttlMs) return hit.value;
-      const entry: Entry<T> = { at: now(), value: load() };
+      if (hit && now() - hit.at < hit.ttl) return hit.value;
+      const entry: Entry<T> = { at: now(), ttl: ttlMs, value: load() };
       entries.set(key, entry);
-      entry.value.catch(() => {
-        if (entries.get(key) === entry) entries.delete(key);
-      });
+      entry.value.then(
+        value => {
+          if (ttlFor) entry.ttl = ttlFor(value);
+        },
+        () => {
+          if (entries.get(key) === entry) entries.delete(key);
+        }
+      );
       return entry.value;
     },
     delete(key: string): void {

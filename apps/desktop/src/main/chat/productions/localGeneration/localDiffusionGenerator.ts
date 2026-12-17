@@ -13,6 +13,8 @@ const PROBE_TIMEOUT_MS = 4000;
 const RENDER_TIMEOUT_MS = 15 * 60_000;
 /** ms. How long a probe result stands, so one Direct dialog or production does not probe per call. */
 const PROBE_TTL_MS = 30_000;
+/** ms. Short, so a server started just after the dialog opened is seen almost at once. */
+const PROBE_FAILURE_TTL_MS = 3_000;
 const DEFAULT_STEPS = 20;
 // SD models want edges in multiples of 64; 1024 on the long edge suits SDXL and still runs on SD 1.5.
 const LONG_EDGE = 1024;
@@ -67,7 +69,9 @@ export interface LocalDiffusionDeps {
 /** Key frames from the user's own SD.Next-compatible server, set in Settings; unavailable until one is set. */
 export function createLocalDiffusionGenerator(deps: LocalDiffusionDeps): LocalGenerator {
   const call = (input: string, init: RequestInit) => (deps.fetch ?? fetch)(input, init);
-  const probes = createTtlMemo<LocalGeneratorAvailability>(PROBE_TTL_MS, deps.now);
+  const probes = createTtlMemo<LocalGeneratorAvailability>(PROBE_TTL_MS, deps.now, result =>
+    result.available ? PROBE_TTL_MS : PROBE_FAILURE_TTL_MS
+  );
   const probeEndpoint = async (endpoint: string): Promise<LocalGeneratorAvailability> => {
     try {
       const response = await call(`${endpoint}/sdapi/v1/sd-models`, {

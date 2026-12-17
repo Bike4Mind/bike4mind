@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
 
 const findHyperframes = vi.fn();
-vi.mock('./hyperframesCli', () => ({ findHyperframes, runHyperframes: vi.fn() }));
+vi.mock('./hyperframesCli', () => ({
+  HYPERFRAMES_NOT_INSTALLED: 'The HyperFrames CLI is not installed.',
+  findHyperframes,
+  runHyperframes: vi.fn(),
+}));
 
 const { localImageEndpoint } = await import('./LocalImageEndpointPreference');
 const { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } =

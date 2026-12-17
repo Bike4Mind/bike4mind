@@ -131,7 +131,15 @@ export async function localTake(
   const { fileId } = await make(
     production,
     composition,
-    { step: 'images', shotId: shot.id, prompt: shot.prompt, durationSeconds: shotSeconds(shot) },
+    {
+      step: 'images',
+      shotId: shot.id,
+      prompt: shot.prompt,
+      ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+      // A rendered key frame lays out these words; a diffusion backend uses only the prompt.
+      options: { title: shot.title, description: shot.description, intent: shot.intent },
+      durationSeconds: shotSeconds(shot),
+    },
     signal
   );
   await patchShot(
