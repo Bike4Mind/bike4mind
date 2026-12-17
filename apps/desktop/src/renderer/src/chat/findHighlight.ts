@@ -12,8 +12,8 @@ export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
 
 const SCOPE_ATTRIBUTE = 'data-find-scope';
 
-// Text under an element matching any entry is never searched: the body of a collapsed
-// <details> is not on screen, though its <summary> is. Add new exclusions as entries here.
+// Text inside an element matching any entry is skipped: a non-summary child element of a
+// collapsed <details> is not on screen. Add new exclusions as entries here.
 const FIND_REJECT_SELECTOR = ['details:not([open]) > :not(summary)'].join(', ');
 
 interface HighlightRegistry {
