@@ -68,6 +68,8 @@ export interface IAuthSession {
   recoveries?: number;
   device?: IAuthSessionDevice;
   createdVia: AuthSessionCreatedVia;
+  /** True when a persona login issued its refresh token in a browser cookie. Absent on headless and older rows. */
+  personaBrowser?: boolean;
   /** Set when this session belongs to an admin impersonating the user (loginAs). */
   impersonatedBy?: string | null;
   impersonationExpiresAt?: Date | null;

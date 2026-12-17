@@ -17,6 +17,8 @@ export interface IssueSessionParams {
   impersonationExpiresAt?: Date;
   /** OAuth client that minted this session (authorization-code or device flow). */
   clientId?: string | null;
+  /** Set by the server only when issuing a browser cookie for a persona login. */
+  personaBrowser?: true;
   device?: IAuthSessionDevice;
   /** Override the session/refresh lifetime; defaults to DEFAULT_REFRESH_TTL_MS. */
   refreshTtlMs?: number;
@@ -60,6 +62,7 @@ export const issueSession = async (
     graceExpiresAt: null,
     device: params.device,
     createdVia: params.createdVia,
+    ...(params.personaBrowser && params.createdVia === 'persona-mint' && { personaBrowser: true }),
     impersonatedBy: params.impersonatedBy ?? null,
     impersonationExpiresAt: params.impersonationExpiresAt ?? null,
     impersonationWriteEnabled: false,

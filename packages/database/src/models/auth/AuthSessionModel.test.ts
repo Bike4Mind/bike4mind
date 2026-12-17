@@ -36,6 +36,22 @@ describe('AuthSessionModel repository', () => {
     expect((await authSessionRepository.findBySid('no-client'))?.clientId).toBeNull();
   });
 
+  it('keeps the browser persona marker through refresh rotation and leaves older rows ambiguous', async () => {
+    const sid = 'browser-persona';
+    await authSessionRepository.create(base({ sid, createdVia: 'persona-mint', personaBrowser: true }));
+    await authSessionRepository.create(base({ sid: 'older-persona', createdVia: 'persona-mint' }));
+
+    const rotated = await authSessionRepository.rotateHash(sid, {
+      expectedCurrentHash: 'hash-0',
+      nextHash: 'hash-1',
+      replayExpiresAt: new Date(Date.now() + 5000),
+      newExpiresAt: FAR_FUTURE(),
+    });
+    expect(rotated?.personaBrowser).toBe(true);
+    expect((await authSessionRepository.findBySid(sid))?.personaBrowser).toBe(true);
+    expect((await authSessionRepository.findBySid('older-persona'))?.personaBrowser).toBeUndefined();
+  });
+
   it('preserves the minting client through rotation, replay and recovery', async () => {
     const sid = 'client-lifecycle';
     const clientId = 'b4m-desktop';

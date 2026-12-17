@@ -125,6 +125,7 @@ import {
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkApiKeyRateLimitOrThrow, checkRateLimit } from '@bike4mind/server-utils/cli/auth';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
@@ -349,13 +350,59 @@ describe('POST /api/v1/turns', () => {
       params: { temperature: 0.4 },
     };
 
+    it('uses the signed-in tier limit when the verifier confirms a browser composer session', async () => {
+      resolveContractAuth.mockResolvedValueOnce({
+        method: 'jwt',
+        userId: USER.id,
+        user: { user: USER, browserSession: true },
+      });
+      resolveUserRateLimitPerMin.mockResolvedValueOnce(0);
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(res.status).toBe(429);
+      expect(res.headers.get('retry-after')).toBe('60');
+      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+        allowBrowserSession: true,
+      });
+      expect(checkRateLimit).not.toHaveBeenCalled();
+      expect(resolveUserRateLimitPerMin).toHaveBeenCalledWith(USER);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('preserves the hourly limit when a JWT has no verified browser session', async () => {
+      vi.mocked(checkRateLimit).mockRejectedValueOnce(new TooManyRequestsError('Hourly API limit'));
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(res.status).toBe(429);
+      expect(checkRateLimit).toHaveBeenCalledWith(USER.id, 'api', expect.anything());
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('preserves the hourly limit for a public turn without composer options', async () => {
+      vi.mocked(checkRateLimit).mockRejectedValueOnce(new TooManyRequestsError('Hourly API limit'));
+
+      const res = await post(VALID_BODY);
+
+      expect(res.status).toBe(429);
+      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined);
+      expect(checkRateLimit).toHaveBeenCalledWith(USER.id, 'api', expect.anything());
+    });
+
     it('carries the web composer fields into the invoke body and the session lookup for a signed-in caller', async () => {
+      resolveContractAuth.mockResolvedValueOnce({
+        method: 'jwt',
+        userId: USER.id,
+        user: { user: USER, browserSession: true },
+      });
       processQuest.mockResolvedValueOnce(undefined);
 
       const res = await post({ ...VALID_BODY, composer: COMPOSER });
       await res.text();
 
       expect(res.status).toBe(200);
+      expect(checkRateLimit).not.toHaveBeenCalled();
       const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
       expect(body).toMatchObject({
         questId: QUEST_ID,
@@ -427,6 +474,7 @@ describe('POST /api/v1/turns', () => {
 
       expect(res.status).toBe(403);
       expect(res.headers.get('content-type')).toContain('application/json');
+      expect(checkApiKeyRateLimitOrThrow).toHaveBeenCalled();
       expect(getOrCreateSession).not.toHaveBeenCalled();
       expect(invoke.fn).not.toHaveBeenCalled();
     });
@@ -454,6 +502,8 @@ describe('POST /api/v1/turns', () => {
       const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
 
       expect(res.status).toBe(422);
+      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined);
+      expect(checkRateLimit).toHaveBeenCalledWith(USER.id, 'api', expect.anything());
       expect(getOrCreateSession).not.toHaveBeenCalled();
       expect(invoke.fn).not.toHaveBeenCalled();
     });
