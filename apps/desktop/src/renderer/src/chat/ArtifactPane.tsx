@@ -107,6 +107,7 @@ export function ArtifactPane({
   const clamp = useCallback((next: number) => clampArtifactPaneWidth(next, limit), [limit]);
   // Tied to the artifact key so opening a different artifact starts on Preview again.
   const [codeFor, setCodeFor] = useState<string | null>(null);
+  if (codeFor !== null && codeFor !== entry.key) setCodeFor(null);
   // Keyed by id so a failure belongs to the version that had it, and switching versions clears it.
   const [failure, setFailure] = useState<{ id: string; note: string } | null>(null);
   const [copied, setCopied] = useState(false);
