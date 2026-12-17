@@ -3,7 +3,7 @@ import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, type ChatQuestion, parseQuestions, RECOMMENDED_SUFFIX } from '@shared/questions';
 import { describeToolInput } from '@shared/toolDetail';
-import { chatAllowLabel, defaultsToChatApproval } from '../../approvalModes';
+import { CHAT_ALLOW_LABEL, defaultsToChatApproval } from '../../approvalModes';
 
 /** Longest option face the bubble draws as a button; a longer one needs the full card to read. */
 export const BUBBLE_OPTION_MAX = 24;
@@ -73,6 +73,6 @@ export function planForCall(call: ChatToolCall | undefined): BubblePlan {
         kind: 'approve',
         approvalId,
         summary,
-        ...(defaultsToChatApproval(call) ? { chatLabel: chatAllowLabel(call) } : {}),
+        ...(defaultsToChatApproval(call) ? { chatLabel: CHAT_ALLOW_LABEL } : {}),
       };
 }

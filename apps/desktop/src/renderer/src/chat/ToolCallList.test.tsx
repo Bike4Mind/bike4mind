@@ -1370,12 +1370,15 @@ describe('why an approval card asks', () => {
     const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
 
     it('says an always-ask shell card covers the exact command', async () => {
-      expect(await primaryLabel(shellCall({ approvalWhy: floor }))).toBe('Allow this exact command in this chat');
+      const call = shellCall({ approvalWhy: floor });
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact command');
     });
 
     it('says an always-ask card for another tool covers the exact call', async () => {
       const call = awaiting({ name: 'session_delete', approvalWhy: floor });
-      expect(await primaryLabel(call)).toBe('Allow this exact call in this chat');
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact call');
     });
 
     it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {
