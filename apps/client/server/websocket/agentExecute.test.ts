@@ -997,48 +997,30 @@ describe('subscribe / unsubscribe commands', () => {
     ]);
   });
 
-  it('withholds the pending permission prompt from a non-owner viewer', async () => {
+  it('keeps a shared-session member off the live stream of a loop run, so they never get unredacted steps', async () => {
     vi.mocked(verifyJwtToken).mockResolvedValue({ id: 'user-2' } as never);
     mockFindSessionById.mockResolvedValue({ userId: 'user-1', users: [{ userId: 'user-2' }] });
-    const paused = {
+    mockFindById.mockResolvedValueOnce({
       ...baseExecution,
       loopId: 'loop-1',
-      status: 'awaiting_permission',
-      pendingPermission: { toolName: 'bash', toolInput: {}, requestedAt: new Date(), toolCallId: 'c1' },
-    };
-    mockFindById.mockResolvedValueOnce(paused).mockResolvedValueOnce(paused);
+      status: 'running',
+      checkpoint: { iteration: 1, steps: [{ type: 'observation', content: 'secret file contents' }] },
+    });
 
-    await invoke(wsEvent({ command: 'subscribe', executionId: 'exec-1' }), {}, noopLogger);
+    await invoke(wsEvent({ command: 'subscribe', executionId: 'exec-1', requestId: 'req-m' }), {}, noopLogger);
 
-    expect(sentPayloads()[0].pendingPermission).toBeUndefined();
+    expect(mockAddViewer).not.toHaveBeenCalled();
+    expect(sentPayloads()).toEqual([{ action: 'reconnect_result', requestId: 'req-m', found: false }]);
   });
 
-  it('lets a member of a shared session watch a loop run', async () => {
-    vi.mocked(verifyJwtToken).mockResolvedValue({ id: 'user-2' } as never);
-    mockFindSessionById.mockResolvedValueOnce({ userId: 'user-1', users: [{ userId: 'user-2' }] });
-    mockFindById.mockResolvedValueOnce({ ...baseExecution, loopId: 'loop-1', status: 'running' });
-
-    await invoke(wsEvent({ command: 'subscribe', executionId: 'exec-1' }), {}, noopLogger);
-
-    expect(mockAddViewer).toHaveBeenCalledWith('exec-1', 'viewer-conn');
-    expect(sentPayloads()[0]).toMatchObject({ found: true });
-  });
-
-  it('keeps a shared-session member off a run that is not a loop run, or with EnableLoops off', async () => {
+  it('keeps a shared-session member off a run that is not a loop run', async () => {
     vi.mocked(verifyJwtToken).mockResolvedValue({ id: 'user-2' } as never);
     mockFindSessionById.mockResolvedValue({ userId: 'user-1', users: [{ userId: 'user-2' }] });
     mockFindById.mockResolvedValueOnce({ ...baseExecution, status: 'running' });
     await invoke(wsEvent({ command: 'subscribe', executionId: 'exec-1' }), {}, noopLogger);
 
-    mockGetSettingsValue.mockResolvedValue(false);
-    mockFindById.mockResolvedValueOnce({ ...baseExecution, loopId: 'loop-1', status: 'running' });
-    await invoke(wsEvent({ command: 'subscribe', executionId: 'exec-1' }), {}, noopLogger);
-
     expect(mockAddViewer).not.toHaveBeenCalled();
-    expect(sentPayloads()).toEqual([
-      { action: 'reconnect_result', found: false },
-      { action: 'reconnect_result', found: false },
-    ]);
+    expect(sentPayloads()).toEqual([{ action: 'reconnect_result', found: false }]);
   });
 
   it("refuses another user's run and never adds them as a viewer", async () => {

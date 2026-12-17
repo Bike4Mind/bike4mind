@@ -17,12 +17,7 @@ import { withWebSocketContext } from '@bike4mind/server-utils/websocket/utils';
 import { TooManyRequestsError } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { isAuthInfraFailure } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import {
-  adminSettingsRepository,
-  agentExecutionRepository,
-  sessionToolApprovalRepository,
-  type IAgentExecution,
-} from '@bike4mind/database';
+import { agentExecutionRepository, sessionToolApprovalRepository, type IAgentExecution } from '@bike4mind/database';
 import { canReadAgentExecution, toCallerSafeError } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 import type { AgentCheckpoint, AgentStep } from '@bike4mind/agents';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
@@ -729,13 +724,11 @@ async function handleReconnect(
 }
 
 /**
- * Live viewing beyond the run's owner is a Loops feature (the loop page's run viewer): a shared-session member may
- * watch only a loop run, and only while EnableLoops is on. Access is checked at subscribe only, so a member removed
- * mid-run keeps receiving that run's frames until it ends.
+ * Live frames carry unredacted tool input and output, so only the user who started the run may watch it live.
+ * A shared-session member reads the run through the REST trace, which redacts those fields for them.
  */
-async function mayWatchLive(execution: IAgentExecution, userId: string): Promise<boolean> {
-  if (execution.userId === userId) return true;
-  return !!execution.loopId && (await adminSettingsRepository.getSettingsValue('EnableLoops')) === true;
+function mayWatchLive(execution: IAgentExecution, userId: string): boolean {
+  return execution.userId === userId;
 }
 
 async function handleSubscribe(
@@ -746,7 +739,7 @@ async function handleSubscribe(
   logger: Logger
 ): Promise<void> {
   const execution = await agentExecutionRepository.findById(cmd.executionId);
-  if (!execution || !(await canReadAgentExecution(execution, userId)) || !(await mayWatchLive(execution, userId))) {
+  if (!execution || !mayWatchLive(execution, userId) || !(await canReadAgentExecution(execution, userId))) {
     await sendAgentEvent(connectionId, endpoint, {
       action: 'reconnect_result',
       requestId: cmd.requestId,
@@ -763,8 +756,6 @@ async function handleSubscribe(
   const current = (await agentExecutionRepository.findById(execution.id)) ?? execution;
   await sendExecutionSnapshot(current, cmd.requestId, connectionId, endpoint, logger, '[Subscribe] Viewer subscribed', {
     withOutcome: true,
-    // Only the owner can answer a permission request (`handlePermissionResponse`), so a viewer gets no prompt.
-    withPermission: execution.userId === userId,
   });
 }
 
@@ -776,7 +767,7 @@ async function sendExecutionSnapshot(
   endpoint: string,
   logger: Logger,
   logLabel: string,
-  { withOutcome = false, withPermission = true }: { withOutcome?: boolean; withPermission?: boolean } = {}
+  { withOutcome = false }: { withOutcome?: boolean } = {}
 ): Promise<void> {
   // Persisted iteration trace for step replay. The checkpoint
   // carries the full step history; we include it inline when it fits in
@@ -823,15 +814,14 @@ async function sendExecutionSnapshot(
     // tool calls the executor replays on approval, and their arguments are
     // unbounded. Only what the permission card renders belongs in this envelope -
     // see the steps-budget note above, which assumes the rest of it stays under 1KB.
-    pendingPermission:
-      withPermission && execution.pendingPermission
-        ? {
-            toolName: execution.pendingPermission.toolName,
-            toolInput: execution.pendingPermission.toolInput,
-            requestedAt: execution.pendingPermission.requestedAt,
-            toolCallId: execution.pendingPermission.toolCallId,
-          }
-        : undefined,
+    pendingPermission: execution.pendingPermission
+      ? {
+          toolName: execution.pendingPermission.toolName,
+          toolInput: execution.pendingPermission.toolInput,
+          requestedAt: execution.pendingPermission.requestedAt,
+          toolCallId: execution.pendingPermission.toolCallId,
+        }
+      : undefined,
     // Confidence-gate state - clients re-render the gate UI when
     // they reconnect to a `paused` execution. `pendingGate` and `paused`
     // are written atomically by `setPendingGate`, so either both are
