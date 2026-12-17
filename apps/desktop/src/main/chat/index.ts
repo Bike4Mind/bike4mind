@@ -12,6 +12,8 @@ import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
+import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -401,6 +403,7 @@ export function registerChat(
   onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
+  const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'), line => logger.warn(line));
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -635,6 +638,7 @@ export function registerChat(
       spareWorktrees,
       media,
       videoJobs,
+      directModes,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
@@ -735,8 +739,11 @@ export function registerChat(
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
-    saveBrandKit: async (id, brandKit) =>
-      directClient().updateContent(id, { brandKit }, 'Saving the product images'),
+    readModes: id => directModes.read(id),
+    saveModes: (id, modes) => directModes.write(id, modes),
+    probeLocal: () => probeLocalSteps(),
+    warn: line => logger.warn(line),
+    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {

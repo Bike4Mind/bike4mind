@@ -9,6 +9,7 @@ import {
   canonicalizeEmail,
   DEFAULT_STORAGE_LIMIT_MB,
   USER_ACCOUNT_SEGMENTS,
+  TEXT_SIZES,
   type UserAccountSegment,
   type BriefSchedule,
   type InterruptionFeedback,
@@ -211,6 +212,7 @@ const UserPreferencesSchema = new Schema(
     showSplashCards: { type: Boolean },
     desktopPromoDismissed: { type: Boolean },
     promptCacheTtl: { type: String, enum: ['5m', '1h'] },
+    textSize: { type: Number, enum: [...TEXT_SIZES] },
     // Must stay in sync with PUSH_NOTIFICATION_CATEGORIES (@bike4mind/common). No defaults: absent means on.
     pushNotifications: {
       type: new Schema(

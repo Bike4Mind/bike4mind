@@ -3,4 +3,3 @@
 # may only shrink; follow-on removals delete entries here.
 # Paths whose own name carries the literal use a re: entry with a [x] character
 # class so this file does not.
-sst.config.ts

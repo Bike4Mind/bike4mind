@@ -12,6 +12,7 @@ import {
   Sheet,
   Typography,
 } from '@mui/joy';
+import { realPx } from '@client/app/utils/pxToRem';
 import { AdminDialog, AdminDialogFooter } from '@client/app/components/admin/shared/AdminDialog';
 import { createPortal } from 'react-dom';
 import { PREDEFINED_USER_TAGS } from '@bike4mind/common';
@@ -273,9 +274,9 @@ export const CreateInviteModal: React.FC<CreateInviteModalProps> = ({ onSubmit, 
                           sx={{
                             position: 'absolute',
                             zIndex: 1400,
-                            top: dropdownPos.top,
-                            left: dropdownPos.left,
-                            width: dropdownPos.width,
+                            top: realPx(dropdownPos.top),
+                            left: realPx(dropdownPos.left),
+                            width: realPx(dropdownPos.width),
                             maxHeight: 250,
                             overflow: 'auto',
                             borderRadius: 'sm',

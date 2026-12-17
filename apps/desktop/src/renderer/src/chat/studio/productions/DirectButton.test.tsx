@@ -178,6 +178,38 @@ describe('DirectButton', () => {
     expect(document.body.textContent).toContain('Not available on your account');
   });
 
+  it('runs a step locally at no cost and sends the choice on start', async () => {
+    const local = {
+      images: { available: false, reason: 'No local generator for this step is installed yet.' },
+      clips: { available: true },
+      voiceover: { available: false, reason: 'Kokoro not installed' },
+      music: { available: false },
+      soundEffects: { available: false },
+    };
+    const pricing = { imageCredits: 10, videoModelIds: ['gemini-omni-1.1-flash'], musicModelIds: null };
+    const directApi = api(state({ brief: 'A shoe ad', pricing, local, modes: { voiceover: 'local' } }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    const estimate = () => byTestId('studio-production-direct-estimate')?.textContent ?? '';
+    const before = estimate();
+    expect(byTestId('studio-production-direct-step-voiceover-local-reason')?.textContent).toBe(
+      'Not available locally: Kokoro not installed'
+    );
+    expect((byTestId('studio-production-direct-step-voiceover-local-btn') as HTMLButtonElement).disabled).toBe(true);
+    await click('studio-production-direct-step-clips-local-btn');
+    expect(estimate()).not.toBe(before);
+    expect(byTestId('studio-production-direct-local-steps')?.textContent).toContain('Animated clips');
+    expect(document.body.textContent).toContain('local steps run without asking');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, modes: { clips: 'local' } });
+  });
+
+  it('offers no local choice when main reports no availability', async () => {
+    await render(api(state()));
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-step-clips-local-btn')).toBeNull();
+  });
+
   it('offers no product photo for a short film', async () => {
     await render(api(state({ template: 'short_film', durationMs: 60_000 })));
     await click('studio-production-direct-btn');
