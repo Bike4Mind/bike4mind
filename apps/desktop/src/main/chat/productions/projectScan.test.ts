@@ -87,6 +87,9 @@ describe('scan read and skip rules', () => {
     expect(ignored('private.html')).toBe(true);
     expect(ignored('src/private.html')).toBe(false);
     expect(ignored('src/index.css')).toBe(false);
+    const malformed = gitignoreMatcher('[z-a].css\nsecrets/\n');
+    expect(malformed('secrets/key.css')).toBe(true);
+    expect(malformed('theme.css')).toBe(false);
     const globbed = gitignoreMatcher('**/index.html\n[Tt]heme.css\n');
     expect(globbed('index.html')).toBe(true);
     expect(globbed('public/index.html')).toBe(true);
@@ -169,6 +172,18 @@ describe('parsers', () => {
       colors: [],
       fontFamily: 'Lato',
     });
+  });
+
+  it('stays fast on adversarial page, stylesheet and config text', () => {
+    const fill = (unit: string) => unit.repeat(Math.ceil((256 * 1024) / unit.length));
+    const started = performance.now();
+    for (const unit of ['<meta ', '<link ', '<script ', '<a>x', '<title>', '<h1>']) parseHtml(fill(unit));
+    for (const unit of [':root ', ':root{', '/*', 'body{']) parseCssTheme(fill(unit));
+    parseCssTheme(`:root{${fill('--a')}}`);
+    parseTailwindConfig(fill('a'));
+    parseTailwindConfig(fill('fontFamily:{'));
+    parseReadme(fill('<!--'));
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('reads a Tailwind config', () => {

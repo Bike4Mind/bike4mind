@@ -131,7 +131,11 @@ export function gitignoreMatcher(text: string): (relativePath: string) => boolea
     const anchored = line.startsWith('/') || line.slice(0, -1).includes('/');
     line = line.replace(/^\/+/, '');
     if (!line) continue;
-    rules.push(new RegExp(`${anchored ? '^' : '(^|/)'}${globToRegExp(line)}(/.*)?$`));
+    try {
+      rules.push(new RegExp(`${anchored ? '^' : '(^|/)'}${globToRegExp(line)}(/.*)?$`));
+    } catch {
+      // A malformed class such as `[z-a]`, which matches nothing in git either.
+    }
   }
   return relativePath => {
     const path = relativePath.split(sep).join('/');
@@ -180,6 +184,19 @@ export function cleanText(value: string | undefined, max = TEXT_MAX): string | u
   return text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text;
 }
 
+/** `text` with every `open`...`close` span replaced; an unclosed `open` is left as is. Linear, unlike `[\s\S]*?`. */
+function stripBetween(text: string, open: string, close: string, replacement = ''): string {
+  let out = '';
+  let from = 0;
+  for (let start = text.indexOf(open); start !== -1; start = text.indexOf(open, from)) {
+    const end = text.indexOf(close, start + open.length);
+    if (end === -1) break;
+    out += text.slice(from, start) + replacement;
+    from = end + close.length;
+  }
+  return out + text.slice(from);
+}
+
 export function parsePackageJson(text: string): { name?: string; description?: string } {
   try {
     const parsed = JSON.parse(text) as { name?: unknown; description?: unknown };
@@ -193,7 +210,7 @@ export function parsePackageJson(text: string): { name?: string; description?: s
 
 /** The README's first heading and first prose paragraph; badges, code, lists and links' targets are dropped. */
 export function parseReadme(text: string): { title?: string; summary?: string } {
-  const withoutCode = text.replace(/```[\s\S]*?```/g, '\n\n').replace(/<!--[\s\S]*?-->/g, '');
+  const withoutCode = stripBetween(stripBetween(text, '```', '```', '\n\n'), '<!--', '-->');
   const title = cleanText(/^#\s+(.+)$/m.exec(withoutCode)?.[1]?.replace(/[*_`]/g, ''), 80);
   for (const block of withoutCode.split(/\n\s*\n/)) {
     const lines = block
@@ -220,11 +237,59 @@ const attribute = (tag: string, name: string): string | undefined =>
     .find(value => value !== undefined);
 
 function metaContent(html: string, key: string): string | undefined {
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const tag of html.match(/<meta\b[^<>]*>/gi) ?? []) {
     if ((attribute(tag, 'name') ?? attribute(tag, 'property'))?.toLowerCase() === key) return attribute(tag, 'content');
   }
   return undefined;
 }
+
+interface Element {
+  attributes: string;
+  inner: string;
+  start: number;
+  end: number;
+  tag: string;
+}
+
+/**
+ * Each closed `<tag ...>inner</tag>` of the given tags (a regex alternation), in order. The close tag is searched
+ * for separately so a run of unclosed tags stays linear, where a lazy `[\s\S]*?` match would go quadratic.
+ */
+function* elements(html: string, tags: string): Generator<Element, undefined> {
+  const opener = new RegExp(`<(${tags})\\b([^<>]*)>`, 'gi');
+  const unclosed = new Set<string>();
+  for (let match = opener.exec(html); match; match = opener.exec(html)) {
+    const tag = match[1]!.toLowerCase();
+    if (unclosed.has(tag)) continue;
+    const closer = new RegExp(`</${tag}>`, 'gi');
+    closer.lastIndex = opener.lastIndex;
+    const close = closer.exec(html);
+    if (!close) {
+      unclosed.add(tag);
+      continue;
+    }
+    yield {
+      tag,
+      attributes: match[2]!,
+      inner: html.slice(opener.lastIndex, close.index),
+      start: match.index,
+      end: closer.lastIndex,
+    };
+    opener.lastIndex = closer.lastIndex;
+  }
+}
+
+function stripElements(html: string, tags: string): string {
+  let out = '';
+  let from = 0;
+  for (const element of elements(html, tags)) {
+    out += html.slice(from, element.start);
+    from = element.end;
+  }
+  return out + html.slice(from);
+}
+
+const firstElementText = (html: string, tag: string): string | undefined => elements(html, tag).next().value?.inner;
 
 export interface PageFacts {
   title?: string;
@@ -237,23 +302,23 @@ export interface PageFacts {
 }
 
 export function parseHtml(html: string): PageFacts {
-  const body = html.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '');
+  const body = stripElements(html, 'script|style');
   const ctas: string[] = [];
-  for (const match of body.matchAll(/<(button|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
-    const isCta = match[1]!.toLowerCase() === 'button' || /class\s*=\s*["'][^"']*\b(btn|button|cta)/i.test(match[2]!);
-    const text = isCta ? cleanText(match[3], 40) : undefined;
+  for (const element of elements(body, 'button|a')) {
+    const isCta = element.tag === 'button' || /class\s*=\s*["'][^"']*\b(btn|button|cta)/i.test(element.attributes);
+    const text = isCta ? cleanText(element.inner, 40) : undefined;
     if (text && text.length > 1 && !ctas.includes(text)) ctas.push(text);
     if (ctas.length >= 4) break;
   }
-  const links = html.match(/<link\b[^>]*>/gi) ?? [];
+  const links = html.match(/<link\b[^<>]*>/gi) ?? [];
   const linkHref = (rel: RegExp) => {
     const tag = links.find(link => rel.test(attribute(link, 'rel') ?? ''));
     return tag ? attribute(tag, 'href') : undefined;
   };
   return {
-    title: cleanText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1], 80),
+    title: cleanText(firstElementText(html, 'title'), 80),
     description: cleanText(metaContent(html, 'description') ?? metaContent(html, 'og:description'), SUMMARY_MAX),
-    headline: cleanText(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(body)?.[1]),
+    headline: cleanText(firstElementText(body, 'h1')),
     ctas,
     ogImage: metaContent(html, 'og:image'),
     icon: linkHref(/(^|\s)(apple-touch-icon|icon)(\s|$)/i),
@@ -327,11 +392,16 @@ const FONT_FAMILY_VARIABLE = /^(?!.*(size|weight|height|spacing|style|feature|va
 
 /** Colours and the font from a stylesheet's `:root` / `@theme` variables and its body font. */
 export function parseCssTheme(css: string): { colors: string[]; fontFamily?: string } {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const text = stripBetween(css, '/*', '*/');
   const colors: Array<{ name: string; color: string }> = [];
   let fontFamily: string | undefined;
-  for (const block of text.matchAll(/(?::root|@theme)\b[^{]*\{([^}]*)\}/g)) {
-    for (const declaration of block[1]!.matchAll(/--([\w-]+)\s*:\s*([^;]+);?/g)) {
+  const opener = /(?::root|@theme)\b[^{}]{0,200}\{/g;
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const end = text.indexOf('}', opener.lastIndex);
+    if (end === -1) break;
+    const block = text.slice(opener.lastIndex, end);
+    opener.lastIndex = end + 1;
+    for (const declaration of block.matchAll(/(?<![\w-])--([\w-]+)\s*:\s*([^;]+);?/g)) {
       const [name, value] = [declaration[1]!, declaration[2]!];
       if (FONT_FAMILY_VARIABLE.test(name)) fontFamily ??= firstFontFamily(value);
       const color = hexColor(value);
@@ -339,7 +409,7 @@ export function parseCssTheme(css: string): { colors: string[]; fontFamily?: str
     }
   }
   if (!fontFamily) {
-    const body = /(?:^|[\s,}])(?:html|body|:root)\s*\{[^}]*?font-family\s*:\s*([^;}]+)/.exec(text);
+    const body = /(?:^|[\s,}])(?:html|body|:root)\s*\{[^{}]*?font-family\s*:\s*([^;}]+)/.exec(text);
     if (body) fontFamily = firstFontFamily(body[1]!);
   }
   return { colors: rankColors(colors), ...(fontFamily ? { fontFamily } : {}) };
@@ -348,11 +418,11 @@ export function parseCssTheme(css: string): { colors: string[]; fontFamily?: str
 /** Hex colours keyed by name and the first sans or display family from a Tailwind config. */
 export function parseTailwindConfig(source: string): { colors: string[]; fontFamily?: string } {
   const colors: Array<{ name: string; color: string }> = [];
-  for (const match of source.matchAll(/['"]?([\w-]+)['"]?\s*:\s*['"](#[0-9a-fA-F]{3,8})['"]/g)) {
+  for (const match of source.matchAll(/['"]?(?<![\w-])([\w-]+)['"]?\s*:\s*['"](#[0-9a-fA-F]{3,8})['"]/g)) {
     const color = hexColor(match[2]!);
     if (color) colors.push({ name: match[1]!, color });
   }
-  const fonts = /fontFamily\s*:\s*\{([\s\S]*?)\}/.exec(source)?.[1];
+  const fonts = /fontFamily\s*:\s*\{([^{}]*)\}/.exec(source)?.[1];
   const family = fonts ? /\[\s*['"]([^'"]+)['"]/.exec(fonts)?.[1] : undefined;
   const fontFamily = family ? firstFontFamily(family) : undefined;
   return { colors: rankColors(colors), ...(fontFamily ? { fontFamily } : {}) };
