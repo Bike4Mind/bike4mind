@@ -2,7 +2,8 @@ import Box from '@mui/joy/Box';
 import ListDivider from '@mui/joy/ListDivider';
 import ListItemDecorator from '@mui/joy/ListItemDecorator';
 import MenuItem from '@mui/joy/MenuItem';
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
+import type { MenuActions } from '@mui/joy/Menu';
+import { useCallback, useRef, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
 import {
   CHAT_SESSION_EXPORT_FORMAT_LABELS,
   CHAT_SESSION_EXPORT_FORMATS,
@@ -28,6 +29,31 @@ export const COPY_MARKDOWN_SHORTCUT = 'K';
 type KeyEvent = ReactKeyboardEvent<HTMLElement> & { defaultMuiPrevented?: boolean };
 
 /**
+ * Puts the menu's own highlight, and so focus, on Word each time the menu swaps to its Export view. After the
+ * swap Joy's list drops its highlight and refocuses the first row, which is the back row, so focusing Word
+ * directly loses to it however it is timed. `onItemsChange` runs in the same update as that reset, before
+ * the user can have pressed a key, and Joy's own Home then ArrowDown actions land on the row after the back
+ * row. Pass `actions` and `onItemsChange` to the `Menu` that renders SessionExportMenuItems.
+ */
+export function useExportViewFocus(view: 'main' | 'export') {
+  const actions = useRef<MenuActions>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const onItemsChange = useCallback(() => {
+    if (viewRef.current !== 'export') return;
+    for (const key of ['Home', 'ArrowDown']) {
+      // The list's key actions are the public way to move its highlight; the enum behind `type` is not exported.
+      actions.current?.dispatch({
+        type: 'list:keyDown',
+        key,
+        event: new KeyboardEvent('keydown', { key }),
+      } as unknown as Parameters<MenuActions['dispatch']>[0]);
+    }
+  }, []);
+  return { actions, onItemsChange };
+}
+
+/**
  * Left arrow or Escape on the back row goes back a view instead of closing the menu; marked handled so
  * Joy's own key handling stays out.
  */
@@ -41,7 +67,7 @@ export function onExportBackKeyDown(event: KeyEvent, onBack: (event: SyntheticEv
 
 /**
  * The Export view of a session menu, shown in place of the main items (Joy has no nested menu) by both the
- * sidebar row menu and the chat header menu. Focus lands on Word, the format most people want.
+ * sidebar row menu and the chat header menu. Focus lands on Word, the format most people want; see useExportViewFocus.
  */
 export function SessionExportMenuItems({
   onBack,
@@ -50,31 +76,9 @@ export function SessionExportMenuItems({
   onBack: (event: SyntheticEvent) => void;
   onExport: (format: ChatSessionExportFormat) => void;
 }) {
-  const first = useRef<HTMLDivElement>(null);
-  const back = useRef<HTMLDivElement>(null);
-  // Joy's list moves focus to the first row after every items change, a few ms after a frame callback; the
-  // second pass wins that race, but never overrides a format the user has already moved to.
-  useEffect(() => {
-    const focusWord = () => {
-      const word = first.current;
-      if (!word) return;
-      const active = document.activeElement;
-      const movedOn =
-        active && word.closest('[role="menu"]')?.contains(active) && active !== back.current && active !== word;
-      if (!movedOn) word.focus();
-    };
-    const frame = requestAnimationFrame(focusWord);
-    const timer = window.setTimeout(focusWord, 80);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-    };
-  }, []);
-
   return (
     <>
       <MenuItem
-        ref={back}
         onClick={onBack}
         onKeyDown={event => onExportBackKeyDown(event, onBack)}
         data-testid="chat-export-back-btn"
@@ -88,7 +92,6 @@ export function SessionExportMenuItems({
       {CHAT_SESSION_EXPORT_FORMATS.map(format => (
         <MenuItem
           key={format}
-          ref={format === 'docx' ? first : undefined}
           onClick={() => onExport(format)}
           data-testid={`chat-export-${format}-btn`}
           data-shortcut={EXPORT_SHORTCUTS[format]}
