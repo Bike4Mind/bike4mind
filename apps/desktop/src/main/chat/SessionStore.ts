@@ -798,8 +798,14 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : null;
     session.studioWorkspaceId = family?.workspaceId ?? session.id;
     session.studioRootSessionId = family?.rootSessionId ?? session.id;
-    await this.write(directory, session);
+    // Recorded before the write so the launch scan can never see this file without knowing it is open.
     if (session.temporary) this.createdTemporary.set(session.id, directory);
+    try {
+      await this.write(directory, session);
+    } catch (error) {
+      this.createdTemporary.delete(session.id);
+      throw error;
+    }
     return summarizeSession(session);
   }
 
@@ -1093,7 +1099,11 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return (await this.indexedSummaries(directory)).filter(summary => summary.temporary).map(summary => summary.id);
   }
 
-  /** Deletes this run's temporary chats that live in another account's folder than the signed-in one. */
+  /**
+   * Deletes this run's temporary chats that live in another account's folder than the signed-in one.
+   * `deleteSession` refuses another account's scope, so only the files are removed here; a temporary
+   * chat has no history entry to clear.
+   */
   async removeTemporaryInOtherScopes(): Promise<void> {
     const current = await this.directoryFor(true).catch(() => null);
     for (const [id, directory] of [...this.createdTemporary]) {
