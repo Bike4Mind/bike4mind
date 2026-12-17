@@ -101,46 +101,47 @@ function MarkdownImage({ src, alt, ...props }: ComponentProps<'img'>) {
   );
 }
 
-function buildComponents(mode: 'light' | 'dark'): Components {
-  return {
-    // The fence draws its own container, so react-markdown's <pre> would only nest a second
-    // one around it - and a <div> inside a <pre> is not valid content either.
-    pre: ({ children }) => <>{children}</>,
-
-    code({ node, className, children, ref: _ref, ...props }: CodeProps) {
-      if (isInline(node)) {
-        return (
-          <code {...props} data-testid="chat-markdown-inline-code">
-            {children}
-          </code>
-        );
-      }
-      const language = /language-(\w+)/.exec(className ?? '')?.[1] ?? UNKNOWN_LANGUAGE;
-      // An empty fence has no children at all.
-      const code = String(children ?? '').replace(/\n$/, '');
-      // An empty mermaid fence has nothing to draw, so it stays the empty code block it was.
-      if (language === 'mermaid' && code.trim() !== '') return <MermaidFence code={code} mode={mode} />;
-      return <CodeBlock code={code} language={language} mode={mode} />;
-    },
-
-    img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
-
-    // A reply cannot write a span (raw HTML is never parsed, see above), so this is rehypeFilePaths' marker.
-    span({ node, children, ...props }) {
-      const citation = node?.properties?.[CITATION_PROPERTY];
-      if (typeof citation === 'string') return <CitationMarker numbers={citation}>{children}</CitationMarker>;
-      const path = node?.properties?.[FILE_PATH_PROPERTY];
-      if (typeof path === 'string') return <FilePathLink path={path}>{children}</FilePathLink>;
-      return <span {...props}>{children}</span>;
-    },
-
-    // The same link a prompt draws, so the two open, and look, the same way. Bare urls arrive
-    // here as links too: remark-gfm's autolink literals turn them into ordinary `a` nodes.
-    a: ({ node: _node, ref: _ref, target: _target, ...props }) => (
-      <ExternalLink {...props} testId="chat-markdown-link" />
-    ),
-  };
+/** Reads the theme itself so COMPONENTS stays one value: a new `code` type would remount every fence. */
+function FencedCode({ code, language }: { code: string; language: string }) {
+  const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
+  // An empty mermaid fence has nothing to draw, so it stays the empty code block it was.
+  if (language === 'mermaid' && code.trim() !== '') return <MermaidFence code={code} mode={mode} />;
+  return <CodeBlock code={code} language={language} mode={mode} />;
 }
+
+const COMPONENTS: Components = {
+  // The fence draws its own container, so react-markdown's <pre> would only nest a second
+  // one around it - and a <div> inside a <pre> is not valid content either.
+  pre: ({ children }) => <>{children}</>,
+
+  code({ node, className, children, ref: _ref, ...props }: CodeProps) {
+    if (isInline(node)) {
+      return (
+        <code {...props} data-testid="chat-markdown-inline-code">
+          {children}
+        </code>
+      );
+    }
+    const language = /language-(\w+)/.exec(className ?? '')?.[1] ?? UNKNOWN_LANGUAGE;
+    // An empty fence has no children at all.
+    return <FencedCode code={String(children ?? '').replace(/\n$/, '')} language={language} />;
+  },
+
+  img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
+
+  // A reply cannot write a span (raw HTML is never parsed, see above), so this is rehypeFilePaths' marker.
+  span({ node, children, ...props }) {
+    const citation = node?.properties?.[CITATION_PROPERTY];
+    if (typeof citation === 'string') return <CitationMarker numbers={citation}>{children}</CitationMarker>;
+    const path = node?.properties?.[FILE_PATH_PROPERTY];
+    if (typeof path === 'string') return <FilePathLink path={path}>{children}</FilePathLink>;
+    return <span {...props}>{children}</span>;
+  },
+
+  // The same link a prompt draws, so the two open, and look, the same way. Bare urls arrive
+  // here as links too: remark-gfm's autolink literals turn them into ordinary `a` nodes.
+  a: ({ node: _node, ref: _ref, target: _target, ...props }) => <ExternalLink {...props} testId="chat-markdown-link" />,
+};
 
 /**
  * One round's prose, as markdown.
@@ -159,8 +160,6 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
   text: string;
   streaming?: boolean;
 }) {
-  const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
-  const components = useMemo(() => buildComponents(mode), [mode]);
   const options = useMemo(() => ({ streaming }), [streaming]);
   // Only a reply still being written can have a `$$` block that is about to close.
   const { head, tail } = useMemo(() => {
@@ -174,7 +173,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
   return (
     <ReplyRenderOptionsContext.Provider value={options}>
       <Box ref={rootRef} sx={markdownSx} data-testid="chat-markdown">
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>
           {markdown}
         </ReactMarkdown>
         {tail && (

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { CssVarsProvider } from '@mui/joy/styles';
+import { CssVarsProvider, useColorScheme } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -214,6 +214,35 @@ describe('MermaidFence', () => {
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
     root = createRoot(container);
+  });
+});
+
+describe('a drawn fence in a reply across a theme switch', () => {
+  it('keeps an opened Source open and redraws in the new colors', async () => {
+    let setMode: ReturnType<typeof useColorScheme>['setMode'] = () => {};
+    function ModeHandle() {
+      setMode = useColorScheme().setMode;
+      return null;
+    }
+    await act(async () =>
+      root.render(
+        <CssVarsProvider defaultMode="light">
+          <ModeHandle />
+          <ReplyMarkdown text={'```mermaid\n' + SOURCE + '\n```'} />
+        </CssVarsProvider>
+      )
+    );
+    const details = one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+
+    await act(async () => setMode('dark'));
+
+    expect(one('chat-markdown-mermaid-source')).toBe(details);
+    expect(details.open).toBe(true);
+    expect(renderMermaidDiagram.mock.calls.map(([, mode]) => mode)).toEqual(['light', 'dark']);
   });
 });
 

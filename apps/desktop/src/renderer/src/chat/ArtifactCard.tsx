@@ -75,7 +75,7 @@ export const SOURCE_ONLY_NOTE: Record<string, string> = {
 /**
  * Why a diagram that WAS going to be drawn is showing its source instead. Separate from
  * SOURCE_ONLY_NOTE because the type is a rendered one: something specific went wrong, and
- * "open it in the web app" is only the right advice for one of the two reasons.
+ * "open it in the web app" is only the right advice for one of these reasons.
  */
 export const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
   invalid: 'This diagram could not be drawn - mermaid could not read its source.',
