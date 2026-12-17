@@ -4,7 +4,9 @@ import { currentBillingPayer } from '../main/account/billingPayer';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
+import { createMessageSearchPreference, type MessageSearchPreference } from '../main/chat/messageSearchPreference';
 import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
+import { resolveMessageSearch } from '@shared/messageSearch';
 import { clientScreenCapturer } from './clientScreenCapturer';
 import { HostRuntime } from './HostRuntime';
 import { detectNativePieces, type NativePieces } from './nativePieces';
@@ -56,9 +58,10 @@ export type AppMachineTools = Omit<HostMachineTools, 'simulator' | 'screen' | 'c
 export type OptionalHostPieces = {
   /**
    * A store that fails to open leaves history off rather than failing the host. `changed` is the
-   * index's change signal; the host fans it out to its clients.
+   * index's change signal; the host fans it out to its clients. `messagesEnabled` is the app-wide
+   * "search message text" preference, which gates capturing chat messages.
    */
-  history?(changed: () => void): NonNullable<HostCollaborators['history']>;
+  history?(changed: () => void, messagesEnabled: () => boolean): NonNullable<HostCollaborators['history']>;
   /** Offered only where the simulator toolchain exists. */
   simulator?: NonNullable<HostMachineTools['simulator']>;
   /** True when node-pty can be found; see NativePieceProbes.resolvePty. */
@@ -98,6 +101,7 @@ export type ComposedHost = {
   readonly attachments: AttachmentStore;
   readonly models: ModelCatalog;
   readonly history: HostCollaborators['history'];
+  readonly messageSearch: MessageSearchPreference;
   /** Stops the server, the runtime's work, the uploads and the permission stack, in that order. */
   dispose(): void;
 };
@@ -118,12 +122,16 @@ function availableCapabilities(
   });
 }
 
-function openHistory(options: ComposeHostOptions, changed: () => void): HostCollaborators['history'] {
+function openHistory(
+  options: ComposeHostOptions,
+  changed: () => void,
+  messagesEnabled: () => boolean
+): HostCollaborators['history'] {
   const create = options.optional?.history;
   if (!create) return undefined;
   // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
   try {
-    return create(changed);
+    return create(changed, messagesEnabled);
   } catch (err) {
     options.logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
     return undefined;
@@ -160,7 +168,13 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const clientRequests = new ClientRequestRouter();
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
-  const history = openHistory(options, () => events.historyChanged?.());
+  const messageSearch = createMessageSearchPreference(environment.dataDirectory);
+  void messageSearch.load();
+  const history = openHistory(
+    options,
+    () => events.historyChanged?.(),
+    () => resolveMessageSearch(messageSearch.current().messageSearch)
+  );
   const runtime = new HostRuntime({
     environment,
     events,
@@ -208,6 +222,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     attachments,
     models,
     history,
+    messageSearch,
     dispose: () => {
       server.dispose();
       runtime.service.dispose();

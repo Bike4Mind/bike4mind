@@ -19,12 +19,21 @@ const session = (enabled: boolean): ChatSession => ({
   messages: [{ id: 'u', role: 'user', content: 'Find the moon password=secret-value', createdAt: 'x' }],
 });
 
+const on = () => true;
+
 describe('LocalHistory', () => {
   it('is opt-in, captures typed pages, redacts secrets, searches offline, and clears all rows', async () => {
-    const history = new LocalHistory(join(await mkdtemp(join(tmpdir(), 'b4m-history-')), 'history.sqlite'));
-    history.captureSession(session(false));
-    expect(history.state()).toEqual({ entries: 0 });
+    let messages = false;
+    const history = new LocalHistory(
+      join(await mkdtemp(join(tmpdir(), 'b4m-history-')), 'history.sqlite'),
+      undefined,
+      undefined,
+      () => messages
+    );
     history.captureSession(session(true));
+    expect(history.state()).toEqual({ entries: 0 });
+    messages = true;
+    history.captureSession(session(false));
     history.capturePage('s', {
       url: 'https://example.com/page?token=secret',
       title: 'Example',
@@ -45,7 +54,7 @@ describe('LocalHistory', () => {
   it('never reveals one account scope to another', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-history-scope-')), 'history.sqlite');
     let scope = 'account-a';
-    const history = new LocalHistory(path, () => scope);
+    const history = new LocalHistory(path, () => scope, undefined, on);
     history.captureSession({
       ...session(true),
       title: 'Private alpha',
@@ -66,7 +75,7 @@ describe('LocalHistory', () => {
   it('clears and removes only the current scope, and redacts titles', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-history-clear-')), 'history.sqlite');
     let scope = 'account-a';
-    const history = new LocalHistory(path, () => scope);
+    const history = new LocalHistory(path, () => scope, undefined, on);
     history.captureSession({ ...session(true), title: 'deploy api_key=sk_live_ABCDEF1234567890' });
     expect(JSON.stringify(history.search('deploy'))).not.toContain('sk_live_ABCDEF1234567890');
     scope = 'account-b';
@@ -89,7 +98,7 @@ describe('LocalHistory', () => {
   });
   it('uses semantic fallback without duplicating lexical hits, and stays scoped while signed out', () => {
     let scope: string | null = 'account-a';
-    const history = new LocalHistory(':memory:', () => scope);
+    const history = new LocalHistory(':memory:', () => scope, undefined, on);
     history.captureSession({
       ...session(true),
       id: 'partial',
@@ -118,7 +127,7 @@ describe('LocalHistory', () => {
   });
 
   it('returns no results for blank queries and consistently caps lexical plus fallback results', () => {
-    const history = new LocalHistory(':memory:');
+    const history = new LocalHistory(':memory:', undefined, undefined, on);
     for (let index = 0; index < 110; index += 1) {
       history.captureSession({ ...session(true), id: String(index) });
     }
@@ -140,7 +149,7 @@ describe('LocalHistory', () => {
       PRAGMA user_version = ${version};`);
     database.close();
     let scope: string | null = 'account-b';
-    const history = new LocalHistory(path, () => scope);
+    const history = new LocalHistory(path, () => scope, undefined, on);
     expect(history.state()).toEqual({ entries: 0 });
     expect(history.search('moon')).toEqual([]);
     scope = null;
@@ -152,7 +161,7 @@ describe('LocalHistory', () => {
     history.close();
     const migrated = new DatabaseSync(path);
     expect(migrated.prepare("SELECT scope FROM entries WHERE id = 'session:s'").get()?.scope).toBe('');
-    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     migrated.close();
   });
 
@@ -181,7 +190,7 @@ describe('LocalHistory', () => {
     retried.close();
   });
   it('replaces snapshots at the sanitized page URL per session and removes all of a deleted session', () => {
-    const history = new LocalHistory(':memory:');
+    const history = new LocalHistory(':memory:', undefined, undefined, on);
     const page = {
       url: 'https://user:password@example.com/page?token=private#secret',
       title: 'Example',
@@ -209,7 +218,7 @@ describe('LocalHistory', () => {
   });
   it('rejects stale captures and deletes only the captured namespace after an account changes', () => {
     let scope = 'account-a';
-    const history = new LocalHistory(':memory:', () => scope);
+    const history = new LocalHistory(':memory:', () => scope, undefined, on);
     const expected = history.scopeKey();
     history.captureSession(session(true), expected);
     scope = 'account-b';
@@ -222,14 +231,22 @@ describe('LocalHistory', () => {
     expect(history.state()).toEqual({ entries: 0 });
     history.close();
   });
-  it('notifies search subscribers after captures, removals and clears', () => {
+  it('notifies search subscribers once per burst of captures, and at once on removals and clears', () => {
+    vi.useFakeTimers();
     const changed = vi.fn();
-    const history = new LocalHistory(':memory:', () => 'account-a', changed);
+    let messages = false;
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'account-a',
+      changed,
+      () => messages
+    );
     try {
-      history.captureSession(session(false));
-      expect(changed).not.toHaveBeenCalled();
       history.captureSession(session(true));
-      expect(changed).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(changed).not.toHaveBeenCalled();
+      messages = true;
+      history.captureSession(session(true));
       history.capturePage('s', {
         url: 'https://example.com/page',
         title: 'A page',
@@ -239,13 +256,23 @@ describe('LocalHistory', () => {
         claims: [],
         truncated: false,
       });
-      expect(changed).toHaveBeenCalledTimes(2);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(499);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(changed).toHaveBeenCalledTimes(1);
+      history.captureSession(session(true));
       history.removeSession('s');
-      expect(changed).toHaveBeenCalledTimes(3);
+      expect(changed).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1000);
+      expect(changed).toHaveBeenCalledTimes(2);
       history.clear();
+      expect(changed).toHaveBeenCalledTimes(3);
+      history.removeKind('session');
       expect(changed).toHaveBeenCalledTimes(4);
     } finally {
       history.close();
+      vi.useRealTimers();
     }
   });
 });
