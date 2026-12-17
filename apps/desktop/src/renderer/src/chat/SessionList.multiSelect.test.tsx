@@ -328,13 +328,18 @@ describe('SessionList multi-select', () => {
     expect(row('s1').getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('opens a bulk menu of only Pin, Archive and Delete from a right-click or the menu button', async () => {
+  it('opens a batch menu of Archive, Move, Clear selection and Delete, without Pin, from a right-click or the menu button', async () => {
     await mount();
     await clickRow('s1', PRIMARY);
     await clickRow('s2', PRIMARY);
 
     await openBulkMenuByRightClick('s2');
-    expect(menuItems()).toEqual(['chat-bulk-pin-btn', 'chat-bulk-archive-btn', 'chat-bulk-delete-btn']);
+    expect(menuItems()).toEqual([
+      'chat-bulk-archive-btn',
+      'chat-bulk-move-btn',
+      'chat-bulk-clear-btn',
+      'chat-bulk-delete-btn',
+    ]);
     expect(query('chat-bulk-delete-btn')?.className).toContain('colorDanger');
     act(() => {
       document
@@ -344,7 +349,12 @@ describe('SessionList multi-select', () => {
     await settle();
 
     await openRowMenu('s1');
-    expect(menuItems()).toEqual(['chat-bulk-pin-btn', 'chat-bulk-archive-btn', 'chat-bulk-delete-btn']);
+    expect(menuItems()).toEqual([
+      'chat-bulk-archive-btn',
+      'chat-bulk-move-btn',
+      'chat-bulk-clear-btn',
+      'chat-bulk-delete-btn',
+    ]);
   });
 
   it('keeps the single-row menu on a row outside the selection', async () => {
@@ -356,28 +366,57 @@ describe('SessionList multi-select', () => {
     expect(query('chat-delete-session-btn')).not.toBeNull();
   });
 
-  it('bulk Pin pins every selected session, then clears the selection', async () => {
-    await mount();
-    await clickRow('s1', PRIMARY);
-    await clickRow('s3', PRIMARY);
-    await openRowMenu('s1');
-    expect(query('chat-bulk-pin-btn')?.textContent).toContain('Pin');
-    act(() => query('chat-bulk-pin-btn')?.click());
-    await settle();
-    expect(onTogglePin.mock.calls.map(([session]) => session.id)).toEqual(['s1', 's3']);
-    expect(selectedIds()).toEqual([]);
-  });
-
-  it('offers Unpin when every selected session is pinned', async () => {
-    const pinned = [summary('s1', 'One', { pinned: true }), summary('s2', 'Two', { pinned: true }), SESSIONS[2]];
-    await mount(pinned);
+  it('labels the batch items with the counts and moves only chats a section can take', async () => {
+    const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+    await mount([summary('s1', 'One', { pinned: true }), ...SESSIONS.slice(1)], null, {
+      userSections: { sections: [{ id: 'w', name: 'Work' }], assignments: {} },
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany,
+        createWith: async () => [],
+      },
+    });
     await clickRow('s1', PRIMARY);
     await clickRow('s2', PRIMARY);
-    await openRowMenu('s1');
-    expect(query('chat-bulk-pin-btn')?.textContent).toContain('Unpin');
-    act(() => query('chat-bulk-pin-btn')?.click());
+    await clickRow('s3', PRIMARY);
+    await openRowMenu('s2');
+    expect(query('chat-bulk-archive-btn')?.textContent).toContain('Archive 3 chats');
+    expect(query('chat-bulk-move-btn')?.textContent).toContain('Move 2 to section');
+    expect(query('chat-bulk-delete-btn')?.textContent).toContain('Delete 3 chats');
+    expect(query('chat-bulk-clear-btn')?.getAttribute('data-shortcut')).toBeNull();
+
+    act(() => query('chat-bulk-move-btn')?.click());
     await settle();
-    expect(onTogglePin.mock.calls.map(([session]) => session.id).sort()).toEqual(['s1', 's2']);
+    act(() => query('chat-move-to-section-btn')?.click());
+    await settle();
+    expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s2', 's3'], 'w');
+  });
+
+  it('dropping a selected row on a section moves the whole selection', async () => {
+    const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+    await mount(SESSIONS, null, {
+      userSections: { sections: [{ id: 'w', name: 'Work' }], assignments: { s4: 'w' } },
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany,
+        createWith: async () => [],
+      },
+    });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { getData: () => 's1', types: [] } });
+    act(() => {
+      row('s4').dispatchEvent(drop);
+    });
+    await settle();
+    expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2'], 'w');
   });
 
   it('bulk Archive archives every selected session', async () => {
@@ -387,7 +426,7 @@ describe('SessionList multi-select', () => {
     await openRowMenu('s3');
     act(() => query('chat-bulk-archive-btn')?.click());
     await settle();
-    expect(onToggleArchived.mock.calls.map(([session]) => session.id)).toEqual(['s2', 's3', 's4']);
+    expect(onToggleArchived.mock.calls.map(([session]) => session.id).sort()).toEqual(['s2', 's3', 's4']);
     expect(selectedIds()).toEqual([]);
   });
 

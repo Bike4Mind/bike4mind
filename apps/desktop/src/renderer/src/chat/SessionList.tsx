@@ -104,8 +104,7 @@ import { summaryHostId } from '../host/sessionDirectory';
 import { HostBadge, HostListPlaceholder, HostProjectFrame, HostStaleNote } from './HostBadge';
 import { HostNewMenu } from './HostNewMenu';
 import type { HostListingState } from './useChat';
-import { sessionCapabilities, useHostSessionCapabilities } from '../host/sessionCapabilities';
-import { hostRegistry } from '../host/hostRegistry';
+import { useHostSessionCapabilities } from '../host/sessionCapabilities';
 import { isMac } from './platform';
 import { BulkDeleteDialog } from './BulkDeleteDialog';
 import { SelectionBar, type SelectionBusy } from './SelectionBar';
@@ -397,8 +396,12 @@ interface RowActions {
   select: (sessionId: string, modifiers?: RowClickModifiers) => void;
   /** Puts the row in the multi-selection, or takes it out. */
   toggleSelected: (sessionId: string) => void;
-  bulkPin: () => void;
   bulkArchive: () => void;
+  /** Moves every selected chat a section can take; null takes them out of their sections. */
+  batchMove: (sectionId: string | null) => void;
+  /** Opens the name dialog for a section the selected chats will be moved into. */
+  batchNewSection: () => void;
+  clearSelection: () => void;
   /** Absent leaves Delete out of the bulk menu. */
   bulkDelete?: () => void;
   remove: (sessionId: string) => void;
@@ -444,24 +447,27 @@ interface RowProps extends NestProps {
   checked?: boolean;
   /** One of two or more selected rows, whose menu then acts on all of them. */
   bulk?: boolean;
-  /** Every selected session is pinned, so the bulk menu offers Unpin. */
-  bulkUnpin?: boolean;
+  /** How many chats are selected, for the bulk menu's labels. */
+  batchCount?: number;
+  /** Selected chats a section can take (not pinned, not archived); Move is disabled at 0. */
+  batchMovable?: number;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
   bulkUnarchive?: boolean;
 }
 
 /** Shown in place of the main menu items, not as a flyout: Joy has no nested menu. */
 function MoveToItems({
-  session,
   userSections,
   sectionId,
-  actions,
+  onPick,
+  onNew,
   onBack,
 }: {
-  session: ChatSessionSummary;
   userSections: readonly SidebarSection[];
   sectionId: string | undefined;
-  actions: RowActions;
+  /** Null takes the chat out of its section. */
+  onPick: (sectionId: string | null) => void;
+  onNew: () => void;
   onBack: (event: SyntheticEvent) => void;
 }) {
   const current = userSections.find(section => section.id === sectionId);
@@ -478,7 +484,7 @@ function MoveToItems({
         <MenuItem
           key={section.id}
           selected={section.id === sectionId}
-          onClick={() => actions.moveToSection(session.id, section.id)}
+          onClick={() => onPick(section.id)}
           data-testid="chat-move-to-section-btn"
           data-section-id={section.id}
         >
@@ -487,13 +493,13 @@ function MoveToItems({
         </MenuItem>
       ))}
       {current && (
-        <MenuItem onClick={() => actions.moveToSection(session.id, null)} data-testid="chat-move-remove-btn">
+        <MenuItem onClick={() => onPick(null)} data-testid="chat-move-remove-btn">
           <ListItemDecorator />
           Remove from {current.name}
         </MenuItem>
       )}
       {userSections.length > 0 && <ListDivider />}
-      <MenuItem onClick={() => actions.requestNewSection(session.id)} data-testid="chat-move-new-section-btn">
+      <MenuItem onClick={onNew} data-testid="chat-move-new-section-btn">
         <ListItemDecorator>
           <PlusIcon />
         </ListItemDecorator>
@@ -503,21 +509,42 @@ function MoveToItems({
   );
 }
 
-function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: boolean; actions: RowActions }) {
+function BulkItems({
+  count,
+  movable,
+  unarchive,
+  actions,
+  onMove,
+}: {
+  count: number;
+  movable: number;
+  unarchive: boolean;
+  actions: RowActions;
+  onMove: (event: SyntheticEvent) => void;
+}) {
   return (
     <>
-      <MenuItem onClick={actions.bulkPin} data-testid="chat-bulk-pin-btn" data-shortcut="P" aria-keyshortcuts="P">
-        <Box sx={{ flex: 1 }}>{unpin ? 'Unpin' : 'Pin'}</Box>
-        <MenuShortcut letter="P" />
-      </MenuItem>
       <MenuItem
         onClick={actions.bulkArchive}
         data-testid="chat-bulk-archive-btn"
         data-shortcut="A"
         aria-keyshortcuts="A"
       >
-        <Box sx={{ flex: 1 }}>{unarchive ? 'Unarchive' : 'Archive'}</Box>
+        <Box sx={{ flex: 1 }}>{`${unarchive ? 'Unarchive' : 'Archive'} ${count} chats`}</Box>
         <MenuShortcut letter="A" />
+      </MenuItem>
+      <MenuItem
+        onClick={onMove}
+        disabled={movable === 0}
+        data-testid="chat-bulk-move-btn"
+        data-shortcut="M"
+        aria-keyshortcuts="M"
+      >
+        <Box sx={{ flex: 1 }}>{`Move ${movable} to section`}</Box>
+        <MenuShortcut letter="M" />
+      </MenuItem>
+      <MenuItem onClick={actions.clearSelection} data-testid="chat-bulk-clear-btn">
+        Clear selection
       </MenuItem>
       {actions.bulkDelete && (
         <>
@@ -529,7 +556,7 @@ function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: b
             data-shortcut="D"
             aria-keyshortcuts="D"
           >
-            <Box sx={{ flex: 1 }}>Delete</Box>
+            <Box sx={{ flex: 1 }}>{`Delete ${count} chats`}</Box>
             <MenuShortcut letter="D" />
           </MenuItem>
         </>
@@ -664,7 +691,8 @@ const SessionRow = memo(function SessionRow({
   selecting = false,
   checked = false,
   bulk = false,
-  bulkUnpin = false,
+  batchCount = 0,
+  batchMovable = 0,
   bulkUnarchive = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -763,8 +791,28 @@ const SessionRow = memo(function SessionRow({
                 onKeyDown={onMenuShortcutKeyDown}
                 sx={{ minWidth: 200 }}
               >
-                {bulk ? (
-                  <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
+                {bulk && menuView === 'move' ? (
+                  <MoveToItems
+                    userSections={userSections}
+                    sectionId={undefined}
+                    onPick={actions.batchMove}
+                    onNew={actions.batchNewSection}
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                  />
+                ) : bulk ? (
+                  <BulkItems
+                    count={batchCount}
+                    movable={batchMovable}
+                    unarchive={bulkUnarchive}
+                    actions={actions}
+                    onMove={event => {
+                      keepMenuOpen(event);
+                      setMenuView('move');
+                    }}
+                  />
                 ) : menuView === 'export' ? (
                   <SessionExportMenuItems
                     onBack={event => {
@@ -775,10 +823,10 @@ const SessionRow = memo(function SessionRow({
                   />
                 ) : menuView === 'move' ? (
                   <MoveToItems
-                    session={session}
                     userSections={userSections}
                     sectionId={sectionId}
-                    actions={actions}
+                    onPick={next => actions.moveToSection(session.id, next)}
+                    onNew={() => actions.requestNewSection(session.id)}
                     onBack={event => {
                       keepMenuOpen(event);
                       setMenuView('main');
@@ -1667,8 +1715,8 @@ export function SessionList({
     );
   };
 
-  const moveSelected = (sectionId: string) => {
-    const ids = movableIds.filter(id => sectionOf(userSections, id) !== sectionId);
+  const moveSelected = (sectionId: string | null) => {
+    const ids = movableIds.filter(id => (sectionOf(userSections, id) ?? null) !== sectionId);
     void runBatch('move', 'move', ids, () => sectionActions.moveMany(ids, sectionId));
   };
 
@@ -1680,8 +1728,12 @@ export function SessionList({
     );
   };
 
+  const requestBatchSection = () => setNameRequest({ kind: 'create', sessionIds: movableIds });
+
   const latest = {
     archiveSelected,
+    moveSelected,
+    requestBatchSection,
     ordered,
     collapsed,
     activeId,
@@ -1706,20 +1758,6 @@ export function SessionList({
   target.current = latest;
 
   const bulk = selection.size > 1;
-  const [allSelectedPinned, allSelectedArchived] = useMemo(() => {
-    if (selection.size < 2) return [false, false];
-    let found = false;
-    let pinned = true;
-    let archived = true;
-    // `ordered` leaves out the Archived block, whose rows can be selected too.
-    for (const session of [...ordered, ...sections.archived]) {
-      if (!selection.has(session.id)) continue;
-      found = true;
-      pinned &&= !!session.pinned;
-      archived &&= !!session.archived;
-    }
-    return [found && pinned, found && archived];
-  }, [ordered, sections.archived, selection]);
 
   const selecting = selection.size > 0;
   useEffect(() => {
@@ -1765,18 +1803,10 @@ export function SessionList({
         target.current.onSelect(sessionId);
       },
       toggleSelected,
-      bulkPin: () => {
-        const chosen = selectedSessions();
-        const pin = !chosen.every(session => session.pinned);
-        const hosts = hostRegistry.entries();
-        for (const session of chosen) {
-          if (!!session.pinned === pin) continue;
-          if (!sessionCapabilities({ hostId: summaryHostId(session) }, hosts).sessionActions) continue;
-          target.current.onTogglePin(session);
-        }
-        clearSelection();
-      },
       bulkArchive: () => target.current.archiveSelected(),
+      batchMove: sectionId => target.current.moveSelected(sectionId),
+      batchNewSection: () => target.current.requestBatchSection(),
+      clearSelection,
       ...(canDeleteMany
         ? {
             bulkDelete: () => {
@@ -1815,8 +1845,9 @@ export function SessionList({
       selecting,
       checked: chosen,
       bulk: bulk && chosen,
-      bulkUnpin: allSelectedPinned && chosen,
-      bulkUnarchive: allSelectedArchived && chosen,
+      batchCount: selection.size,
+      batchMovable: movableIds.length,
+      bulkUnarchive: selectionAllArchived && chosen,
     };
   };
 
@@ -1963,7 +1994,8 @@ export function SessionList({
     event.preventDefault();
     event.stopPropagation();
     actions.drag(null);
-    if (sectionOf(userSections, sessionId) !== sectionId) moveSession(sessionId, sectionId);
+    if (selection.has(sessionId) && selection.size > 1) moveSelected(sectionId);
+    else if (sectionOf(userSections, sessionId) !== sectionId) moveSession(sessionId, sectionId);
   };
 
   // Anywhere in the list outside a section takes a session out of its section; a row in no
@@ -1986,7 +2018,8 @@ export function SessionList({
     if (!sessionId) return;
     event.preventDefault();
     actions.drag(null);
-    if (sectionOf(userSections, sessionId) !== undefined) moveSession(sessionId, null);
+    if (selection.has(sessionId) && selection.size > 1) moveSelected(null);
+    else if (sectionOf(userSections, sessionId) !== undefined) moveSession(sessionId, null);
   };
 
   const customGroup = (group: CustomGroup) => (
@@ -2413,7 +2446,7 @@ export function SessionList({
           onClear={clearSelection}
           onArchive={archiveSelected}
           onMove={moveSelected}
-          onNewSection={() => setNameRequest({ kind: 'create', sessionIds: movableIds })}
+          onNewSection={requestBatchSection}
           onDelete={onDeleteMany ? () => setBulkDeleteIds(selectedSessions.map(session => session.id)) : undefined}
         />
       )}
