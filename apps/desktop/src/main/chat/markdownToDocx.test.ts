@@ -75,6 +75,18 @@ describe('markdownToDocx', () => {
     expect(xml).toContain('[31mtext and more');
   });
 
+  it('drops lone surrogates but keeps paired ones', async () => {
+    const xml = await documentXml('a\uD800b \uDFFFc \u{1F600}');
+    expect(xml).toContain('ab c \u{1F600}');
+  });
+
+  it('numbers a list item that opens with a code block', async () => {
+    const xml = await documentXml('1. ```sh\n   ls\n   ```\n2. two\n');
+    expect(xml.match(/<w:numPr>/g)).toHaveLength(2);
+    expect(xml).toContain('ls');
+    expect(xml).toContain('two');
+  });
+
   it('starts an ordered list at its own number', async () => {
     const numbering = readZipEntry(await markdownToDocx('3. three\n4. four\n'), 'word/numbering.xml');
     expect(numbering).toContain('<w:start w:val="3"/>');

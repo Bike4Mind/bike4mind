@@ -114,23 +114,21 @@ function listBlocks(ctx: Context, list: MdNode, level: number): Block[] {
   const depth = Math.min(level, MAX_LIST_LEVELS - 1);
   return (list.children ?? []).flatMap(item => {
     const marker = item.checked === true ? '[x] ' : item.checked === false ? '[ ] ' : '';
-    return (item.children ?? []).flatMap((child, index): Block[] => {
+    const numbered = (runs: Run[]): Block =>
+      new ctx.d.Paragraph({
+        children: [...(marker ? [new ctx.d.TextRun({ text: marker })] : []), ...runs],
+        numbering: { reference, level: depth },
+        indent: { left: ctx.indent + LIST_INDENT + depth * 360, hanging: 360 },
+        spacing: { after: 60 },
+      });
+    const children = item.children ?? [];
+    const blocks = children.flatMap((child, index): Block[] => {
+      if (child.type === 'paragraph' && index === 0) return [numbered(inlineRuns(ctx, child.children ?? []))];
       if (child.type === 'list') return listBlocks(ctx, child, level + 1);
-      if (child.type === 'paragraph' && index === 0) {
-        return [
-          new ctx.d.Paragraph({
-            children: [
-              ...(marker ? [new ctx.d.TextRun({ text: marker })] : []),
-              ...inlineRuns(ctx, child.children ?? []),
-            ],
-            numbering: { reference, level: depth },
-            indent: { left: ctx.indent + LIST_INDENT + depth * 360, hanging: 360 },
-            spacing: { after: 60 },
-          }),
-        ];
-      }
       return blockNodes({ ...ctx, indent: ctx.indent + LIST_INDENT + depth * 360 }, [child]);
     });
+    // An item that opens with a code block, heading or quote still needs its own number and box.
+    return children[0]?.type === 'paragraph' ? blocks : [numbered([]), ...blocks];
   });
 }
 
@@ -202,9 +200,9 @@ function numberingLevels(d: Docx, format: 'bullet' | 'decimal', start = 1) {
   }));
 }
 
-// Characters XML 1.0 forbids (terminal escapes pasted into a chat are the usual source); Word refuses a file that holds one.
+// Characters XML 1.0 forbids, lone surrogates included (terminal escapes pasted into a chat are the usual source); Word refuses a file that holds one.
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
-const XML_ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const XML_ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu;
 
 /** Writes Markdown (GFM) as a .docx file's bytes. `docx` loads only when an export is asked for. */
 export async function markdownToDocx(markdown: string): Promise<Buffer> {
