@@ -157,7 +157,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async incrementCredits(agentId: string, credits: number): Promise<IAgentDocument | null> {
-    return this.agentModel.findByIdAndUpdate(agentId, { $inc: { currentCredits: credits } }, { new: true });
+    return this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $inc: { currentCredits: credits } },
+      { returnDocument: 'after' }
+    );
   }
 
   /**
@@ -169,7 +173,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     const doc = await this.agentModel.findOneAndUpdate(
       { _id: agentId, currentCredits: { $gt: 0 } },
       { $set: { currentCredits: 0 } },
-      { new: false } // return pre-update value to know what was claimed
+      { returnDocument: 'before' } // return pre-update value to know what was claimed
     );
     return doc?.currentCredits ?? 0;
   }
@@ -178,7 +182,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     return this.agentModel.findByIdAndUpdate(
       agentId,
       { $inc: { 'tavernStats.xp': xpGained, 'tavernStats.questsCompleted': 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -188,7 +192,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async incrementQuestsPosted(agentId: string): Promise<IAgentDocument | null> {
-    return this.agentModel.findByIdAndUpdate(agentId, { $inc: { 'tavernStats.questsPosted': 1 } }, { new: true });
+    return this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $inc: { 'tavernStats.questsPosted': 1 } },
+      { returnDocument: 'after' }
+    );
   }
 
   async appendMemory(agentId: string, entry: IMemoryEntry): Promise<IAgentDocument | null> {
@@ -204,7 +212,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -244,7 +252,11 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async consumePendingMessages(agentId: string): Promise<IPendingAgentMessage[]> {
-    const agent = await this.agentModel.findByIdAndUpdate(agentId, { $set: { pendingMessages: [] } }, { new: false });
+    const agent = await this.agentModel.findByIdAndUpdate(
+      agentId,
+      { $set: { pendingMessages: [] } },
+      { returnDocument: 'before' }
+    );
     return (agent?.pendingMessages as IPendingAgentMessage[] | undefined) || [];
   }
 
@@ -656,12 +668,11 @@ AgentSchema.plugin(softDeletePlugin);
 // Scope discriminator validation. Exactly one of userId, organizationId,
 // or isSystem must be set. Enforced at the model layer because Mongoose doesn't
 // have a native "exactly one of" constraint.
-AgentSchema.pre('validate', function (next) {
+AgentSchema.pre('validate', function () {
   const scopes = [Boolean(this.userId), Boolean(this.organizationId), Boolean(this.isSystem)];
   const setCount = scopes.filter(Boolean).length;
   if (setCount !== 1) {
-    next(new Error('IAgent must have exactly one of: userId, organizationId, isSystem'));
-    return;
+    throw new Error('IAgent must have exactly one of: userId, organizationId, isSystem');
   }
 
   // Normalize trigger words to lowercase so the case-insensitive
@@ -669,8 +680,6 @@ AgentSchema.pre('validate', function (next) {
   if (this.isModified('triggerWords') && Array.isArray(this.triggerWords)) {
     this.triggerWords = this.triggerWords.map((tw: string) => tw.toLowerCase());
   }
-
-  next();
 });
 
 AgentSchema.index({ 'heartbeatConfig.enabled': 1, 'heartbeatConfig.lastHeartbeatAt': 1 });

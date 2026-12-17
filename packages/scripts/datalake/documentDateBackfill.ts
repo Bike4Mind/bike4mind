@@ -76,7 +76,7 @@ const ELIGIBLE = {
   // completed chunk pass never does. Not a guard: backfill-chunk-char-length.ts refills it from the
   // OLD chunks, so servesStoredBytes is the check that actually decides.
   chunkedCharCount: { $not: { $type: 'null' } },
-};
+} as const;
 
 /**
  * Mongo form of fabFilesService.isUnpinnedDriveEditorsFile; must stay in sync with it. `$in: [null, '']`

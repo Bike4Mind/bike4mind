@@ -74,6 +74,8 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       typeof req.body.key === 'string' && isRegisteredSettingKey(req.body.key)
         ? req.body.key
         : SettingKeySchema.parse(req.body.key);
+    // A contributed key lies outside the SettingKey registry, so IAdminSettings cannot type this filter.
+    const keyFilter: Record<string, unknown> = { settingName: key };
     if (FULL_ADMIN_SETTING_KEYS.has(key) && !isFullAdmin(req.user)) {
       throw new ForbiddenError('Only full administrators can change this setting');
     }
@@ -83,8 +85,8 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
     // would match a soft-deleted tombstone without reviving it (softDeletePlugin, db-core/src/utils/mongo.ts).
     if (definition.clearDeletesRow && isBlankSettingValue(req.body.value)) {
       await withTransaction(async () => {
-        const existing = await AdminSettings.findOne({ settingName: key }).lean();
-        await AdminSettings.deleteOne({ settingName: key }, { hardDelete: true });
+        const existing = await AdminSettings.findOne(keyFilter).lean();
+        await AdminSettings.deleteOne(keyFilter, { hardDelete: true });
         await recordAdminSettingChange(req, { settingName: key, before: existing?.settingValue ?? null, after: null });
       });
       invalidateSettingsCache(key);
@@ -182,7 +184,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
     // submits the mask. A stale browser tab holding a mask from a previous page load does
     // the same.
     if (isSensitiveSetting && isMaskedSensitiveSettingValue(value)) {
-      const existing = await AdminSettings.findOne({ settingName: key }).lean();
+      const existing = await AdminSettings.findOne(keyFilter).lean();
       if (!existing) throw new NotFoundError('Admin setting not found');
       // The stored value is ciphertext; mask the decrypted plaintext so the admin still
       // sees the real last-4, not the ciphertext tail. decryptAtRest passes plaintext
@@ -204,7 +206,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
     const nestedSecretGroups = definition.nestedSecrets;
     if (nestedSecretGroups?.length) {
       const encryptionKey = Config.SECRET_ENCRYPTION_KEY;
-      const existing = await AdminSettings.findOne({ settingName: key }).lean();
+      const existing = await AdminSettings.findOne(keyFilter).lean();
       value = mapNestedSecrets(value, existing?.settingValue, nestedSecretGroups, (submitted, stored) => {
         if (submitted === NESTED_SECRET_PLACEHOLDER) return stored ?? '';
         if (isEncrypted(submitted)) return submitted;
@@ -253,7 +255,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
     }
 
     const updatedSetting = await withTransaction(async () => {
-      const existing = await AdminSettings.findOne({ settingName: key }).lean();
+      const existing = await AdminSettings.findOne(keyFilter).lean();
       // Every signup receives these tags (register.ts). Compared against the row read in this
       // transaction, so a concurrent edit conflicts rather than slipping a managed tag past the check.
       if (key === 'defaultTags') {
@@ -262,9 +264,9 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
         await assertCanChangeLakeGateTagsBetween(req.user, splitTags(existing?.settingValue), splitTags(value));
       }
       const written = await AdminSettings.findOneAndUpdate(
-        { settingName: key },
+        keyFilter,
         { $set: { settingValue: settingValueToStore } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       await recordAdminSettingChange(req, {
         settingName: key,

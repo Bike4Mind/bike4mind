@@ -566,6 +566,11 @@ describe('verifyEmbedApiKey (embed credential-class gates)', () => {
     expect(info.organizationId).toBe('org-1');
   });
 
+  it('carries identifiedOnly through, since the session and chat routes refuse anonymous use on it', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...validEmbed, identifiedOnly: true });
+    expect((await verifyEmbedApiKey({})).identifiedOnly).toBe(true);
+  });
+
   it('rejects a key without the embed:chat scope', async () => {
     vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
       ...validEmbed,
@@ -626,6 +631,11 @@ describe('verifyEmbedKeyById (session-token path re-validation)', () => {
     vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue(validResult);
     const info = await verifyEmbedKeyById('key-1');
     expect(info).toMatchObject({ keyId: 'key-1', agentId: 'agent-1', organizationId: 'org-1' });
+  });
+
+  it('carries identifiedOnly through on the session-token path', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue({ ...validResult, identifiedOnly: true });
+    expect((await verifyEmbedKeyById('key-1')).identifiedOnly).toBe(true);
   });
 
   it('rejects a revoked/disabled key (revocation caught within the token TTL)', async () => {

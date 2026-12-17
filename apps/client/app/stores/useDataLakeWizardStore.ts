@@ -73,6 +73,8 @@ export interface DataLakeFormValues {
   /** Namespaced entitlement key (e.g. "product:pro") gating this lake; blank means no entitlement gate. */
   requiredEntitlement: string;
   conflictResolution: 'skip' | 'update' | 'duplicate';
+  /** Admin-only: create the lake owned by the platform (private until released). */
+  platformLake?: boolean;
 }
 
 /**
@@ -178,6 +180,7 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
   requiredUserTag: '',
   requiredEntitlement: '',
   conflictResolution: 'skip',
+  platformLake: false,
 };
 
 const DEFAULT_TOPIC: TopicDraft = {
@@ -330,6 +333,11 @@ export interface RecoverableLake {
    * and doesn't need to: nothing in the new scope claims the prefix.
    */
   organizationId?: string;
+  /**
+   * Whether the lake was created as a platform lake. A retry that flips the checkbox must not
+   * reuse it: the reused lake would silently keep the other ownership.
+   */
+  platformLake?: boolean;
   /**
    * Set once the unarchive has landed. The steps after it can still fail, and re-issuing an
    * unarchive against a lake already back in 'active' status is a 400 - which, not being the

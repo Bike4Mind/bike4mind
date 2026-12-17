@@ -39,7 +39,7 @@ const handler = baseApi()
       const category = await ResearchLinkCategory.findByIdAndUpdate(
         id,
         { name, description },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
 
       if (!category) {

@@ -478,7 +478,7 @@ export async function recordPublishedArtifactThumbnail(
   const before = await PublishedArtifact.findOneAndUpdate(
     { publicId, deletedAt: null, sha256Index: thumbnail.versionId },
     { $set: { thumbnail } },
-    { new: false, projection: { thumbnail: 1 } }
+    { returnDocument: 'before', projection: { thumbnail: 1 } }
   ).lean<{ thumbnail?: PublishedArtifactThumbnail | null } | null>();
   if (!before) return null;
   const replacedKey = before.thumbnail?.key;

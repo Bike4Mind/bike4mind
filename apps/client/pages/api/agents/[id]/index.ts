@@ -295,8 +295,8 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     // Make sure we're passing the ID correctly
     agentData.id = id as string;
 
-    // Update the agent with { new: true } to return the updated document
-    const updatedAgent = await agentRepository.update(agentData, { new: true });
+    // Return the updated document
+    const updatedAgent = await agentRepository.update(agentData, { returnDocument: 'after' });
 
     if (!updatedAgent) {
       // If the update didn't return a document, fetch the latest

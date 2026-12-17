@@ -13,6 +13,30 @@ export function sniffImageMime(bytes: Buffer): 'image/png' | 'image/jpeg' | 'ima
   return null;
 }
 
+/** Reads a regular file the user picked: no symlink follow, a size cap, and refused if it changes mid-read. */
+export async function readRegularFile(
+  path: string,
+  maxBytes: number,
+  messages: { tooBig: string; changed: string }
+): Promise<Buffer> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size < 1 || info.size > maxBytes) throw new Error(messages.tooBig);
+    const bytes = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = await file.read(bytes, length, bytes.length - length, length);
+      if (!read.bytesRead) break;
+      length += read.bytesRead;
+    }
+    if (length !== info.size) throw new Error(messages.changed);
+    return bytes.subarray(0, length);
+  } finally {
+    await file.close();
+  }
+}
+
 /**
  * Asks for one PNG, JPEG or WebP image in the native dialog and uploads it to the user's Files.
  * Null when the dialog is cancelled. `stillCurrent` is checked after each wait, so an account or
@@ -35,23 +59,10 @@ export async function pickAndUploadImage(options: {
   // The native-dialog pick is the user's consent, so this upload is not checked against folder grants
   // (those scope the agent, in any session). O_NOFOLLOW still refuses a symlink swapped in after the pick.
   const path = await realpath(picked.filePaths[0]);
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let bytes: Buffer;
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || info.size < 1 || info.size > MAX_IMAGE_BYTES) throw new Error('Choose an image up to 20 MB.');
-    bytes = Buffer.alloc(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const read = await file.read(bytes, length, bytes.length - length, length);
-      if (!read.bytesRead) break;
-      length += read.bytesRead;
-    }
-    if (length !== info.size) throw new Error('The image changed. Select it again.');
-    bytes = bytes.subarray(0, length);
-  } finally {
-    await file.close();
-  }
+  const bytes = await readRegularFile(path, MAX_IMAGE_BYTES, {
+    tooBig: 'Choose an image up to 20 MB.',
+    changed: 'The image changed. Select it again.',
+  });
   if (!(await options.stillCurrent())) throw new Error('Session changed.');
   const mime = sniffImageMime(bytes);
   if (!mime) throw new Error('Choose a PNG, JPEG, or WebP image.');

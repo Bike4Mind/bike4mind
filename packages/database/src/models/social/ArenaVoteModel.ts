@@ -159,7 +159,7 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
       },
       // The first claimant's choice sticks, so a retry cannot diverge from what the ledger paid for.
       choice ? [{ $set: { claimedAt, choice: { $ifNull: ['$choice', choice] } } }] : { $set: { claimedAt } },
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return claimed?.toObject() ?? null;
   }
@@ -187,7 +187,7 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
     const updated = await this.model.findOneAndUpdate(
       { userId, pairId, status: 'served', claimedAt },
       { $set: { status: 'voted', ...outcome } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return updated?.toObject() ?? null;
   }

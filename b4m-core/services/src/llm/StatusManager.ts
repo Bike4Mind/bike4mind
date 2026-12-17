@@ -1,4 +1,5 @@
 import {
+  type LiveToolStep,
   IChatHistoryItemDocument,
   PartialExcept,
   StreamedChatCompletionAction,
@@ -30,6 +31,7 @@ export class StatusManager {
 
   // Throttled function for non-critical updates
   private throttledSend: ReturnType<typeof throttle>;
+  private liveToolSteps: (() => LiveToolStep[]) | null = null;
 
   // Track last sent payload to avoid redundant updates
   private lastSentPayload: string | null = null;
@@ -47,6 +49,11 @@ export class StatusManager {
     this.throttledSend = throttle((quest: IChatHistoryItemDocument, status: string | null) => {
       return this.doSendStatusUpdate(quest, status);
     }, throttleInterval);
+  }
+
+  /** Where streaming frames read the turn's tool steps from (LiveToolSteps.toFrame). */
+  public setLiveToolSteps(read: () => LiveToolStep[]): void {
+    this.liveToolSteps = read;
   }
 
   public async sendStatusUpdate(
@@ -138,6 +145,11 @@ export class StatusManager {
       });
     }
 
+    // A settled frame leaves them out: the client merges promptMeta over its stored copy, and slim
+    // steps there would hide the results the stored ones carry.
+    const isRunning = !quest.status || quest.status === 'running';
+    const toolSteps = isRunning ? (this.liveToolSteps?.() ?? []) : [];
+
     // Create minimal payload - only send essential fields to reduce WebSocket traffic
     const questPayload: Partial<IChatHistoryItemDocument> = skipPayloadOptimization
       ? quest
@@ -178,11 +190,12 @@ export class StatusManager {
           // `citables` is sent too: forced retrieval publishes chips before the input budget runs, so
           // a later frame carrying `citables: []` is what clears them once the budget drops the
           // passages - leaving the field out would instead let the client keep the stale chips.
-          ...(quest.promptMeta?.citables || quest.promptMeta?.artifacts?.length
+          ...(quest.promptMeta?.citables || quest.promptMeta?.artifacts?.length || toolSteps.length
             ? {
                 promptMeta: {
                   ...(quest.promptMeta?.citables ? { citables: quest.promptMeta.citables } : {}),
                   ...(quest.promptMeta?.artifacts?.length ? { artifacts: quest.promptMeta.artifacts } : {}),
+                  ...(toolSteps.length ? { functionCalls: toolSteps } : {}),
                 },
               }
             : {}),

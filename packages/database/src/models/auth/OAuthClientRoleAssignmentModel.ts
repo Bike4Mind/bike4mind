@@ -90,7 +90,7 @@ class OAuthClientRoleAssignmentRepository
         .findOneAndUpdate(
           filter,
           { $setOnInsert: { assignedBy: params.assignedBy, assignedAt: new Date() } },
-          { upsert: true, new: true, runValidators: true, includeResultMetadata: true, session }
+          { upsert: true, returnDocument: 'after', runValidators: true, includeResultMetadata: true, session }
         )
         .exec();
     let result;

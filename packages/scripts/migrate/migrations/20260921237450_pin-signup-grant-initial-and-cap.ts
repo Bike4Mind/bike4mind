@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import type { MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 import {
   isStoredToggleOn,
   signupGrantScheduleFromValues,
@@ -25,11 +26,12 @@ const migration: MigrationFile = {
   id: 20260921237450,
   name: 'pin-signup-grant-initial-and-cap',
   up: async () => {
-    const raw = async (settingName: string) => (await AdminSettings.findOne({ settingName }))?.settingValue as unknown;
+    const raw = async (settingName: string) =>
+      (await AdminSettings.findOne(settingNameFilter(settingName)))?.settingValue as unknown;
     const existing = new Set<string>();
     const values = new Map<SignupGrantCreditKey, unknown>();
     for (const key of READ_KEYS) {
-      const row = await AdminSettings.findOne({ settingName: key });
+      const row = await AdminSettings.findOne(settingNameFilter(key));
       if (row) existing.add(key);
       values.set(key, row?.settingValue);
     }
@@ -48,12 +50,12 @@ const migration: MigrationFile = {
       const settingValue = String(value);
       if (!existing.has(settingName)) {
         await AdminSettings.updateOne(
-          { settingName },
+          settingNameFilter(settingName),
           { $setOnInsert: { settingName, settingValue } },
           { upsert: true }
         );
       } else {
-        await AdminSettings.updateOne({ settingName }, { $set: { settingValue } });
+        await AdminSettings.updateOne(settingNameFilter(settingName), { $set: { settingValue } });
       }
     }
   },

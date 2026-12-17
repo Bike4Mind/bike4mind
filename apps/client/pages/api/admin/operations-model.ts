@@ -18,6 +18,9 @@ const UpdateOperationsModelSchema = z.object({
   speechModelId: z.string(),
 });
 
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+const OPERATIONS_MODEL_FILTER: Record<string, unknown> = { settingName: 'operationsModel' };
+
 const handler = adminApi({
   adminPermissions: { GET: SETTINGS_PAGE_READ, PUT: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
@@ -50,7 +53,7 @@ const handler = adminApi({
       const config = UpdateOperationsModelSchema.parse(req.body);
 
       await withTransaction(async () => {
-        const existing = await AdminSettings.findOne({ settingName: 'operationsModel' }).lean();
+        const existing = await AdminSettings.findOne(OPERATIONS_MODEL_FILTER).lean();
         await OperationsModelService.updateOperationsModel(config);
         await recordAdminSettingChange(req, {
           settingName: 'operationsModel',

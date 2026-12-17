@@ -1,5 +1,14 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { EMBED_CHAT_PATH } from '@client/app/utils/embedSnippet';
+import {
+  EMBED_CHAT_PATH,
+  EMBED_PAGE_CONTEXT_MAX_CHARS,
+  EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
+  EMBED_PAGE_CONTEXT_TITLE_MAX,
+  EMBED_PAGE_CONTEXT_URL_MAX,
+  EMBED_SESSION_REFRESH_MESSAGE_TYPE,
+  EMBED_SESSION_MESSAGE_TYPE,
+  EMBED_SIGN_IN_MESSAGE_TYPE,
+} from '@client/app/utils/embedSnippet';
 
 /**
  * GET /api/embed/widget - the embeddable-chat loader script, referenced by the
@@ -19,6 +28,12 @@ import { EMBED_CHAT_PATH } from '@client/app/utils/embedSnippet';
  * the launcher per key; the launcher mounts with safe defaults first and only
  * re-themes if that resolves, so branding is purely additive and never blocks
  * or regresses the default bubble.
+ *
+ * Page context: window.B4MChat.setContext/open/close lets the host tell the chat
+ * what the reader is on. Without setContext, the loader reads a NewsArticle or
+ * Article JSON-LD block (else just URL + title). It is posted to the frame with
+ * the app origin as targetOrigin, never '*'; the widget page re-checks sender
+ * and origin, and the chat route re-checks the URL against the key's origins.
  */
 
 const WIDGET_JS = String.raw`(function () {
@@ -45,6 +60,19 @@ const WIDGET_JS = String.raw`(function () {
   window.__b4mEmbedMounted = true;
 
   var position = script.getAttribute('data-position') === 'bottom-left' ? 'left' : 'right';
+  var signInUrl = httpUrl(script.getAttribute('data-sign-in-url'));
+
+  // https, or the host page's own origin (a relative path on an http dev page), so a
+  // data-sign-in-url can never become a javascript: navigation or a downgrade to plain http.
+  function httpUrl(raw) {
+    if (!raw) return null;
+    try {
+      var u = new URL(raw, location.href);
+      return u.protocol === 'https:' || (u.protocol === 'http:' && u.origin === location.origin) ? u.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
   var iframeSrc = origin + '${EMBED_CHAT_PATH}' + '?k=' + encodeURIComponent(key);
 
   var css = document.createElement('style');
@@ -72,24 +100,122 @@ const WIDGET_JS = String.raw`(function () {
   launch.setAttribute('aria-haspopup', 'dialog');
   launch.setAttribute('aria-expanded', 'false');
 
-  launch.addEventListener('click', function () {
-    var open = panel.className.indexOf('b4m-open') !== -1;
-    if (open) {
-      panel.className = '';
-      launch.setAttribute('aria-expanded', 'false');
-      return;
+  var hostContext = null;
+  // undefined until the host calls setSession; then a token string, or null for anonymous.
+  var hostSession;
+
+  // Only a page with exactly one article counts: a front page listing several is
+  // not "the page", so it falls back to URL + title.
+  function readJsonLd() {
+    var found = null;
+    var tags = document.querySelectorAll('script[type="application/ld+json"]');
+    for (var i = 0; i < tags.length; i++) {
+      var data;
+      try {
+        data = JSON.parse(tags[i].textContent || '');
+      } catch (e) {
+        continue;
+      }
+      var items = [].concat(data);
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (it && Array.isArray(it['@graph'])) items = items.concat(it['@graph']);
+        if (!it || typeof it !== 'object') continue;
+        var types = [].concat(it['@type']);
+        if (types.indexOf('NewsArticle') === -1 && types.indexOf('Article') === -1) continue;
+        if (found) return null;
+        found = { title: it.headline, text: it.articleBody || it.description };
+      }
     }
-    if (!frame) {
-      frame = document.createElement('iframe');
-      frame.id = 'b4m-embed-frame';
-      frame.src = iframeSrc;
-      frame.title = brandedTitle || 'Chat';
-      frame.loading = 'lazy';
-      panel.appendChild(frame);
+    return found;
+  }
+
+  function cap(v, max) {
+    return typeof v === 'string' && v ? v.slice(0, max) : undefined;
+  }
+
+  // Read at send time, so a client-side page change is picked up on the next send.
+  function buildContext() {
+    var c = hostContext || readJsonLd() || {};
+    return {
+      // Neither the query nor the fragment leaves the page by default: both can carry tokens or
+      // personal data (?token=, #access_token=). A host that wants them passes url to setContext.
+      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || (location.origin + location.pathname).slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
+      title: cap(c.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}) || cap(document.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}),
+      text: cap(c.text, ${EMBED_PAGE_CONTEXT_MAX_CHARS})
+    };
+  }
+
+  function sendSession() {
+    if (hostSession === undefined || !frame || !frame.contentWindow) return;
+    frame.contentWindow.postMessage({ type: '${EMBED_SESSION_MESSAGE_TYPE}', token: hostSession }, origin);
+  }
+
+  // Requests from the frame, re-fired as window events for the host: a fresh session before (or
+  // when) the current one expires, and the reader's Sign in click.
+  window.addEventListener('message', function (e) {
+    if (!frame || e.source !== frame.contentWindow || e.origin !== origin) return;
+    var type = e.data && e.data.type;
+    if (type === '${EMBED_SESSION_REFRESH_MESSAGE_TYPE}') {
+      window.dispatchEvent(new CustomEvent('${EMBED_SESSION_REFRESH_MESSAGE_TYPE}'));
+    } else if (type === '${EMBED_SIGN_IN_MESSAGE_TYPE}') {
+      var ev = new CustomEvent('${EMBED_SIGN_IN_MESSAGE_TYPE}', { cancelable: true, detail: { source: 'embed-chat' } });
+      // A host that opens its own sign-in calls preventDefault(); otherwise data-sign-in-url is the fallback.
+      if (window.dispatchEvent(ev) && signInUrl) location.assign(signInUrl);
     }
+  });
+
+  function sendContext() {
+    if (!frame || !frame.contentWindow) return;
+    frame.contentWindow.postMessage({ type: '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}', context: buildContext() }, origin);
+  }
+
+  function ensureFrame() {
+    if (frame) return;
+    frame = document.createElement('iframe');
+    frame.id = 'b4m-embed-frame';
+    frame.src = iframeSrc;
+    frame.title = brandedTitle || 'Chat';
+    frame.loading = 'lazy';
+    // The widget page registers its message listener in an inline script, so it
+    // is ready by load (keep it inline; an async script would miss this send).
+    frame.addEventListener('load', function () {
+      sendSession();
+      sendContext();
+    });
+    panel.appendChild(frame);
+  }
+
+  function openPanel() {
+    ensureFrame();
     panel.className = 'b4m-open';
     launch.setAttribute('aria-expanded', 'true');
+  }
+
+  function closePanel() {
+    panel.className = '';
+    launch.setAttribute('aria-expanded', 'false');
+  }
+
+  launch.addEventListener('click', function () {
+    if (panel.className.indexOf('b4m-open') !== -1) closePanel();
+    else openPanel();
   });
+
+  window.B4MChat = {
+    setContext: function (c) {
+      // Copied, so a later change to the host's object is not sent without a call.
+      hostContext = c && typeof c === 'object' ? { url: c.url, title: c.title, text: c.text } : null;
+      sendContext();
+    },
+    // A host-minted identified session (the reader pays); null goes back to anonymous, e.g. on sign-out.
+    setSession: function (t) {
+      hostSession = typeof t === 'string' && t ? t : null;
+      sendSession();
+    },
+    open: openPanel,
+    close: closePanel
+  };
 
   root.appendChild(panel);
   root.appendChild(launch);

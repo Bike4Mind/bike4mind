@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import IconButton from '@mui/joy/IconButton';
 import Link from '@mui/joy/Link';
@@ -48,6 +48,15 @@ export function webPartsNeedResolve(web: ChatWebParts | undefined): boolean {
   return !!web && ((web.files ?? []).some(fileNeedsResolve) || (web.media ?? []).some(mediaNeedsResolve));
 }
 
+/** The items still to fetch, as one string: a new one arriving mid-stream re-runs the resolve. */
+function pendingKeys(web: ChatWebParts | undefined): string {
+  if (!web) return '';
+  return [
+    ...(web.files ?? []).filter(fileNeedsResolve).map(file => file.id),
+    ...(web.media ?? []).filter(mediaNeedsResolve).map(entry => entry.key),
+  ].join('\n');
+}
+
 function isOnline(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false;
 }
@@ -64,12 +73,15 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
     loading: webPartsNeedResolve(message.web),
   }));
   const [attempt, setAttempt] = useState(0);
+  /** Set by Try again for the next run only: main then skips its failure backoff. */
+  const forceNext = useRef(false);
 
   useEffect(() => {
     setState(current => ({ ...current, web: message.web }));
   }, [message.web]);
 
-  const needs = webPartsNeedResolve(message.web);
+  const pending = pendingKeys(message.web);
+  const needs = pending !== '';
   useEffect(() => {
     const resolve = window.b4m?.claudeImport?.resolveWebParts;
     if (!sessionId || !needs || !resolve) {
@@ -81,8 +93,10 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
       return;
     }
     let live = true;
+    const retry = forceNext.current;
+    forceNext.current = false;
     setState(current => ({ ...current, loading: true, failed: new Set(), offline: false }));
-    resolve(sessionId, message.id)
+    resolve(sessionId, message.id, retry)
       .then(result => {
         if (!live) return;
         setState({
@@ -98,17 +112,22 @@ export function useWebParts(sessionId: string | null, message: ChatMessage): Res
     return () => {
       live = false;
     };
-    // `attempt` re-runs it for Try again; message.web is read through `needs`.
-  }, [sessionId, message.id, needs, attempt]);
+    // `attempt` re-runs it for Try again; message.web is read through `pending`.
+  }, [sessionId, message.id, pending, attempt]);
 
-  const retry = useCallback(() => setAttempt(value => value + 1), []);
+  const retry = useCallback(() => {
+    forceNext.current = true;
+    setAttempt(value => value + 1);
+  }, []);
 
-  // Back online after an offline resolve: try again without waiting for a remount.
+  // Back online after an offline resolve: try again without waiting for a remount. Offline is
+  // never backed off, so this needs no force.
   useEffect(() => {
     if (!state.offline || !needs) return;
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [state.offline, needs, retry]);
+    const again = () => setAttempt(value => value + 1);
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, [state.offline, needs]);
 
   return { ...state, retry };
 }

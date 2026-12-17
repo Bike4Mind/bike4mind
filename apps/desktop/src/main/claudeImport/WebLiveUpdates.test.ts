@@ -76,11 +76,28 @@ describe('WebLiveUpdates', () => {
     await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS);
     // Throttled: the latest text only, once.
     expect(deps.writeLiveReply).toHaveBeenCalledTimes(1);
-    expect(deps.writeLiveReply).toHaveBeenCalledWith('bw-nb1', 'q1', 'Hello');
+    expect(deps.writeLiveReply).toHaveBeenCalledWith('bw-nb1', 'q1', expect.objectContaining({ reply: 'Hello' }));
 
     live.onSocketMessage(frame('nb1', 'q1', 'done', 'Hello there'));
     await flush();
     expect(deps.refreshNotebook).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes a frame that has generated media but no text yet', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    const quest = { id: 'q1', sessionId: 'nb1', status: 'running', reply: '', images: ['cat.png'] };
+    live.onSocketMessage(JSON.stringify({ action: 'streamed_chat_completion', quest }));
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS);
+    expect(deps.writeLiveReply).toHaveBeenCalledWith('bw-nb1', 'q1', quest);
+  });
+
+  it('writes nothing for a frame with neither text nor parts', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running'));
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 2);
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
   });
 
   it('ignores a late running frame after the quest settled, so the final reply is not overwritten', async () => {

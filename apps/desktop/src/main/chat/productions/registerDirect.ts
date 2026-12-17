@@ -1,8 +1,19 @@
 import type { IpcMain } from 'electron';
-import { normalizeDirectorSteps, sameDirectorSteps, type StudioCompositionResponse } from '@bike4mind/common';
+import {
+  normalizeDirectorSteps,
+  sameDirectorSteps,
+  withDirectorProduct,
+  type StudioCompositionResponse,
+} from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
 import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
-import type { DirectPricing } from '@shared/directSteps';
+import {
+  normalizeDirectStepModes,
+  usableDirectModes,
+  type DirectLocalSteps,
+  type DirectPricing,
+  type DirectStepModes,
+} from '@shared/directSteps';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
   productionDirectRequestSchema,
@@ -23,9 +34,17 @@ export interface DirectDeps {
   createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary>;
   /** Saves the step choices; the production tools read them from the production on every call. */
   saveSteps(id: string, steps: Required<NonNullable<StudioCompositionResponse['directorSteps']>>): Promise<unknown>;
+  /** Saves the brand kit, so picked product images reach every shot. */
+  saveBrandKit?(id: string, brandKit: StudioCompositionResponse['brandKit']): Promise<unknown>;
   pricing(): Promise<DirectPricing>;
   /** The key-frame backend local mode would use now, named for the dialog; null when none is usable. */
   localImageBackend?(): Promise<string | null>;
+  /** The production's saved local/cloud choice per step, kept on this computer. Absent: every step is cloud. */
+  readModes?(id: string): Promise<DirectStepModes>;
+  saveModes?(id: string, modes: DirectStepModes): Promise<void>;
+  /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
+  probeLocal?(): Promise<DirectLocalSteps>;
+  warn?(line: string): void;
 }
 
 async function settle<T>(work: () => Promise<T>): Promise<ProductionsResult<T>> {
@@ -47,14 +66,22 @@ export function directedSessionFor(sessions: readonly ChatSessionSummary[], prod
 }
 
 export function createDirect(deps: DirectDeps) {
+  const warned =
+    <T>(what: string, fallback: T) =>
+    (error: unknown): T => {
+      deps.warn?.(`DIRECT: could not ${what}: ${String(error)}`);
+      return fallback;
+    };
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing, localImageBackend] = await Promise.all([
+        const [composition, sessions, pricing, modes, local, localImageBackend] = await Promise.all([
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
-          deps.localImageBackend ? deps.localImageBackend().catch(() => null) : Promise.resolve(undefined),
+          deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
+          deps.probeLocal?.().catch(warned('check the local generators', undefined)),
+          deps.localImageBackend?.().catch(() => null),
         ]);
         const existing = directedSessionFor(sessions, ref.id);
         return {
@@ -64,6 +91,8 @@ export function createDirect(deps: DirectDeps) {
           durationMs: composition.timeline.durationMs,
           steps: composition.directorSteps ?? {},
           pricing,
+          ...(modes && Object.keys(modes).length > 0 ? { modes } : {}),
+          ...(local ? { local } : {}),
           ...(localImageBackend !== undefined && { localImageBackend }),
         };
       }),
@@ -73,10 +102,41 @@ export function createDirect(deps: DirectDeps) {
         if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
           await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
         }
+        if (request.modes && deps.saveModes) {
+          // Only a step this computer can run now is saved as local; the rest keep their credit card.
+          const local = deps.probeLocal
+            ? await deps.probeLocal().catch(warned('check the local generators', undefined))
+            : undefined;
+          const modes = deps.probeLocal
+            ? local
+              ? usableDirectModes(request.modes, local)
+              : {}
+            : normalizeDirectStepModes(request.modes);
+          await deps.saveModes(composition.id, modes);
+        }
+        const images = request.productFileIds ?? [];
+        let kit = composition.brandKit;
+        if (composition.template !== 'short_film' && images.length > 0 && deps.saveBrandKit) {
+          const productFileIds = images.reduce(
+            (ids, id) => withDirectorProduct(ids, id),
+            composition.brandKit.productFileIds
+          );
+          if (productFileIds.join() !== composition.brandKit.productFileIds.join()) {
+            kit = { ...composition.brandKit, productFileIds };
+            await deps.saveBrandKit(composition.id, kit);
+          }
+        }
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
+        const context = request.contextFileIds ?? [];
+        const contextLine =
+          context.length > 0
+            ? `\nProduct context files (Files ids): ${context.join(', ')}. Use them for ideas for the shots.`
+            : '';
         return {
           sessionId: session.id,
-          prompt: buildDirectPrompt(composition, request.brief, request.productFileId),
+          prompt:
+            buildDirectPrompt({ ...composition, brandKit: kit }, request.brief, request.productFileId ?? images[0]) +
+            contextLine,
         };
       }),
   };

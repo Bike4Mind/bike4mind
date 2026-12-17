@@ -1,16 +1,19 @@
 import { useEffect, useRef } from 'react';
 import Box from '@mui/joy/Box';
+import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatMessage } from '@shared/chat';
 import { hostChat } from '../../../host/hostChat';
+import { servingHostIds, useHostEntries } from '../../../host/hostRegistry';
 import { useHostSessionCapabilities } from '../../../host/sessionCapabilities';
 import { useSessionHost } from '../../../host/sessionHost';
 import { ArrowRightIcon, ClapperIcon, CloseIcon, PlusIcon } from '../../icons';
 import { MessageThread } from '../../MessageThread';
 import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
+import { skillsSourceFor, useSkills } from '../../useSkills';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
 
 /** Wide enough for the cut player and its Export controls; the editor keeps the rest of a large window. */
@@ -46,6 +49,11 @@ export function DirectPanel({
 }) {
   const hostId = useSessionHost(sessionId);
   const capabilities = useHostSessionCapabilities(hostId);
+  const hostEntries = useHostEntries();
+  const skills = useSkills(
+    { sessionId },
+    skillsSourceFor(hostId, capabilities, servingHostIds(hostEntries).includes(hostId))
+  );
   const { messages, loadError, inFlight } = useSessionMessages(sessionId, '', true);
   const changes = finishedProductionCalls(messages);
 
@@ -63,6 +71,8 @@ export function DirectPanel({
     seen.current = { changes, inFlight };
     if (before && (before.changes !== changes || (before.inFlight && !inFlight))) changedRef.current();
   }, [changes, inFlight]);
+
+  const stop = () => void hostChat.stopReply(sessionId);
 
   return (
     <Box
@@ -178,8 +188,22 @@ export function DirectPanel({
         agentId={sessionId}
         hostId={hostId}
         canAttach={capabilities.attachments}
+        skills={skills}
         onSent={() => undefined}
-        actionButton={null}
+        actionButton={
+          inFlight ? (
+            <Button
+              size="sm"
+              variant="outlined"
+              color="danger"
+              onClick={stop}
+              data-testid="studio-production-direct-stop-btn"
+            >
+              Stop
+            </Button>
+          ) : null
+        }
+        stopTurn={{ streaming: inFlight, stop }}
       />
     </Box>
   );

@@ -25,7 +25,7 @@ async function main(): Promise<number> {
   const user = await User.findOneAndUpdate(
     { email },
     { $addToSet: { adminPermissions: permission } },
-    { new: true, runValidators: true, projection: { email: 1, isAdmin: 1, adminPermissions: 1 } }
+    { returnDocument: 'after', runValidators: true, projection: { email: 1, isAdmin: 1, adminPermissions: 1 } }
   )
     .collation({ locale: 'en', strength: 2 })
     .lean();

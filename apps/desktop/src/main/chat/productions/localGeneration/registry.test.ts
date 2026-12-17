@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
 
 const findHyperframes = vi.fn();
 vi.mock('./hyperframesCli', () => ({ findHyperframes, runHyperframes: vi.fn() }));
 
 const { localImageEndpoint } = await import('./LocalImageEndpointPreference');
-const { pickLocalGenerator, localGenerators } = await import('./registry');
+const { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } =
+  await import('./registry');
 const { localImageBackendLabel } = await import('./keyFrameBackend');
 const { LOCAL_DIFFUSION_ID } = await import('./localDiffusionGenerator');
 const { RENDERED_FRAMES_ID } = await import('./renderedFrameGenerator');
@@ -15,14 +17,54 @@ afterEach(() => {
   findHyperframes.mockReset();
 });
 
+const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): LocalGenerator => ({
+  id,
+  step,
+  probe,
+  generate: vi.fn(),
+});
+
 const endpoint = (value: string | null) => vi.spyOn(localImageEndpoint, 'read').mockResolvedValue(value);
 
-describe('key-frame backend selection', () => {
-  it('registers diffusion ahead of rendered frames', () => {
-    expect(localGenerators.filter(g => g.step === 'images').map(g => g.id)).toEqual([
-      LOCAL_DIFFUSION_ID,
-      RENDERED_FRAMES_ID,
+describe('local generator registry', () => {
+  it('picks the first generator for the step whose probe is available', async () => {
+    const missing = fake('a', 'voiceover', async () => ({ available: false, reason: 'not installed' }));
+    const broken = fake('b', 'voiceover', async () => Promise.reject(new Error('boom')));
+    const ready = fake('c', 'voiceover', async () => ({ available: true }));
+    const other = fake('d', 'clips', async () => ({ available: true }));
+    expect(await pickLocalGenerator('voiceover', [other, missing, broken, ready])).toBe(ready);
+    expect(await pickLocalGenerator('music', [other, ready])).toBeNull();
+  });
+
+  it('reports every step, with the reason when none is usable', async () => {
+    const result = await probeLocalSteps([
+      fake('a', 'voiceover', async () => ({ available: false, reason: 'Kokoro not installed' })),
+      fake('b', 'clips', async () => ({ available: true })),
+      fake('c', 'music', async () => Promise.reject(new Error('library missing'))),
     ]);
+    expect(result).toEqual({
+      images: { available: false, reason: NO_LOCAL_GENERATOR },
+      clips: { available: true },
+      voiceover: { available: false, reason: 'Kokoro not installed' },
+      music: { available: false, reason: 'library missing' },
+      soundEffects: { available: false, reason: NO_LOCAL_GENERATOR },
+    });
+  });
+
+  it('puts a saved local step back on the cloud once no generator can run it', async () => {
+    const probe = vi.fn(async () => ({ available: true }));
+    const ready = fake('a', 'clips', probe);
+    expect(await usableLocalModes({ clips: 'local', music: 'local' }, [ready])).toEqual({ clips: 'local' });
+    expect(await usableLocalModes({ music: 'local' }, [])).toEqual({});
+    probe.mockClear();
+    expect(await usableLocalModes({}, [ready])).toEqual({});
+    expect(probe).not.toHaveBeenCalled();
+  });
+});
+
+describe('key-frame backend selection', () => {
+  it('registers diffusion ahead of rendered frames, and nothing else yet', () => {
+    expect(localGenerators.map(g => g.id)).toEqual([LOCAL_DIFFUSION_ID, RENDERED_FRAMES_ID]);
   });
 
   it('prefers the local image server when one is set and answering', async () => {

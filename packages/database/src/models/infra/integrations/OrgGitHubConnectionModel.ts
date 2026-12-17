@@ -171,7 +171,7 @@ class OrgGitHubConnectionRepository
     const result = await this.model.findOneAndUpdate(
       filter,
       { $set: update },
-      { new: false } // Return document before update for change tracking
+      { returnDocument: 'before' } // Return document before update for change tracking
     );
     return result?.toJSON() || null;
   }
@@ -258,7 +258,7 @@ class OrgGitHubConnectionRepository
           rateLimitResetAt: info.rateLimitResetAt,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -281,7 +281,7 @@ class OrgGitHubConnectionRepository
       // Clear error on success
       update.lastError = null;
     }
-    return this.model.findByIdAndUpdate(id, { $set: update }, { new: true });
+    return this.model.findByIdAndUpdate(id, { $set: update }, { returnDocument: 'after' });
   }
 
   /**
@@ -306,7 +306,7 @@ class OrgGitHubConnectionRepository
           tokenCachedAt: new Date(),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -325,7 +325,7 @@ class OrgGitHubConnectionRepository
           suspendedBy,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -341,7 +341,7 @@ class OrgGitHubConnectionRepository
           suspendedBy: 1,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 }

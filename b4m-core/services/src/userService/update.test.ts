@@ -836,3 +836,15 @@ describe('updateUserSchema - preferences.hiddenSurfaces', () => {
     expect(result.preferences?.language).toBe('en');
   });
 });
+
+describe('updateUserSchema - preferences.textSize', () => {
+  const parse = (textSize: unknown) => updateUserSchema.safeParse({ preferences: { textSize } });
+
+  it('accepts every Text size step', () => {
+    for (const step of [90, 100, 110, 125, 150]) expect(parse(step).success).toBe(true);
+  });
+
+  it('rejects a value that is not one of the steps instead of clamping it', () => {
+    for (const bad of [0, 95, 151, 300, '110', null]) expect(parse(bad).success).toBe(false);
+  });
+});

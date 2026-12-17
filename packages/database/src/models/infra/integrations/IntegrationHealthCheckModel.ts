@@ -247,7 +247,7 @@ export class IntegrationCircuitOverrideRepository extends BaseRepository<IIntegr
         setAt: new Date(),
         reason: data.reason,
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return result;
   }

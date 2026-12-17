@@ -1,8 +1,10 @@
 import {
   ImageJobRequestSchema,
   MUSIC_MODEL_CATALOG,
+  MUSIC_MODEL_IDS,
   TERMINAL_GENERATION_JOB_STATES,
   VIDEO_MODEL_CATALOG,
+  VIDEO_MODEL_IDS,
   getImageModelCatalogEntry,
   selectShotReferences,
   validateImageRequest,
@@ -55,6 +57,29 @@ export const attemptKey = (context: Context, request: unknown, attempt: number, 
   buildJobIdempotencyKey(context.userId, scope ?? context.questId, attempt === 0 ? request : { request, attempt });
 
 export const DEAD_REPLAY_MESSAGE = 'failed: this exact request already failed the most times it is retried; change it';
+
+/**
+ * The live job this run already started under one of `requests`, whichever model made it. A one-click action's model
+ * access can change between its calls, so the model picked now may differ from the one the pending job used; its key
+ * (which includes the model) would then start and bill a second job. Failed jobs are skipped, as a retry would.
+ */
+async function findRunJob(
+  context: Context,
+  config: ProductionToolConfig,
+  requests: readonly unknown[]
+): Promise<ProductionJobView | undefined> {
+  const lookup = config.findJobByKey;
+  if (!lookup || !config.jobScope) return undefined;
+  for (const request of requests) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const key = attemptKey(context, request, attempt, config.jobScope);
+      const found = key ? await lookup(jobUser(context), key) : null;
+      if (!found) break;
+      if (!isReplayOfDeadJob(false, found.state)) return found;
+    }
+  }
+  return undefined;
+}
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -289,19 +314,20 @@ export const pickVideoModel = (usable: readonly VideoModelId[]): VideoModelId | 
       })
   );
 
-/** Animates a chosen still into a clip of `durationSeconds`. */
-export async function submitShotClip(
-  context: Context,
-  config: ProductionToolConfig,
-  input: { model: VideoModelId; prompt: string; stillFileId: string; durationSeconds: number; aspectRatio: string }
-): Promise<Submitted> {
-  const video = config.video;
-  if (!video) return { ok: false, message: 'Video generation is not available for this run.' };
+type ShotClipInput = {
+  model: VideoModelId;
+  prompt: string;
+  stillFileId: string;
+  durationSeconds: number;
+  aspectRatio: string;
+};
+
+function shotClipRequest(input: ShotClipInput) {
   const caps = VIDEO_MODEL_CATALOG[input.model];
   const aspectRatio = caps.aspectRatios.find(ratio => ratio === input.aspectRatio) ?? caps.defaults.aspectRatio;
   // The legacy single-image field, as video_generation sends it (see its toRequest): a handler from before
   // `inputs` cannot read an inputs-only payload.
-  const request = {
+  return {
     model: input.model,
     mode: 'image_to_video' as const,
     prompt: clip(input.prompt),
@@ -310,6 +336,34 @@ export async function submitShotClip(
     resolution: caps.defaults.resolution,
     inputImageFileId: input.stillFileId,
   };
+}
+
+/**
+ * The clip this run already started for a still, whichever video model it used (see findRunJob); `durationFor`
+ * gives the clip length each model would have been asked for.
+ */
+export async function findStartedShotClip(
+  context: Context,
+  config: ProductionToolConfig,
+  input: Omit<ShotClipInput, 'model' | 'durationSeconds'> & { durationFor: (model: VideoModelId) => number }
+): Promise<ProductionJobView | undefined> {
+  const { durationFor, ...rest } = input;
+  return findRunJob(
+    context,
+    config,
+    VIDEO_MODEL_IDS.map(model => shotClipRequest({ ...rest, model, durationSeconds: durationFor(model) }))
+  );
+}
+
+/** Animates a chosen still into a clip of `durationSeconds`. */
+export async function submitShotClip(
+  context: Context,
+  config: ProductionToolConfig,
+  input: ShotClipInput
+): Promise<Submitted> {
+  const video = config.video;
+  if (!video) return { ok: false, message: 'Video generation is not available for this run.' };
+  const request = shotClipRequest(input);
   const create = () =>
     createWithRetry(attempt =>
       video.createJob({
@@ -368,21 +422,32 @@ export function musicReachMs(config: ProductionToolConfig, totalMs: number): num
   return model ? Math.min(totalMs, musicRange(model).max * 1000) : 0;
 }
 
-export async function submitMusic(
-  context: Context,
-  config: ProductionToolConfig,
-  input: { prompt: string; seconds: number }
-): Promise<Submitted> {
-  const music = config.music;
-  const model = music && pickMusicModel(music.usableModels, input.seconds);
-  if (!music || !model) return { ok: false, message: 'Music generation is not available for this run.' };
+function musicRequestFor(model: MusicModelId, input: { prompt: string; seconds: number }) {
   const { min, max } = musicRange(model);
-  const request = {
+  return {
     model,
     prompt: clip(input.prompt),
     instrumental: true,
     durationSeconds: Math.min(Math.max(Math.ceil(input.seconds), min), max),
   };
+}
+
+export async function submitMusic(
+  context: Context,
+  config: ProductionToolConfig,
+  input: { prompt: string; seconds: number }
+): Promise<Submitted> {
+  // Before the availability checks: the run's own track stays reachable after the caller's access to its model ends.
+  const started = await findRunJob(
+    context,
+    config,
+    MUSIC_MODEL_IDS.map(id => musicRequestFor(id, input))
+  );
+  if (started) return { ok: true, jobIds: [started.id] };
+  const music = config.music;
+  const model = music && pickMusicModel(music.usableModels, input.seconds);
+  if (!music || !model) return { ok: false, message: 'Music generation is not available for this run.' };
+  const request = musicRequestFor(model, input);
   try {
     const result = await createWithRetry(attempt =>
       music.createJob({

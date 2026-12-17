@@ -106,7 +106,7 @@ export async function redeemPersonaLoginCode(code: string, now: Date, client: { 
       $unset: { personaLoginCodeHash: 1, personaLoginCodeExpiresAt: 1 },
       $push: { loginRecords: { $each: [loginRecord], $position: 0, $slice: 15 } },
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
   if (!user) return null;
   const persona = { ...user, id: String(user._id) };

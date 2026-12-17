@@ -4,7 +4,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "noEmit": true
+    "noEmit": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../../../../node_modules/@types", "../../../../packages/database/node_modules"],
+    "types": ["node", "mongoose"]
   },
   "include": ["file.ts"]
 }

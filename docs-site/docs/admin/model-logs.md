@@ -1,88 +1,90 @@
 ---
 title: Model Logs
-description: View and filter detailed model response logs including performance metrics, token usage, and execution tracking
+description: View and filter model response logs with response time, token usage, execution steps and artifacts
 sidebar_position: 31
+last_reviewed: 2026-12-16
 tags: [admin, logs, models, debugging]
 ---
 
 # Model Logs
 
-The Model Logs tab displays detailed logs of individual AI model responses, providing visibility into performance metrics, token usage, execution steps, and generated artifacts. This tab is useful for debugging model behavior, monitoring response quality, and tracking resource consumption.
+The Model logs tab lists individual AI model responses with their response time, token usage, context size, execution steps and artifacts. Use it to debug model behavior and to spot unusual response times or token use.
+
+## Access
+
+Full administrators can use the Model logs tab. A delegated administrator can use it when they hold the **Read restricted logs** permission (`logs:read_restricted`). See [Delegated Admin Permissions](./delegated-permissions.md).
+
+Open the tab from the **Logs** link on a model's detail page, which filters the tab to that model, or go to `/admin?tab=model-logs`.
+
+Searching logs and reading a log's prompt details need a support case: both are recorded against the case you enter. Browsing by date and model does not need one.
 
 ## Filters
 
-The filter panel at the top of the tab provides three filter controls arranged in a grid:
-
 | Filter | Description |
 |--------|-------------|
-| **Date Range** | Start and end date pickers with quick-select preset buttons for common ranges (e.g., last 7 days, last 30 days). Defaults to the last 7 days. Selected dates use UTC boundaries and include the entire end date. |
-| **Model** | Dropdown to filter by a listed model, or choose All Models |
-| **Search** | Case-insensitive text search across model names, saved prompts, and execution step names |
+| **From** / **To** | Start and end dates. The date pickers do not offer a start date later than the end date, or an end date later than today. The dates are read as UTC days, and the end date is included in full |
+| **Today** / **7 days** / **30 days** | Preset ranges that end today. The tab opens on **7 days** (today and the 6 days before it) |
+| **Model** | Limits the list to one model. The menu offers GPT-4, GPT-3.5 Turbo, Claude 3 Opus and Claude 3 Sonnet; with no model set, every model is listed. The **Logs** link on a model's detail page sets this filter to that model |
+| **Case** | The support case reference, 3 to 200 characters. It takes effect when you press Enter or leave the field |
+| **Search prompts** | Available once a case is set. A case-insensitive match against the model name, the prompt text and the execution step names |
 
-A **Refresh** button in the header reloads the current page and any expanded details with the current filters applied. Changing a filter or the page size returns you to the first page.
+For a delegated administrator, search results leave out logs whose owner has admin access and logs with no recorded owner.
 
-## Log Entry Fields
+Changing the dates, the model, the search text or the page size returns you to the first page. The date range, model, page and page size are kept in the page URL; the case and the search text are not.
 
-Each log entry is displayed as a card with two rows of information:
+The **Refresh** button in the header reloads the current page and any prompt details you have loaded.
 
-### Primary Row
+## Log Table
 
-| Field | Description |
-|-------|-------------|
-| **Model** | The name of the AI model used for the response |
-| **Timestamp** | When the response was generated (formatted as `YYYY-MM-DD HH:mm:ss`) |
-| **Response Time** | Total response time in milliseconds |
-| **Token Usage** | Input and output token counts (e.g., "1,234 in / 567 out") |
+Logs are sorted by time, newest first. Each row shows:
 
-### Secondary Row
+| Column | Description |
+|--------|-------------|
+| **Time** | When the response was generated, as `YYYY-MM-DD HH:mm:ss` in your browser's time zone |
+| **Model** | The name of the model used for the response |
+| **Response time** | Total response time in milliseconds |
+| **Tokens in / out** | Input and output token counts |
+| **Files / history** | Number of attached files and message history length |
+| **Steps** | Count of completed execution steps, and of failed steps when there are any |
+| **Artifacts** | Number of artifacts the response produced |
 
-| Field | Description |
-|-------|-------------|
-| **Context** | Number of attached files and message history length |
-| **Execution Steps** | Count of completed and failed execution steps |
+The model, response time, token counts and history length show `-` when the log did not record them.
 
-### Artifacts
+Logs of deleted messages are not listed.
 
-If the model response produced artifacts, they are listed below the secondary row with:
+## Log Details
 
-- Total artifact count
-- Each artifact's type and a preview of its content (first 100 characters)
+Click a row to open the **Model log** panel. It shows:
 
-### Log Details
+- **Summary**: model, time, response time, input and output tokens, attached files, message history, and steps completed and failed
+- **Artifacts**: the type of each artifact, when the response produced any
+- **Prompt details**: select **Show prompt details** to load the log's recorded metadata as formatted JSON, and **Hide prompt details** to collapse it. The button is disabled until you enter a support case. Tool output, tool errors and citation context are left out of this view
 
-Select **Show details** on a card to load that log's recorded metadata as formatted JSON. Details load only when you open them; the initial list contains card summaries. Select **Hide details** to collapse the JSON. Owner-only tool output, tool errors, and citation context are omitted from this view.
+Prompt details are refused for a log whose owner's account is scheduled for deletion. A delegated administrator also cannot open the prompt details of a log owned by an account with admin access, and only a full administrator can open a log whose owner cannot be resolved.
 
 ## Pagination
 
-The list loads one page at a time from the server, with controls at the bottom:
+The header shows how many logs match the filters, and the controls below the table show the range of logs on the page. Choose 25, 50, or 100 rows per page (default: 25), and use the previous and next page buttons to move through the list.
 
-| Control | Description |
-|---------|-------------|
-| **Previous / Next** | Navigate between pages |
-| **Page indicator** | Shows current page number and total pages |
-| **Items per page** | Radio buttons to select 10, 25, or 50 items per page; defaults to 10 |
-| **Total Logs** | Displays the total number of logs matching the current filters |
-
-Logs are sorted by timestamp in descending order (newest first). You can browse up to 10,000 pages. If more logs match, narrow your filters to see additional logs.
+You can browse up to 10,000 pages. If more logs match, the tab says so: narrow your filters to see additional logs.
 
 ## Empty State
 
-When no logs match the current filter criteria, a message reads "No logs found for the selected filters."
+When no logs match the current filters, the table reads "No logs match these filters" with a **Show the last 30 days** button. If the range is already the last 30 days, the button is **Refresh** instead.
 
 ## Troubleshooting
 
-If the list displays "Could not load model logs.", select **Try again** to request the current page again. A failed request displays an error rather than the empty-state message.
+If the list displays "Could not load model logs.", select **Try again** to request the current page again.
 
-If an expanded card displays "Could not load log details.", select its **Try again** button to reload that log. The list remains available while you retry details.
+If the prompt details display "Could not load log details.", select **Try again** to reload them. The list remains available while you retry.
 
-If no logs match, check the date range, model, and search filters. The date range uses UTC boundaries, while card timestamps use your browser's time zone.
+If no logs match, check the date range and model filter. The date range uses UTC days, while the Time column uses your browser's time zone.
 
 ## Best Practices
 
-- Start with a narrow date range (last 7 days) and expand if needed to avoid loading excessive data.
-- Use the model filter to isolate performance comparisons between different AI models.
-- Monitor response times and token usage to identify unusual spikes or degradation.
-- Check execution step failure counts to identify reliability issues with specific model workflows.
+- Start with a narrow date range and widen it if needed.
+- Use the model filter to compare response times and token use between models.
+- Check the Steps column for failed steps to find reliability issues with specific models.
 
 ---
 

@@ -30,6 +30,7 @@ export function toEditableLake(l: ManageableDataLakeConfig): EditableLake {
     // the field renders as blank - and the state in which this lake never converges.
     requiredPassageTokenTarget: l.requiredPassageTokenTarget ?? null,
     canManage: !!l.canManage,
+    ownerKind: l.ownerKind,
     isOwn: !!l.isOwn,
     status: l.status,
     embeddingSpendMicroUsd: l.embeddingSpendMicroUsd,

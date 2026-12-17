@@ -248,17 +248,15 @@ ArtifactSchema.index(
 );
 
 // Pre-save middleware to update timestamps
-ArtifactSchema.pre('save', function (next) {
+ArtifactSchema.pre('save', function () {
   if (this.isModified() && !this.isNew) {
     this.updatedAt = new Date();
   }
-  next();
 });
 
 // Pre-update middleware
-ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function (next) {
+ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function () {
   this.set({ updatedAt: new Date() });
-  next();
 });
 
 // Virtual for checking if artifact is deleted
@@ -391,7 +389,7 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
       .findOneAndUpdate(
         { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: true } },
         { $inc: { lastVersionNumber: 1 }, $set: { updatedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .select('+lastVersionNumber');
     if (this._txn) query.session(this._txn);

@@ -9,6 +9,7 @@ import {
   messagesSinceBoundary,
   parseLocalModelId,
   pickLocalModel,
+  sessionEngineOf,
   type ChatMessage,
 } from './chat';
 
@@ -86,6 +87,20 @@ describe('local model ids', () => {
 
   it('derives the backend label from the runtime', () => {
     expect(localBackend('ollama')).toBe('local-ollama');
+  });
+});
+
+describe('sessionEngineOf', () => {
+  it('names the local runtime for a non-catalog engine', () => {
+    expect(sessionEngineOf(localModelId('ollama', 'qwen3:8b'))).toBe(localBackend('ollama'));
+  });
+
+  it('leaves a hosted model unset so the catalog provider is used', () => {
+    expect(sessionEngineOf('claude-5-opus')).toBeUndefined();
+  });
+
+  it('leaves a malformed local id unset', () => {
+    expect(sessionEngineOf('local:')).toBeUndefined();
   });
 });
 

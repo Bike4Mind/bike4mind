@@ -249,7 +249,7 @@ export async function submitListingVersion(
   const counter = await SkillListing.findOneAndUpdate(
     { _id: listing.id, status: { $nin: ['delisted', 'withdrawn'] }, deletedAt: null },
     { $inc: { latestVersion: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!counter) throw new ConflictError('This listing no longer accepts new versions');
 
@@ -433,7 +433,7 @@ async function scanAndDecide(
     const displaced = await SkillListingVersion.findOneAndUpdate(
       { _id: pending.displacedVersionId, reviewStatus: 'pending' },
       { $set: { reviewStatus: 'superseded' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (displaced) {
       const newSubmitterId = versionSubmitterId(version, listing.authorUserId);

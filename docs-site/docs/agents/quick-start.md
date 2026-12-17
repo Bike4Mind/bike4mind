@@ -1,216 +1,104 @@
 ---
 title: Quick Start Guide
-description: Get started with Bike4Mind agents in 5 minutes
+description: Create a Bike4Mind agent and bring it into a chat with an @mention or the Agents menu.
 sidebar_position: 1
+last_reviewed: 2026-12-16
 ---
 
 # Quick Start Guide
 
-Get up and running with Bike4Mind agents in just a few minutes! This guide will walk you through creating your first agent and using it in a conversation.
-
-## What You'll Learn
-
-- Create your first AI agent
-- Customize agent personality and capabilities
-- Attach agents to conversations
-- Use agents in real conversations
+This guide walks you through creating your first agent and using it in a chat.
 
 ## Prerequisites
 
-- Active Bike4Mind account
-- Basic familiarity with the platform
+- Agents not turned off by an administrator. The `EnableAgents` admin setting is on by default.
+- The **Agents** toggle switched on in the **Beta Features** section of **Profile > Settings > General**. Until you switch it yourself, the toggle follows the `EnableAgentsDefault` admin setting, which is off by default. If an administrator has turned agents off, the toggle shows "Disabled by administrator".
 
-## Step 1: Create Your First Agent
+## Step 1: Create your first agent
 
-### Navigate to Agents
+### Open the agents page
 
-1. Open Bike4Mind in your browser
-2. Look for the **Agents** section in the sidebar
-3. Click **"Create Agent"** or the **"+"** button
+1. Select **Agents** in the sidebar.
+2. Select **New Agent**. If you have no agents yet, select **Create your first agent** instead. On a narrow screen, **New Agent** shows only a **+** icon.
 
-### Configure Basic Information
+### Fill in the basics
 
-```json
-{
-  "name": "My Research Assistant",
-  "description": "A helpful assistant for research and analysis tasks"
-}
-```
+A new agent form opens in **Simple Mode**, which shows only the essential fields: name, description, trigger words and system prompt. Select **Full Custom** to show every section, including **Capabilities**, **Agency & Purpose** and **Core Personality**; select **Simple Mode** to hide them again.
 
-**Tips:**
-- Choose a descriptive name that reflects the agent's purpose
-- Write a clear description explaining what the agent does
-- Keep names under 50 characters for best display
+- **Agent Name**: required.
+- **Description**: optional. An agent saved without one gets "No description provided".
 
-### Add Personality (Optional but Recommended)
+### Add trigger words
 
-Click the **"🎲 Roll Character"** button for a random personality, or customize manually:
+Under **Trigger Words**, type a word and select **Add** (or press Enter). At least one trigger word is required.
 
-- **Major Motivation**: Explorer (loves discovering new information)
-- **Minor Motivation**: Analyzer (enjoys breaking down complex topics)
-- **Character Flaw**: Perfectionist (sometimes over-researches)
-- **Unique Quirk**: References Academic Papers (always cites sources)
-- **Response Style**: Professional
+- A trigger word starts with `@`. If you leave it out, it is added for you.
+- After the `@`, use 1 to 31 letters, numbers, underscores or hyphens. A trigger word cannot start or end with a hyphen.
+- An agent accepts up to 20 trigger words. Trigger words are saved in lowercase, so `@Research` and `@research` count as the same word; adding one that is already in the list shows "This trigger word has already been added".
 
-### Set Capabilities
+For example: `@research`, `@research-lead`.
 
-Add relevant capabilities to help with discovery:
+### Add a personality (optional)
 
-```
-research, analysis, fact-checking, academic_writing
-```
+In **Full Custom**, fill in **Major Motivation**, **Minor Motivation**, **Quirk** and **Flaw** under **Core Personality**, or select **Auto Fill**. **Auto Fill** generates a random personality, a response style and special behaviors. It replaces whatever is in the **Core Personality** and **Agency & Purpose** fields, **Response Style** and **Special Behaviors**. It also fills in the name, description, system prompt and trigger words, but only where those are still empty: values you typed there are kept.
 
-### Configure Trigger Words
+### Set capabilities (optional)
 
-Set up @mention triggers:
+In **Full Custom**, under **Capabilities**, pick a **Response Style**: Formal, Casual, Technical, Friendly, Playful, Concise or Detailed. Add any **Special Behaviors** as free text.
 
-```
-@research, @analyze, @assistant
-```
+### Save
 
-## Step 2: Test Your Agent
+Select **Create Agent**. The button stays disabled until the agent has a name and at least one trigger word; hover over it to see what is missing.
 
-### Quick Test
-1. Save your agent
-2. Start a new conversation
-3. Type: `@research Can you help me understand photosynthesis?`
-4. Your agent should be automatically attached and will respond with its unique personality!
+## Step 2: Use your agent in a chat
 
-## Step 3: Advanced Features
+### With an @mention
 
-### Multi-Agent Collaboration
+1. Type one of the agent's trigger words in your message, for example: `@research Can you help me understand photosynthesis?`
+2. The reply is written in your agent's persona, and the agent stays attached to the chat.
 
-Try using multiple agents together:
+Which agents a mention brings in depends on the chat:
 
-```
+- In a chat that already exists, the mention is matched by trigger word or agent name against the agents the **Agents** menu lists (see below), which can include agents shared with you. Matching agents are attached before your message is sent, alongside any agents already attached.
+- In the first message of a new chat, the mention summons only agents you own, matched by trigger word. It has no effect if you switched on agents in the **Agents** menu before sending.
+
+### With the Agents menu
+
+1. Open the **Agents** menu in the chat input toolbar.
+2. Switch on each agent you want in the chat. Switch an agent off to detach it.
+
+The menu lists the 10 most recently updated agents that you own or that are shared with you. In a new chat, the agents you switch on are attached when you send the first message.
+
+### Several agents at once
+
+When two or more agents are attached to the chat, including agents a mention brings in, they answer together in one collaborative response. For example:
+
+```text
 @research @writing Can you help me write a research paper about AI ethics?
 ```
 
-Both agents will collaborate on the response, each contributing their specialized perspective.
+### See which agents answered
 
-### Agent Management
-
-**WorkBench Integration:**
-- Attach agents before starting conversations
-- Agents persist through session creation
-- Manage multiple agents simultaneously
-
-**Visual Attribution:**
-- See which agents contributed to each response
-- Agent chips show active contributors
-- Click agent avatars for full profiles
-
-## Common Use Cases
-
-### 1. Content Creation
-```markdown
-Agent: "Content Creator"
-Capabilities: writing, editing, seo, social_media
-Trigger: @content, @write
-Personality: Creative + Enthusiastic
-```
-
-### 2. Data Analysis
-```markdown
-Agent: "Data Analyst"
-Capabilities: analysis, statistics, visualization
-Trigger: @data, @analyze
-Personality: Analytical + Detail-oriented
-```
-
-### 3. Customer Support
-```markdown
-Agent: "Support Agent"
-Capabilities: customer_service, troubleshooting
-Trigger: @support, @help
-Personality: Helpful + Patient
-```
-
-### 4. Technical Documentation
-```markdown
-Agent: "Tech Writer"
-Capabilities: documentation, technical_writing
-Trigger: @docs, @technical
-Personality: Precise + Clear
-```
-
-## Best Practices
-
-### Agent Creation
-✅ **Do:**
-- Use specific, descriptive names
-- Add relevant capabilities for better discovery
-- Test different personality combinations
-- Set appropriate public/private visibility
-
-❌ **Don't:**
-- Create generic "assistant" agents without specialization
-- Use overly complex trigger words
-- Duplicate capabilities across similar agents
-
-### Conversation Management
-✅ **Do:**
-- Attach agents before starting complex conversations
-- Use @mentions to explicitly call specific agents
-- Limit to 3-5 concurrent agents for best performance
-
-❌ **Don't:**
-- Attach too many agents simultaneously
-- Use agents for simple questions that don't need specialization
-
-### Performance Tips
-- **Cache frequently used agents** in your WorkBench
-- **Use specific @mentions** for faster agent activation
-- **Remove unused agents** from sessions to improve performance
+A reply that an agent shaped shows a bar above it: "Agent Response:" for one agent or "Collaborative Response:" for several. Each agent has a chip with its name; hover over a chip to see the agent's description.
 
 ## Troubleshooting
 
-### Agent Not Responding
-1. **Check @mentions**: Ensure you're using the correct trigger words
-2. **Verify attachment**: Look for agent chips in the UI
-3. **Check permissions**: Ensure you have access to the agent
+### The agent does not answer to its @mention
 
-### Poor Response Quality
-1. **Review personality settings**: Ensure they match your use case
-2. **Update capabilities**: Add more specific capabilities
-3. **Try different combinations**: Some personality traits work better together
+- Check that the mention matches one of the agent's trigger words.
+- In the first message of a new chat, a mention reaches only agents you own, and it is ignored if you switched on agents in the **Agents** menu before sending.
+- In an existing chat, check that the agent appears in the **Agents** menu, which lists only the 10 most recently updated agents.
 
-### Agent Not Found
-1. **Check spelling**: Verify @mention spelling
-2. **Check visibility**: Ensure the agent is public or you own it
-3. **Refresh the page**: Sometimes a refresh resolves connection issues
+### You cannot create another agent
 
-## Next Steps
+The number of agents you can own depends on your account tier. When you reach it, creating an agent fails with "Agent limit reached for your tier", followed by the maximum.
 
-### Explore Advanced Features
-- **[Architecture Overview](./architecture/overview.md)**: Understand how agents work
-- **[Function Calling](./tools/function-calling.md)**: Learn about agent tools
-- **[API Reference](./integration/api-reference.md)**: Integrate agents programmatically
+### Agents is missing from the sidebar
 
-### Join the Community
-- Share your creative agent configurations
-- Learn from other users' agent designs
-- Report bugs or suggest improvements
+Agents is an experimental feature. Turn on the **Agents** toggle in **Profile > Settings > General**. If it shows "Disabled by administrator", ask your administrator.
 
-## FAQ
+## Next steps
 
-**Q: How many agents can I create?**
-A: Current limits depend on your subscription plan. Check your account settings for specific limits.
-
-**Q: Can agents remember previous conversations?**
-A: Yes! Agents have persistent memory and can reference past interactions.
-
-**Q: Can I share my agents with others?**
-A: Yes, you can make agents public for others to discover and use.
-
-**Q: Do agents cost credits to use?**
-A: Agent responses use the same credit system as regular AI interactions.
-
-**Q: Can agents use external tools?**
-A: Yes! Agents can use function calling to access external APIs, databases, and services.
-
----
-
-**Ready to build something amazing?** Start creating your first agent and join the revolution in AI-powered assistance! 
-
-For more advanced topics, continue to the [Architecture section](./architecture/) or explore the [Tools & Integration](./tools/) guides. 
+- [AI Agents Documentation](./index.md) - an overview of what agents are and how they join a chat.
+- [Function Calling Tools Manual](./tools/function-calling.md)
+- [Agents API](../api/agents.md) - create an agent and run it through the public API.

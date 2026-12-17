@@ -123,7 +123,12 @@ import type {
   ContinueAsLocalCopyResult,
   WebUploadProgress,
 } from '@shared/chat';
-import type { RememberedLaunch } from '@shared/permissions';
+import {
+  OUTBOUND_WRITE_RULE,
+  SANDBOX_ESCAPE_RULE,
+  isDesktopWideShellRule,
+  type RememberedLaunch,
+} from '@shared/permissions';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
 import {
@@ -147,6 +152,7 @@ import {
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
+  sessionEngineOf,
 } from '@shared/chat';
 import {
   AUTO_COMPACT_PERCENT,
@@ -262,7 +268,12 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
+import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { localProductionContext } from './productions/localGeneration/localContext';
+import { usableLocalModes } from './productions/localGeneration/registry';
+import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -420,7 +431,7 @@ import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
 import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
 import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
-import { type CallDecision, decideCall } from './permissions/decideCall';
+import { type CallDecision, decideCall, isOutsideSandboxShell, isShellOutboundWrite } from './permissions/decideCall';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -818,6 +829,8 @@ export interface ChatServiceDeps {
    * not exercise video; generate_video then refuses rather than start a job nothing follows.
    */
   videoJobs?: VideoJobScheduler;
+  /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
+  directModes?: Pick<DirectModeStore, 'read'>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -5943,6 +5956,15 @@ export class ChatService {
       await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
+      const engine = sessionEngineOf(session.model);
+      // Bookkeeping for debug info: a failed write must not fail the reply.
+      if (session.engine !== engine) {
+        await this.deps.store.setEngine(sessionId, engine).catch((error: unknown) => {
+          this.deps.logger.warn(
+            `CHAT: session engine not recorded: ${error instanceof Error ? error.message : String(error)}`
+          );
+        });
+      }
       // A local turn posts nowhere, so it needs no completions endpoint.
       const serverConfig = api && !localTurn ? await this.resolveServerConfig(api) : { endpoint: '' };
       // Once per turn: a worker's attempt cannot change mid-turn. Cleared when the server refuses it.
@@ -5973,8 +5995,25 @@ export class ChatService {
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
+      const directModes =
+        api && productionId && this.deps.directModes
+          ? await this.deps.directModes
+              .read(productionId)
+              .then(modes => usableLocalModes(modes))
+              .catch((error: unknown) => {
+                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+                return {};
+              })
+          : {};
+      const localSteps = localDirectSteps(directModes);
       const production: ProductionToolContext | undefined =
-        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+        api && productionId
+          ? {
+              compositionId: productionId,
+              client: new ProductionsClient(api),
+              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+            }
+          : undefined;
       if (productionId && !production) {
         this.deps.logger.warn(
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
@@ -6304,14 +6343,18 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          localSteps,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              localSteps,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );
@@ -10400,7 +10443,16 @@ export class ChatService {
     // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
-    const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, prompt, asked.prompt, askedReasons.length);
+    let approvalDetail = asked.prompt.detail;
+    const visibleToolReasons = (asked.prompt.reasons ?? []).filter((reason, index) => {
+      const code = asked.prompt.reasonCodes?.[index];
+      if (mode !== 'auto' || (code !== 'outbound' && code !== 'outbound-write' && code !== 'unfollowable')) return true;
+      const paragraph = `\n\n${reason}`;
+      const at = approvalDetail.lastIndexOf(paragraph);
+      if (at >= 0) approvalDetail = approvalDetail.slice(0, at) + approvalDetail.slice(at + paragraph.length);
+      return false;
+    });
+    const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, visibleToolReasons, askedReasons.length);
     const askedFor = askedForOf(
       decision,
       mode,
@@ -10414,8 +10466,7 @@ export class ChatService {
         ...(modeStop ? [modeStop] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
-    // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
-    const approvalReasons = [...(asked.prompt.reasons ?? []), ...askedReasons];
+    const approvalReasons = [...visibleToolReasons, ...askedReasons];
     let requestedAt: string | undefined;
     // What answered this card when another card's "always" or a newly saved rule covered it.
     let coveredBy: ChatApprovalDecidedBy | undefined;
@@ -10427,10 +10478,22 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
+    const canSaveSandboxEscape =
+      !decided.sandboxEscapeRule && !floorHeld && !prompt.irreversible && isOutsideSandboxShell(call.name, prompt);
+    const canSaveOutboundWrite =
+      !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
+    const desktopWideRules = [
+      ...(canSaveSandboxEscape ? [SANDBOX_ESCAPE_RULE] : []),
+      ...(canSaveOutboundWrite ? [OUTBOUND_WRITE_RULE] : []),
+    ];
     const everywhere =
-      this.deps.permissions && !askedByRule && !linkedShell ? everySessionRules(asked.subject, asked.prompt) : [];
+      this.deps.permissions && !askedByRule && !linkedShell
+        ? desktopWideRules.length > 0
+          ? desktopWideRules
+          : everySessionRules(asked.subject, asked.prompt)
+        : [];
     const projectRoot =
-      permissionScope.project && everywhere.length > 0
+      desktopWideRules.length === 0 && permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
     const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
@@ -10448,9 +10511,7 @@ export class ChatService {
             ...call,
             status: 'awaiting-approval',
             approvalId,
-            approvalDetail: [asked.prompt.detail, ...unshownStops, ...(outsideReason ? [outsideReason] : [])].join(
-              '\n\n'
-            ),
+            approvalDetail: [approvalDetail, ...unshownStops, ...(outsideReason ? [outsideReason] : [])].join('\n\n'),
             ...(prompt.summary ? { approvalDescription: prompt.summary } : {}),
             ...(approvalReasons.length > 0 ? { approvalReasons } : {}),
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
@@ -10480,6 +10541,7 @@ export class ChatService {
       {
         tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
+        saveEverywhere: everywhere.some(isDesktopWideShellRule),
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
           try {
@@ -10493,7 +10555,12 @@ export class ChatService {
               coveredBy = ruleDecider(again.verdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || again.decision.verdict !== 'allow')
+            if (
+              prompt.irreversible ||
+              (intrinsicAllowOnce && !again.sandboxEscapeRule && !again.outboundWriteRule) ||
+              askedByRule ||
+              again.decision.verdict !== 'allow'
+            )
               return null;
             const allowed = allowedBy(again, prompt, mode);
             // Only a rule or a chat answer that appeared while the card waited settles it.
@@ -10524,15 +10591,22 @@ export class ChatService {
     // Whether "always" actually reached every session; a failed save leaves it this chat's only.
     let savedEverywhere = false;
     let savedForProject = false;
+    const desktopWideAnswer = answer.everywhere === true && everywhere.some(isDesktopWideShellRule);
+    const rulesToSave =
+      desktopWideAnswer && (everywhere.length > 1 || answer.everywhereRule !== undefined)
+        ? everywhere.filter(rule => rule === answer.everywhereRule)
+        : everywhere;
     // The rules saved are the ones main derived and showed; the renderer only says yes to them.
-    if (answer.decision === 'always' && answer.everywhere && everywhere.length > 0) {
-      const saved = await this.deps.permissions?.rememberAllows(everywhere).then(
+    if (answer.decision === 'always' && answer.everywhere && rulesToSave.length > 0) {
+      const saved = await this.deps.permissions?.rememberAllows(rulesToSave).then(
         () => true,
         error => {
-          this.deps.logger.warn(`PERMISSIONS: could not save ${everywhere.join(', ')}: ${String(error)}`);
+          this.deps.logger.warn(`PERMISSIONS: could not save ${rulesToSave.join(', ')}: ${String(error)}`);
           context.report?.notice({
             kind: 'permissions-save-failed',
-            text: `The rule could not be saved for every session: ${String(error)}. This conversation's approval still applies. Retry in Settings > Permissions.`,
+            text: desktopWideAnswer
+              ? `The permission rule could not be saved: ${String(error)}. This command can still run once.`
+              : `The rule could not be saved for every session: ${String(error)}. This conversation's approval still applies. Retry in Settings > Permissions.`,
           });
           return false;
         }
@@ -10558,17 +10632,19 @@ export class ChatService {
     }
 
     if (answer.decision === 'always' && this.deps.capabilities) {
-      await this.deps.capabilities
-        .grant({
-          subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
-          capability: capabilityFor(call.name, allowanceKey),
-          scope: capabilityScope(call.name, allowanceKey),
-          approvalKey: allowanceKey,
-          source: 'approval',
-        })
-        .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit grant: ${String(error)}`));
+      if (!prompt.allowOnce && !desktopWideAnswer) {
+        await this.deps.capabilities
+          .grant({
+            subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
+            capability: capabilityFor(call.name, allowanceKey),
+            scope: capabilityScope(call.name, allowanceKey),
+            approvalKey: allowanceKey,
+            source: 'approval',
+          })
+          .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit grant: ${String(error)}`));
+      }
       if (savedEverywhere) {
-        for (const rule of everywhere) {
+        for (const rule of rulesToSave) {
           await this.deps.capabilities
             .grant({
               subject: { kind: 'desktop-user' },
@@ -10610,7 +10686,14 @@ export class ChatService {
     const askedForCard = card ? askedFor : undefined;
     const answeredBy = cardDecider(
       answer.settledBy,
-      { ...answer, everywhere: savedEverywhere, project: savedForProject === true },
+      {
+        ...answer,
+        ...((prompt.allowOnce || desktopWideAnswer) && answer.decision === 'always' && !savedEverywhere
+          ? { decision: 'once' }
+          : {}),
+        everywhere: savedEverywhere,
+        project: savedForProject === true,
+      },
       picked,
       coveredBy
     );
@@ -12472,15 +12555,12 @@ const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which as
 function modeAskReason(
   mode: ChatApprovalMode,
   toolStopped: boolean,
-  prompt: ApprovalPrompt,
-  shown: ApprovalPrompt,
+  reasons: readonly string[],
   gateReasons: number
 ): string | null {
   if (mode === 'full') return null;
   if (mode === 'ask') return gateReasons > 0 ? null : ASK_MODE_REASON;
   if (!toolStopped && gateReasons > 0) return null;
-  const source = shown.reasons?.length ? shown : prompt;
-  const reasons = source.reasons ?? [];
   if (reasons.length > 0) return `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`;
   return toolStopped
     ? `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`
@@ -12599,6 +12679,8 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };
+  if (decided.outboundWriteRule) return { decidedBy: ruleDecider(decided.outboundWriteRule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };
   // A part reports the first of its allowed effects, so the waiver is read from the effects it carries,
   // under the condition decideCall gave the kernel (the signed-in site is the call's one reason to ask).

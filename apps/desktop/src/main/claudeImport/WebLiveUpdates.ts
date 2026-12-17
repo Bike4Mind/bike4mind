@@ -31,14 +31,20 @@ export interface WebLiveUpdatesDeps {
   isReplying(sessionId: string): boolean;
   /** Re-read one notebook from the server into its Desktop copy. */
   refreshNotebook(notebookId: string, sessionId: string): Promise<void>;
-  /** Write a streaming reply's text into the Desktop copy without a request; a no-op before its prompt is there. */
-  writeLiveReply(sessionId: string, questId: string, text: string): Promise<void>;
+  /**
+   * Write a streaming reply (text, tool steps, media) from a frame's quest into the Desktop copy
+   * without a request; a no-op before its prompt is there.
+   */
+  writeLiveReply(sessionId: string, questId: string, quest: LiveQuest): Promise<void>;
   logger: { warn(message: string): void };
 }
 
 type Watched = { sessionId: string; notebookId: string; lingerTimer: NodeJS.Timeout | null };
 
-type PendingReply = { sessionId: string; text: string; timer: NodeJS.Timeout | null };
+type LiveQuest = LiveQuestUpdate['quest'];
+
+/** `quest` is the latest frame's; frames are cumulative, so only the newest is ever written. */
+type PendingReply = { sessionId: string; quest: LiveQuest; timer: NodeJS.Timeout | null };
 
 /** Settled quests remembered, so a frame arriving after the last one cannot reopen its reply. */
 const SETTLED_MEMORY = 200;
@@ -172,25 +178,25 @@ export class WebLiveUpdates {
       this.seenQuests.add(key);
       this.refresh(entry.notebookId);
     }
-    if (update.replyText) this.queueReply(key, entry.sessionId, update.questId, update.replyText);
+    if (update.replyText || update.hasParts) this.queueReply(key, entry.sessionId, update.questId, update.quest);
   }
 
-  private queueReply(key: string, sessionId: string, questId: string, text: string): void {
+  private queueReply(key: string, sessionId: string, questId: string, quest: LiveQuest): void {
     const pending = this.replies.get(key);
     if (pending) {
-      pending.text = text;
+      pending.quest = quest;
       return;
     }
-    const reply: PendingReply = { sessionId, text, timer: null };
+    const reply: PendingReply = { sessionId, quest, timer: null };
     this.replies.set(key, reply);
     const flush = (): void => {
       reply.timer = null;
       if (this.replies.get(key) !== reply) return;
-      const text = reply.text;
-      void this.chainWrite(sessionId, () => this.deps.writeLiveReply(sessionId, questId, text)).finally(() => {
+      const quest = reply.quest;
+      void this.chainWrite(sessionId, () => this.deps.writeLiveReply(sessionId, questId, quest)).finally(() => {
         if (this.replies.get(key) !== reply) return;
-        // Newer text came in during the write: write again after the interval, else stop.
-        if (reply.text !== text) reply.timer = setTimeout(flush, LIVE_REPLY_WRITE_MS);
+        // A newer frame came in during the write: write again after the interval, else stop.
+        if (reply.quest !== quest) reply.timer = setTimeout(flush, LIVE_REPLY_WRITE_MS);
         else this.replies.delete(key);
       });
     };

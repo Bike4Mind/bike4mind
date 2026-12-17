@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
-import { DIRECT_ONE_TURN_RULE, loadDirectorBriefing, withDirectorContext } from './directedSession';
+import {
+  DIRECT_ONE_TURN_RULE,
+  directLocalStepsRule,
+  loadDirectorBriefing,
+  withDirectorContext,
+} from './directedSession';
 
 const ID = 'a'.repeat(24);
 
@@ -16,6 +21,14 @@ describe('directed session', () => {
     const content = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined).content);
     expect(content).toMatch(/When a message asks for a new or changed cut, carry the work .* in this one\s+turn/);
     expect(content).toMatch(/never end the turn while a tool reports jobs still running/i);
+  });
+
+  it('tells the director which steps run locally, and nothing when none do', () => {
+    const local = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, ['clips']).content);
+    expect(local.endsWith(directLocalStepsRule(['clips']))).toBe(true);
+    expect(local).toMatch(/run on the user's computer and spend no credits: clips/);
+    const cloud = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, []).content);
+    expect(cloud).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
   });
 
   it('leaves an undirected session alone', () => {

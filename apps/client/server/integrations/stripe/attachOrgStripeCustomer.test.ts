@@ -66,7 +66,7 @@ describe('attachOrgStripeCustomer', () => {
     expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: ORG, stripeCustomerId: null, deletedAt: null },
       { $set: { stripeCustomerId: 'cus_new' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 

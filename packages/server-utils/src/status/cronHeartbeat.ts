@@ -29,7 +29,11 @@ const CONNECTED = 1;
 async function upsert(name: string, stage: Record<string, unknown>): Promise<void> {
   // A write before the first connect would buffer, so a cold job simply skips it.
   if (StatusCronHeartbeat.db.readyState !== CONNECTED) return;
-  await StatusCronHeartbeat.updateOne({ _id: name }, [{ $set: stage }], { upsert: true, runValidators: true });
+  await StatusCronHeartbeat.updateOne({ _id: name }, [{ $set: stage }], {
+    upsert: true,
+    runValidators: true,
+    updatePipeline: true,
+  });
 }
 
 const latest = (field: string, at: Date) => ({ $max: [`$${field}`, at] });

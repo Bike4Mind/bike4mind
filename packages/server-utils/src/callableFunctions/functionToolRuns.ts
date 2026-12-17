@@ -9,8 +9,8 @@ import type {
 
 /**
  * The dispatcher's side of `b4m_tools.call_tool`. The runtime has no route out and holds no credential, so a run
- * that asks for a tool stops with `tool_call_pending`; the call is made here, on the caller's connection, and the
- * function runs again from the start with every answer so far, which the glue replays in order
+ * that asks for a tool stops with `tool_call_pending`; the call is made here (`functionMcpTools.ts` picks the
+ * connection), and the function runs again from the start with every answer so far, which the glue replays in order
  * (`b4m-core/common/src/schemas/functionCallGlue.ts`). Only answers enter the sandbox.
  */
 
