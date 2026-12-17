@@ -22,6 +22,8 @@ import {
   shotPicture,
   withDirectorTracks,
 } from './productionLayout';
+import type { LocalProductionContext } from '../productions/localGeneration/localContext';
+import { localAudio, localClip, localStep, localTake, runsHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
 /**
@@ -55,6 +57,8 @@ export interface ProductionToolContext {
   waitMs?: number;
   /** ms between calls while an action answers pending. */
   pollMs?: number;
+  /** Set when some step of this production runs on this computer; those steps skip runAction and the card. */
+  local?: LocalProductionContext;
 }
 
 // Long enough for a batch of clips, so one director turn runs storyboard to assemble without a string of re-calls
@@ -563,6 +567,15 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
 const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
   !!shot.prompt && (plan.retake || !shot.chosenFileId);
 
+function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
+  const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
+  // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
+  const willAnimate = (shot: StudioShot) =>
+    plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
+  const clips = plan.animate && !runsHere(production, 'clips') ? plan.selected.filter(willAnimate).length : 0;
+  return { takes, clips };
+}
+
 export const productionGenerateShotTool: ToolDefinition = {
   schema: {
     name: 'production_generate_shot',
@@ -599,11 +612,21 @@ export const productionGenerateShotTool: ToolDefinition = {
     },
   },
 
+  async needsApproval(input, context) {
+    const production = context.production;
+    if (!production?.local) return true;
+    try {
+      const { takes, clips } = cloudShotWork(await planShots(input, requireProduction(input, context)), production);
+      return takes > 0 || clips > 0;
+    } catch {
+      return true;
+    }
+  },
+
   async approval(input, context) {
     const production = requireProduction(input, context);
     const plan = await planShots(input, production);
-    const takes = plan.selected.filter(shot => needsTakes(shot, plan)).length;
-    const clips = plan.animate ? plan.selected.filter(shot => plan.reanimate || !shot.clipFileId).length : 0;
+    const { takes, clips } = cloudShotWork(plan, production);
     return {
       detail:
         `Make takes for ${takes} shot(s)${clips > 0 ? ` and animate up to ${clips} clip(s)` : ''} for this production.\n` +
@@ -650,6 +673,17 @@ export const productionGenerateShotTool: ToolDefinition = {
           note(shot.id, { problem: 'no prompt; storyboard it first' });
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);
+        if (runsHere(production, 'images')) {
+          const local = production;
+          await localStep(
+            memo.steps,
+            `local-take:${shot.id}:${shot.prompt ?? ''}`,
+            context.signal,
+            () => localTake(local, plan.composition, shot, context.signal),
+            message => note(shot.id, { problem: `take failed: ${message}` })
+          );
+          continue;
+        }
         const action: ProductionAction = { kind: 'regenerate_shot', shotId: shot.id };
         const outcome = await runStep(
           production,
@@ -686,6 +720,17 @@ export const productionGenerateShotTool: ToolDefinition = {
         );
         for (const shot of toAnimate) {
           context.report?.progress(`Animating ${shot.id}...`);
+          if (runsHere(production, 'clips')) {
+            const local = production;
+            await localStep(
+              memo.steps,
+              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}`,
+              context.signal,
+              () => localClip(local, fresh, shot, context.signal),
+              message => note(shot.id, { problem: `clip failed: ${message}` })
+            );
+            continue;
+          }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };
           const outcome = await runStep(
             production,
@@ -817,12 +862,24 @@ export const productionAddAudioTool: ToolDefinition = {
     },
   },
 
+  async needsApproval(input, context) {
+    const production = context.production;
+    if (!production?.local) return true;
+    try {
+      const plan = await planAudio(input, requireProduction(input, context));
+      return plan.parts.some(({ part }) => !runsHere(production, part));
+    } catch {
+      return true;
+    }
+  },
+
   async approval(input, context) {
     const production = requireProduction(input, context);
     const plan = await planAudio(input, production);
+    const paid = plan.parts.filter(({ part }) => !runsHere(production, part));
     return {
       detail:
-        `Make ${plan.parts.map(({ part }) => part).join(', ') || 'no new audio'} for this production.\n` +
+        `Make ${paid.map(({ part }) => part).join(', ') || 'no new audio'} for this production.\n` +
         'This spends credits on your Bike4Mind account.',
       key: `production_add_audio:${production.compositionId}:${JSON.stringify(input)}`,
       askInAuto: true,
@@ -841,6 +898,24 @@ export const productionAddAudioTool: ToolDefinition = {
       const lines = plan.composition.shots.map(shot => shot.voiceLine ?? '').join('|');
       for (const { part, action } of plan.parts) {
         context.report?.progress(`Making the ${part}...`);
+        if (runsHere(production, part)) {
+          const local = production;
+          let partNotes: string[] = [];
+          const ok = await localStep(
+            memo.steps,
+            `local-audio:${part}`,
+            context.signal,
+            async () => {
+              partNotes = await localAudio(part, local, plan.composition, input, context.signal);
+            },
+            message => notes.push(`${part} failed: ${message}`)
+          );
+          if (ok) {
+            added[part] = true;
+            notes.push(...partNotes);
+          }
+          continue;
+        }
         // The lane's current clips are in the key, so a replace after a finished one starts a new job.
         const laid = directorClips(plan.composition.timeline, AUDIO_TRACK[part])
           .map(clip => ('fileId' in clip ? clip.fileId : clip.id))
