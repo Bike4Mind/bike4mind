@@ -89,7 +89,7 @@ describe('useSidebarSections', () => {
       const created: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a' } };
       const moved: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a', s2: 'a', s3: 'a' } };
       const createSection = vi.fn(async () => created);
-      const moveSession = vi.fn(async (id: string) => {
+      const moveSession = vi.fn<(id: string, sectionId: string | null) => Promise<SidebarSectionsState>>(async id => {
         if (id === 's3') throw new Error('disk full');
         return moved;
       });
