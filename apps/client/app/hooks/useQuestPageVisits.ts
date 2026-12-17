@@ -51,7 +51,8 @@ export function playsRounds(user: IUserDocument, entitlements: readonly string[]
 /**
  * Posts the page's first segment (`/lakes` for `/lakes/<id>`, `/` for home), at most once per user and
  * segment per QUEST_PAGE_REPOST_MS in this tab. Only the first segment names a page, so nothing after
- * it, ids included, is sent. Fire and forget: nothing waits on it, and a failure is dropped.
+ * it, ids included, is sent. Fire and forget: nothing waits on it, and a failure is dropped and
+ * frees the segment to be posted again.
  */
 export function postQuestPage(userId: string, pathname: string, now: number = Date.now()): void {
   const segment = pathname.split('/')[1] ?? '';
@@ -60,7 +61,10 @@ export function postQuestPage(userId: string, pathname: string, now: number = Da
   if (at !== undefined && now - at < QUEST_PAGE_REPOST_MS) return;
   lastPosted.set(key, now);
   void api.post(QUEST_PAGE_PATH, { path: `/${segment}` }).catch(() => {
-    // Best-effort, as the page beacons: a lost page must never reach the player.
+    // Best-effort, as the page beacons: a lost page must never reach the player. Give the area back,
+    // so a passing failure (a 401 while the token refreshes, a network blip) doesn't hold it for the
+    // whole window, unless a later post has claimed it since.
+    if (lastPosted.get(key) === now) lastPosted.delete(key);
   });
 }
 

@@ -233,6 +233,40 @@ describe('useQuestPageVisits', () => {
     expect(postedPaths()).toEqual(['/lakes', '/agents']);
   });
 
+  it('gives a page area back when its post fails, so the next visit to it posts again', async () => {
+    postAnswer.next = () => Promise.reject(new Error('network down'));
+    const { rerender } = renderVisits();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    mockPathname = '/lakes/lake-43';
+    rerender();
+
+    expect(postedPaths()).toEqual(['/lakes', '/lakes']);
+  });
+
+  it('keeps a page area a later post has claimed when an earlier post to it fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 16, 9, 0, 0));
+    let failFirst: (err: Error) => void = () => {};
+    postAnswer.next = () =>
+      new Promise((_resolve, reject) => {
+        failFirst = reject;
+      });
+    const { rerender } = renderVisits();
+
+    // The first post is still out when the window ends, and the next visit claims the area again.
+    vi.setSystemTime(Date.now() + QUEST_PAGE_REPOST_MS);
+    mockPathname = '/lakes/lake-43';
+    rerender();
+    failFirst(new Error('network down'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    mockPathname = '/lakes/lake-44';
+    rerender();
+
+    expect(postedPaths()).toEqual(['/lakes', '/lakes']);
+  });
+
   it('swallows a failed post', async () => {
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
