@@ -1930,7 +1930,7 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
   /**
    * The Studio production this session directs (the Direct button). Every turn offers the production tools and

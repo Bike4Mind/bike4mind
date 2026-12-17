@@ -75,13 +75,6 @@ export class LocalHistory {
     return this.captureRevision;
   }
 
-  captureSession(session: ChatSession, expectedScope = this.scope(), expectedRevision = this.captureRevision): void {
-    if (!this.accepts(expectedScope, expectedRevision)) return;
-    this.putSession(session);
-    this.prune();
-    this.notifyChanged();
-  }
-
   /** Captures a batch in one transaction with one prune, so a backfill does not rewrite the index per chat. */
   captureMany(sessions: readonly ChatSession[], expectedScope: string | null, expectedRevision: number): void {
     if (!sessions.length || !this.accepts(expectedScope, expectedRevision)) return;
@@ -145,7 +138,7 @@ export class LocalHistory {
     return this.query(query, limit, null).map(({ mode: _mode, archived: _archived, ...result }) => result);
   }
 
-  /** Rows of one chat mode only; rows written before rows carried a mode never match. */
+  /** Rows of one chat mode, plus pages visited before rows carried a mode, which match every mode. */
   searchMessages(query: string, options: MessageSearchOptions): LocalMessageSearchResult[] {
     if (!options.mode) return [];
     return this.query(query, options.limit ?? 30, { mode: options.mode, kinds: options.kinds ?? ['session', 'page'] });
@@ -235,7 +228,9 @@ export class LocalHistory {
       .map(term => `"${term.replaceAll('"', '""')}"`)
       .join(' AND ');
     if (!match) return [];
-    const where = filter ? ` AND e.mode = ? AND e.kind IN (${filter.kinds.map(() => '?').join(', ')})` : '';
+    const where = filter
+      ? ` AND (e.mode = ? OR (e.kind = 'page' AND e.mode = '')) AND e.kind IN (${filter.kinds.map(() => '?').join(', ')})`
+      : '';
     const whereArgs = filter ? [filter.mode, ...filter.kinds] : [];
     const rows = this.db
       .prepare(
@@ -336,11 +331,13 @@ export class LocalHistory {
       // Legacy rows have no verified owner. Keep them inaccessible rather than assigning
       // them to whichever account happens to be signed in during migration.
       if (version > 0 && version < 3) this.db.exec("ALTER TABLE entries ADD COLUMN scope TEXT NOT NULL DEFAULT ''");
-      // An empty mode marks a row from before modes; a backfill rewrites session rows, and mode
-      // filtered searches skip the rest.
+      // An empty mode marks a page from before modes. Message rows from before were kept under a
+      // chat's own switch, which no longer governs them: drop them, and the app-wide message search
+      // preference re-indexes from the chats themselves when it is on.
       if (version > 0 && version < 4) {
         this.db.exec("ALTER TABLE entries ADD COLUMN mode TEXT NOT NULL DEFAULT ''");
         this.db.exec('ALTER TABLE entries ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+        if (version === 3) this.db.exec("DELETE FROM entries WHERE kind = 'session'");
       }
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,

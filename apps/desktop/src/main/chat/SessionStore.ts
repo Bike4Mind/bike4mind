@@ -474,6 +474,12 @@ export interface PromptCacheTtlMemory {
   record(ttl: PromptCacheTtl): Promise<void>;
 }
 
+/** Told after every session file write and removal; see MessageIndexer. Must not throw. */
+export type SessionWriteObserver = {
+  written(session: ChatSession, scopeKey: string): void;
+  removed(id: string, scopeKey: string): void;
+};
+
 /**
  * Conversations as one JSON file per session, mirroring the CLI's `~/.bike4mind/sessions`.
  *
@@ -485,12 +491,6 @@ export interface PromptCacheTtlMemory {
  * directly in `baseDirectory`, which is what a test that does not care builds and what every
  * install before this looked like on disk.
  */
-/** Told after every session file write and removal; see MessageIndexer. Must not throw. */
-export type SessionWriteObserver = {
-  written(session: ChatSession, scopeKey: string): void;
-  removed(id: string, scopeKey: string): void;
-};
-
 export class SessionStore implements SessionWritesStore, ChatAllowanceStore, ApprovalJournalStore, TurnMarkerStore {
   private readonly studioFamilies = new StudioFamilyStore();
 

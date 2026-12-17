@@ -3,9 +3,11 @@ import type { LocalHistoryResult, LocalHistoryState, LocalMessageSearchResult } 
 import { chatSessionSummaryPayloadSchema } from './payloads';
 
 /*
- * Local search history, behind the `history` capability (since 1.6): the opt-in index of what the
- * user chose to keep searchable on this host. A session opts in or out; the sidebar search reads
- * the index; Settings clears it. A host that advertises the capability serves all four methods.
+ * Local search history, behind the `history` capability (since 1.6): the index of what is kept
+ * searchable on this host. Chat messages follow the app-wide message search preference
+ * (`history/setMessageSearch`) and visited pages each chat's own switch (`history/setForSession`);
+ * the sidebar search reads the index; Settings clears it. A host that advertises the capability
+ * serves all seven methods.
  *
  * `history/changed` carries the index as it now stands, so the next one repairs a missed one; a
  * client reads `history/state` on connect.

@@ -117,6 +117,8 @@ export function MessageResultsSections({
   messages,
   pages,
   titlesShown,
+  settled,
+  messagesSearched,
   indexing,
   onSelect,
   onOpenMessageResult,
@@ -129,6 +131,10 @@ export function MessageResultsSections({
   pages: readonly LocalMessageSearchResult[];
   /** Whether title matches sit above; a divider separates these sections from them. */
   titlesShown: boolean;
+  /** Whether results for `query` have arrived; until then nothing is reported as unmatched. */
+  settled: boolean;
+  /** Whether message text was searched too, so the no-match line names only what was searched. */
+  messagesSearched: boolean;
   indexing: IndexingProgress | null;
   onSelect: (sessionId: string) => void;
   /** Opens a message hit with the chat's find bar filled with `query`; falls back to onSelect. */
@@ -139,7 +145,7 @@ export function MessageResultsSections({
   /** Set in Chat while signed in with web sync off: web chats are not in this index. */
   onTurnOnWebSync?: () => void;
 }) {
-  const nothing = !titlesShown && messages.length === 0 && pages.length === 0;
+  const nothing = settled && !titlesShown && messages.length === 0 && pages.length === 0;
   return (
     <>
       {messages.length > 0 && (
@@ -188,7 +194,7 @@ export function MessageResultsSections({
           sx={{ px: 1 }}
           data-testid="message-results-no-match"
         >
-          No chats or messages match &quot;{query}&quot;.
+          {messagesSearched ? 'No chats or messages match' : 'No chats match'} &quot;{query}&quot;.
         </Typography>
       )}
       {onTurnOnMessageSearch && (

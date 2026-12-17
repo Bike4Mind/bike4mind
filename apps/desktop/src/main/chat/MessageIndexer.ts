@@ -43,7 +43,11 @@ export class MessageIndexer implements MessageSearchControl {
   private readonly pending = new Map<string, { session: ChatSession; scope: string }>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
-  private readonly backfilledScopes = new Set<string>();
+  private rerun = false;
+  /** Total of the last progress reported below done, closed once when the passes end. */
+  private openTotal = 0;
+  /** The history revision each scope was last backfilled at; a clear or delete since makes it stale. */
+  private readonly backfilledScopes = new Map<string, number>();
 
   constructor(private readonly deps: MessageIndexerDeps) {}
 
@@ -102,15 +106,33 @@ export class MessageIndexer implements MessageSearchControl {
     }
   }
 
-  /** A search in a scope not yet backfilled starts one; later writes arrive through `written`. */
+  /**
+   * A search in a scope not backfilled since the history last changed starts one, so chats removed
+   * by "Clear local history" come back; later writes arrive through `written`.
+   */
   ensureBackfilled(): void {
-    const scope = this.deps.history.scopeKey();
-    if (scope && !this.backfilledScopes.has(scope)) void this.backfill();
+    const { history } = this.deps;
+    const scope = history.scopeKey();
+    if (scope && this.backfilledScopes.get(scope) !== history.revision()) void this.backfill();
   }
 
+  /** A call during a run queues one more pass, since the run may already be ending on a stale revision. */
   backfill(): Promise<void> {
-    this.running ??= this.runBackfill().finally(() => {
+    if (this.running) {
+      this.rerun = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      do {
+        this.rerun = false;
+        await this.runBackfill();
+      } while (this.rerun && this.enabled());
+    })().finally(() => {
       this.running = null;
+      this.rerun = false;
+      const total = this.openTotal;
+      this.openTotal = 0;
+      if (total > 0) this.deps.progress({ done: total, total });
     });
     return this.running;
   }
@@ -150,22 +172,26 @@ export class MessageIndexer implements MessageSearchControl {
 
   private async runBackfill(): Promise<void> {
     const { history } = this.deps;
-    let total = 0;
     let done = 0;
     try {
       const scope = history.scopeKey();
       const revision = history.revision();
       if (!scope || !this.enabled()) return;
-      // An account switch, a clear or the preference going off mid-run ends it; the rest is not stale.
-      const current = () => history.scopeKey() === scope && history.revision() === revision && this.enabled();
+      // An account switch or the preference going off ends the run; a clear or a chat delete
+      // (a revision bump) ends this pass and queues another over the same scope.
+      const current = () => {
+        if (history.scopeKey() === scope && history.revision() === revision && this.enabled()) return true;
+        if (history.scopeKey() === scope && this.enabled()) this.rerun = true;
+        return false;
+      };
       const summaries = (await this.deps.store.list()).sort((left, right) =>
         right.updatedAt.localeCompare(left.updatedAt)
       );
       if (!current()) return;
       const stale = new Set(history.staleSessionIds(scope, summaries));
       const ids = summaries.filter(summary => stale.has(summary.id)).map(summary => summary.id);
-      total = ids.length;
-      if (total > 0) this.deps.progress({ done, total });
+      const total = ids.length;
+      if (total > 0) this.reportProgress({ done, total });
       for (let start = 0; start < ids.length; start += BATCH_SIZE) {
         const batch = ids.slice(start, start + BATCH_SIZE);
         const sessions = (await Promise.all(batch.map(id => this.deps.store.get(id)))).filter(
@@ -174,14 +200,17 @@ export class MessageIndexer implements MessageSearchControl {
         if (!current()) return;
         history.captureMany(sessions, scope, revision);
         done += batch.length;
-        if (done < total) this.deps.progress({ done, total });
+        if (done < total) this.reportProgress({ done, total });
         await new Promise<void>(resolve => setImmediate(resolve));
       }
-      this.backfilledScopes.add(scope);
+      this.backfilledScopes.set(scope, revision);
     } catch (error) {
       this.deps.warn(`CHAT: could not backfill message search: ${String(error)}`);
-    } finally {
-      if (total > 0) this.deps.progress({ done: total, total });
     }
+  }
+
+  private reportProgress(progress: IndexingProgress): void {
+    this.openTotal = progress.total;
+    this.deps.progress(progress);
   }
 }

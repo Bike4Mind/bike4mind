@@ -6,6 +6,10 @@ import type { BrowserPageModel } from '@shared/browserPage';
 import type { ChatSession } from '@shared/chat';
 import { LocalHistory } from './LocalHistory';
 
+/** One chat through the batch path, at the index's current scope and revision unless given. */
+const capture = (history: LocalHistory, item: ChatSession, scope = history.scopeKey(), revision = history.revision()) =>
+  history.captureMany([item], scope, revision);
+
 const chat = (id: string, overrides: Partial<ChatSession> = {}): ChatSession => ({
   id,
   title: `Chat ${id}`,
@@ -33,20 +37,20 @@ describe('LocalHistory message search', () => {
   it('captures chats only while the preference is on, whatever the chat page switch says', () => {
     let messages = false;
     const history = new LocalHistory(':memory:', undefined, undefined, () => messages);
-    history.captureSession(chat('a', { historyEnabled: true }));
+    capture(history, chat('a', { historyEnabled: true }));
     expect(history.state()).toEqual({ entries: 0 });
     messages = true;
-    history.captureSession(chat('a'));
+    capture(history, chat('a'));
     expect(history.searchMessages('budget', { mode: 'chat' }).map(row => row.sessionId)).toEqual(['a']);
     history.close();
   });
 
   it('filters by mode in the lexical and semantic paths and reports archive state', () => {
     const history = new LocalHistory(':memory:', undefined, undefined, () => true);
-    history.captureSession(chat('a'));
+    capture(history, chat('a'));
     history.capturePage('b', page('budget page'), history.revision(), { mode: 'code', archived: false });
     // Archiving the chat later carries over to the page it already visited.
-    history.captureSession(chat('b', { mode: 'code', archived: true }));
+    capture(history, chat('b', { mode: 'code', archived: true }));
     expect(history.searchMessages('budget', { mode: 'chat' }).map(row => row.sessionId)).toEqual(['a']);
     const code = history.searchMessages('budget', { mode: 'code' });
     expect(code.map(row => [row.kind, row.archived])).toEqual(
@@ -73,14 +77,14 @@ describe('LocalHistory message search', () => {
       undefined,
       () => true
     );
-    history.captureSession(chat('s'));
+    capture(history, chat('s'));
     history.capturePage('s', page('budget page'), history.revision(), { mode: 'chat', archived: false });
     const before = history.revision();
     history.removeSession('s', 'a', 'page');
     expect(history.revision()).toBe(before + 1);
     expect(history.searchMessages('budget', { mode: 'chat' }).map(row => row.kind)).toEqual(['session']);
     scope = 'b';
-    history.captureSession(chat('t'));
+    capture(history, chat('t'));
     history.removeKind('session');
     expect(history.state()).toEqual({ entries: 0 });
     scope = 'a';
@@ -118,8 +122,8 @@ describe('LocalHistory message search', () => {
       undefined,
       () => true
     );
-    history.captureSession(chat('fresh'));
-    history.captureSession(chat('old'));
+    capture(history, chat('fresh'));
+    capture(history, chat('old'));
     const stale = history.staleSessionIds('a', [
       { id: 'fresh', updatedAt: '2026-01-02T00:00:00.000Z' },
       { id: 'old', updatedAt: '2026-02-01T00:00:00.000Z' },
@@ -131,7 +135,7 @@ describe('LocalHistory message search', () => {
     history.close();
   });
 
-  it('migrates a version 3 index to version 4, keeping its rows and leaving them unmoded until rewritten', () => {
+  it('migrates a version 3 index to version 4, dropping its message rows until they are rewritten', () => {
     const path = join(tmpdir(), `b4m-history-v3-${crypto.randomUUID()}.sqlite`);
     const database = new DatabaseSync(path);
     database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
@@ -148,15 +152,37 @@ describe('LocalHistory message search', () => {
       undefined,
       () => true
     );
-    expect(history.state()).toEqual({ entries: 1 });
-    expect(history.search('budget').map(row => row.sessionId)).toEqual(['s']);
-    expect(history.searchMessages('budget', { mode: 'chat' })).toEqual([]);
+    expect(history.state()).toEqual({ entries: 0 });
+    expect(history.search('budget')).toEqual([]);
     expect(history.staleSessionIds('a', [{ id: 's', updatedAt: '2026-01-02T00:00:00.000Z' }])).toEqual(['s']);
-    history.captureSession(chat('s'));
+    capture(history, chat('s'));
     expect(history.searchMessages('budget', { mode: 'chat' }).map(row => row.sessionId)).toEqual(['s']);
     history.close();
     const reopened = new DatabaseSync(path);
     expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     reopened.close();
+  });
+
+  it('keeps pages visited before the upgrade searchable in every mode and drops the old message rows', () => {
+    const path = join(tmpdir(), `b4m-history-v3-${crypto.randomUUID()}.sqlite`);
+    const database = new DatabaseSync(path);
+    database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
+      title TEXT NOT NULL, url TEXT NOT NULL, content TEXT NOT NULL, captured_at TEXT NOT NULL,
+      embedding TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '');
+      INSERT INTO entries(id, kind, session_id, title, url, content, captured_at, scope) VALUES
+        ('acct:page:s:https://example.com/a', 'page', 's', 'Page', 'https://example.com/a', 'budget page', '2026-01-01', 'acct'),
+        ('acct:session:s', 'session', 's', 'Chat s', '', 'User: the budget chat', '2026-01-01', 'acct');
+      PRAGMA user_version = 3;`);
+    database.close();
+    const history = new LocalHistory(
+      path,
+      () => 'acct',
+      undefined,
+      () => false
+    );
+    for (const mode of ['chat', 'code'])
+      expect(history.searchMessages('budget', { mode }).map(row => [row.kind, row.sessionId])).toEqual([['page', 's']]);
+    expect(history.state()).toEqual({ entries: 1 });
+    history.close();
   });
 });

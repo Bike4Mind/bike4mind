@@ -1570,6 +1570,8 @@ export function SessionList({
       messages={messageHits}
       pages={localHistory.pages}
       titlesShown={titlesShown}
+      settled={localHistory.settled}
+      messagesSearched={searchState?.enabled === true}
       indexing={localHistory.indexing}
       onSelect={onSelect}
       onOpenMessageResult={onOpenMessageResult}

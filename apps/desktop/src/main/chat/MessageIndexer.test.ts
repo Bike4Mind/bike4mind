@@ -52,6 +52,9 @@ function harness(options: { summaries?: ChatSessionSummary[]; stored?: MessageSe
     moveScope: (next: string | null) => {
       scope = next;
     },
+    clearHistory: () => {
+      revision += 1;
+    },
   };
 }
 
@@ -91,6 +94,36 @@ describe('MessageIndexer', () => {
     expect(h.progress.at(-1)).toEqual({ done: 30, total: 30 });
   });
 
+  it('backfills again on the next search after local history is cleared', async () => {
+    const h = harness({ summaries: [summary('a', '2026-01-01')] });
+    await h.indexer.backfill();
+    h.indexer.search('moon', 'chat');
+    await vi.waitFor(() => expect(h.captured).toEqual([['a']]));
+    h.clearHistory();
+    h.indexer.search('moon', 'chat');
+    await vi.waitFor(() => expect(h.captured).toEqual([['a'], ['a']]));
+  });
+
+  it('runs another pass when message search goes off and on under a running backfill', async () => {
+    const h = harness({ summaries: [summary('a', '2026-01-01')] });
+    let release = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const list = h.deps.store.list;
+    h.deps.store.list = async () => {
+      await gate;
+      return list();
+    };
+    const run = h.indexer.backfill();
+    await h.indexer.set({ enabled: false });
+    await h.indexer.set({ enabled: true });
+    release();
+    await run;
+    expect(h.captured).toEqual([['a']]);
+    expect(h.progress.at(-1)).toEqual({ done: 1, total: 1 });
+  });
+
   it('does nothing while the preference is off', async () => {
     const h = harness({ summaries: [summary('a', '2026-01-01')], stored: {} });
     expect(MESSAGE_SEARCH_DEFAULT).toBe(false);
@@ -119,8 +152,7 @@ describe('MessageIndexer', () => {
     expect(h.deps.stateChanged).toHaveBeenCalledWith(off);
 
     await h.indexer.set({ enabled: true });
-    await h.indexer.backfill();
-    expect(h.captured).toEqual([['a']]);
+    await vi.waitFor(() => expect(h.captured).toEqual([['a']]));
   });
 
   it('dismissing the nudge leaves the preference unset', async () => {

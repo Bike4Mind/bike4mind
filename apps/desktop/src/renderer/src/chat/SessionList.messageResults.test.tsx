@@ -250,6 +250,17 @@ describe('SessionList message results', () => {
     expect(query('message-results-divider')).toBeNull();
   });
 
+  it('says nothing matched only once the search is back, naming titles alone while message search is off', async () => {
+    messageSearchState.mockResolvedValue({ enabled: false, explicit: true, nudgeDismissed: false });
+    render({ sessions: chats(['Groceries']) });
+    typeSearch('zzz');
+    expect(query('message-results-no-match')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(query('message-results-no-match')?.textContent).toBe('No chats match "zzz".');
+  });
+
   it('reports a failed search with its reason and searches again on Try again', async () => {
     searchMessages
       .mockRejectedValueOnce(new Error('Index unavailable'))

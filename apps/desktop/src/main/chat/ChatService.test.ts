@@ -234,7 +234,7 @@ describe('ChatService', () => {
       scopeKey: () => 'account-a',
       revision: () => 0,
       removeSession: vi.fn(),
-      captureSession: vi.fn(),
+      captureMany: vi.fn(),
       search: vi.fn(() => []),
     };
     const summaryChanged = vi.fn();
@@ -251,7 +251,7 @@ describe('ChatService', () => {
     const { id } = await service.createSession();
     await service.setSessionHistory(id, true);
     expect(summaryChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id, historyEnabled: true }));
-    expect(history.captureSession).not.toHaveBeenCalled();
+    expect(history.captureMany).not.toHaveBeenCalled();
     await service.setSessionHistory(id, false);
     expect(summaryChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id }));
     expect(summaryChanged.mock.calls.at(-1)?.[0].historyEnabled).not.toBe(true);
