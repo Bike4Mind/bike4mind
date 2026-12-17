@@ -435,6 +435,7 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
   it('does not refetch the real session quests while the sent quest is still running', async () => {
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, 'invalidateQueries');
+    useStreamingState.getState().startStreaming(realId);
 
     await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
       quest: sentQuest(),
@@ -445,8 +446,22 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('refetches the real session quests when the read is still running but a dropped terminal frame ended the turn', async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    useStreamingState.getState().startStreaming(realId);
+
+    await createOptimisticQuest(qc, sessionId, 'hello', async () => {
+      useStreamingState.getState().completeStreaming(realId);
+      return { quest: sentQuest(), session: { id: realId } as never, streamingStarted: true };
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['quests', 'session', realId], exact: true });
+  });
+
   it('still marks the real session streaming for a send that does not start it itself', async () => {
     const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
 
     await createOptimisticQuest(qc, sessionId, 'hello', async () => ({
       quest: sentQuest(),
@@ -454,6 +469,7 @@ describe('createOptimisticQuest when the answer finishes before the send resolve
     }));
 
     expect(useStreamingState.getState().isStreamingSession(realId)).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 
