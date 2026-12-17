@@ -535,7 +535,9 @@ function BulkItems({
         data-shortcut="A"
         aria-keyshortcuts="A"
       >
-        <Box sx={{ flex: 1 }}>{`${unarchive ? 'Unarchive' : 'Archive'} ${archivable} chats`}</Box>
+        <Box
+          sx={{ flex: 1 }}
+        >{`${unarchive ? 'Unarchive' : 'Archive'} ${archivable} ${archivable === 1 ? 'chat' : 'chats'}`}</Box>
         <MenuShortcut letter="A" />
       </MenuItem>
       <MenuItem

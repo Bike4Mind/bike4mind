@@ -492,6 +492,22 @@ describe('SessionList multi-select', () => {
     expect(query('chat-bulk-delete-btn')?.textContent).toContain('Delete 3 chats');
   });
 
+  it('names a single changing chat in the singular', async () => {
+    await mount([
+      summary('s1', 'One', { archived: true }),
+      summary('s2', 'Two', { archived: true }),
+      ...SESSIONS.slice(2),
+    ]);
+    act(() => query('sidebar-archived-btn')?.click());
+    await settle();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    await clickRow('s3', PRIMARY);
+    await openRowMenu('s3');
+    expect(query('chat-bulk-archive-btn')?.textContent).toContain('Archive 1 chat');
+    expect(query('chat-bulk-archive-btn')?.textContent).not.toContain('chats');
+  });
+
   it('bulk Delete says how many selected chats a search is hiding', async () => {
     await mount();
     await clickRow('s1', PRIMARY);
