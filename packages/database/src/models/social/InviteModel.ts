@@ -299,9 +299,11 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
   }
 
   async revokeAllForDocument(documentId: string, type: InviteType): Promise<number> {
-    const query = this.inviteModel.updateMany({ documentId, type, revokedAt: null }, [
-      { $set: { remaining: 0, revokedAt: '$$NOW', updatedAt: '$$NOW' } },
-    ]);
+    const query = this.inviteModel.updateMany(
+      { documentId, type, revokedAt: null },
+      [{ $set: { remaining: 0, revokedAt: '$$NOW', updatedAt: '$$NOW' } }],
+      { updatePipeline: true }
+    );
     if (this._txn) query.session(this._txn);
     const result = await query;
     return result.modifiedCount;
@@ -317,7 +319,8 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
 
   private async pipelineUpdate(filter: Record<string, unknown>, stages: Record<string, unknown>[]) {
     const query = this.inviteModel.findOneAndUpdate(filter, stages as mongoose.UpdateWithAggregationPipeline, {
-      new: true,
+      returnDocument: 'after',
+      updatePipeline: true,
     });
     if (this._txn) query.session(this._txn);
     const result = await query;

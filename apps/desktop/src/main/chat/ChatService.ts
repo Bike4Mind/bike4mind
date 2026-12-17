@@ -147,6 +147,7 @@ import {
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
+  sessionEngineOf,
 } from '@shared/chat';
 import {
   AUTO_COMPACT_PERCENT,
@@ -262,6 +263,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
@@ -5943,6 +5945,15 @@ export class ChatService {
       await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
+      const engine = sessionEngineOf(session.model);
+      // Bookkeeping for debug info: a failed write must not fail the reply.
+      if (session.engine !== engine) {
+        await this.deps.store.setEngine(sessionId, engine).catch((error: unknown) => {
+          this.deps.logger.warn(
+            `CHAT: session engine not recorded: ${error instanceof Error ? error.message : String(error)}`
+          );
+        });
+      }
       // A local turn posts nowhere, so it needs no completions endpoint.
       const serverConfig = api && !localTurn ? await this.resolveServerConfig(api) : { endpoint: '' };
       // Once per turn: a worker's attempt cannot change mid-turn. Cleared when the server refuses it.
@@ -6304,14 +6315,16 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );

@@ -28,7 +28,7 @@ beforeAll(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
     instanceOpts: [{ args: ['--setParameter', 'enableTestCommands=1'] }],
   });
-  await mongoose.connect(database.getUri(), { autoIndex: false });
+  await mongoose.connect(database.getUri(), { autoIndex: false, monitorCommands: true });
   await settleAutoIndexBuilds(mongoose);
 });
 afterAll(async () => {
@@ -182,6 +182,26 @@ describe('memento failure receipts on native Mongo transactions', () => {
     }
   );
 
+  it('sends a server time limit with every receipt write and the commit', async () => {
+    const { id } = await seed(true);
+    const sent: { commandName: string; maxTimeMS?: number }[] = [];
+    const client = mongoose.connection.getClient();
+    const listener = (event: { commandName: string; command: { maxTimeMS?: number } }) =>
+      sent.push({ commandName: event.commandName, maxTimeMS: event.command.maxTimeMS });
+    client.on('commandStarted', listener);
+    try {
+      expect(await record(id)).toEqual({ status: 'recorded' });
+    } finally {
+      client.off('commandStarted', listener);
+    }
+    expect(sent).toEqual([
+      { commandName: 'findAndModify', maxTimeMS: 500 },
+      { commandName: 'update', maxTimeMS: 500 },
+      { commandName: 'insert', maxTimeMS: 500 },
+      { commandName: 'commitTransaction', maxTimeMS: 500 },
+    ]);
+  });
+
   it('does not replay an insert when a committed transaction loses its acknowledgement', async () => {
     const { id } = await seed();
     const client = mongoose.connection.getClient();
@@ -238,7 +258,7 @@ describe('memento failure receipts on native Mongo transactions', () => {
       const session = start(...args);
       const end = session.endSession.bind(session);
       vi.spyOn(session, 'endSession').mockImplementation(async options => {
-        expect(options).toMatchObject({ timeoutMS: 100 });
+        expect(options).toBeUndefined();
         await end(options);
         throw new Error('cleanup failed');
       });
@@ -278,16 +298,26 @@ describe('memento failure receipts on native Mongo transactions', () => {
     }
   );
 
-  it('bounds native endSession cleanup when its transaction abort stalls', async () => {
+  it('bounds stalled session cleanup and still ends the session afterwards', async () => {
     const { id } = await seed();
-    const session = mongoose.connection.getClient().startSession();
-    session.startTransaction();
-    await User.collection.findOne({ _id: new mongoose.Types.ObjectId(id) }, { session });
-    await blockCommand('abortTransaction');
+    const client = mongoose.connection.getClient();
+    const start = client.startSession.bind(client);
+    let session!: mongoose.mongo.ClientSession;
+    vi.spyOn(client, 'startSession').mockImplementation((...args) => {
+      session = start(...args);
+      const end = session.endSession.bind(session);
+      vi.spyOn(session, 'endSession').mockImplementation(async options => {
+        await new Promise(resolve => setTimeout(resolve, 2_000));
+        await end(options);
+      });
+      return session;
+    });
     const started = performance.now();
-    await expect(session.endSession({ timeoutMS: 100 })).rejects.toMatchObject({ name: 'MongoOperationTimeoutError' });
-    expect(performance.now() - started).toBeLessThan(1_000);
-    expect(session.hasEnded).toBe(true);
+    expect(await record(id)).toEqual({ status: 'unknown', reason: 'persistence_failed' });
+    expect(performance.now() - started).toBeLessThan(1_800);
+    expect(session.hasEnded).toBe(false);
+    await vi.waitFor(() => expect(session.hasEnded).toBe(true), { timeout: 5_000 });
+    expect(await UsageEvent.countDocuments()).toBe(1);
   });
 
   it('bounds a native abort stall after an insert failure', async () => {

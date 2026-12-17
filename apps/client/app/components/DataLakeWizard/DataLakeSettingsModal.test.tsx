@@ -7,6 +7,9 @@ vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
 vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
   default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
 }));
+vi.mock('@client/app/components/DataLakeWizard/lakePage/PlatformLakeSection', () => ({
+  PlatformLakeSection: () => null,
+}));
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';

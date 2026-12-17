@@ -1,134 +1,80 @@
 ---
 title: Secrets Management
-description: Admin tabs for managing secret rotation schedules and configuring system secrets with GUI overrides
+description: The System secrets admin tab, which shows infrastructure secret status and lets you override configurable secrets from the admin panel
 sidebar_position: 24
-tags: [admin, secrets, security, rotation]
+last_reviewed: 2026-12-16
+tags: [admin, secrets, security]
 ---
 
 # Secrets Management
 
-Bike4Mind provides two admin tabs for managing secrets: **Secrets rotation** for tracking rotation schedules and **System secrets** for viewing and configuring secret values. Together they give administrators visibility into the state of all platform secrets and the ability to manage them without direct infrastructure access.
+The **System secrets** admin tab shows the status of the infrastructure secrets set with SST and lets you override other secrets from the admin panel. Open it from **Trust and safety > System secrets** in the admin sidebar.
 
-## Secrets Rotation
+Full admins can use the tab. A delegated admin needs `settings:manage`. See [Delegated admin permissions](./delegated-permissions.md).
 
-The Secrets rotation tab tracks the lifecycle of secrets that require periodic rotation. It displays a table of all registered secrets with their rotation status, schedules, and renewal history. Each row stays on one line; on a narrow screen the table scrolls sideways inside its own frame.
+The page header has a help button and a **Refresh** button that reloads both sections.
 
-### Rotation Table
+## Infrastructure secrets (SST)
 
-| Column | Description |
-|--------|-------------|
-| **Secret** | The identifier for the secret. A long name is cut short with an ellipsis; hover it to see the full name. |
-| **Description** | Human-readable description of what the secret is used for |
-| **Interval (days)** | The configured rotation interval in days |
-| **Last renewed** | The date the secret was last renewed. Hover it for the relative time (e.g., "3 days ago"). |
-| **Last renewed by** | The name of the administrator who last renewed the secret |
-| **Next rotation** | The scheduled next rotation date. Hover it for the relative time. |
-| **Status** | Status chip: Active, Overdue, or Inactive |
+The **Infrastructure secrets (SST)** section lists secrets that are set with the SST CLI. They cannot be edited here. The section description names the current stage and says a deploy of that stage is refused while a required one is unset.
 
-The row actions (Mark renewed and Edit rotation) are in the "..." menu at the end of each row.
+The table has a **Secret** column and a **Status** column. Each status chip is one of:
 
-### Status Color Coding
+| Status | Color | Meaning |
+|--------|-------|---------|
+| **Configured** | Green | The value passes its check |
+| **Warning** | Amber | The value is usable, but the check recommends a change |
+| **Placeholder** | Grey | The secret was never set for this stage, or its value is a known placeholder |
+| **Invalid** | Red | The value fails a format check, is a run of one repeated character, or is a local database address on a production stage |
+| **Insecure** | Red | The value is too short |
+| **Missing** | Red | The value is set but empty |
 
-The status chip is determined by the combination of active state and next rotation date:
+Hover a chip to see the check's message and hint, when there is one. A secret whose status is not **Configured** but would not block a deploy of the current stage shows "Not required on this stage" next to its chip.
 
-| Condition | Chip | Color |
-|-----------|------|-------|
-| Inactive | Inactive | Grey |
-| Active but past next rotation date | Overdue | Amber |
-| Active and before next rotation date | Active | Green |
+## Configurable secrets
 
-### Renewing a Secret
+The **Configurable secrets** section lists the secrets you can override from the admin panel, in one table with a header row for each category:
 
-Open the row's "..." menu and choose "Mark renewed" to open a confirmation dialog. Confirming with "Mark renewed" marks the secret as renewed, resetting its rotation cycle. The renewal is recorded with the current administrator's identity.
-
-### Editing a Secret
-
-Open the row's "..." menu and choose "Edit rotation" to open an edit dialog with the following fields, then click "Save changes":
-
-| Field | Description |
-|-------|-------------|
-| **Description** | Update the human-readable description |
-| **Rotation interval (days)** | Set the interval between rotations (1 to 365 days) |
-
-### Auto-Refresh
-
-The rotation data automatically refreshes every 5 minutes to keep the displayed status current. A Refresh button is also available in the page header.
-
-## System Secrets
-
-The System secrets tab provides a comprehensive view of all configurable platform secrets, organized by category. It supports a two-tier secret architecture where values can come from SST (infrastructure) or be overridden via the admin GUI.
-
-### Infrastructure Secrets (Tier 1)
-
-The top section displays read-only infrastructure secrets that must be configured via the SST CLI. These cannot be edited through the admin panel.
-
-Each secret shows a status chip:
-
-| Status | Color | Description |
-|--------|-------|-------------|
-| **Configured** | Green | Secret is properly set |
-| **Warning** | Amber | Secret has a potential issue |
-| **Placeholder** | Grey | Secret contains a placeholder value |
-| **Invalid** | Red | Secret value is invalid |
-| **Insecure** | Red | Secret value does not meet security requirements |
-| **Missing** | Red | Secret is not configured |
-
-Hovering over a status chip shows additional context including a message and hint when available. The section description names the current SST stage.
-
-### Configurable Secrets (Tier 2/3)
-
-Below the infrastructure section, configurable secrets are grouped by category:
-
-| Category | Label |
-|----------|-------|
-| `auth` | Authentication |
-| `mail` | Email configuration |
-| `oauth` | OAuth providers |
-| `api_key` | API keys |
-| `slack` | Slack integration |
-
-The secrets are listed in one table, with a header row for each category. The table contains:
+- Email configuration
+- OAuth providers
+- API keys
+- Slack integration
 
 | Column | Description |
 |--------|-------------|
-| **Secret** | The secret name in monospace font, with a Warning chip if there are warnings. Hover the chip to read them. |
+| **Secret** | The secret name in monospace. A **Warning** chip appears when the value could not be read cleanly (for example, a stored override could not be decrypted, or the SST secret is not available to this stage); hover it to read the warnings. A **Not used** chip marks a stored override for a setting this stage does not read |
 | **Description** | What the secret is used for |
-| **Source** | Chip indicating the current value source |
-| **Value** | Masked value (e.g., `sk-****1234`) or dash if not set |
+| **Source** | Where the current value comes from (see below) |
+| **Value** | The value masked to its last four characters (for example, `****1234`), `****` for a value of eight characters or fewer, or a dash if not set |
 
-The row actions are in the "..." menu at the end of each row: "Edit value", plus "Delete override" if a database override exists.
+The row actions are in the "..." menu at the end of each row: **Edit value**, and **Delete override** when a stored override exists. A **Not used** row offers only **Delete override**.
 
-### Source Status Chips
+### Source chips
 
 | Chip | Color | Meaning |
 |------|-------|---------|
-| **GUI override** | Indigo | Value is set via the admin panel (database) |
-| **SST** | Grey | Value comes from the SST secret |
-| **Not configured** | Grey | No value is set in either source |
+| **GUI override** | Indigo | The value is an override set in the admin panel |
+| **SST** | Grey | The value comes from the SST secret |
+| **Not configured** | Grey | No value is set in either place. An SST value that is a placeholder counts as not set |
 
-### Editing a Secret
+A stored override takes precedence over the SST value. If an override cannot be decrypted, the SST value is used instead, when one is set, and the row shows a **Warning** chip.
 
-Open the row's "..." menu and choose "Edit value" to open the "Edit value" dialog:
+### Editing a value
 
-1. The dialog shows the secret name, description, and current source information.
-2. Enter the new value in the password input field. Toggle visibility with the eye icon.
-3. Click "Save value" to encrypt and store the value.
+1. Open the row's "..." menu and choose **Edit value**.
+2. The **Edit value** dialog names the secret and shows its description. When an override already exists, it also shows the current source and masked value.
+3. Type the new value in **New value**. Click the eye icon to show or hide it.
+4. Click **Save value**. The button stays disabled until you type a value.
 
-Values are encrypted before storage in the database.
+The value is encrypted before it is stored. The save is refused if the platform's encryption key is not configured. Each save is recorded in the admin audit log.
 
-### Deleting a GUI Override
+### Deleting an override
 
-When a secret has a database override (shown as "GUI override"), the row's "..." menu offers "Delete override". Choosing it opens a confirmation dialog, warning that the secret will revert to using the SST value (if configured) and that the override value is not kept; click "Delete override" in the dialog to confirm. This is useful for rolling back an admin-set value.
+Open the row's "..." menu and choose **Delete override**. The confirmation dialog says the platform goes back to the SST value, if one is set, and that the override value is not kept. Click **Delete override** to confirm. Each deletion is recorded in the admin audit log.
 
-## Best Practices
+### When a change takes effect
 
-- Monitor the Secrets rotation tab regularly to identify secrets approaching their rotation deadline. Overdue rotations show an Overdue status chip.
-- Use the System secrets GUI override capability for quick configuration changes, but ensure critical secrets are also properly set in SST for disaster recovery.
-- When editing system secrets, use the visibility toggle to verify the entered value before saving.
-- Delete GUI overrides when they are no longer needed to keep the secret source clean and traceable.
-- The 5-minute auto-refresh on the Secrets rotation tab ensures the display stays current, but use the Refresh button after making changes to see immediate updates.
-
----
+Secret values are cached in each server instance for up to 5 minutes. A save or deletion clears the cache on the instance that handled it, so another instance can keep using the previous value for up to 5 minutes.
 
 ## Related Articles
 

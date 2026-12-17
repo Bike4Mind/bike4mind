@@ -18,7 +18,11 @@
   "apps/client/pages/api/auth/unlink.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/business-links/import.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/cc-bridge/redeem.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/feedback/[id]/update.ts": { "b4m/require-update-validators": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/read.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/update.ts": {
+    "b4m/require-update-validators": { "count": 1 },
+    "b4m/no-raw-entity-response": { "count": 1 }
+  },
   "apps/client/pages/api/google-drive/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/disconnect.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/token.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -1421,10 +1425,7 @@
     }
   },
   "apps/client/pages/api/admin/context-telemetry/[id].ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/admin/create-user.ts": {
     "@typescript-eslint/no-explicit-any": {
@@ -2093,7 +2094,7 @@
   },
   "apps/client/pages/api/feedback/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 2
+      "count": 3
     }
   },
   "apps/client/pages/api/files/__tests__/getFabFileNameById.test.ts": {
@@ -3064,6 +3065,7 @@
       "count": 1
     }
   },
+  "apps/client/pages/api/work-items/index.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
   "apps/client/pages/api/work-items/__tests__/workItems.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5

@@ -136,7 +136,8 @@ async function seedLiveFunction(grants?: ICallableFunctionGrants) {
     contentHash,
     contentSize,
   });
-  await Artifact.create({
+  // The constructor, not create(): IArtifactDocument does not declare the stored contentId.
+  await new Artifact({
     id: ARTIFACT_ID,
     type: 'python',
     title: 'Beam deflection',
@@ -146,7 +147,7 @@ async function seedLiveFunction(grants?: ICallableFunctionGrants) {
     contentId: row._id,
     contentHash,
     contentSize,
-  });
+  }).save();
   const fn = await callableFunctionRepository.create({
     ownerType: 'user',
     ownerKey: OWNER.id,

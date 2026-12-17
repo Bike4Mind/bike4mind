@@ -3,7 +3,7 @@ import type { PermissionResponse } from '../../../components/PermissionPrompt.js
 import type { PermissionManager } from '../../../utils/PermissionManager.js';
 import { isHostAllowlisted } from './hostAllowlist.js';
 import type { InteractionMode } from '../../../bootstrap/types.js';
-import { commandTextOf } from '../toolPolicy.js';
+import { commandTextOf, isAutoAcceptable } from '../toolPolicy.js';
 import { logger } from '../../../utils/Logger.js';
 
 export type AutoRunInput = {
@@ -20,18 +20,29 @@ export type AutoRunInput = {
 };
 
 /**
+ * A tool in `tools.disabled` (global) or `tools.denied` (project) never runs, in any interaction
+ * mode. Runs before every other gate. Returns the model-facing refusal, or null when the call may
+ * proceed.
+ */
+export function disabledToolRefusal(toolName: string, permissionManager: PermissionManager): string | null {
+  if (!permissionManager.isDenied(toolName)) return null;
+  return `Tool "${toolName}" is disabled by the CLI configuration (tools.disabled or the project's tools.denied) and cannot run in any mode. Do not call it again; use another tool or ask the user.`;
+}
+
+/**
  * Whether the call runs without a prompt: host-allowlisted, auto-approved / trusted / sandbox
- * auto-allowed, or auto-accept mode (Shift+Tab). A forced prompt overrides all three.
+ * auto-allowed, or auto-accept mode (Shift+Tab) for a tool it covers (isAutoAcceptable). A forced
+ * prompt overrides all of these, and a disabled or denied tool never qualifies.
  */
 export function canRunWithoutPrompt(input: AutoRunInput): boolean {
   const { toolName, isMcpTool, forcePrompt, isSandboxed, command, interactionMode, permissionManager } = input;
   // Evaluated before the forcePrompt check so the allowlist is parsed on the first call, as
   // it always has been.
   const hostAllowlisted = isHostAllowlisted(toolName, { isMcpTool });
-  if (forcePrompt) return false;
+  if (forcePrompt || permissionManager.isDenied(toolName)) return false;
   if (hostAllowlisted) return true;
   if (!permissionManager.needsPermission(toolName, { isSandboxed, command })) return true;
-  return interactionMode === 'auto-accept';
+  return interactionMode === 'auto-accept' && isAutoAcceptable(permissionManager.catalog.resolve(toolName));
 }
 
 /**

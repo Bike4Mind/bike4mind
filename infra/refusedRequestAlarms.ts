@@ -6,7 +6,7 @@
  * Source: the server function's `req-timing` lines, counted per IP by a Contributor Insights rule
  * (infra/refusedRequestRules.ts). The relay (apps/workers/src/events/refusedRequestBurstDetail.ts)
  * names the top IPs, the top IP's paths and any account that signed up from it.
- * Stage-gated like alarms.ts: `dev` and `production`, or ENABLE_MONITORING=true. Hosted only:
+ * Stage-gated like alarms.ts: `production`, or ENABLE_MONITORING=true. Hosted only:
  * self-host has no CloudWatch log group to evaluate.
  */
 import { dlqAlarmTopic } from './dlqAlarms';
@@ -20,7 +20,7 @@ import {
 } from './refusedRequestRules';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 const threshold =

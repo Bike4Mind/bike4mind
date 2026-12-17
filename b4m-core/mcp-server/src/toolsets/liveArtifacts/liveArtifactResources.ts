@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { ToolContext } from '../../context';
 import { isPublicId } from '../../ids';
 import { defineResource, type Resource, type ResourceEntry } from '../../resource';
@@ -24,7 +24,7 @@ function readVia(tool: Tool, args: (publicId: string) => Record<string, unknown>
     if (!isPublicId(publicId)) throw new Error('Not a valid public id: expected b4m://live-artifact/<public id>.');
     const result = await tool.handler(args(publicId), ctx);
     if (result.isError) throw new Error(errorText(result));
-    const body = { note: UNTRUSTED_NOTE, ...(result.structuredContent?.result as object) };
+    const body = { note: UNTRUSTED_NOTE, ...(result.structuredContent as { result?: object } | undefined)?.result };
     return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] };
   };
 }

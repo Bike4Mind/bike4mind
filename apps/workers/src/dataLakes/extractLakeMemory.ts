@@ -8,7 +8,13 @@ import {
   lakeMemorySourceCoverageRepository,
   userRepository,
 } from '@bike4mind/database';
-import { isTerminalCreditRefusal, LAKE_MEMORY_EXTRACTION_LEASE_MS, type IUserDocument } from '@bike4mind/common';
+import {
+  assertLakeMemoryFenceClear,
+  isLakeMemoryFencedError,
+  isTerminalCreditRefusal,
+  LAKE_MEMORY_EXTRACTION_LEASE_MS,
+  type IUserDocument,
+} from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { apiKeyService, dataLakeService } from '@bike4mind/services';
 import { LakeMemoryExtractionService } from '@bike4mind/services/llm';
@@ -91,6 +97,8 @@ export async function extractLakeMemoryForBatch(
   const empty = { docsProcessed: 0, factsWritten: 0, factsRefused: 0, hasMore: false };
   const initial = await dataLakeRepository.findById(params.dataLakeId);
   if (!initial?.createdByUserId || !initial.datalakeTag) return empty;
+  // Read fresh: a retryable throw here lets the queue redeliver once the move has finished.
+  assertLakeMemoryFenceClear(await dataLakeRepository.getLakeMemoryRehomeAt(initial.id));
   const claimedAt = new Date();
   if (
     !(await dataLakeRepository.claimLakeMemoryExtraction(
@@ -417,6 +425,7 @@ export async function extractLakeMemoryForBatch(
           await lakeMemorySourceCoverageRepository.fail(lake.id, doc.fabFileId, token);
         }
         logger.warn('[lakeMemory] source remains uncovered', { dataLakeId: lake.id, fabFileId: doc.fabFileId });
+        if (isLakeMemoryFencedError(error)) throw error;
         if (isTerminalCreditRefusal(error) || (!platformLake && isAiAccessRefusal(error))) {
           logger.warn('[lakeMemory] lake owner is refused');
           stopped = true;

@@ -332,7 +332,7 @@ class IdentityProviderRepository
       };
     }
 
-    const result = await this.model.findByIdAndUpdate(id, next, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, next, { returnDocument: 'after' });
     return result ? stripSecrets(result.toJSON() as unknown as IIdentityProviderDocument) : null;
   }
 

@@ -17,6 +17,7 @@ const SLACK_ACTIONS = 'packages/server-utils/src/premium-generated/premiumSlackI
 const LS_KEYS = `${GENERATED}/premiumLocalStorageKeys.generated.ts`;
 const ROUTES = `${GENERATED}/premiumRoutes.generated.ts`;
 const API_STUB = 'apps/client/pages/api/premium-fx/ping.ts';
+const ROUTE_LOADERS = 'apps/client/server/premium-generated/premiumApiRouteLoaders.generated.ts';
 
 const tempDirs: string[] = [];
 afterAll(() => {
@@ -77,6 +78,9 @@ describe('generate-premium-glue.mjs', () => {
       expect(read(root, TOOL_SIDE_EFFECTS)).toMatch(/premiumToolSideEffects: .* = \[\];/);
       expect(read(root, LS_KEYS)).toContain('[]');
       expect(exists(root, 'apps/client/pages/api')).toBe(false);
+      expect(read(root, ROUTE_LOADERS)).toContain(
+        'premiumApiRouteLoaders: Readonly<Record<string, RouteLoader>> = {};'
+      );
     });
   });
 
@@ -137,6 +141,23 @@ describe('generate-premium-glue.mjs', () => {
       expect(read(root, LS_KEYS)).toContain("'fx:'");
     });
 
+    it('maps each written API stub to a lazy loader keyed by its served path', () => {
+      const stubs = [
+        { generatedPath: 'pages/api/premium-fx/ping.ts', exportFrom: '@fixture/fx/api/ping' },
+        { generatedPath: 'pages/api/premium-fx/items/index.ts', exportFrom: '@fixture/fx/api/items' },
+        { generatedPath: 'pages/api/premium-fx/items/[id].ts', exportFrom: '@fixture/fx/api/item' },
+      ];
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { apiRouteStubs: stubs } }],
+      });
+      expect(run(root).status).toBe(0);
+      const loaders = read(root, ROUTE_LOADERS);
+      expect(loaders).toContain(`"/api/premium-fx/ping": () => import('@pages/api/premium-fx/ping'),`);
+      expect(loaders).toContain(`"/api/premium-fx/items": () => import('@pages/api/premium-fx/items/index'),`);
+      expect(loaders).toContain(`"/api/premium-fx/items/{id}": () => import('@pages/api/premium-fx/items/[id]'),`);
+    });
+
     it('emits the absent form with a warning when the package is not linked', () => {
       const root = makeTree({
         premiumDir: true,
@@ -147,6 +168,7 @@ describe('generate-premium-glue.mjs', () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toContain('is not resolvable from apps/client');
       expect(exists(root, API_STUB)).toBe(false);
+      expect(read(root, ROUTE_LOADERS)).toContain('= {};');
       expect(read(root, LLM_TOOLS)).toContain('= {};');
       expect(read(root, LS_KEYS)).toContain("'fx:'");
     });

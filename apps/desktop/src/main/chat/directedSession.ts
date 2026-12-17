@@ -44,11 +44,15 @@ export const DIRECT_ONE_TURN_RULE =
 export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
-  briefing: StudioDirectorBriefing | undefined
+  briefing: StudioDirectorBriefing | undefined,
+  linkedFolder?: string | null
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const folderLine = linkedFolder
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
+    : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}`,
   };
 }

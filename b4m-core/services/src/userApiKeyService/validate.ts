@@ -52,6 +52,8 @@ export interface ValidationResult {
   allowedOrigins?: string[];
   /** OAuth clients allowed to mint identified sessions on this embed key. */
   identifiedClientIds?: string[];
+  /** Signed-in only: anonymous embed sessions and chats are refused. */
+  identifiedOnly?: boolean;
   /** Lake ids this key is bound to for the manage-but-not-member session admission. */
   preauthorizedLakeIds?: string[];
   /** White-label config for an embed key; consumed by the widget serve route. */
@@ -139,6 +141,7 @@ function finalizeApiKeyValidation(
     agentId: apiKey.agentId,
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
+    identifiedOnly: apiKey.identifiedOnly,
     preauthorizedLakeIds: apiKey.preauthorizedLakeIds,
     branding: apiKey.branding,
     spendCap: apiKey.spendCap,

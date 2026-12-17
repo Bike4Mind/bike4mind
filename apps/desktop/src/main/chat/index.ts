@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
+import { configureLinkedFolderStore } from './productions/linkedFolder';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
@@ -96,6 +97,8 @@ import { ArtifactLibrary } from './artifacts/ArtifactLibrary';
 import { SkillMarket } from './skills/SkillMarket';
 import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import { SharePublisher } from './artifacts/SharePublisher';
+import { ArtifactCompiler } from './artifacts/ArtifactCompiler';
+import createCompileWorker from './artifacts/compileWorker?nodeWorker';
 import { registerArtifactProtocol } from './artifacts/sandboxProtocol';
 import { registerModelProtocol } from './model3d/engineProtocol';
 import { ModelLiveViews } from './model3d/ModelLiveViews';
@@ -383,6 +386,7 @@ export function registerChat(
   const composerDrafts = new ComposerDraftStore(join(userData, 'composer-drafts.json'));
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
+  configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
@@ -731,6 +735,8 @@ export function registerChat(
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
+    saveBrandKit: async (id, brandKit) =>
+      directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {
@@ -1149,6 +1155,8 @@ export function registerChat(
     pickFolder: sender => pickDirectory(sender),
   });
 
+  const artifactCompiler = new ArtifactCompiler(() => createCompileWorker({}));
+  ipcMain.handle(IPC_CHANNELS.artifactsCompile, (_event, request: unknown) => artifactCompiler.compile(request));
   ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
   ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, (_event, query: unknown) => artifactLibrary.counts(query));
   ipcMain.handle(IPC_CHANNELS.chatRenameArtifact, (_event, artifactId: unknown, title: unknown) =>

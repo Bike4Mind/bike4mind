@@ -129,14 +129,26 @@ export interface ClaudeChatImportSummary {
   retryable?: boolean;
 }
 
+/** What the user chose for web sync; null means never chosen, which is on by default. */
+export type WebSyncChoice = 'on' | 'off' | null;
+
 export interface WebSyncSettings {
+  choice: WebSyncChoice;
+  /** Derived from `choice` (see webSyncSettings); stored too, so an older build reads it the same way. */
   enabled: boolean;
 }
 
-/** The sidebar's dismissible pointers to the syncs; see renderer chat/SyncHints. */
-export type SyncHintId = 'sidebar-empty' | 'claude-code' | 'web';
+export function webSyncSettings(choice: WebSyncChoice): WebSyncSettings {
+  return { choice, enabled: choice !== 'off' };
+}
 
-const SYNC_HINT_IDS: readonly SyncHintId[] = ['sidebar-empty', 'claude-code', 'web'];
+/**
+ * The sidebar's dismissible pointers to the syncs; see renderer chat/SyncHints. 'web-on' is the
+ * one-time notice that web sync came on by default.
+ */
+export type SyncHintId = 'sidebar-empty' | 'claude-code' | 'web' | 'web-on';
+
+const SYNC_HINT_IDS: readonly SyncHintId[] = ['sidebar-empty', 'claude-code', 'web', 'web-on'];
 
 export function isSyncHintId(value: unknown): value is SyncHintId {
   return SYNC_HINT_IDS.includes(value as SyncHintId);

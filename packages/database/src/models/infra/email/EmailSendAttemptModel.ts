@@ -198,7 +198,7 @@ export class EmailSendAttemptRepository
         },
       },
       update,
-      { new: true, projection: { jobId: 1 }, runValidators: true }
+      { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
     );
     return result?.jobId ?? null;
   }
@@ -268,7 +268,7 @@ export class EmailSendAttemptRepository
           status: EmailSendStatus.OPENED,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -283,7 +283,7 @@ export class EmailSendAttemptRepository
         },
         $addToSet: { clickedLinks: link },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }

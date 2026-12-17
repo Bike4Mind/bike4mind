@@ -4,6 +4,19 @@ import { replaceQueryData, updateSingleQueryDataFast } from '../utils/react-quer
 import { isTerminalQuestStatus } from './chatCompletionState';
 
 /**
+ * Drops the live tool steps (LiveToolStep, told apart by `status`) from a streamed quest. The web
+ * lists a reply's tools once it ends, and a stopped reply keeps rendering this streamed copy, so
+ * steps kept here would hide the stored ones and the results they carry.
+ */
+export function withoutLiveToolSteps<T>(quest: T): T {
+  const promptMeta = (quest as { promptMeta?: { functionCalls?: unknown } } | null)?.promptMeta;
+  const calls = promptMeta?.functionCalls;
+  if (!Array.isArray(calls) || !calls.some(call => call && typeof call === 'object' && 'status' in call)) return quest;
+  const { functionCalls: _live, ...rest } = promptMeta as Record<string, unknown>;
+  return { ...quest, promptMeta: rest };
+}
+
+/**
  * useStreamingQueryUpdates - owns the React Query cache updates applied as
  * streaming chunks arrive.
  *
@@ -40,7 +53,8 @@ export function useStreamingQueryUpdates(params: {
 
   // Streaming React Query updates that drive UI updates mid-stream (mainly the quest reply).
   const updateStreamingQuest = useCallback(
-    (quest: any, isCompleteArg = false, statusMessage?: string | null) => {
+    (streamedQuest: any, isCompleteArg = false, statusMessage?: string | null) => {
+      const quest = withoutLiveToolSteps(streamedQuest);
       // Any ended status completes the turn, not just 'done' - a 'stopped' frame
       // must not leave `completed: false` behind.
       const isComplete = isCompleteArg || isTerminalQuestStatus(quest?.status);

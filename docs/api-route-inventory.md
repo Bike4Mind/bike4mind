@@ -758,10 +758,14 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/data-lakes/[id]/membership-diff` | GET | jwt | - | - | no | - | 0 |
 | `/api/data-lakes/[id]/membership-duplicates` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/my-grant` | POST, DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform-access` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform-budget` | PUT | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/[proposalId]` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/host-counts` | GET | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/rechunk` | GET, POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/release` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/research/configs` | GET, POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 2: `hooks/data/dataLakes.ts`, `hooks/data/useCreateLakeFromTopic.ts` |
 | `/api/data-lakes/[id]/research/configs/[configId]` | PUT, DELETE | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/research/configs/[configId]/sites` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -1110,7 +1114,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/mcp` | POST | handler, jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
+| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `bob:read`, `bob:run`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
@@ -1939,7 +1943,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/installed-apps` | GET, POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]` | DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]/bundle` | GET | jwt | - | - | yes | - | 0 |
-| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
+| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
 | `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/me` | GET | jwt+key | `me:read` | - | yes | - | 0 |

@@ -6,16 +6,21 @@ import {
   McpConfirmationResourceSchema,
 } from '../../schemas/mcpConfirmations';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
+import { startAgentExecutionContract } from './agentExecutions.contract';
 
 /**
- * A publish action an API key asked for above its exposure ceiling, or any unpublish, waits here for the
- * key's owner (the `202 needs_confirmation` of the publish routes). Served by
+ * An action awaiting the API key owner's confirmation (the `202 needs_confirmation` of action routes). Served by
  * apps/client/pages/api/v1/mcp-confirmations/[id]/, on top of
  * apps/client/server/services/publish/executeMcpConfirmation.ts.
  */
 
 const TAGS = ['Published pages'];
-const SCOPES = [ApiKeyScope.ARTIFACTS_PUBLISH];
+const SCOPES = [ApiKeyScope.ARTIFACTS_PUBLISH, ...startAgentExecutionContract.scopes];
+
+const SCOPE_REFUSAL = {
+  description: 'The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions.',
+  schema: ScopeForbiddenErrorSchema,
+};
 
 const LIFECYCLE =
   'An action is answered once, and only within an hour of being asked for; after that it is `expired`. ' +
@@ -49,7 +54,7 @@ export const getMcpConfirmationContract = defineEndpoint({
   method: 'get',
   path: '/api/v1/mcp-confirmations/{id}',
   operationId: 'getMcpConfirmation',
-  summary: 'Get a pending publish action',
+  summary: 'Get an action awaiting confirmation',
   description: 'Reports whether the owner approved, denied or has yet to answer the action. ' + LIFECYCLE,
   tags: TAGS,
   auth: 'apiKeyOrJwt',
@@ -57,7 +62,7 @@ export const getMcpConfirmationContract = defineEndpoint({
   pathParams: McpConfirmationParamSchema,
   responses: {
     200: { description: 'The action.', schema: McpConfirmationResourceSchema, example: RESOURCE_EXAMPLE },
-    403: { description: 'The API key lacks `artifacts:publish`.', schema: ScopeForbiddenErrorSchema },
+    403: SCOPE_REFUSAL,
     404: NOT_FOUND,
     429: RATE_LIMITED,
   },
@@ -68,7 +73,7 @@ export const withdrawMcpConfirmationContract = defineEndpoint({
   method: 'delete',
   path: '/api/v1/mcp-confirmations/{id}',
   operationId: 'withdrawMcpConfirmation',
-  summary: 'Withdraw a pending publish action',
+  summary: 'Withdraw an action awaiting confirmation',
   description: 'Cancels an action nobody answered yet; it never runs.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
@@ -76,7 +81,7 @@ export const withdrawMcpConfirmationContract = defineEndpoint({
   pathParams: McpConfirmationParamSchema,
   responses: {
     200: { description: 'The withdrawn action.', schema: McpConfirmationResourceSchema },
-    403: { description: 'The API key lacks `artifacts:publish`.', schema: ScopeForbiddenErrorSchema },
+    403: SCOPE_REFUSAL,
     404: NOT_FOUND,
     409: CONFLICT,
     429: RATE_LIMITED,

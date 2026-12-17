@@ -359,6 +359,20 @@ export const StudioJobCompletedAction = z.object({
 });
 export type IStudioJobCompletedAction = z.infer<typeof StudioJobCompletedAction>;
 
+/**
+ * One tool step of a turn still streaming, built by LiveToolSteps in @bike4mind/services. It never
+ * carries the step's result or error text; the settled frame has the full `functionCalls`.
+ */
+export const LiveToolStepSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  /** Long strings are cut, and the whole object is left empty when it is still too large. */
+  parameters: z.record(z.string(), z.unknown()),
+  success: z.boolean().optional(),
+  status: z.enum(['running', 'done', 'error']),
+});
+export type LiveToolStep = z.infer<typeof LiveToolStepSchema>;
+
 export const StreamedChatCompletionAction = z.object({
   action: z.literal('streamed_chat_completion'),
   clientId: z.string().optional(),
@@ -446,6 +460,9 @@ export const StreamedChatCompletionAction = z.object({
       // carries the null that clears a stale value (see IChatHistoryItem.fallbackInfo).
       fallbackInfo: FallbackInfoSchema.nullish(),
       turnTiming: TurnTimingSchema.optional(),
+      // Streaming frames send only the promptMeta fields below; the settled frame sends all of it,
+      // where functionCalls are the stored ones and carry no `status`.
+      promptMeta: z.looseObject({ functionCalls: z.array(LiveToolStepSchema.partial().loose()).optional() }).nullish(),
       // MCP confirmation action awaiting user approval (confirm/cancel buttons)
       pendingAction: z
         .object({

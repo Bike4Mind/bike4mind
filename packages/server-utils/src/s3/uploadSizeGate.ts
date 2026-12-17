@@ -84,7 +84,7 @@ export const rejectLandedUpload = async (fabFileId: Types.ObjectId | string, obj
   const withdrawn = await FabFile.findOneAndUpdate(
     { _id: fabFileId, status: { $ne: 'complete' }, deletedAt: null },
     { $set: { deletedAt: new Date(), uploadRejectedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   const rejected =
     withdrawn ??

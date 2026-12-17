@@ -167,7 +167,7 @@ export const activeCodeAgentRepository = {
         },
         $setOnInsert: { status: 'running' as ICcAgentStatus },
       },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     ).lean();
     if (!result) {
       throw new Error(`Failed to upsert ActiveCodeAgent for instanceId=${doc.instanceId}`);
@@ -213,7 +213,7 @@ export const activeCodeAgentRepository = {
   ): Promise<IActiveCodeAgentDoc | null> {
     const set: Record<string, unknown> = { status, lastEventAt: new Date() };
     if (lastSummary !== undefined) set.lastSummary = lastSummary;
-    return ActiveCodeAgent.findOneAndUpdate({ instanceId }, { $set: set }, { new: true }).lean();
+    return ActiveCodeAgent.findOneAndUpdate({ instanceId }, { $set: set }, { returnDocument: 'after' }).lean();
   },
 
   async updatePosition(instanceId: string, position: { x: number; y: number }): Promise<void> {

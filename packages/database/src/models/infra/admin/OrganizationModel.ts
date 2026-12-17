@@ -47,7 +47,7 @@ const STORAGE_SNAPSHOT_FIELDS = ['storageLimitOverride', 'planStorageLimit', 'st
 const STORAGE_SNAPSHOT_PROJECTION = { storageLimitOverride: 1, planStorageLimit: 1, storageLimit: 1, __v: 1 };
 const STORAGE_LIMIT_UPDATE_ATTEMPTS = 3;
 
-function storageSnapshotFilter(snapshot: StorageSnapshot): mongoose.FilterQuery<IOrganizationDocument> {
+function storageSnapshotFilter(snapshot: StorageSnapshot): mongoose.QueryFilter<IOrganizationDocument> {
   return {
     $and: STORAGE_SNAPSHOT_FIELDS.map(field =>
       Object.hasOwn(snapshot, field)
@@ -345,7 +345,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           $set: { storageLimitOverride: override, planStorageLimit: limitMb, storageLimit: override ?? limitMb },
           $inc: { __v: 1 },
         },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
       if (updated) return true;
     }
@@ -367,7 +367,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
           $inc: { __v: 1 },
         },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
       if (updated) return updated.toJSON();
     }
@@ -398,7 +398,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      session ? { session } : {}
+      { ...(session ? { session } : {}), updatePipeline: true }
     );
   }
 
@@ -439,7 +439,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     return this.organizationModel.findByIdAndUpdate(
       organizationId,
       { $inc: { currentCredits: amount } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -465,7 +465,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false, projection: { currentCredits: 1 } }
+      { returnDocument: 'before', projection: { currentCredits: 1 }, updatePipeline: true }
     );
     if (!before) return 0;
     return Math.min(credits, Math.max(before.currentCredits ?? 0, 0));
@@ -487,7 +487,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
    * caller's read and this write cannot grow a dead org's ceiling. softDeletePlugin's update hook
    * adds the same filter; this one is redundant but keeps the guarantee visible here.
    *
-   * Returns the PRE-image ({ new: false }) - the caller derives before/after seats from this one
+   * Returns the PRE-image ({ returnDocument: 'before' }) - the caller derives before/after seats from this one
    * atomically-matched document rather than from an earlier read, so two racers can't report
    * overlapping ranges. Null means the user is already a member (the guard), the org is gone, or the
    * org is at `ORGANIZATION_SUBSCRIPTION_MAX_SEATS` (see CLAMP below).
@@ -528,7 +528,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false }
+      { returnDocument: 'before', updatePipeline: true }
     );
   }
 
@@ -544,7 +544,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
    * evaluated inside the atomic match, so the fit check can't race the write. Organization invite
    * accept (sharingService/accept.ts) also joins through here; a share-link accept passes
    * `reservedSeats` so seats promised to outstanding named invites stay free.
-   * Returns the PRE-image ({ new: false }); null means already a member, org gone, OR at capacity -
+   * Returns the PRE-image ({ returnDocument: 'before' }); null means already a member, org gone, OR at capacity -
    * the caller re-reads to tell those apart.
    */
   async addMemberIfUnderCeiling(
@@ -567,7 +567,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           },
         },
       ],
-      { new: false }
+      { returnDocument: 'before', updatePipeline: true }
     );
   }
 
@@ -755,19 +755,23 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
         cond: { $ne: [{ $toString: idPath }, userId] },
       },
     });
-    await this.organizationModel.updateOne({ _id: organizationId }, [
-      {
-        $set: {
-          users: without('users', '$$this.userId'),
-          userDetails: without('userDetails', '$$this.id'),
-          adminUserIds: without('adminUserIds', '$$this'),
-          billingManagerUserIds: without('billingManagerUserIds', '$$this'),
-          ...(options.block && {
-            removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
-          }),
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      [
+        {
+          $set: {
+            users: without('users', '$$this.userId'),
+            userDetails: without('userDetails', '$$this.id'),
+            adminUserIds: without('adminUserIds', '$$this'),
+            billingManagerUserIds: without('billingManagerUserIds', '$$this'),
+            ...(options.block && {
+              removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
+            }),
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async clearRemovedMember(organizationId: string, userId: string): Promise<void> {
@@ -798,14 +802,18 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
       role === 'member'
         ? { _id: organizationId }
         : { _id: organizationId, users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } };
-    const result = await this.organizationModel.updateOne(filter, [
-      {
-        $set: {
-          adminUserIds: listWithRole('adminUserIds', role === 'manager'),
-          billingManagerUserIds: listWithRole('billingManagerUserIds', role === 'billingManager'),
+    const result = await this.organizationModel.updateOne(
+      filter,
+      [
+        {
+          $set: {
+            adminUserIds: listWithRole('adminUserIds', role === 'manager'),
+            billingManagerUserIds: listWithRole('billingManagerUserIds', role === 'billingManager'),
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
     return result.matchedCount > 0;
   }
 
@@ -918,24 +926,28 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     }
 
     // Pipelines skip Mongoose casting, so ids compare via `$toString` (as in `removeMember`).
-    const result = await this.organizationModel.updateOne({ _id: organizationId, 'userDetails.id': userId }, [
-      {
-        $set: {
-          userDetails: {
-            $map: {
-              input: '$userDetails',
-              in: {
-                $cond: [
-                  { $eq: [{ $toString: '$$this.id' }, userId] },
-                  { $mergeObjects: ['$$this', changes] },
-                  '$$this',
-                ],
+    const result = await this.organizationModel.updateOne(
+      { _id: organizationId, 'userDetails.id': userId },
+      [
+        {
+          $set: {
+            userDetails: {
+              $map: {
+                input: '$userDetails',
+                in: {
+                  $cond: [
+                    { $eq: [{ $toString: '$$this.id' }, userId] },
+                    { $mergeObjects: ['$$this', changes] },
+                    '$$this',
+                  ],
+                },
               },
             },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
 
     if (result.matchedCount === 0) {
       Logger.warn(

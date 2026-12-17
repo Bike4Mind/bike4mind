@@ -388,8 +388,8 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   if (patch.visibility !== undefined) {
     await restrictDuplicatePublications(artifact, logger);
   }
-  const json = artifact.toJSON() as PublishedPageRecord & {
-    accessGate?: { passphraseHash?: string | null } | null;
+  const json: PublishedPageRecord & { accessGate?: { passphraseHash?: string | null } | null } = {
+    ...artifact.toJSON(),
   };
   // Defense in depth: the hash is select:false, but this doc was loaded in the write path.
   if (json.accessGate && 'passphraseHash' in json.accessGate) delete json.accessGate.passphraseHash;

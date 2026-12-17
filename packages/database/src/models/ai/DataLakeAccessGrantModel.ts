@@ -118,7 +118,7 @@ class DataLakeAccessGrantRepository
     const doc = await this.grantModel.findOneAndUpdate(
       { dataLakeId, principalType, principalId },
       { $set: set },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     );
     return doc.toJSON() as IDataLakeAccessGrantDocument;
   }

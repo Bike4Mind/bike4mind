@@ -3,7 +3,7 @@
  * burst reads as a single 5-minute signal instead of one Slack page per attempt.
  *
  * Emitted by: apps/client/pages/api/auth/[strategy]/callback.ts (`oauth-signup-refused`, info level).
- * Stage-gated like alarms.ts: `dev` and `production`, or ENABLE_MONITORING=true.
+ * Stage-gated like alarms.ts: `production`, or ENABLE_MONITORING=true.
  */
 import { dlqAlarmTopic } from './dlqAlarms';
 import { web } from './web';
@@ -11,7 +11,7 @@ import { oauthSignupsRefusedMetricName } from './authAbuseMetric';
 import { messageFilterPattern } from './logMessageFilterPattern';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 const NAMESPACE = 'Lumina5/AuthSecurity';

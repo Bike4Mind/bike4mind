@@ -1,157 +1,125 @@
 ---
 title: Admin Dashboard Overview
-description: Overview of the Bike4Mind admin panel layout, navigation, and environment awareness
+description: Who can open the Bike4Mind admin console, and how its environment banner, sidebar, command palette and dashboard work
 sidebar_position: 1
+last_reviewed: 2026-12-16
 tags: [admin, dashboard, navigation]
 ---
 
 # Admin Dashboard Overview
 
-The Bike4Mind admin dashboard is the central hub for platform administration. It provides tools for managing users, monitoring system health, configuring settings, and analyzing platform usage. Access is restricted to users with admin privileges; non-admin users see an "Admin Access Only" message.
+The admin console at `/admin` is where administrators manage users, organizations, money, safety, AI and platform settings.
+
+## Who can open the console
+
+- Full administrators can open every page.
+- A delegated admin can open the console when their permissions open at least one page, and the sidebar shows only those pages. See [Delegated permissions](./delegated-permissions.md).
+- Anyone else who opens `/admin` is sent to `/new`. If you are not signed in, you are sent to the login page first.
+
+The account card in the sidebar shows your role as **Admin** or **Delegated admin**. If you open a detail page that belongs to a page you cannot open, you see a missing-permission message instead of its content.
 
 ## Layout
 
-The admin panel is organized as a full-screen view with three main areas:
+| Area                   | Description                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Environment banner** | A colored strip at the top that names the environment you are working in.                                         |
+| **Sidebar**            | The page list, grouped in sections, with a page filter. On desktop you can fold it to an icon rail.               |
+| **Content area**       | The page you selected.                                                                                            |
 
-| Area                   | Description                                                            |
-| ---------------------- | ---------------------------------------------------------------------- |
-| **Environment Banner** | A color-coded sticky bar at the top indicating the current environment |
-| **Left Sidebar**       | An accordion-based navigation menu for switching between admin tabs    |
-| **Main Content Area**  | The active tab's content, occupying the majority of the screen         |
+On a narrow screen the sidebar is hidden: select **Open admin menu** to open it as a drawer.
+
+## Environment banner
+
+The banner sits at the top of every admin page and names the environment from the page's host name:
+
+| Banner text                | Color     | Host name                                                       |
+| -------------------------- | --------- | --------------------------------------------------------------- |
+| **Local Development**      | Green     | `localhost`                                                     |
+| **Staging Environment**    | Blue      | Contains `staging`                                              |
+| **Preview Environment**    | Purple    | Contains `.preview.`                                            |
+| **Production Environment** | Red       | `app.` followed by the deployment's own domain                  |
+| **Unknown Environment**    | Olive     | Any other host name                                             |
+
+The sidebar also shows a short environment chip (**Local**, **Staging**, **Preview** or **Unknown**); production has none.
+
+On the right of the banner, the help button opens the Help Center, and the close button (**Leave admin**) takes you to the app's home page.
+
+## Sidebar
+
+The sidebar groups pages into these sections:
+
+| Section              | Pages                                                                                                                                                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**         | Dashboard, Analytics, System health, Event metrics, Help analytics                                                                                                                                                          |
+| **People**           | Users, Organizations, Spaces, Invite Center, Email marketing, Team, Roles, Feedback, Email verification, Signup domain holds, Risk review, Detections, Disputes                                                              |
+| **Money**            | Revenue & payments, Credits, Spend explorer, Spend monitor, Subscriptions, Pricing                                                                                                                                          |
+| **Trust and safety** | Security, Moderation review, Text moderation review, Audit log, Access review, Approvals, Identity providers, OAuth clients, API key scopes, Legacy API keys, System secrets, Published pages                               |
+| **AI**               | AI operations, Models, Agents, System prompts, Tools, Gears, Model metrics, Preference arena, Retrieval, Context inspector, Stuck executions, Embed keys, Rapid reply, Voice                                                 |
+| **Platform**         | SRE agent, Status page, Integrations, Dead letters, Rate limits, Slack workspaces, GitHub connection, Webhook audit logs, Slack metrics, Integration demand, PR digest                                                        |
+| **Settings**         | General, Modals, What's new, Tutorials, Release notes, Docs, API reference, API cookbook, Architecture, Dependencies, World time                                                                                             |
+
+A **Pinned** group appears above **Overview** when you have pinned pages on the dashboard, and pages added by installed extensions are listed in their section for full administrators.
+
+- **Filter pages** narrows the list to pages whose name, alternative name or section name contains what you type.
+- A section with more than seven pages shows its first five and a **More** row; **Less** folds it again. The page you are on and any page with work waiting stay visible.
+- Some pages show a count of items waiting for you. A delegated admin sees these counts only with the `support:read` permission, and only for queues their permissions cover.
+- For full administrators, **Subscriptions** shows a dot when a new paid subscription has started since you last opened that page in this browser.
+- Whether the sidebar is folded, and which sections you opened past **More**, are saved in your browser.
+
+## Opening pages
+
+The console opens on **Dashboard**. Selecting a page puts it in the URL as `?tab=`, so `/admin?tab=dashboard` links straight to the dashboard and a link with another tab opens that page. If you cannot open the page you land on, the console switches to **Users**, or to the first sidebar page you can open. A page loads only when you open it.
+
+## Dashboard
+
+The **Admin dashboard** page summarizes what needs a person today, and how Bike4Mind is used, what it costs and what it earns. Use **Time range** at the top to choose **7 days** (the default) or **28 days**. It includes:
+
+- **Needs attention**, the queues with work waiting, each linked to the page that works it.
+- **Jump back in**, your pinned pages, then your most visited pages, then dashboards added by installed extensions. Pin or unpin a page here, up to 8. Your visits and pins are kept per admin in this browser.
+- **Pulse**, which compares the selected range with the one before it. Usage counts external accounts only; cost and credits cover every account, including internal accounts and platform jobs.
+- **LLM cost per day**, the provider cost of LLM calls.
+- **Signups**, new accounts in your local time, with suspected accounts counted separately.
+
+A delegated admin needs the `analytics:read` permission to open the dashboard.
 
 ## Keyboard commands
 
-On the admin page or a user profile, press Cmd/Ctrl+K to open **Admin commands**. Use ArrowUp and ArrowDown to select a command, Enter to run it, and Escape to close the palette. You can navigate to Users, Organizations, settings or the audit log, or paste a user ID to open its profile. Type a setting's name, key or words from its description to jump to that setting on the Settings tab. **Open Help Center** opens the existing help panel; `?` now shows the shortcut list instead. Use the Users or Organizations page search for name and email lookup.
+Press Cmd/Ctrl+K to open **Admin commands**. Use ArrowUp and ArrowDown to pick a command and Enter to run it. The palette offers:
 
-| Key        | Action                                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `/`        | Focus the current page's supported search field, or the sidebar filter when the page has none               |
-| `x`        | Toggle selection of a focused selectable shared-table row or Slim Users row/card                            |
-| `c`        | Open Overview and focus Credit balance on a user profile; use Update with a reason to save                  |
-| `s`        | Open an audited suspension preview for the user whose profile is open                                       |
-| Cmd/Ctrl+S | On Admin Settings, save all staged changes across sections; in standalone editors, save the current setting |
-| `?`        | Open shortcut help                                                                                          |
+- **Find users**, **Find organizations**, **Open admin settings** and **Open audit log**, for the pages you can open.
+- **Open Help Center** and **Show keyboard shortcuts**.
+- **Open user** followed by an ID, when you paste a user ID.
+- For full administrators, a search by email, user or organization ID, key prefix, IP, billing customer ID, LLM provider user identifier or exact organization name, and **Setting:** results that jump to a setting by its name, key, description or category. The search starts at 2 characters and allows 30 searches a minute; past that, the palette asks you to wait one minute.
 
-The profile also offers **Revoke API keys**. Suspension and key revocation require an eligibility preview and a reason before you apply them. These flows exclude paid, admin, system and organization accounts, and do not claw back credits. Suspension also revokes API keys and signs the user out.
+On a user profile, the palette also offers **Adjust credits**, **Suspend account** and **Revoke API keys**. **Suspend account** is unavailable when the account is already suspended.
+
+Press `?` to see the shortcut list:
+
+| Key        | Action                                                                     |
+| ---------- | -------------------------------------------------------------------------- |
+| Cmd/Ctrl+K | Open command palette                                                       |
+| `/`        | Focus the current page search                                              |
+| `x`        | Toggle selection of the focused table row                                  |
+| `j` / `k`  | Focus the next / previous Feedback row; move between reports in the drawer |
+| Enter      | Open the focused Feedback report                                           |
+| `i`        | Mark the focused Feedback report In progress                               |
+| `c`        | Close the focused Feedback report with a resolution                        |
+| `e`        | Email the focused Feedback reporter                                        |
+| `c`        | Adjust credits on a user profile                                           |
+| `s`        | Suspend the account on a user profile                                      |
+| Cmd/Ctrl+S | Save the settings editor you are working in                                |
+| `?`        | Show keyboard shortcuts                                                    |
 
 ### If a shortcut does nothing
 
-Single-key shortcuts (`/`, `x`, `c`, `s`, `?`) do not run while you type in an input or editable text. No shortcut runs while a menu or dialog is open. Close the popup, or Tab out of the field to the intended row first. On Settings, Cmd/Ctrl+S saves staged edits across sections. Scoped overrides, uploads and command actions use their own controls; standalone bespoke forms keep their own Save controls. A disabled save button still needs a valid change. If `/` does nothing, use the page's search control directly.
+- Single-key shortcuts do not run while you type in an input or editable text. Tab out of the field first.
+- No shortcut runs while a menu or dialog is open, except Feedback navigation and actions in its report drawer.
+- `/` focuses the page's search. On a page without one, it focuses the sidebar's **Filter pages** instead.
+- Actions still ask for their normal preview, reason and confirmation.
 
-## Environment Banner
+## Related articles
 
-The environment banner is always visible at the top of the admin panel. It uses color coding to clearly indicate which environment you are working in, reducing the risk of unintended changes in production.
-
-| Environment       | Color  | Hostname Pattern    |
-| ----------------- | ------ | ------------------- |
-| Local Development | Green  | `localhost`         |
-| Staging           | Blue   | Contains `staging`  |
-| Production        | Red    | `app.bike4mind.com` |
-| Unknown           | Yellow | Any other hostname  |
-
-The banner includes a close button on the right side that navigates back to the previous page.
-
-## Dashboard Landing Page
-
-The admin panel opens on **Dashboard** by default. You can link directly to it with `/admin?tab=dashboard`; a link to another tab still opens that tab.
-
-- **Client usage** shows a chart and table of users and events by source, including Web, Desktop, and CLI. Sources can also describe entry points or automatic/manual triggers, so this is not a comparison of clients alone. Choose the last 24 hours, 7 days, or 30 days. Only events with source metadata are included. A user active in several sources is counted in each source's row, so adding the user counts does not give a distinct overall user count. The chart shows users per source; **Event share** measures each source's percentage of recorded events. Hover over, focus, or tap the help icons beside source names and metrics for explanations. Source help also shows the original recorded value; unrecognized values stay visible with a note that no explanation is available yet.
-- **More dashboards** appears when an installed extension contributes a dashboard entry. Each card opens that extension's registered route; the destination keeps its existing access rules.
-- **Explore admin** opens Feature activity (Event Metrics), User activity & reports (Analytics), Model performance (Model Metrics), Credits & costs (Credit Analytics), Users, and System health.
-- **Recent activity** shows events over time, categories, and the top tracked events across the last 7 UTC calendar days, including today. The server counts all matching events, so a busy day does not push earlier days out of the report. The time chart includes all seven dates, with zero for days without activity. Today is incomplete. These are event counts, not distinct users or a complete measure of feature adoption. The client usage chart has its own time range.
-
-Use **Refresh activity** to reload the activity summary. While activity loads or fails, client usage and the navigation shortcuts remain available. An empty summary means no matching events were recorded during the seven-day window; a request failure displays an error instead. If client usage is empty, check its selected time range: older events without source metadata do not appear there.
-
-This sample shows a busy day alongside earlier dates, including days with no events:
-
-![Seven UTC dates remain visible even when the latest day has more than 1,000 events](./admin-activity-full-window.png)
-
-Help icons across the landing page explain client types, events, categories, AI model response times, costs, and the activity summary's coverage. The three activity charts also have help: **Events over time** counts all recorded events by UTC date on the landing page, **Events by category** groups related actions, and **Top 10 events** ranks event names by frequency. These charts count recorded events, not distinct people. Recent activity uses UTC dates and includes zero-activity days; today is incomplete. Detailed Event Metrics uses the browser's time zone and shows dates with loaded events. Hover over, focus, or tap a help icon to read its explanation.
-
-The example below uses sample events to show the chart help:
-
-![Top 10 events chart with help explaining that event frequency does not rank features by distinct users](./admin-dashboard-event-help.png)
-
-## Sidebar Navigation
-
-The **Dashboard** button stays above the collapsible sidebar sections, so you can always return to the overview. On a narrow screen, open the admin menu to reach it. Each section can be independently expanded or collapsed, and your preferences are saved.
-
-### User Ops
-
-The User Ops section contains tabs focused on user and account management:
-
-| Tab                | Description                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------- |
-| Users              | Search, view, edit, and manage user accounts                                                       |
-| Email Verification | Monitor and manage email verification status                                                       |
-| Feedback           | Review and triage user-submitted feedback                                                          |
-| Migration          | Bulk migrate users into the platform (conditional, requires feature flag)                          |
-| Analytics          | View user activity reports and analytics                                                           |
-| Invite Codes       | Manage registration invite codes                                                                   |
-| Waitlist           | View waitlist requests and generate invites (shows a badge count for people waiting for an invite) |
-| Email Marketing    | Email marketing campaigns                                                                          |
-| Subscriptions      | Manage user subscriptions                                                                          |
-| Organizations      | Manage organizations                                                                               |
-| Credit Analytics   | Analyze credit usage across the platform                                                           |
-| Bulk Import        | Import users in bulk                                                                               |
-| Team               | Manage team members                                                                                |
-
-### General Ops
-
-The General Ops section contains tabs for system configuration and operational tools:
-
-| Tab                | Description                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| Admin Settings     | Platform-wide configuration settings                                                       |
-| System Health      | Monitor system health status                                                               |
-| Models             | Which AI models users can pick, their provider prices, model discovery, and model settings |
-| Tool Definitions   | Manage tool definitions available to AI                                                    |
-| Rapid Reply        | Configure rapid reply templates                                                            |
-| System Prompts     | Manage system-level prompts                                                                |
-| Agent Operations   | Monitor and manage AI agent operations                                                     |
-| Documentation      | Internal documentation management                                                          |
-| Modals             | Configure application modals                                                               |
-| What's New         | Manage "What's New" announcement modals                                                    |
-| Secrets Rotation   | Manage secret rotation schedules                                                           |
-| System Secrets     | View and manage system secrets                                                             |
-| Identity Providers | Configure identity provider integrations                                                   |
-| Slack Workspaces   | Manage Slack workspace connections                                                         |
-| Model Metrics      | View model performance metrics                                                             |
-| Event Metrics      | Track system event metrics                                                                 |
-| Slack Metrics      | Monitor Slack integration metrics                                                          |
-| Security Dashboard | Security monitoring dashboard                                                              |
-
-### Advanced
-
-The Advanced section contains specialized tools:
-
-| Tab        | Description                                   |
-| ---------- | --------------------------------------------- |
-| World Time | View current time across different time zones |
-
-## Tab System
-
-The admin panel uses a vertical tab system where clicking a sidebar button activates the corresponding tab in the main content area. Tabs are lazy-loaded, meaning their content is only rendered when the tab is active, which improves initial load performance. Several tabs use dynamic imports via `next/dynamic` for code splitting.
-
-## Default Tab Behavior
-
-- The default active tab is **Dashboard** when the admin panel first opens. Selecting another tab keeps it active during the current app session and updates the URL.
-
-## Notification Badges
-
-The Waitlist tab displays a notification badge when people are waiting for an invite. The badge shows the count of people waiting and can be dismissed. This badge is only visible when the count is greater than zero and the notification has not been hidden.
-
-## Best Practices
-
-- Always check the environment banner color before making changes to confirm you are in the intended environment.
-- Use the sidebar accordion collapse feature to reduce visual clutter when working within a specific section.
-- The admin panel requires the `isAdmin` flag on the current user -- ensure admin privileges are granted appropriately through the Users tab.
-
----
-
-## Related Articles
-
+- [Delegated permissions](./delegated-permissions.md) - What a delegated admin can open
 - [User Management](./user-management.md) - Managing user accounts
-- [Email Verification](./email-verification.md) - Email verification administration
-- [Feedback](./feedback.md) - Feedback triage and management
+- [Organizations](./organizations.md) - Managing organizations
 - [Analytics](./analytics.md) - Platform analytics and reporting

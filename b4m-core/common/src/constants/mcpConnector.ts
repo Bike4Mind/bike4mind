@@ -27,15 +27,10 @@ export const MCP_CONNECTOR_GRANT_SOURCE = 'mcp-connector';
 export const MCP_CONNECTOR_ACCESS_TOKEN_TTL_SECONDS = 3600;
 
 /**
- * Scopes a connector may request: the MCP key preset plus the write and agent scopes later toolsets use. An
- * allowlist, so a scope added to ApiKeyScope later stays unrequestable until it is added here on purpose.
+ * Scopes a connector may request: the MCP key scopes. An allowlist, so a scope added to ApiKeyScope later stays
+ * unrequestable until it is added to MCP_API_KEY_SCOPES on purpose.
  */
-export const MCP_CONNECTOR_REQUESTABLE_SCOPES: readonly ApiKeyScope[] = [
-  ...MCP_API_KEY_SCOPES,
-  ApiKeyScope.READ_AGENTS,
-  ApiKeyScope.BOB_READ,
-  ApiKeyScope.BOB_RUN,
-];
+export const MCP_CONNECTOR_REQUESTABLE_SCOPES: readonly ApiKeyScope[] = MCP_API_KEY_SCOPES;
 
 /**
  * Scopes a connector may never request. Asserted disjoint from {@link MCP_CONNECTOR_REQUESTABLE_SCOPES}; the OIDC

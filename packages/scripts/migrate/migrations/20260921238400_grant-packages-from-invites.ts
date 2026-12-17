@@ -55,7 +55,7 @@ const migration: MigrationFile = {
             legacy: true,
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       ).lean();
 
       const result = await RegistrationInvite.collection.updateMany(

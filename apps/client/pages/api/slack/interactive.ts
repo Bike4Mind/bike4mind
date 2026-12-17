@@ -162,7 +162,7 @@ async function findUserBySlackId(slackUserId: string, slackTeamId: string | unde
 type SlackDbUser = NonNullable<Awaited<ReturnType<typeof findUserBySlackId>>>;
 
 async function updateUserSlackSettings(userId: string, slackSettings: IUserDocument['slackSettings']) {
-  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { new: true, upsert: false });
+  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { returnDocument: 'after', upsert: false });
 }
 
 async function sendSlackResponse(responseUrl: string, message: unknown) {
