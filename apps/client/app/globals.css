@@ -10,9 +10,10 @@
   --background-start-rgb: 214, 219, 220;
   --background-end-rgb: 255, 255, 255;
 
-  --navbar-height: 60px;
-  --notebook-sidenav-width: 345px;
-  --notebook-header-height: 56px;
+  --navbar-height: 3.75rem;
+  /* Capped so a phone's drawer still fits the screen at a large text size. */
+  --notebook-sidenav-width: min(21.5625rem, 92vw);
+  --notebook-header-height: 3.5rem;
   --radio-green: #10b981;
   --radio-green-opacity: rgba(16, 185, 129, 0.2);
 }
@@ -43,11 +44,15 @@ body {
   min-width: 0;
 }
 
-
 /* Cursor blink animation */
 @keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
 }
 
 /* Lexical Chat Input Styles */
@@ -60,12 +65,20 @@ body {
 .lexical-chat-input {
   /* Adds to the composer box's 12px (SessionBottom): text sits 16px from the top and the sides.
      No bottom padding - the editor wrapper owns the 20px gap down to the toolbar. */
-  padding: 4px 4px 0;
-  font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  font-size: 16px;
+  padding: 0.25rem 0.25rem 0;
+  font-family:
+    'Libre Franklin',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+  font-size: 1rem;
   font-weight: 400;
   line-height: 1.5;
-  max-height: 300px;
+  max-height: 18.75rem;
   overflow: auto;
   outline: none;
   white-space: pre-wrap;
@@ -76,18 +89,26 @@ body {
 
 .lexical-placeholder {
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 0.25rem;
+  left: 0.25rem;
   color: var(--joy-palette-chatbox-messageInputColor);
   /* 0.6 measured 3.6:1 in light mode; 0.75 clears 4.5:1 in both modes. */
   opacity: 0.75;
-  font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  font-size: 16px;
+  font-family:
+    'Libre Franklin',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+  font-size: 1rem;
   font-weight: 400;
   line-height: 1.5;
   pointer-events: none;
   user-select: none;
-  z-index: 0;  /* Ensure it stays behind content */
+  z-index: 0; /* Ensure it stays behind content */
 }
 
 /* Custom placeholder content (e.g. NoModelsPlaceholder) brings its own colours and sizes. */
@@ -99,13 +120,13 @@ body {
    NoModelsPlaceholder (13px + 12px at line-height 1.4 = 35px, plus the 4px top padding) would spill
    into the gap above the toolbar. Keep in sync with NoModelsPlaceholder in SessionWarnings. */
 .lexical-chat-input--custom-placeholder {
-  min-height: 39px;
+  min-height: 2.4375rem;
 }
 
 /* Inline code styling - matches chat history */
 /* This class is applied via Lexical theme to text nodes with 'code' format */
 .lexical-chat-input .lexical-inline-code {
-  padding: 3px 6px;
+  padding: 0.1875rem 0.375rem;
   background-color: var(--joy-palette-background-level2, #374151);
   border-radius: 0.235rem;
   color: var(--joy-palette-text-primary, #fafafa);
@@ -116,31 +137,31 @@ body {
 
 /* Code block styling - applied to CodeNode wrapper */
 .lexical-chat-input .lexical-code-block {
-  padding: 12px;
+  padding: 0.75rem;
   background-color: var(--joy-palette-background-level2, #374151);
   border: 1px solid var(--joy-palette-divider, rgba(255, 255, 255, 0.1));
-  border-radius: 6px;
-  margin: 4px 0;
+  border-radius: 0.375rem;
+  margin: 0.25rem 0;
   overflow-x: auto;
   display: block;
   color: var(--joy-palette-text-primary, #fafafa);
   font-family: var(--joy-fontFamily-code, 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
   /* Fix #5418: Ensure all pointer events work within code block */
   pointer-events: auto;
   user-select: text;
-  z-index: 1;  /* Above placeholder */
+  z-index: 1; /* Above placeholder */
 }
 
 /* Mentions styling */
 .lexical-chat-input .beautiful-mention {
   background-color: var(--joy-palette-primary-softBg);
   color: var(--joy-palette-primary-plainColor);
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
   font-weight: 500;
 }
 
@@ -160,11 +181,11 @@ body {
 .custom-mentions-menu-upward {
   background-color: var(--joy-palette-background-surface, #1a1a1a) !important;
   border: 1px solid var(--joy-palette-divider, transparent) !important;
-  border-radius: 8px !important;
+  border-radius: 0.5rem !important;
   box-shadow: var(--joy-shadow-md, 0 4px 12px rgba(0, 0, 0, 0.5)) !important;
-  max-height: 200px !important;
+  max-height: 12.5rem !important;
   overflow-y: auto !important;
-  padding: 8px !important;
+  padding: 0.5rem !important;
   z-index: 10000 !important;
   position: fixed !important;
 }
@@ -172,17 +193,17 @@ body {
 .beautiful-mentions-menu-item,
 .beautiful-mentions-menu li,
 .custom-mentions-menu-upward li {
-  padding: 10px 16px;
+  padding: 0.625rem 1rem;
   cursor: pointer;
   color: var(--joy-palette-text-primary, #e0e0e0);
-  border-radius: 4px;
-  font-size: 14px;
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
   transition: background-color 0.15s ease;
 }
 
 /* Highlighted/selected state - keyboard navigation */
-ul.beautiful-mentions-menu > li[aria-selected="true"],
-ul.custom-mentions-menu-upward > li[aria-selected="true"] {
+ul.beautiful-mentions-menu > li[aria-selected='true'],
+ul.custom-mentions-menu-upward > li[aria-selected='true'] {
   background-color: var(--joy-palette-primary-softBg, rgba(255, 255, 255, 0.15)) !important;
   outline: none;
 }
@@ -426,18 +447,18 @@ ul.custom-mentions-menu-upward > li[aria-selected="true"] {
 /* List styling - Lexical lists */
 .lexical-chat-input .lexical-list-ol {
   padding-left: 0;
-  margin: 4px 0;
+  margin: 0.25rem 0;
   list-style-position: inside;
 }
 
 .lexical-chat-input .lexical-list-ul {
   padding-left: 0;
-  margin: 4px 0;
+  margin: 0.25rem 0;
   list-style-position: inside;
 }
 
 .lexical-chat-input .lexical-list-listitem {
-  margin: 2px 0;
+  margin: 0.125rem 0;
   padding-left: 0;
   list-style-position: inside;
 }
@@ -449,7 +470,7 @@ ul.custom-mentions-menu-upward > li[aria-selected="true"] {
 /* Nested list indentation - depth 1-5 */
 .lexical-chat-input .lexical-list-ol .lexical-list-ol,
 .lexical-chat-input .lexical-list-ul .lexical-list-ul {
-  padding-left: 20px;
+  padding-left: 1.25rem;
 }
 
 .chat-mentions-input__input::placeholder {
@@ -569,8 +590,8 @@ ul.custom-mentions-menu-upward > li[aria-selected="true"] {
 }
 
 [class*='MuiRadio-icon'] {
-  width: 8px !important;
-  height: 8px !important;
+  width: 0.5rem !important;
+  height: 0.5rem !important;
   background-color: #1fb84b !important;
 }
 
@@ -586,8 +607,8 @@ ul.custom-mentions-menu-upward > li[aria-selected="true"] {
   top: 50% !important;
   left: 50% !important;
   transform: translate(-50%, -50%) !important;
-  width: 6px !important;
-  height: 6px !important;
+  width: 0.375rem !important;
+  height: 0.375rem !important;
   border-radius: 50% !important;
   background-color: white !important;
 }
@@ -602,8 +623,10 @@ ul.custom-mentions-menu-upward > li[aria-selected="true"] {
 }
 
 @media (max-width: 600px) {
-  input, textarea {
-    font-size: 16px !important;
+  input,
+  textarea {
+    /* iOS Safari zooms the page when a focused field is under 16px, so never go below it. */
+    font-size: max(16px, 1rem) !important;
   }
 }
 
