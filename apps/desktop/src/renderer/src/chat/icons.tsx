@@ -1008,6 +1008,15 @@ export function RecordIcon() {
   );
 }
 
+export function MicIcon() {
+  return (
+    <Glyph>
+      <rect x="6" y="2" width="4" height="7.5" rx="2" />
+      <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75V14M6 14h4" />
+    </Glyph>
+  );
+}
+
 /** The place rail's glyphs: 17px, one size up from the sidebar's, per the rail spec. */
 const RAIL_GLYPH = 17;
 
