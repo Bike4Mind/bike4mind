@@ -76,11 +76,21 @@ export interface TurnSource {
 /** Hands out a turn's source numbers: 1..N in the order URLs first appear, a repeat keeping its first. */
 export class TurnSourceCounter {
   private readonly numbers = new Map<string, number>();
+  private next = 1;
+
+  /** `seed` is the sources a resumed reply already holds; they keep their numbers. */
+  constructor(seed: readonly TurnSource[] = []) {
+    for (const source of seed) {
+      if (!this.numbers.has(source.url)) this.numbers.set(source.url, source.n);
+      // Highest old number + 1, not size + 1: numbers cut off by capBody leave gaps.
+      this.next = Math.max(this.next, source.n + 1);
+    }
+  }
 
   assign(url: string): number {
     let n = this.numbers.get(url);
     if (n === undefined) {
-      n = this.numbers.size + 1;
+      n = this.next++;
       this.numbers.set(url, n);
     }
     return n;

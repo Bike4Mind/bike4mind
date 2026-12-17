@@ -418,7 +418,7 @@ import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistr
 import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
 import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
-import { TurnSourceCounter } from '@shared/webSearch';
+import { TurnSourceCounter, numberTurnSources } from '@shared/webSearch';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
@@ -6031,7 +6031,7 @@ export class ChatService {
       const web = api
         ? webContextFor(api, {
             searches: this.webSearches.turn(sessionId),
-            sources: new TurnSourceCounter(),
+            sources: new TurnSourceCounter(numberTurnSources(resume?.toolCalls ?? [])),
             log: line => this.deps.logger.warn(line),
           })
         : undefined;

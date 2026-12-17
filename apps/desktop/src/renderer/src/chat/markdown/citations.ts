@@ -25,7 +25,10 @@ function splitMarkers(value: string): HastNode[] | null {
   const parts: HastNode[] = [];
   let last = 0;
   for (const marker of markers) {
-    if (marker.start > last) parts.push({ type: 'text', value: value.slice(last, marker.start) });
+    if (marker.start > last) {
+      // A non-breaking space keeps the chip on the line of the word before it.
+      parts.push({ type: 'text', value: value.slice(last, marker.start).replace(/ $/, '\u00a0') });
+    }
     parts.push({
       type: 'element',
       tagName: 'span',

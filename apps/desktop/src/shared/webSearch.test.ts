@@ -27,6 +27,18 @@ describe('labelSearchResults', () => {
     expect(second).toContain('[1] **Vitest again**');
   });
 
+  it('continues a resumed reply from its existing numbers, past gaps', () => {
+    const first = labelSearchResults(RESULT, new TurnSourceCounter());
+    const seed = numberTurnSources([{ name: 'web_search', status: 'done', preview: first }]);
+    const counter = new TurnSourceCounter([...seed, { n: 5, title: 'T', url: 'https://gap.dev/', host: 'gap.dev' }]);
+    const second = labelSearchResults(
+      '1. **New C**\nSource: [c.dev](https://c.dev/x)\n\n2. **Vitest again**\nSource: [vitest.dev](https://vitest.dev/guide/)',
+      counter
+    );
+    expect(second).toContain('[6] **New C**');
+    expect(second).toContain('[1] **Vitest again**');
+  });
+
   it('stays readable by parseWebSearchResults, with the number attached', () => {
     const hits = parseWebSearchResults(labelSearchResults(RESULT, new TurnSourceCounter()));
     expect(hits.map(hit => [hit.n, hit.title])).toEqual([
