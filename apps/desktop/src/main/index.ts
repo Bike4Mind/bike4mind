@@ -13,6 +13,7 @@ import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
 import { installCaptureGrant } from './dictation/captureGrant';
 import { registerAppMenu } from './appMenu';
+import { registerBob } from './bob';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
@@ -227,6 +228,7 @@ void app.whenReady().then(async () => {
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
+  registerBob(auth);
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -382,6 +384,7 @@ void app.whenReady().then(async () => {
       browser.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
+      chat.purgeTemporarySessions(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.warn('QUIT: cleanup failed', result.reason);

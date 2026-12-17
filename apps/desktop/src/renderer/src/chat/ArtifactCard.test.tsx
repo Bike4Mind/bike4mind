@@ -3,6 +3,7 @@ import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import {
   ArtifactCard,
   ArtifactBrowserContext,
+  ArtifactPaneContext,
   openArtifactInSessionBrowser,
   RENDERED_TYPES,
   SOURCE_ONLY_NOTE,
@@ -103,6 +104,52 @@ describe('ArtifactCard open in browser', () => {
 
     renderCard(html, undefined);
     expect(button()).toBeNull();
+  });
+});
+
+describe('ArtifactCard open beside the chat', () => {
+  const paneButton = () => container.querySelector<HTMLButtonElement>('[data-testid="artifact-open-beside-btn"]');
+  const chip = () => container.querySelector('[data-testid="chat-artifact-version-chip"]');
+
+  function renderInPane(artifact: Parameters<typeof ArtifactCard>[0]['artifact'], count: number, open = vi.fn()) {
+    const versionOf = (id: string) => (id === artifact.id ? { number: 1, count } : undefined);
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <ArtifactPaneContext.Provider value={{ open, versionOf }}>
+            <ArtifactCard artifact={artifact} />
+          </ArtifactPaneContext.Provider>
+        </CssVarsProvider>
+      )
+    );
+    return open;
+  }
+
+  it('opens the artifact beside the chat, handing over its id and the button to return focus to', () => {
+    const open = renderInPane(svg, 1);
+
+    expect(paneButton()?.getAttribute('aria-label')).toBe('Open Logo beside the chat');
+    act(() => paneButton()!.click());
+
+    expect(open).toHaveBeenCalledWith('a2', paneButton());
+  });
+
+  it('labels the version only when the key has more than one', () => {
+    renderInPane(html, 1);
+    expect(chip()).toBeNull();
+
+    renderInPane(html, 2);
+    expect(chip()?.textContent).toBe('v1');
+  });
+
+  it('offers neither without a pane, nor while the artifact is still being written', () => {
+    renderCard(html, vi.fn());
+    expect(paneButton()).toBeNull();
+    expect(chip()).toBeNull();
+
+    renderInPane({ ...html, writing: true }, 2);
+    expect(paneButton()).toBeNull();
+    expect(chip()).toBeNull();
   });
 });
 

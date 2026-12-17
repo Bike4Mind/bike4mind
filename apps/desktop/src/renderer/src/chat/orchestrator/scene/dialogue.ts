@@ -1,8 +1,8 @@
-import type { ChatToolCall } from '@shared/chat';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME } from '@shared/questions';
 import { isDesktopWideShellRule } from '@shared/permissions';
+import { askPhrase } from '@shared/toolPhrases';
 import type { ApprovalPendingDecision, PendingDecision, PendingDecisionKind } from '@shared/pendingDecisions';
 import { chatAllowLabel, defaultsToChatApproval } from '../../approvalModes';
 import { summarizeInput } from '../../toolRows';
@@ -66,18 +66,11 @@ export interface CommandApproval {
   moreInDetails: boolean;
 }
 
-const SHELL_TOOLS = new Set(['bash_execute', 'bash_background']);
 const MAX_DESCRIPTION_CHARS = 140;
 
 function descriptionLine(description: string | undefined): string {
   const flat = (description ?? '').replace(/\s+/g, ' ').trim();
   return flat.length <= MAX_DESCRIPTION_CHARS ? flat : `${flat.slice(0, MAX_DESCRIPTION_CHARS - 3).trimEnd()}...`;
-}
-
-function askFor(call: ChatToolCall): string {
-  if (call.name === 'bash_background') return 'wants to start a command in the background';
-  if (SHELL_TOOLS.has(call.name)) return 'wants to run a command';
-  return `wants to use ${call.name}`;
 }
 
 /**
@@ -109,7 +102,7 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
   const allowInChat = call.approvalOnceOnly !== true;
   return {
     approvalId,
-    ask: askFor(call),
+    ask: askPhrase(call.name),
     description: descriptionLine(call.approvalDescription),
     text,
     allowInChat,

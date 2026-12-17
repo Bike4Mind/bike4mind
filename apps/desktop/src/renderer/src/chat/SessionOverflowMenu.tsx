@@ -4,7 +4,17 @@ import ListDivider from '@mui/joy/ListDivider';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
+import { useState } from 'react';
+import type { ChatSessionExportFormat } from '@shared/chat';
 import { MoreIcon } from './icons';
+import { keepMenuOpen } from './keepMenuOpen';
+import { onMenuShortcutKeyDown } from './menuShortcuts';
+import {
+  CopyMarkdownItem,
+  SessionExportEntryItem,
+  SessionExportMenuItems,
+  useExportViewFocus,
+} from './SessionExportMenuItems';
 import { SessionArtifactMenuItems } from './SessionArtifactMenuItems';
 import type { SessionArtifact } from './sessionArtifacts';
 import type { SessionCopyKind } from './useSessionCopy';
@@ -12,20 +22,30 @@ import type { SessionCopyKind } from './useSessionCopy';
 /**
  * The open session's "..." menu at the right end of the chat header. Holds the session-level
  * actions that are not worth a header button of their own; the sidebar row menu (SessionList)
- * carries the same Copy items for a session that is not open.
+ * carries the same Export and Copy items for a session that is not open.
  */
 export function SessionOverflowMenu({
   onCopy,
+  onExport,
   artifactActions,
 }: {
   onCopy: (kind: SessionCopyKind) => void;
+  /** Absent hides Export and Copy as Markdown, which only Desktop's own sessions can do. */
+  onExport?: (format: ChatSessionExportFormat) => void;
   artifactActions?: {
     artifacts: readonly SessionArtifact[];
     onOpen: (entry: SessionArtifact) => void;
   };
 }) {
+  const [view, setView] = useState<'main' | 'export'>('main');
+  const exportFocus = useExportViewFocus(view);
   return (
-    <Dropdown>
+    <Dropdown
+      onOpenChange={(_event, open) => {
+        // Every opening starts on the main items, wherever the last one was left.
+        if (!open) setView('main');
+      }}
+    >
       <MenuButton
         slots={{ root: IconButton }}
         slotProps={{
@@ -48,18 +68,50 @@ export function SessionOverflowMenu({
             ? { minWidth: 260, maxWidth: 340, maxHeight: 'min(420px, 70vh)', overflowY: 'auto' }
             : { minWidth: 180 }
         }
+        actions={exportFocus.actions}
+        onItemsChange={exportFocus.onItemsChange}
+        onKeyDown={onMenuShortcutKeyDown}
         data-testid="chat-header-menu"
       >
-        <MenuItem onClick={() => onCopy('id')} data-testid="chat-header-copy-session-id-btn">
-          Copy session ID
-        </MenuItem>
-        <MenuItem onClick={() => onCopy('debug')} data-testid="chat-header-copy-session-debug-btn">
-          Copy debug info
-        </MenuItem>
-        {artifactActions && [
-          <ListDivider key="artifacts-divider" />,
-          <SessionArtifactMenuItems key="artifacts" {...artifactActions} />,
-        ]}
+        {view === 'export' && onExport ? (
+          <SessionExportMenuItems
+            onBack={event => {
+              keepMenuOpen(event);
+              setView('main');
+            }}
+            onExport={onExport}
+          />
+        ) : (
+          [
+            ...(onExport
+              ? [
+                  <SessionExportEntryItem
+                    key="export"
+                    onOpen={() => setView('export')}
+                    testId="chat-header-export-btn"
+                  />,
+                  <ListDivider key="export-divider" />,
+                  <CopyMarkdownItem
+                    key="copy-markdown"
+                    onCopy={() => onCopy('markdown')}
+                    testId="chat-header-copy-session-markdown-btn"
+                  />,
+                ]
+              : []),
+            <MenuItem key="copy-id" onClick={() => onCopy('id')} data-testid="chat-header-copy-session-id-btn">
+              Copy session ID
+            </MenuItem>,
+            <MenuItem key="copy-debug" onClick={() => onCopy('debug')} data-testid="chat-header-copy-session-debug-btn">
+              Copy debug info
+            </MenuItem>,
+            ...(artifactActions
+              ? [
+                  <ListDivider key="artifacts-divider" />,
+                  <SessionArtifactMenuItems key="artifacts" {...artifactActions} />,
+                ]
+              : []),
+          ]
+        )}
       </Menu>
     </Dropdown>
   );

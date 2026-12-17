@@ -1000,11 +1000,8 @@ describe('toolRows', () => {
     });
 
     it('labels a tool named like an Object member as an unknown tool', () => {
-      for (const name of ['constructor', 'toString']) {
-        expect(toolRowLabel(call('1', name, { path: 'a.ts' })), name).toBe(
-          toolRowLabel(call('1', 'no_such_tool', { path: 'a.ts' })).replace('no_such_tool', name)
-        );
-      }
+      expect(toolRowLabel(call('1', 'constructor', { path: 'a.ts' }))).toBe('Used constructor: a.ts');
+      expect(toolRowLabel(call('1', 'toString', { path: 'a.ts' }))).toBe('Used to string: a.ts');
     });
 
     it('leaves a generation prompt out of the label rather than reciting it', () => {
@@ -1034,7 +1031,7 @@ describe('toolRows', () => {
     });
 
     it('says plainly that it does not know an unregistered tool', () => {
-      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Ran future_tool x.ts');
+      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Used future tool: x.ts');
     });
 
     it('does not claim a failed or refused call happened', () => {
@@ -1154,7 +1151,7 @@ describe('toolRows', () => {
       ]);
 
       expect(groups[0].status).toBe('denied');
-      expect(groups[0].label).toBe('Ran 2 commands, did not run rm -rf /');
+      expect(groups[0].label).toBe('Ran 2 commands, did not run rm');
     });
 
     it('keeps the spinner on a group whose last call is still running', () => {

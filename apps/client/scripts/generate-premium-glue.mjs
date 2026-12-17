@@ -106,6 +106,7 @@ function pointsAtLink(pkgName, dir) {
 // Overlay discovery here must stay in sync with scripts/link-premium-overlays.mjs, which
 // declares the packages this finds as apps/client dependencies so pnpm links them. Returns
 // packages without b4mContributions too (contributions undefined); only the model check reads those.
+// The dedupe rule must also stay in sync with discoverPremiumPackages() in ./premium-packages.mjs.
 function discoverOverlayPackages() {
   if (!existsSync(PREMIUM_DIR)) return [];
 

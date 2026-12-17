@@ -78,7 +78,7 @@ async function mount(sessions: ChatSessionSummary[] = SESSIONS, activeId: string
           onToggleArchived={onToggleArchived}
           onSetOrchestratorLabel={() => {}}
           onRename={() => {}}
-          onDownload={() => {}}
+          onExport={() => {}}
           userSections={EMPTY_SIDEBAR_SECTIONS}
           sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
         />

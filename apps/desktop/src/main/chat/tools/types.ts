@@ -50,6 +50,7 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { TurnSourceCounter } from '@shared/webSearch';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import type { ProductionToolContext } from './productionTools';
 
@@ -114,6 +115,8 @@ export interface WebContext {
   fetch(body: { url: string; offset?: number }, signal: AbortSignal): Promise<string>;
   /** The turn's budget, slots and cache; see webSearchLimits.ts. Absent, every search is sent. */
   searches?: WebSearchTurn;
+  /** The turn's source numbers, shared by every search and page read in it. */
+  sources?: TurnSourceCounter;
   /** The main-process log, for the raw reason behind a failure the tool result words plainly. */
   log?: (line: string) => void;
 }

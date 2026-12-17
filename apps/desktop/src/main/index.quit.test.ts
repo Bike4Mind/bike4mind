@@ -16,6 +16,7 @@ const harness = vi.hoisted(() => {
     registerUpdates: vi.fn<(deps: UpdateDeps) => void>(),
     showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
     clearCookiesOnQuit: shutdown(),
+    purgeTemporarySessions: shutdown(),
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
     initialize: shutdown(),
@@ -130,7 +131,7 @@ vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose:
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
-    service: { sessionStatuses: harness.sessionStatuses },
+    service: { sessionStatuses: harness.sessionStatuses, purgeTemporarySessions: harness.purgeTemporarySessions },
     background: harness.background,
     mcp: harness.mcp,
     modelServers: harness.modelServers,
@@ -152,6 +153,7 @@ const cleanupTasks = [
   harness.clearCookiesOnQuit,
   harness.spareWorktrees.dispose,
   harness.stopLocalServers,
+  harness.purgeTemporarySessions,
 ];
 const originalPlatform = process.platform;
 
