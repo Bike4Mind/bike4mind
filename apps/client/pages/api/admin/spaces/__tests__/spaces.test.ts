@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   notifyOwner: vi.fn(),
   withdrawSpaceListings: vi.fn(),
+  removeAllForPrincipal: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -54,6 +55,9 @@ vi.mock('@bike4mind/database', () => ({
       mocks.inTx = false;
     }
   },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
+  dataLakeAccessGrantRepository: { removeAllForPrincipal: mocks.removeAllForPrincipal },
 }));
 vi.mock('@bike4mind/services', () => ({
   spaceService: { adminRemove: mocks.adminRemove, adminRemoveMember: mocks.adminRemoveMember },
@@ -169,6 +173,7 @@ describe('admin Space routes', () => {
       expect(res._getJSONData()).toEqual({ id: SPACE });
       expect(mocks.txRuns).toBe(1);
       expect(mocks.withdrawSpaceListings).toHaveBeenCalledWith(SPACE);
+      expect(mocks.removeAllForPrincipal).toHaveBeenCalledWith('space', SPACE);
       expect(mocks.audit).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({

@@ -15,10 +15,10 @@ import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { CloseIcon } from '../../icons';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { addCharacters, removeCharacter, renameCharacter } from './characterEdits';
-import { FieldLabel, PlanningSection } from './FieldSaveStatus';
+import { FieldLabel, PlanningSection, useReportStatus } from './FieldSaveStatus';
 import { LibraryThumb } from './LibraryThumb';
 import { useLibraryPicker } from './LibraryPicker';
-import { useFieldAutosave } from './useFieldAutosave';
+import { useFieldAutosave, type FieldSaveStatus } from './useFieldAutosave';
 
 const { brandColorsMax, brandProductFilesMax, brandCharactersMax, characterNameMaxLength } = STUDIO_COMPOSITION_LIMITS;
 
@@ -55,20 +55,29 @@ export function BrandKitPanel({
   api,
   detail,
   onSaved,
+  paused = false,
+  onStatusChange,
 }: {
   api: Pick<ProductionsApi, 'updateBrandKit' | 'libraryImages' | 'image'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
+  paused?: boolean;
+  onStatusChange?: (status: FieldSaveStatus) => void;
 }) {
   const {
     value: kit,
     set,
     status,
-  } = useFieldAutosave(detail.brandKit, async next => {
-    const result = await api.updateBrandKit({ id: detail.id, brandKit: next });
-    if (result.ok) onSaved(result.value);
-    return result;
-  });
+  } = useFieldAutosave(
+    detail.brandKit,
+    async next => {
+      const result = await api.updateBrandKit({ id: detail.id, brandKit: next });
+      if (result.ok) onSaved(result.value);
+      return result;
+    },
+    paused
+  );
+  useReportStatus(status, onStatusChange);
   const { pick, picker } = useLibraryPicker(api);
   const [newColor, setNewColor] = useState(DEFAULT_NEW_COLOR);
 
@@ -121,7 +130,7 @@ export function BrandKitPanel({
     });
 
   return (
-    <PlanningSection label="Brand kit" status={status} testId="production-brand-kit-panel">
+    <PlanningSection label="Brand kit" testId="production-brand-kit-panel">
       <Stack spacing={0.5}>
         <FieldLabel>Logo</FieldLabel>
         <Stack direction="row" spacing={1.5} alignItems="center">

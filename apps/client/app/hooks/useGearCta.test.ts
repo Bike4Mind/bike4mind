@@ -4,8 +4,12 @@ import { renderHook } from '@testing-library/react';
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   pathname: '/gears',
+  href: '/gears',
   setOpen: vi.fn(),
   post: vi.fn(),
+  get: vi.fn(),
+  toastInfo: vi.fn(),
+  toastError: vi.fn(),
   openInNewTab: vi.fn(),
   setLakeMode: vi.fn(),
   openModal: vi.fn(),
@@ -17,11 +21,19 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => h.navigate,
+  useRouter: () => ({
+    state: {
+      get location() {
+        return { href: h.href };
+      },
+    },
+  }),
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
     select({ location: { pathname: h.pathname } }),
 }));
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: h.setOpen }) }));
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, get: h.get } }));
+vi.mock('sonner', () => ({ toast: { info: h.toastInfo, error: h.toastError } }));
 vi.mock('@client/app/utils/externalLinks', () => ({ openInNewTab: h.openInNewTab }));
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled: h.isFeatureEnabled }),
@@ -42,13 +54,14 @@ beforeEach(() => {
   h.isFeatureEnabled.mockReturnValue(true);
   h.settings = { experimentalFeatures: { enableResearchMode: true } };
   h.pathname = '/gears';
+  h.href = '/gears';
 });
 
 describe('useGearCta', () => {
   it('navigates with the query string split into search params', () => {
     const { result } = renderHook(() => useGearCta());
-    result.current({ ctaAction: 'navigate:/profile?tab=published' });
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'published' } });
+    result.current({ ctaAction: 'navigate:/artifacts?status=live' });
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/artifacts', search: { status: 'live' } });
   });
 
   it('opens the file browser for files', () => {
@@ -73,6 +86,55 @@ describe('useGearCta', () => {
     expect(() => result.current({ ctaAction: 'files#stamp:clidocs' })).not.toThrow();
     await new Promise(r => setTimeout(r, 0));
     expect(onStamped).not.toHaveBeenCalled();
+  });
+
+  describe('latestnotebook', () => {
+    it('opens the most recently updated notebook', async () => {
+      h.get.mockResolvedValue({ data: { data: [{ id: 'nb-1' }] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'nb-1' } }));
+      expect(h.get).toHaveBeenCalledWith('/api/sessions', { params: { pagination: { page: 1, limit: 1 } } });
+      expect(h.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('lands on /new with a hint when the user has no notebooks', async () => {
+      h.get.mockResolvedValue({ data: { data: [] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/new' }));
+      expect(h.toastInfo).toHaveBeenCalled();
+    });
+
+    it('reports a failed lookup instead of claiming there are no notebooks', async () => {
+      h.get.mockRejectedValue(new Error('nope'));
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/new' }));
+      expect(h.toastError).toHaveBeenCalled();
+      expect(h.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('claims a stamp when one is attached', async () => {
+      h.get.mockResolvedValue({ data: { data: [] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook#stamp:x' });
+      expect(h.post).toHaveBeenCalledWith('/api/gears/stamp', { key: 'x' });
+    });
+
+    it('does not navigate when the user moved on before the lookup resolved', async () => {
+      let resolve!: (v: unknown) => void;
+      h.get.mockReturnValue(new Promise(r => (resolve = r)));
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      h.href = '/projects';
+      resolve({ data: { data: [{ id: 'nb-1' }] } });
+      await vi.waitFor(() => expect(h.get).toHaveBeenCalled());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(h.navigate).not.toHaveBeenCalled();
+      expect(h.toastInfo).not.toHaveBeenCalled();
+    });
   });
 
   describe('open:<feature>', () => {

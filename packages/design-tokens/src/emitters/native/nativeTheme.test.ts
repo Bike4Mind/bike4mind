@@ -32,14 +32,14 @@ describe('resolveNativeTheme', () => {
     expect(theme.accentRole).toBe(role('accent'));
   });
 
-  it('fills the dark send button with the dark accent, not a second blue', () => {
-    expect(role('sendButton')?.dark).toEqual({ red: 0x61, green: 0xaf, blue: 0xef, alpha: 1 });
-    expect(role('sendButton')?.dark).toEqual(role('accent')?.dark);
+  // The web composer keeps Joy's primary solid fill in dark mode, the brand blue of the New Chat icon.
+  it('fills the dark send button with the brand blue', () => {
+    expect(role('sendButton')?.dark).toEqual({ red: 0x0b, green: 0x6b, blue: 0xcb, alpha: 1 });
   });
 
-  it('draws the send glyph white in light mode and dark at 3:1 or more on the dark fill', () => {
+  it('draws the send glyph white, at 3:1 or more on the dark fill', () => {
     expect(role('sendButtonGlyph')?.light).toEqual({ red: 0xff, green: 0xff, blue: 0xff, alpha: 1 });
-    expect(role('sendButtonGlyph')?.dark).toEqual({ red: 0x0e, green: 0x12, blue: 0x14, alpha: 1 });
+    expect(role('sendButtonGlyph')?.dark).toEqual({ red: 0xff, green: 0xff, blue: 0xff, alpha: 1 });
     // WCAG 2 relative luminance.
     const luminance = ({ red, green, blue }: { red: number; green: number; blue: number }) => {
       const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);

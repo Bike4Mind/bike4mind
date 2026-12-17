@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { DialogTitle, Modal, ModalClose, ModalDialog, Stack, dialogContentClasses } from '@mui/joy';
+import { Box, DialogTitle, Modal, ModalClose, ModalDialog, Stack, dialogContentClasses } from '@mui/joy';
 import { adminFocusScope } from './adminStyles';
 
 export type AdminDialogCloseReason = 'backdropClick' | 'escapeKeyDown' | 'closeClick';
@@ -17,6 +17,8 @@ export type AdminDialogProps = {
   role?: 'dialog' | 'alertdialog';
   /** Pins the dialog near the top on touch devices, so a form does not jump when the virtual keyboard opens. */
   anchorTop?: boolean;
+  /** Pinned to the bottom of the dialog's scroll, so the commit row and its error stay in view on a tall form. */
+  footer?: React.ReactNode;
   /** Also derives `<id>-close-btn`. */
   'data-testid': string;
 };
@@ -34,6 +36,7 @@ export function AdminDialog({
   width = 440,
   role = 'dialog',
   anchorTop = false,
+  footer,
   'data-testid': testId,
 }: AdminDialogProps) {
   const titleId = useId();
@@ -59,6 +62,14 @@ export function AdminDialog({
           {title}
         </DialogTitle>
         {children}
+        {footer && (
+          <Box
+            data-testid={`${testId}-footer`}
+            sx={{ position: 'sticky', bottom: 0, zIndex: 1, bgcolor: 'admin.surface' }}
+          >
+            {footer}
+          </Box>
+        )}
       </ModalDialog>
     </Modal>
   );

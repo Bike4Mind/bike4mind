@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_TOOL_CALLS_CEILING } from '../constants/llmLimits';
+import { KB_TOOL_LIMIT_MAX, KB_TOOL_LIMIT_MIN, MAX_TOOL_CALLS_CEILING } from '../constants/llmLimits';
 import { DATA_LAKE_GROUNDING_MODES } from '../constants/dataLakes';
 import {
   CHAT_HISTORY_ITEM_TYPES,
@@ -12,6 +12,8 @@ import { SESSION_RETENTION_MODES } from '../sessionRetention';
 // Shared by the request and response schemas below - kept to one definition so the two
 // can't quietly diverge on what a tag looks like.
 const SessionTagSchema = z.object({ name: z.string(), strength: z.number() });
+
+const kbToolLimit = z.number().int().min(KB_TOOL_LIMIT_MIN).max(KB_TOOL_LIMIT_MAX).optional();
 
 /**
  * Request schema for PUT /api/sessions/{id}. This is the exact field allowlist
@@ -289,6 +291,10 @@ export const CreateSessionRequestSchema = z.object({
   citationStyle: z.enum(['named', 'indexed']).optional(),
   temperature: z.number().optional(),
   maxToolCalls: z.number().int().positive().max(MAX_TOOL_CALLS_CEILING).optional(),
+  kbMaxSearches: kbToolLimit.describe('Knowledge-base searches allowed per completion. Absent uses the default of 3.'),
+  kbMaxRetrieves: kbToolLimit.describe(
+    'Knowledge-base retrieves allowed per completion. Absent uses the default of 2.'
+  ),
   autoNamePlaceholder: z.string().optional(),
   tags: z.array(SessionTagSchema).optional(),
   lastUsedModel: z.string().nullish(),

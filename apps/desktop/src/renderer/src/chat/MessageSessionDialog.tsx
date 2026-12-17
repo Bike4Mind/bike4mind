@@ -32,7 +32,11 @@ export function MessageSessionDialog({
     setSending(true);
     setError(null);
     try {
-      const result = await hostChat.sendMessage({ sessionId: session.id, text: text.trim() });
+      const result = await hostChat.sendMessage({
+        sessionId: session.id,
+        text: text.trim(),
+        typedText: text.trim(),
+      });
       if (result.ok) {
         onClose();
         return;

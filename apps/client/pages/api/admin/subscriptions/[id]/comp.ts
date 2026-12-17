@@ -140,7 +140,11 @@ const applyGuardedUpdate = async (
     status: subscription.status,
   };
   if (change.action === 'setEndsAt') filter.periodEndsAt = subscription.periodEndsAt;
-  const updated = await Subscription.findOneAndUpdate(filter, { $set: mutation.update }, { new: true }).lean();
+  const updated = await Subscription.findOneAndUpdate(
+    filter,
+    { $set: mutation.update },
+    { returnDocument: 'after' }
+  ).lean();
   if (!updated) throw new ConflictError(COMP_CHANGED_CONCURRENTLY_MESSAGE);
 };
 

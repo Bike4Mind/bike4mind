@@ -9,10 +9,10 @@
  * infra/premium-generated/ is scanned as checked in here; the overlay repo guards its own source.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'fs';
+import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { stripComments } from './helpers/infraSource';
+import { infraCorpusFiles, stripComments } from './helpers/infraSource';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -211,18 +211,9 @@ function authoredPolicyArn(element: string, own: string, corpus: string[]): bool
   return name !== undefined && /^new\s+aws\.iam\.Policy\s*\(/.test(declarationOf(name, own, corpus) ?? '');
 }
 
-const isCorpusFile = (rel: string) => /\.[cm]?[jt]s$/.test(rel) && !rel.split(path.sep).includes('__tests__');
-
-function corpusFiles(): string[] {
-  const infra = readdirSync(path.join(REPO_ROOT, 'infra'), { recursive: true, encoding: 'utf8' })
-    .filter(isCorpusFile)
-    .map(rel => path.join('infra', rel));
-  return ['sst.config.ts', ...infra].sort();
-}
-
 describe('infra IAM grants no wildcard action', () => {
   it('finds no `*` action, NotAction Allow or admin managed policy in sst.config.ts or infra/', () => {
-    const files = corpusFiles();
+    const files = infraCorpusFiles();
     expect(files).toEqual(expect.arrayContaining(['sst.config.ts', path.join('infra', 'subscriberFanout.ts')]));
     const sources = files.map(file => readFileSync(path.join(REPO_ROOT, file), 'utf8'));
     const stripped = sources.map(source => stripComments(source));
@@ -314,17 +305,6 @@ describe('scanSource', () => {
   it('does not resolve a name through a non-exported binding in another corpus file', () => {
     const source = 'function grant(list) { return { actions: list, resources: [] }; }';
     expect(flagged(source, ["const list = ['s3:GetObject'];"])).toEqual([1]);
-  });
-
-  it.each([
-    ['sst.ts', true],
-    [path.join('premium-generated', 'x.mts'), true],
-    ['x.cjs', true],
-    ['x.js', true],
-    ['x.json', false],
-    [path.join('__tests__', 'x.ts'), false],
-  ])('treats infra/%s as corpus: %s', (rel, expected) => {
-    expect(isCorpusFile(rel)).toBe(expected);
   });
 
   it('reads `/` after a postfix increment as division, not a regex that flips string parity', () => {

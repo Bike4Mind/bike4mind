@@ -84,11 +84,13 @@ export async function canReadAgentExecution(
  */
 async function resolveExecutionReadAccess(
   execution: Pick<IAgentExecution, 'sessionId' | 'userId'>,
-  userId: string
+  userId: string,
+  options?: LoadAgentExecutionOptions
 ): Promise<{ isOwner: boolean } | null> {
   // Ownership via the session - mirrors the access check on /api/quests/[id], and lets
   // a shared session's members read the run.
   const startedIt = execution.userId === userId;
+  if (startedIt && options?.starterBypassesSession) return { isOwner: true };
   if (execution.sessionId) {
     const session = await sessionRepository.findById(execution.sessionId);
     if (!session || !isSessionOwnedByUser(session, userId)) return null;
@@ -103,10 +105,34 @@ async function resolveExecutionReadAccess(
  * Returns null for "not found OR not yours" - the caller turns that into a 404 either
  * way, so an execution id cannot be probed for existence.
  */
-export async function loadAgentExecutionTrace(id: string, userId: string): Promise<AgentExecutionTrace | null> {
+export async function loadAgentExecutionTrace(
+  id: string,
+  userId: string,
+  options?: LoadAgentExecutionOptions
+): Promise<AgentExecutionTrace | null> {
+  return (await loadAgentExecutionWithTrace(id, userId, options))?.trace ?? null;
+}
+
+export type LoadAgentExecutionOptions = {
+  /**
+   * Let the user who started the run see it even when its session is gone or no longer
+   * shared with them. The cancel route sets it, matching the WebSocket `abort` check.
+   */
+  starterBypassesSession?: boolean;
+};
+
+/**
+ * `loadAgentExecutionTrace` plus the raw document it read, for a caller that acts on
+ * the run (the cancel route) and would otherwise read it a second time.
+ */
+export async function loadAgentExecutionWithTrace(
+  id: string,
+  userId: string,
+  options?: LoadAgentExecutionOptions
+): Promise<{ execution: IAgentExecution; trace: AgentExecutionTrace } | null> {
   const execution = await agentExecutionRepository.findById(id);
   if (!execution) return null;
-  const access = await resolveExecutionReadAccess(execution, userId);
+  const access = await resolveExecutionReadAccess(execution, userId, options);
   if (!access) return null;
   const { isOwner } = access;
 
@@ -120,7 +146,7 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
   // The checkpoint carries the same shape and is what `markComplete` snapshots.
   const checkpoint = execution.checkpoint as { steps?: IAgentStep[]; iteration?: number } | null | undefined;
 
-  return {
+  const trace: AgentExecutionTrace = {
     id,
     status: execution.status,
     sessionId: execution.sessionId ?? null,
@@ -138,4 +164,5 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
     createdAt: execution.createdAt,
     updatedAt: execution.updatedAt,
   };
+  return { execution, trace };
 }

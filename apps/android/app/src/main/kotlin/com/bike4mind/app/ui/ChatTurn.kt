@@ -21,12 +21,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -122,6 +127,7 @@ internal fun Turn(
     turn: Quest,
     chat: ChatState,
     onRetry: () -> Unit = {},
+    actions: MessageActions = rememberMessageActions(),
     onRespond: (PendingAction, PendingActionDecision) -> Unit,
 ) {
     Column(
@@ -129,7 +135,7 @@ internal fun Turn(
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         turn.prompt?.let { prompt ->
-            PromptBubble(prompt)
+            PromptBubble(prompt, actions)
         }
         val reply = turn.reply
         when {
@@ -142,8 +148,29 @@ internal fun Turn(
                 modifier = Modifier.testTag("chat-failed-turn"),
                 retryTag = "chat-failed-turn-retry-btn",
             )
+            // LEGACY is also an image turn still generating (status unset until it settles), so it keeps the indicator.
             reply.isNullOrEmpty() && !turn.status.isTerminal -> PendingReplyIndicator()
-            reply != null -> MarkdownReply(reply, Modifier.testTag("message-assistant"))
+            reply != null -> {
+                val shareable = turn.shareableReply
+                var selecting by rememberSaveable(turn.id) { mutableStateOf(false) }
+                LaunchedEffect(shareable) { if (shareable == null) selecting = false }
+                // A SelectionContainer claims long-press on every text node, so it is a mode the menu opens,
+                // not always on: the menu's own gesture steps aside while it is active.
+                MessageActionsBox(shareable, actions, onSelectText = { selecting = true }, longPress = !selecting) {
+                    if (selecting) {
+                        SelectionContainer(Modifier.testTag("message-selection")) {
+                            MarkdownReply(reply, Modifier.testTag("message-assistant"))
+                        }
+                    } else {
+                        MarkdownReply(reply, Modifier.testTag("message-assistant"))
+                    }
+                }
+                if (selecting) {
+                    TextButton(onClick = { selecting = false }, modifier = Modifier.testTag("message-select-done")) {
+                        Text(stringResource(R.string.message_select_done))
+                    }
+                }
+            }
         }
         turn.pendingAction?.let { action ->
             ApprovalCard(action, chat.approval(turn.id, action)) { decision -> onRespond(action, decision) }
@@ -153,22 +180,24 @@ internal fun Turn(
 
 /** The user's prompt as typed, right-aligned in a tinted bubble; never parsed as Markdown, matching iOS. */
 @Composable
-private fun PromptBubble(prompt: String) {
+private fun PromptBubble(prompt: String, actions: MessageActions) {
     val dark = isSystemInDarkTheme()
     val colors = BrandTokens.Colors
     BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Surface(
-            color = colors.promptBubble.pick(dark),
-            border = BorderStroke(1.dp, colors.borderSoft.pick(dark)),
-            shape = RoundedCornerShape(BrandTokens.Radius.xl),
-            modifier = Modifier.widthIn(max = maxWidth * 0.85f).testTag("message-user"),
-        ) {
-            Text(
-                prompt,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary.pick(dark),
-                modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
-            )
+        MessageActionsBox(prompt.takeIf { it.isNotBlank() }, actions) {
+            Surface(
+                color = colors.promptBubble.pick(dark),
+                border = BorderStroke(1.dp, colors.borderSoft.pick(dark)),
+                shape = RoundedCornerShape(BrandTokens.Radius.xl),
+                modifier = Modifier.widthIn(max = maxWidth * 0.85f).testTag("message-user"),
+            ) {
+                Text(
+                    prompt,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary.pick(dark),
+                    modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
+                )
+            }
         }
     }
 }

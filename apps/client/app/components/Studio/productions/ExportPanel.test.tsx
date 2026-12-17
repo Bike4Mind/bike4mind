@@ -8,6 +8,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 const h = vi.hoisted(() => ({
   jobs: [] as unknown[],
   mutate: vi.fn(),
+  refetch: vi.fn(),
   mutation: { isPending: false, isError: false, error: null as unknown },
   getFile: vi.fn(),
 }));
@@ -15,7 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@client/app/hooks/data/studioRenders', () => ({
   isRenderInFlight: (job: { state: string }) => ['pending', 'running', 'storing'].includes(job.state),
   renderErrorMessage: () => 'Not enough credits for this export.',
-  useStudioRenders: () => ({ data: h.jobs }),
+  useStudioRenders: () => ({ data: h.jobs, isPending: false, isFetching: false, refetch: h.refetch }),
   useCreateStudioRenders: () => ({ mutate: h.mutate, ...h.mutation }),
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({ useGetSettingsValue: () => undefined }));
@@ -28,7 +29,7 @@ import { ExportPanel } from './ExportPanel';
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 const withClip = (): StudioTimeline => {
-  const timeline = defaultStudioTimeline('blank');
+  const timeline = defaultStudioTimeline('ad_campaign');
   return {
     ...timeline,
     tracks: [
@@ -69,63 +70,95 @@ const renderPanel = (props: { timeline?: StudioTimeline; canExport?: boolean } =
   return timeline;
 };
 
-const open = () => fireEvent.click(screen.getByTestId('production-export-open-btn'));
+const submit = () => screen.getByTestId('production-export-submit-btn');
 
 beforeEach(() => {
   h.jobs = [];
   h.mutate.mockReset();
+  h.refetch.mockReset();
   h.mutation = { isPending: false, isError: false, error: null };
   h.getFile.mockReset();
   h.getFile.mockResolvedValue({ fileName: 'out.mp4', presignedUrl: 'https://files.test/out.mp4' });
 });
 
 describe('ExportPanel', () => {
-  it('lists a checkbox per timeline output', () => {
+  it('shows the form and the exports list side by side, every header size preselected', () => {
     const timeline = renderPanel();
-    open();
+    expect(screen.getByTestId('production-export-form')).toBeInTheDocument();
+    expect(screen.getByTestId('production-export-recent')).toBeInTheDocument();
     for (const output of timeline.outputs) {
-      expect(screen.getByTestId(`production-export-output-checkbox-${output.id}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`production-export-size-chip-${output.id}`)).toHaveAttribute('aria-pressed', 'true');
     }
+    expect(submit()).toHaveTextContent(`Export ${timeline.outputs.length}`);
+    expect(screen.getByTestId('production-export-billing-note')).toHaveTextContent('billed per second');
+    expect(screen.getByTestId('production-export-recent-empty')).toBeInTheDocument();
   });
 
   it('disables Export until the production is saved', () => {
     renderPanel({ canExport: false });
-    expect(screen.getByTestId('production-export-open-btn')).toBeDisabled();
+    expect(submit()).toBeDisabled();
+    expect(screen.getByTestId('production-export-disabled-reason')).toHaveTextContent('Wait for the production');
   });
 
   it('disables Export while the timeline has no clips', () => {
     renderPanel({ timeline: defaultStudioTimeline('blank') });
-    expect(screen.getByTestId('production-export-open-btn')).toBeDisabled();
+    expect(submit()).toBeDisabled();
   });
 
   it('disables Export while every track with clips is disabled', () => {
     const timeline = withClip();
     renderPanel({ timeline: { ...timeline, tracks: timeline.tracks.map(track => ({ ...track, enabled: false })) } });
-    expect(screen.getByTestId('production-export-open-btn')).toBeDisabled();
+    expect(submit()).toBeDisabled();
   });
 
-  it('submits the selected output ids', () => {
+  it('submits only the sizes left selected', () => {
     const timeline = renderPanel();
-    open();
-    const target = timeline.outputs[0];
-    expect(screen.getByTestId('production-export-submit-btn')).toBeDisabled();
-    fireEvent.click(screen.getByTestId(`production-export-output-checkbox-${target.id}`));
-    fireEvent.click(screen.getByTestId('production-export-submit-btn'));
-    expect(h.mutate).toHaveBeenCalledWith([target.id], expect.anything());
+    const [first, ...rest] = timeline.outputs;
+    fireEvent.click(screen.getByTestId(`production-export-size-chip-${first.id}`));
+    expect(screen.getByTestId(`production-export-size-chip-${first.id}`)).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(submit());
+    expect(h.mutate).toHaveBeenCalledWith(rest.map(output => output.id));
+  });
+
+  it('disables Export when no size is selected', () => {
+    const timeline = renderPanel();
+    for (const output of timeline.outputs)
+      fireEvent.click(screen.getByTestId(`production-export-size-chip-${output.id}`));
+    expect(submit()).toBeDisabled();
   });
 
   it('shows progress for a running job', () => {
     h.jobs = [job({ state: 'running', progress: 0.4 })];
     renderPanel();
-    open();
     expect(screen.getByTestId('production-export-job-row-j1')).toBeInTheDocument();
     expect(screen.getByTestId('production-export-job-progress-j1')).toBeInTheDocument();
+  });
+
+  it('refreshes the exports list from its icon button', () => {
+    h.jobs = [job({ state: 'succeeded' })];
+    renderPanel();
+    fireEvent.click(screen.getByTestId('production-export-refresh-btn'));
+    expect(h.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('folds earlier export batches behind a counted toggle', () => {
+    h.jobs = [
+      job({ id: 'j1', groupId: 'g1', state: 'succeeded' }),
+      job({ id: 'j2', groupId: 'g2', state: 'succeeded' }),
+      job({ id: 'j3', groupId: 'g3', state: 'succeeded' }),
+    ];
+    renderPanel();
+    expect(screen.getByTestId('production-export-job-row-j1')).toBeInTheDocument();
+    expect(screen.queryByTestId('production-export-job-row-j2')).toBeNull();
+    const earlier = screen.getByTestId('production-export-earlier-btn');
+    expect(earlier).toHaveTextContent('Earlier exports (2)');
+    fireEvent.click(earlier);
+    expect(screen.getByTestId('production-export-job-row-j3')).toBeInTheDocument();
   });
 
   it('links the download of a succeeded job', async () => {
     h.jobs = [job({ state: 'succeeded', file: { fileId: 'b'.repeat(24), bytes: 10, durationSeconds: 1 } })];
     renderPanel();
-    open();
     const link = await screen.findByTestId('production-export-download-link-j1');
     expect(link).toHaveAttribute('href', 'https://files.test/out.mp4');
   });
@@ -134,7 +167,6 @@ describe('ExportPanel', () => {
     h.getFile.mockResolvedValueOnce({ fileName: 'out.mp4', presignedUrl: null, fileUrl: null });
     h.jobs = [job({ state: 'succeeded', file: { fileId: 'b'.repeat(24), bytes: 10, durationSeconds: 1 } })];
     renderPanel();
-    open();
     const link = await screen.findByTestId('production-export-download-link-j1', {}, { timeout: 5000 });
     expect(link).toHaveAttribute('href', 'https://files.test/out.mp4');
     expect(h.getFile).toHaveBeenCalledTimes(2);
@@ -144,21 +176,18 @@ describe('ExportPanel', () => {
     const message = 'The export failed. Your credits were refunded.';
     h.jobs = [job({ state: 'failed', error: { code: 'provider_error', message } })];
     renderPanel();
-    open();
     expect(screen.getByTestId('production-export-job-error-j1')).toHaveTextContent(new RegExp(`^${message}$`));
   });
 
   it('falls back to a refund note when a failed job carries no message', () => {
     h.jobs = [job({ state: 'failed', error: null })];
     renderPanel();
-    open();
     expect(screen.getByTestId('production-export-job-error-j1')).toHaveTextContent('refunded');
   });
 
   it('shows the refusal message when the export is refused', () => {
     h.mutation = { isPending: false, isError: true, error: new Error('refused') };
     renderPanel();
-    open();
     expect(screen.getByTestId('production-export-error')).toHaveTextContent('Not enough credits for this export.');
   });
 });

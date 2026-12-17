@@ -162,7 +162,7 @@ export const unavailableToolsMessage = (names: string[]) =>
 
 const MarkdownLink = link;
 const markdownComponents = {
-  ...createMarkdownComponents({ highlightText: node => node }),
+  ...createMarkdownComponents(),
   a: link,
   // Chat's paragraph carries the chat reply testid.
   p: ({ node, ...props }: ComponentProps<'p'> & ExtraProps) => <p {...props} />,

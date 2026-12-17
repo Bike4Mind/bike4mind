@@ -7,9 +7,18 @@ import {
   Session,
   adminAuditLogRepository,
   fabFileRepository,
+  installedAppBundleRepository,
+  installedAppRepository,
   sessionRepository,
 } from '@bike4mind/database';
-import { ConcurrencyConflictError } from '@bike4mind/common';
+import {
+  APP_BRIDGE_API_VERSION,
+  AppIdSchema,
+  ConcurrencyConflictError,
+  computeAppBundleHash,
+  FeedbackStatus,
+  type AppBundleContent,
+} from '@bike4mind/common';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -73,6 +82,7 @@ vi.mock('../billing/cancelAccountSubscriptions', () => ({
 }));
 
 import { purgeAccountContent } from './purgeAccountContent';
+import { SubjectMatcher } from '../dataSubject/subjectMatcher';
 import { completeAccountDeletion, type ErasureRegistry } from './completeAccountDeletion';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -320,6 +330,65 @@ describe('permanent personal-content purge', () => {
     ).toBeNull();
   });
 
+  it("retires another user's install of a purged artifact before the artifact goes, retrying after a failure", async () => {
+    const artifactId = 'shared-artifact';
+    await collection('Artifact').insertOne({ id: artifactId, userId: ownerId, visibility: 'public' });
+    const content = {
+      manifest: {
+        manifest_version: 1,
+        api_version: APP_BRIDGE_API_VERSION,
+        name: 'App',
+        entry: 'index.html',
+        capabilities: [],
+      },
+      files: [
+        { path: 'index.html', size: 1, hash: `sha256:${'c'.repeat(64)}`, content_type: 'text/html; charset=utf-8' },
+      ],
+    } satisfies AppBundleContent;
+    const hash = await computeAppBundleHash(content);
+    const AT = new Date('2026-12-01T00:00:00.000Z');
+    const source = { ownerId: otherOwnerId, artifactId, artifactVersion: 1 };
+    await installedAppBundleRepository.insertIfAbsent(
+      source,
+      { hash, content, runtimePaths: [], generation: 'gen1' },
+      AT
+    );
+    const appId = AppIdSchema.parse(`a${'1'.padStart(24, '0')}`);
+    await installedAppRepository.insert({
+      app_id: appId,
+      owner_id: otherOwnerId,
+      organization_id: null,
+      artifact_id: artifactId,
+      artifact_version: 1,
+      bundle_hash: hash,
+      name: 'App',
+      grants: [],
+      declined: [],
+      status: { state: 'active' },
+      created_at: AT.toISOString(),
+      updated_at: AT.toISOString(),
+    });
+    const installerPrefix = `installed-apps/owners/${otherOwnerId}/bundles/gen1/`;
+    effects.deletePrefix.mockImplementation(async (prefix: string) => {
+      if (prefix === installerPrefix) {
+        effects.deletePrefix.mockImplementation(async () => undefined);
+        throw new Error('bundle storage unavailable');
+      }
+    });
+
+    await expect(purgeAccountContent(ownerId, { logger, assertLease })).rejects.toThrow(AggregateError);
+    expect(await collection('Artifact').findOne({ id: artifactId })).toMatchObject({ deletedAt: expect.any(Date) });
+    expect((await installedAppRepository.findByAppId(appId))?.status).toMatchObject({
+      state: 'revoked',
+      reason: 'artifact_deleted',
+    });
+
+    await purgeAccountContent(ownerId, { logger, assertLease });
+    expect(effects.deletePrefix).toHaveBeenCalledWith(installerPrefix);
+    expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
+    expect(await collection('Artifact').countDocuments({ id: artifactId })).toBe(0);
+  });
+
   it('rejects stale grant writes after removing a deleted project from surviving documents', async () => {
     const projectId = new mongoose.Types.ObjectId();
     const fileId = new mongoose.Types.ObjectId();
@@ -488,7 +557,7 @@ describe('permanent personal-content purge', () => {
       email: 'reporter@example.test',
       deletion: { purgeStartedAt },
     });
-    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: 'New' });
+    const report = await FeedbackModel.create({ userId: ownerId, username: 'Reporter', status: FeedbackStatus.New });
     await FeedbackAiModel.create({
       feedbackId: report.id,
       inputHash: 'hash',
@@ -512,5 +581,43 @@ describe('permanent personal-content purge', () => {
     await purgeAccountContent(ownerId, { assertLease, logger });
     expect(await FeedbackAiModel.countDocuments()).toBe(0);
     expect(await collection('User').countDocuments({ _id: new mongoose.Types.ObjectId(ownerId) })).toBe(1);
+  });
+
+  describe('a personal lake carrying a Space grant row', () => {
+    const insertLake = async () => {
+      const lakeId = new mongoose.Types.ObjectId();
+      await collection('DataLake').insertOne({
+        _id: lakeId,
+        name: 'Personal lake',
+        slug: 'personal-space-lake',
+        createdByUserId: ownerId,
+        datalakeTag: 'datalake:personal-space-lake',
+        organizationId: null,
+      });
+      await collection('DataLakeAccessGrant').insertOne({
+        dataLakeId: String(lakeId),
+        principalType: 'space',
+        principalId: 'space-1',
+        role: 'reader',
+      });
+      return lakeId;
+    };
+
+    it('purges the lake and its grant rows instead of throwing', async () => {
+      const lakeId = await insertLake();
+
+      await purgeAccountContent(ownerId, { assertLease, logger });
+
+      expect(await collection('DataLake').countDocuments({ _id: lakeId })).toBe(0);
+      expect(await collection('DataLakeAccessGrant').countDocuments({ dataLakeId: String(lakeId) })).toBe(0);
+    });
+
+    it('is still read as owned by the subject', async () => {
+      const lakeId = await insertLake();
+
+      const { ownedIds } = await new SubjectMatcher({ userId: ownerId, emails: [] }).personalLakes();
+
+      expect([...ownedIds]).toEqual([String(lakeId)]);
+    });
   });
 });

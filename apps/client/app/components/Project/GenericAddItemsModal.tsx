@@ -181,7 +181,7 @@ function GenericAddItemsModal<T>({
     : isTablet
       ? '90%'
       : typeof modalWidth === 'number'
-        ? `${Math.min(modalWidth, window.innerWidth * 0.95)}px`
+        ? `min(${modalWidth}px, 95vw)`
         : modalWidth;
 
   return (

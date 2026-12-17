@@ -11,6 +11,7 @@ import type { ColorPaletteProp } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
+import { AgentDevMenu, agentDevActions, agentDevShortcutOf, type AgentDevTools } from './AgentDevMenu';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
 import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
@@ -102,7 +103,7 @@ export interface OrchestratorViewProps {
 export interface InnkeeperDesk {
   /** The parent's latest finished reply, for the Innkeeper's speech bubble. */
   reply?: { id: string; snippet: string };
-  /** "Read all" on that bubble: show the reply in the conversation. */
+  /** Show the reply in the conversation when the bubble is activated. */
   onReadReply(id: string): void;
   /** The conversation is out of sight, so a reply has nowhere else to show. */
   conversationHidden: boolean;
@@ -211,6 +212,8 @@ export interface OrchestratorStageProps {
   paneSessions?: PaneSessionSource;
   /** The hide-composer preference and its Message button; without it the menu offers no Hide composer. */
   composer?: StageComposer;
+  /** The clipboard and catalog behind the details panel's More menu; without it the panel has no menu. */
+  devTools?: AgentDevTools;
 }
 
 const NO_PARENT: ParentView = {};
@@ -260,6 +263,7 @@ export function OrchestratorStage({
   paneSessions,
   fillWindow,
   composer,
+  devTools,
 }: OrchestratorStageProps) {
   const [prAgentId, setPrAgentId] = useState<string | null>(null);
   const [needsYouFocusRequest, setNeedsYouFocusRequest] = useState(0);
@@ -364,6 +368,50 @@ export function OrchestratorStage({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [hasSelection, settled, setSelectedId]);
+
+  // The real roster, like the drawer: the copied ids and paths must be the real ones in Presenter mode too.
+  const goToParent = (() => {
+    if (!selected) return undefined;
+    const parentId = selected.parentId;
+    if (rosterAgents.some(agent => agent.id === parentId)) return () => setSelectedId(parentId);
+    // A direct child's parent is the orchestrating session itself: bring its conversation forward.
+    if (parentId === rootId && onParentFocus) {
+      return () => {
+        setSelectedId(null);
+        onParentFocus();
+      };
+    }
+    return undefined;
+  })();
+  const devActions =
+    selected && devTools
+      ? agentDevActions({
+          agent: selected,
+          agents: rosterAgents,
+          tools: devTools,
+          presenting,
+          onGoToParent: goToParent,
+        })
+      : undefined;
+  const devActionsRef = useRef(devActions);
+  devActionsRef.current = devActions;
+  const devShortcuts = hasSelection && !settled && devTools !== undefined;
+  useEffect(() => {
+    if (!devShortcuts) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const fromStage =
+        target === document.body ||
+        (target instanceof Element && target.closest('[data-testid="orchestrator-stage"]') !== null);
+      const shortcut = fromStage ? agentDevShortcutOf(event) : undefined;
+      const actions = devActionsRef.current;
+      if (!shortcut || !actions) return;
+      event.preventDefault();
+      void (shortcut === 'id' ? actions.copyId() : actions.copyDebugInfo());
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [devShortcuts]);
 
   // The parent waiting on an approval counts too, as it does on the app badge.
   const rosterSummary = summarizeRoster(agents, parent);
@@ -474,6 +522,7 @@ export function OrchestratorStage({
         skin={detailsInScene ? ORCHESTRATOR_VIEW_INFO[view].detailsSkin : undefined}
         visible={!settled}
         onOpenPr={openPr}
+        headerAction={devActions && <AgentDevMenu agentId={selected.id} actions={devActions} visible={!settled} />}
       />
     </Box>
   );
@@ -760,7 +809,7 @@ export function OrchestratorStage({
           {agents.length === 0 ? (
             <EmptyStage
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
-              prompt={archivedAgents.length > 0 ? stageCopy.emptyArchived : stageCopy.empty}
+              archivedPrompt={stageCopy.emptyArchived}
               archived={archivedAgents}
               canStart={canStartAgents}
               presenting={presenting}
@@ -858,8 +907,7 @@ const NO_ARCHIVED: readonly ArchivedAgent[] = [];
 
 interface EmptyStageProps {
   scene: ReactNode;
-  /** The scene's own line under it (its copy.stage.empty, or emptyArchived once agents were archived). */
-  prompt: string;
+  archivedPrompt: string;
   archived: readonly ArchivedAgent[];
   canStart: boolean;
   presenting: boolean;
@@ -869,14 +917,14 @@ interface EmptyStageProps {
 const CANNOT_START_HINT =
   'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
 
-/** The wording for a stage with no scene, which has no host to name. */
-function plainEmptyHint(archivedCount: number): string {
-  return archivedCount > 0
-    ? 'Every agent has finished and been archived. Describe more work to start new ones.'
-    : 'No agents yet. Describe the work and it will be split across agents.';
-}
-
-function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+function EmptyStage({ scene, archivedPrompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+  const hint = !canStart
+    ? CANNOT_START_HINT
+    : archived.length > 0
+      ? scene
+        ? archivedPrompt
+        : 'Every agent has finished and been archived. Describe more work to start new ones.'
+      : null;
   const archivedList = archived.length > 0 && (
     <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
   );
@@ -887,12 +935,16 @@ function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: E
         sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
       >
         {scene}
-        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
-          <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-            {canStart ? prompt : CANNOT_START_HINT}
-          </Typography>
-          {archivedList}
-        </Box>
+        {(hint || archivedList) && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
+            {hint && (
+              <Typography level="body-sm" textColor="text.secondary" textAlign="center">
+                {hint}
+              </Typography>
+            )}
+            {archivedList}
+          </Box>
+        )}
       </Box>
     );
   }
@@ -909,9 +961,11 @@ function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: E
         p: 3,
       }}
     >
-      <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
-        {canStart ? plainEmptyHint(archived.length) : CANNOT_START_HINT}
-      </Typography>
+      {hint && (
+        <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
+          {hint}
+        </Typography>
+      )}
       {archivedList}
     </Box>
   );

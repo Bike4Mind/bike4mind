@@ -1,4 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { wrapUntrustedSkillBody } from '@bike4mind/common';
 import { extractFileReferences, parseArguments, substituteArguments, type CustomCommand } from '@bike4mind/cli/skills';
 import { resolveWithinRoots } from '../tools/paths';
@@ -76,7 +77,21 @@ export async function expandSkill(
   if (errors.length > 0) {
     body += `\n\n**File reference errors:**\n${errors.map(error => `- ${error}`).join('\n')}`;
   }
+  // Left off an empty body, so the callers' empty-body refusal still sees nothing to run.
+  const directory = skillDirectory(command);
+  if (directory && body.trim()) body = `Base directory for this skill: ${directory}\n\n${body}`;
   return { body, errors };
+}
+
+/**
+ * The folder an installed skill lives in: its SKILL.md's parent. Null for a flat command file,
+ * whose folder holds other commands, for an account skill (its filePath is a b4m: URL) and for a
+ * Skill Market import. These folders are readable without asking: see
+ * SkillCatalog.readableDirectories, which must agree with this.
+ */
+export function skillDirectory(command: CustomCommand): string | null {
+  if (command.untrusted || command.source === 'remote') return null;
+  return basename(command.filePath) === 'SKILL.md' ? dirname(command.filePath) : null;
 }
 
 /**

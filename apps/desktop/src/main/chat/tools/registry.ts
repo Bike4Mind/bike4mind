@@ -33,6 +33,7 @@ import { MCP_READ_TOOLS, MCP_TOOLS } from './mcpTools';
 import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
+import { PRODUCTION_TOOLS } from './productionTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { LOCAL_LOOP_TICKET_TOOLS } from './localLoopTicketTools';
 import { loopMergePr } from './loopMergeTool';
@@ -179,6 +180,7 @@ const BY_NAME = new Map(
     ...LOCAL_LOOP_TICKET_TOOLS,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...PRODUCTION_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -314,6 +316,11 @@ export function toolsForRequest(options: {
   loopMerge?: boolean;
   /** A Desktop loop run: its loop's loop_ticket_* tools, backed by the local store. */
   localLoopTickets?: boolean;
+  /**
+   * A directed session (ChatSession.productionId): the director's production tools, on every turn, as the web
+   * agent executor re-adds them. Needs a signed-in session, like the generation tools.
+   */
+  production?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -354,6 +361,7 @@ export function toolsForRequest(options: {
     ...(options.loopMerge ? [loopMergePr] : []),
     ...(options.localLoopTickets ? LOCAL_LOOP_TICKET_TOOLS : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
+    ...(options.production ? PRODUCTION_TOOLS : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

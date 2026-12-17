@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   // onRecordingStart from each VoiceRecordButton render, oldest first.
   voiceRecordingStarts: [] as (() => void)[],
   rowCompact: false,
+  realtimeVoice: false,
 }));
 
 // Children and hooks reach `api` at module load.
@@ -31,7 +32,6 @@ vi.mock('@client/app/contexts/WebsocketContext', () => ({
 // Stub every child SessionToolbar imports so only its own gate markup renders and
 // no child pulls in its own context/`@/`-alias chain.
 vi.mock('@client/app/components/Session/AttachFileButton', () => ({ default: () => null }));
-vi.mock('./TemporaryChatSwitch', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AISettings/FilesSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AdvancedAISettings', () => {
   // Reports the row as collapsed when the test says so, like the real overflow check would.
@@ -62,8 +62,24 @@ vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator',
 vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', () => ({
   default: () => <div data-testid="conversational-voice-btn" />,
 }));
+vi.mock('@client/app/components/Session/RealtimeVoice/useRealtimeTurnsInChat', () => ({
+  useRealtimeTurnsInChat: () => {},
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton', () => ({
+  default: () => <div data-testid="realtime-voice-btn" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar', () => ({
+  RealtimeVoiceCallBar: () => <div data-testid="realtime-voice-call-bar" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/composerCall', () => ({
+  useRealtimeCallErrorToast: () => undefined,
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useGetSettingsValue: (key: string) => key === 'voiceRealtimeEnabled' && mocks.realtimeVoice,
+}));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
@@ -122,9 +138,17 @@ beforeEach(() => {
   mocks.voiceRecordingEnds.length = 0;
   mocks.voiceRecordingStarts.length = 0;
   mocks.rowCompact = false;
+  mocks.realtimeVoice = false;
   baseProps.onVoiceSendBlocked.mockClear();
   useConversationalVoiceStore.setState({ phase: 'idle' });
   useTemporaryChat.getState().reset();
+  useRealtimeVoiceStore.setState({
+    phase: 'idle',
+    dropped: false,
+    droppedSessionId: null,
+    connectedAt: null,
+    errorMessage: null,
+  });
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -221,6 +245,13 @@ describe('SessionToolbar - voice call', () => {
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
   });
 
+  it('shows the realtime call button in place of Voice v2 when realtime voice is on', () => {
+    mocks.realtimeVoice = true;
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('realtime-voice-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
+  });
+
   it('hides the admin voice session button while Temporary chat is on', () => {
     const props = { ...baseProps, isVoiceSessionEnabled: true, voiceEngine: { isActive: false } };
     render(<SessionToolbar {...props} />, { wrapper: Wrapper });
@@ -303,8 +334,9 @@ describe('appendTranscript', () => {
   });
 });
 
-describe('SessionToolbar - dark send button fill', () => {
-  // Pins the dark override that matches the native sendButton role (design-tokens nativeTheme.ts).
+describe('SessionToolbar - send button fill', () => {
+  // Both modes keep Joy's primary solid fill and white glyph, the brand blue of the sidebar's New Chat
+  // icon. Must stay in sync with the native sendButton role (design-tokens nativeTheme.ts).
   const ModeWrapper = (mode: 'light' | 'dark'): React.FC<{ children: React.ReactNode }> => {
     const ModeProvider = ({ children }: { children: React.ReactNode }) => (
       <CssVarsProvider
@@ -318,92 +350,97 @@ describe('SessionToolbar - dark send button fill', () => {
     );
     return ModeProvider;
   };
-  const fill = () => getComputedStyle(screen.getByTestId('send-message-btn')).backgroundColor;
+  const send = () => getComputedStyle(screen.getByTestId('send-message-btn'));
 
-  it('fills the enabled button with the dark accent', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
-    expect(fill()).toBe('var(--joy-palette-reading-accent)');
-  });
-
-  it('keeps the disabled styling in dark mode', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(fill()).toBe(
-      'var(--variant-solidDisabledBg, var(--joy-palette-primary-solidDisabledBg, var(--joy-palette-neutral-100, #F0F4F8)))'
+  it.each(['light', 'dark'] as const)('uses the primary solid fill and glyph in %s mode', mode => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper(mode) });
+    expect(send().backgroundColor).toBe('var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))');
+    expect(send().color.toLowerCase()).toBe(
+      'var(--variant-solidcolor, var(--joy-palette-primary-solidcolor, #ffffff))'
     );
   });
 
-  it('leaves light mode on the primary solid fill', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
-    expect(fill()).toBe('var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))');
-  });
-
-  // getComputedStyle cannot see pseudo-classes, so check the emitted rules. Matched loosely so a
-  // stylis/Joy serialization change does not break it.
-  it('shades the fill on hover (hover-capable pointers only) and on press', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
-    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
-    const css = Array.from(document.querySelectorAll('style'))
-      .map(style => style.textContent)
-      .join('\n');
-    const rule = (pseudo: string, percent: number) =>
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\):${pseudo}\\s*\\{[^}]*background-color:\\s*color-mix\\(in srgb,\\s*var\\(--joy-palette-reading-accent\\)\\s*${percent}%,\\s*black\\)`
-      );
-    expect(css).toMatch(rule('hover', 88));
-    expect(css).toMatch(rule('active', 78));
-    expect(css).toMatch(new RegExp(`@media \\(hover: ?hover\\)\\s*\\{[^{}]*\\.${cls}:not\\(:disabled\\):hover`));
-  });
-
-  it('draws the enabled glyph dark in dark mode and keeps Joy solid color otherwise', () => {
-    const color = () => getComputedStyle(screen.getByTestId('send-message-btn')).color;
-    const { unmount } = render(<SessionToolbar {...baseProps} chatInputValue="hello" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(color()).toBe('var(--joy-palette-background-body)');
-    unmount();
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
-    expect(color()).toBe('var(--variant-solidColor, var(--joy-palette-primary-solidColor, #FFFFFF))');
-  });
-
-  it('keeps the disabled glyph on Joy solid disabled color in dark mode', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(getComputedStyle(screen.getByTestId('send-message-btn')).color).not.toBe(
-      'var(--joy-palette-background-body)'
-    );
-  });
-
-  it('paints the spinner arc dark on the enabled dark fill', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" submitting />, { wrapper: ModeWrapper('dark') });
-    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
-    const css = Array.from(document.querySelectorAll('style'))
-      .map(style => style.textContent)
-      .join('\n');
-    expect(css).toMatch(
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-progressColor:\\s*var\\(--joy-palette-background-body\\)`
-      )
-    );
-    expect(css).toMatch(
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-trackColor:\\s*transparent`
-      )
-    );
-  });
-
-  it('gives the recording confirm button the same dark fill, since it takes the same slot', () => {
+  it('gives the recording confirm button the same fill, since it takes the same slot', () => {
     render(<SessionToolbar {...baseProps} />, { wrapper: ModeWrapper('dark') });
     act(() => mocks.voiceRecordingStarts.at(-1)?.());
     expect(getComputedStyle(screen.getByTestId('voice-record-confirm-btn')).backgroundColor).toBe(
-      'var(--joy-palette-reading-accent)'
+      'var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))'
     );
   });
 
-  // Ties the web fill to the native sendButton pin (nativeTheme.test.ts expects #61AFEF).
-  it('resolves the dark accent to the value the native sendButton role uses', () => {
-    expect(appTheme.colorSchemes.dark.palette.reading.accent.toLowerCase()).toBe('#61afef');
+  it('resolves the dark primary solid fill to the brand blue the native sendButton role uses', () => {
+    expect(appTheme.colorSchemes.dark.palette.primary.solidBg).toBe('var(--joy-palette-primary-500, #0B6BCB)');
+    expect(appTheme.colorSchemes.dark.palette.primary[500].toLowerCase()).toBe('#0b6bcb');
+  });
+});
+
+describe('SessionToolbar - realtime call bar', () => {
+  const actionsRowOf = () => screen.getByTestId('session-bottom-actions').closest('.session-bottom-actions-row');
+
+  it.each(['connecting', 'connected'] as const)('shows the bar and hides the actions row while %s', phase => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.getByTestId('realtime-voice-call-bar')).toBeInTheDocument();
+    expect(actionsRowOf()).not.toBeVisible();
+    expect(getComputedStyle(actionsRowOf() as Element).display).toBe('none');
+  });
+
+  it('shows no bar and the actions row when no call is up', () => {
+    mocks.realtimeVoice = true;
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+    expect(actionsRowOf()).toBeVisible();
+  });
+
+  it('shows a dropped call above a visible actions row', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: null, connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    const dropped = screen.getByTestId('realtime-voice-dropped-row');
+    expect(dropped).toContainElement(screen.getByTestId('realtime-voice-call-bar'));
+    expect(actionsRowOf()).toBeVisible();
+    expect(dropped.compareDocumentPosition(actionsRowOf() as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ['connecting', false],
+    ['connected', false],
+    ['error', true],
+  ] as const)('leaves the call to the dock on phones (%s)', (phase, dropped) => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase, dropped, droppedSessionId: null, connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} isMobile />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+    expect(actionsRowOf()).toBeVisible();
+  });
+
+  it('shows no bar when realtime voice is off', () => {
+    useRealtimeVoiceStore.setState({ phase: 'connected' });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+  });
+
+  it('dismisses a drop that belongs to another notebook on mount', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'nb-other', connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} currentSessionId="nb-1" />, { wrapper: Wrapper });
+
+    expect(useRealtimeVoiceStore.getState().dropped).toBe(false);
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+  });
+
+  it('keeps a drop that belongs to this notebook', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'nb-1', connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} currentSessionId="nb-1" />, { wrapper: Wrapper });
+
+    expect(useRealtimeVoiceStore.getState().dropped).toBe(true);
+    expect(screen.getByTestId('realtime-voice-call-bar')).toBeInTheDocument();
   });
 });

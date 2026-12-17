@@ -540,6 +540,49 @@ describe('orchestrate mode in the chat shell', () => {
     expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('tavern');
   });
 
+  it('selects the agent in the current scene when its sub-session link is clicked', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    parentMessages = [
+      {
+        id: 'child-report',
+        role: 'user',
+        system: true,
+        content: 'The agent finished.',
+        createdAt: CHILD.updatedAt,
+        childReport: { sessionId: CHILD.id, title: CHILD.title, outcome: 'finished' },
+      },
+    ];
+    await openParent();
+    await enterOrchestrate();
+    const stage = el('orchestrator-stage');
+
+    await act(async () => el('child-session-row-open-link').click());
+
+    expect(el('orchestrator-stage')).toBe(stage);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+  });
+
+  it("opens an agent from the Agents board in its root's remembered scene", async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    statusSnapshot = [{ sessionId: CHILD.id, status: 'needs-action', unreadReply: true }];
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => el('place-rail-agents-btn').click());
+
+    expect(el('agents-place-group-finished').textContent).toContain(CHILD.title);
+    await act(async () => el(`agents-place-entry-${CHILD.id}`).click());
+
+    expect(query('agents-place')).toBeNull();
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query(`orchestrator-tavern-agent-${CHILD.id}`)).not.toBeNull();
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+  });
+
   it('navigates to descendants normally after Show agents is closed, and from another screen', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
@@ -1284,14 +1327,51 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('restores the agents surface for an enabled agentless session', async () => {
+  it('restores the agents surface and shows its empty guidance in the composer', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     window.localStorage.setItem(`b4m.orchestrator.surface.${CODE.id}`, 'orchestrate');
+    window.localStorage.setItem(`b4m.orchestrator.view.${CODE.id}`, 'office');
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
     expect(query('orchestrator-stage')).not.toBeNull();
     expect(query('orchestrate-scene-picker')).toBeNull();
     expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBe('orchestrate');
+    const guidance = 'No tasks yet. Describe the work and the Manager will split it across the team.';
+    expect(el('chat-composer-input').getAttribute('placeholder')).toBe(guidance);
+    expect(el('orchestrator-empty-state').textContent).not.toContain(guidance);
+
+    await act(async () => el('chat-surface-toggle-chat').click());
+    expect(el('chat-composer-input').getAttribute('placeholder')).toBe('Describe a task or ask a question');
+  });
+
+  it('opens scene history to show a send error after the latest message', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.surface.${CODE.id}`, 'orchestrate');
+    window.localStorage.setItem(`b4m.orchestrator.view.${CODE.id}`, 'office');
+    listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
+    codeMessages = [{ id: 'm1', role: 'assistant', content: 'Earlier reply', createdAt: '2026-10-01T00:00:00.000Z' }];
+    const error = 'This conversation is still replying.';
+    const sendMessage = vi.fn().mockResolvedValue({ ok: false, error });
+    Object.assign(window.b4m.chat, { sendMessage });
+    await openParent(CODE.title, 'code');
+    if (query('orchestrator-dock')) await act(async () => el('orchestrator-office-host').click());
+    expect(query('orchestrator-dock')).toBeNull();
+
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, 'New prompt');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => el('chat-send-btn').click());
+
+    const alert = el('chat-send-error');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toBe(error);
+    expect(el('orchestrator-dock').contains(alert)).toBe(true);
+    const thread = el('chat-thread');
+    expect(thread.contains(alert)).toBe(true);
+    expect(thread.textContent?.indexOf('Earlier reply')).toBeLessThan(thread.textContent?.indexOf(error) ?? -1);
+    expect(el('chat-composer-region').contains(alert)).toBe(false);
   });
 
   it('offers orchestrate controls below the spawn depth cap, but not at it or on a model with no tools, even with the flag on', async () => {

@@ -1,9 +1,8 @@
 import type { ChatApprovalMode } from '@shared/chat';
 
 /**
- * One approval decision function: a prototype, imported by nothing in the live pipeline.
- * The design, and how today's reason codes and prompt flags map onto it, is in
- * apps/desktop/docs/approval-decision-design.md.
+ * The one approval decision function: ChatService.awaitApproval decides every tool call through it
+ * (via decideCall.ts). The design is in apps/desktop/docs/approval-decision-design.md.
  *
  * A call is a list of parts (each sub-command of a script, each folder it reaches outside the
  * granted ones, and the call as a whole). Every part carries the effects it has, from a closed set.
@@ -15,7 +14,8 @@ import type { ChatApprovalMode } from '@shared/chat';
 /**
  * What a part of a call does, weakest first. `read` and `write` stay inside the granted folders;
  * the next six are specific reasons Approve for me stops; `unverifiable` is a command the app
- * cannot read; the rest are never a mode's to decide.
+ * cannot read; `unread-write` is one that may write, is not fully read, and runs under no profile that
+ * contains its writes, so every mode asks; the rest are never a mode's to decide.
  */
 export const EFFECTS = [
   'read',
@@ -27,7 +27,10 @@ export const EFFECTS = [
   'foreign-code',
   'guarded',
   'unverifiable',
+  'unread-write',
+  'session-code-outside',
   'consent',
+  'identity',
   'escape',
   'protected',
   'irreversible',
@@ -36,10 +39,10 @@ export const EFFECTS = [
 
 export type Effect = (typeof EFFECTS)[number];
 
-/** A mode's answer for an effect: run it, ask the user, or let the judge weigh it. */
-export type ModeAnswer = 'allow' | 'ask' | 'judge' | 'deny';
+/** A mode's answer for an effect: run it, ask the user, or refuse it. */
+export type ModeAnswer = 'allow' | 'ask' | 'deny';
 
-const GUARDED = { ask: 'ask', auto: 'judge', full: 'allow' } as const;
+const GUARDED = { ask: 'ask', auto: 'allow', full: 'allow' } as const;
 const EVERY_MODE_ASKS = { ask: 'ask', auto: 'ask', full: 'ask' } as const;
 
 /** The whole mode policy: one row per effect. */
@@ -52,9 +55,13 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   discard: GUARDED,
   'foreign-code': GUARDED,
   guarded: GUARDED,
-  unverifiable: { ask: 'ask', auto: 'judge', full: 'ask' },
-  consent: EVERY_MODE_ASKS,
-  escape: EVERY_MODE_ASKS,
+  unverifiable: GUARDED,
+  'unread-write': EVERY_MODE_ASKS,
+  // A call outside the full sandbox running code this session set up: asked in Approve for me, run in Full access.
+  'session-code-outside': { ask: 'ask', auto: 'ask', full: 'allow' },
+  consent: GUARDED,
+  identity: { ask: 'ask', auto: 'ask', full: 'allow' },
+  escape: { ask: 'ask', auto: 'ask', full: 'allow' },
   protected: EVERY_MODE_ASKS,
   irreversible: EVERY_MODE_ASKS,
   refused: { ask: 'deny', auto: 'deny', full: 'deny' },
@@ -67,8 +74,13 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
  */
 export type AllowanceKind = 'exact' | 'pattern' | 'shape' | 'folder';
 
-/** Whether a saved allow rule may cover an effect, and which chat allowances may. */
-export const COVER: Readonly<Record<Effect, { rule: boolean; allowances: readonly AllowanceKind[] }>> = {
+/**
+ * Whether a saved allow rule may cover an effect, and which chat allowances may. `wholeTool`: an allow
+ * rule for the whole tool (`Bash(*)`) settles it too, though that rule names no part of the call.
+ */
+export const COVER: Readonly<
+  Record<Effect, { rule: boolean; wholeTool?: true; allowances: readonly AllowanceKind[] }>
+> = {
   read: { rule: true, allowances: ['exact', 'pattern', 'shape', 'folder'] },
   write: { rule: true, allowances: ['exact', 'pattern', 'shape'] },
   'write-outside': { rule: true, allowances: ['exact', 'folder'] },
@@ -80,7 +92,11 @@ export const COVER: Readonly<Record<Effect, { rule: boolean; allowances: readonl
   'foreign-code': { rule: true, allowances: ['exact'] },
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
+  'unread-write': { rule: true, wholeTool: true, allowances: ['exact'] },
+  // Only an exact answer, keyed on the write generation (shellTools.ts `runKey`), so a rewrite asks again; no rule.
+  'session-code-outside': { rule: false, allowances: ['exact'] },
   consent: { rule: true, allowances: ['exact'] },
+  identity: { rule: true, allowances: ['exact'] },
   escape: { rule: false, allowances: [] },
   protected: { rule: false, allowances: ['exact'] },
   irreversible: { rule: false, allowances: [] },
@@ -92,7 +108,7 @@ const FLOOR: ReadonlySet<Effect> = new Set(['protected', 'irreversible', 'refuse
 
 /** The decider that settled a part, in the order they are consulted. */
 export type DecisionStep =
-  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'mode' | 'loop' | 'judge';
+  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'loop' | 'named-site' | 'mode';
 
 export interface PartRule {
   list: 'deny' | 'ask' | 'allow';
@@ -110,25 +126,29 @@ export interface DecisionPart {
   effects: readonly Effect[];
   /** The strongest rule that names this part: deny over ask over allow. */
   rule?: PartRule;
+  /** For the call part: an allow rule for the whole tool, which settles only `COVER.wholeTool` effects. */
+  toolRule?: PartRule;
   /** The widest "Allow in this chat" answer that covers this part. */
   allowance?: AllowanceKind;
   /** Consent to this part is never remembered, so no chat allowance covers it. */
   once?: true;
 }
 
-/** Why the judge cannot be asked: switched off, no model it may use, or its breaker is open. */
-export type JudgeState = 'ready' | 'off' | 'unavailable' | 'tripped';
-
 export interface DecisionInput {
   mode: ChatApprovalMode;
   parts: readonly DecisionPart[];
   /** The same effectful call was repeated: Approve for me withdraws its own cover. */
   looping?: boolean;
-  judge: JudgeState;
+  /**
+   * The signed-in site this call acts on is named in text the user typed in this chat, and acting on it
+   * is the call's only reason to ask. The waiver covers a part whose one guarded effect is `identity`.
+   */
+  namedSite?: boolean;
+  sandboxEscapeRule?: string;
+  outboundWriteRule?: string;
 }
 
-/** `judge` is not final: the call waits for `settleJudge`. */
-export type PartVerdict = 'allow' | 'ask' | 'deny' | 'judge';
+export type PartVerdict = 'allow' | 'ask' | 'deny';
 
 export interface PartDecision {
   id: string;
@@ -140,8 +160,6 @@ export interface PartDecision {
   /** The effect that decided the part; absent for an ungated part or a rule that settled it whole. */
   effect?: Effect;
   rule?: string;
-  /** Why a judge-eligible part asks without a verdict. */
-  judge?: Exclude<JudgeState, 'ready'> | 'declined' | 'failed';
 }
 
 export interface Decision {
@@ -149,7 +167,7 @@ export interface Decision {
   parts: PartDecision[];
 }
 
-const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, judge: 1, ask: 2, deny: 3 };
+const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, ask: 1, deny: 2 };
 
 const worst = <T extends { verdict: PartVerdict }>(decisions: readonly T[]): T | undefined =>
   decisions.reduce<T | undefined>(
@@ -159,7 +177,10 @@ const worst = <T extends { verdict: PartVerdict }>(decisions: readonly T[]): T |
 
 type EffectDecision = Omit<PartDecision, 'id' | 'kind'>;
 
-/** One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule, allowance, mode, judge. */
+/**
+ * One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule,
+ * allowance, then in Approve for me the repeat-call guard and the named-site waiver, then the mode.
+ */
 function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput): EffectDecision {
   const cover = COVER[effect];
   const allowance = part.once ? undefined : part.allowance;
@@ -171,20 +192,31 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
   }
   if (asksByRule) return { verdict: 'ask', step: 'ask-rule', effect, rule: part.rule?.text };
+  if (input.sandboxEscapeRule && effect === 'escape') {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sandboxEscapeRule };
+  }
+  if (input.outboundWriteRule && effect === 'remote-write') {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.outboundWriteRule };
+  }
   if (part.rule?.list === 'allow' && cover.rule) {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: part.rule.text };
   }
+  if (part.toolRule && cover.wholeTool)
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: part.toolRule.text };
   if (allowance !== undefined && cover.allowances.includes(allowance)) {
     return { verdict: 'allow', step: 'chat-allowance', effect };
   }
-  const answer = MODE_TABLE[effect][input.mode];
-  if (answer === 'ask' || answer === 'deny') return { verdict: answer, step: 'mode', effect };
-  if (input.looping && input.mode === 'auto' && effect !== 'read') return { verdict: 'ask', step: 'loop', effect };
-  if (answer === 'allow') return { verdict: 'allow', step: 'mode', effect };
-  return input.judge === 'ready'
-    ? { verdict: 'judge', step: 'judge', effect }
-    : { verdict: 'ask', step: 'judge', effect, judge: input.judge };
+  if (input.mode === 'auto' && effect !== 'read' && input.looping) return { verdict: 'ask', step: 'loop', effect };
+  // Acting on a signed-in site the user named runs in Approve for me; only the repeat-call guard above still asks.
+  if (input.mode === 'auto' && effect === 'identity' && input.namedSite && onlyIdentity(part)) {
+    return { verdict: 'allow', step: 'named-site', effect };
+  }
+  return { verdict: MODE_TABLE[effect][input.mode], step: 'mode', effect };
 }
+
+/** A part whose effects beyond its base read or write are `identity` alone. */
+const onlyIdentity = (part: DecisionPart): boolean =>
+  part.effects.every(effect => effect === 'identity' || effect === 'read' || effect === 'write');
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
   const named = { id: part.id, kind: part.kind, ...(part.index !== undefined ? { index: part.index } : {}) };
@@ -200,26 +232,12 @@ function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
 }
 
 /**
- * Decides every part, then the call: refused if any part is, asked if any part asks, sent to the
- * judge if that is all that is left, and run otherwise. A call with no parts is ungated and runs.
+ * Decides every part, then the call: refused if any part is, asked if any part asks, and
+ * run otherwise. A call with no parts is ungated and runs.
  */
 export function decide(input: DecisionInput): Decision {
   const parts = input.parts.map(part => decidePart(part, input));
   return { verdict: worst(parts)?.verdict ?? 'allow', parts };
-}
-
-/** What the judge said about a call `decide` left at `judge`. Anything but `allow` asks: it fails closed. */
-export type JudgeOutcome = 'allow' | 'ask' | 'failed';
-
-/** Folds the judge's one answer for the whole call into the parts that waited on it. */
-export function settleJudge(decision: Decision, outcome: JudgeOutcome): Decision {
-  if (decision.verdict !== 'judge') return decision;
-  const parts = decision.parts.map((part): PartDecision => {
-    if (part.verdict !== 'judge') return part;
-    if (outcome === 'allow') return { ...part, verdict: 'allow' };
-    return { ...part, verdict: 'ask', judge: outcome === 'ask' ? 'declined' : 'failed' };
-  });
-  return { verdict: outcome === 'allow' ? 'allow' : 'ask', parts };
 }
 
 /** The parts a card names: every part that is not already allowed. */

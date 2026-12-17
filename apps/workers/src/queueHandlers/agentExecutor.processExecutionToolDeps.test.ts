@@ -21,6 +21,20 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
     get() {
@@ -1444,6 +1458,26 @@ describe('processExecution tool deps', () => {
       expect(agentExecutionRepository.markFailed).not.toHaveBeenCalledWith('exec-1', {
         message: 'This session answers its own turns, so agent runs are not available in it',
       });
+    });
+
+    it('isolates a run whose execution, not its session, disables user integrations', async () => {
+      const { adminSettingsRepository, agentExecutionRepository } = await import('@bike4mind/database');
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({
+        ...execDoc,
+        disableUserIntegrations: true,
+      } as never);
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeUndefined();
+      expect(adminSettingsRepository.getSettingsValue).not.toHaveBeenCalledWith('EnableMCPServer');
+    });
+
+    it('loads user integrations when neither the execution nor the session disables them', async () => {
+      const { adminSettingsRepository } = await import('@bike4mind/database');
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeDefined();
+      expect(adminSettingsRepository.getSettingsValue).toHaveBeenCalledWith('EnableMCPServer');
     });
 
     it('keeps the stored flag on a session outside any contributed workspace', async () => {

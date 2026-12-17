@@ -2,19 +2,31 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 
-const { mockRefs, mockRevoke, mockRevokeAllForGrant, mockLogAuthAudit } = vi.hoisted(() => ({
-  mockRefs: {
-    deleteHandler: null as null | ((req: any, res: any) => unknown),
-  },
-  mockRevoke: vi.fn(),
-  mockRevokeAllForGrant: vi.fn(),
-  mockLogAuthAudit: vi.fn().mockResolvedValue(undefined),
-}));
+type RouteHandler = (req: unknown, res: unknown) => unknown;
+
+const { mockRefs, mockRevoke, mockRevokeAllForGrant, mockLogAuthAudit, mockSetCap, mockFindSpendState } = vi.hoisted(
+  () => ({
+    mockRefs: {
+      deleteHandler: null as null | RouteHandler,
+      patchHandler: null as null | RouteHandler,
+    },
+    mockRevoke: vi.fn(),
+    mockSetCap: vi.fn(),
+    mockFindSpendState: vi.fn(),
+    mockRevokeAllForGrant: vi.fn(),
+    mockLogAuthAudit: vi.fn().mockResolvedValue(undefined),
+  })
+);
 
 vi.mock('@server/middlewares/baseApi', () => {
-  const chain: any = {
-    delete: (fn: any) => {
+  type Chain = { delete: (fn: RouteHandler) => Chain; patch: (fn: RouteHandler) => Chain };
+  const chain: Chain = {
+    delete: fn => {
       mockRefs.deleteHandler = fn;
+      return chain;
+    },
+    patch: fn => {
+      mockRefs.patchHandler = fn;
       return chain;
     },
   };
@@ -22,12 +34,14 @@ vi.mock('@server/middlewares/baseApi', () => {
 });
 
 vi.mock('@server/middlewares/asyncHandler', () => ({
-  asyncHandler: (fn: any) => fn,
+  asyncHandler: (fn: RouteHandler) => fn,
 }));
 
 vi.mock('@bike4mind/database', () => ({
   oauthGrantRepository: {
     revoke: mockRevoke,
+    setMonthlySpendCap: mockSetCap,
+    findSpendState: mockFindSpendState,
   },
   oauthRefreshTokenRepository: {
     revokeAllForGrant: mockRevokeAllForGrant,
@@ -103,5 +117,53 @@ describe('DELETE /api/oauth/grants/[clientId]', () => {
     await expect(mockRefs.deleteHandler!(req, res)).rejects.toThrow(ForbiddenError);
     expect(mockRevoke).not.toHaveBeenCalled();
     expect(mockLogAuthAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe('PATCH /api/oauth/grants/[clientId]', () => {
+  const period = new Date().toISOString().slice(0, 7);
+  const patch = async (body: unknown, user: Record<string, unknown> = { id: 'u1' }) => {
+    const { req, res } = createMocks({ method: 'PATCH', query: { clientId: 'client-a' }, body });
+    req.user = user;
+    req.logger = { info: vi.fn() };
+    await mockRefs.patchHandler!(req, res);
+    return res;
+  };
+
+  beforeEach(() => {
+    mockSetCap.mockReset().mockResolvedValue(true);
+    mockFindSpendState.mockReset().mockResolvedValue({ monthSpend: { period, credits: 12 } });
+  });
+
+  it("sets the cap on the caller's own grant and returns this month's spend", async () => {
+    const res = await patch({ monthlySpendCap: 500 });
+    expect(mockSetCap).toHaveBeenCalledWith('u1', 'client-a', 500);
+    expect(res._getStatusCode()).toBe(200);
+    expect(JSON.parse(res._getData())).toEqual({ clientId: 'client-a', monthlySpendCap: 500, monthSpentCredits: 12 });
+  });
+
+  it('clears the cap with null', async () => {
+    await patch({ monthlySpendCap: null });
+    expect(mockSetCap).toHaveBeenCalledWith('u1', 'client-a', null);
+  });
+
+  it.each([[{ monthlySpendCap: 0 }], [{ monthlySpendCap: 1.5 }], [{ monthlySpendCap: 'lots' }], [{}]])(
+    'rejects %j',
+    async body => {
+      await expect(patch(body)).rejects.toThrow();
+      expect(mockSetCap).not.toHaveBeenCalled();
+    }
+  );
+
+  it('answers 404 when the caller has no active grant for the client', async () => {
+    mockSetCap.mockResolvedValue(false);
+    await expect(patch({ monthlySpendCap: 500 })).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('refuses while impersonating', async () => {
+    await expect(patch({ monthlySpendCap: 500 }, { id: 'u1', impersonatedBy: 'admin-1' })).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
+    expect(mockSetCap).not.toHaveBeenCalled();
   });
 });

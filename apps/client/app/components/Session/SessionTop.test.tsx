@@ -25,7 +25,10 @@ vi.mock('@client/app/hooks/data/sessions', () => ({ useGetSession: () => ({ data
 vi.mock('@client/app/contexts/NotebookSearchContext', () => ({
   useNotebookSearch: () => ({ setSearch: vi.fn(), showPinnedOnly: false, setShowPinnedOnly: vi.fn() }),
 }));
-vi.mock('@tanstack/react-router', () => ({ useSearch: () => ({}) }));
+vi.mock('@tanstack/react-router', () => ({
+  useSearch: () => ({}),
+  useLocation: () => ({ pathname: sessionsState.currentSessionId ? '/notebooks/s1' : '/new', search: {} }),
+}));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ getQueryData: vi.fn() }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 vi.mock('@client/app/utils/sessionMarkdownExport', () => ({ convertSessionToMarkdown: () => '' }));
@@ -80,5 +83,25 @@ describe('SessionTop temporary chat marker', () => {
     useTemporaryChat.getState().setEnabled(true);
     wrap();
     expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
+  });
+});
+
+describe('SessionTop temporary chat button', () => {
+  beforeEach(() => {
+    sessionsState.currentSession = null;
+    sessionsState.currentSessionId = null;
+  });
+
+  it('sits in the row on a new chat, opposite the Data Lakes pill', () => {
+    wrap();
+    expect(screen.getByTestId('temporary-chat-toggle-btn')).toBeInTheDocument();
+  });
+
+  // The choice is read once, by the send that creates the session, so an existing chat has no button.
+  it('is not offered once the chat exists', () => {
+    sessionsState.currentSessionId = 's1';
+    sessionsState.currentSession = { id: 's1' };
+    wrap();
+    expect(screen.queryByTestId('temporary-chat-toggle-btn')).not.toBeInTheDocument();
   });
 });

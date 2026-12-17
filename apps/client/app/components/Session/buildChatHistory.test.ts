@@ -1,12 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import type { IChatHistoryItem } from '@bike4mind/common';
-import { buildChatHistory, normalizeNotebookSearch } from './buildChatHistory';
+import { buildChatHistory } from './buildChatHistory';
 
 const quest = (id: string, over: Partial<IChatHistoryItem> = {}) =>
   ({ id, prompt: `prompt ${id}`, replies: [], status: 'done', ...over }) as IChatHistoryItem;
 
 const opts = (over: Partial<Parameters<typeof buildChatHistory>[1]> = {}) => ({
-  search: '',
   showPinnedOnly: false,
   activeStreamingQuestId: null,
   streamingMessageData: null,
@@ -31,34 +30,6 @@ describe('buildChatHistory', () => {
     it('keeps only pinned quests when the pinned filter is on', () => {
       const list = [quest('a', { pinned: true }), quest('b')];
       expect(ids(buildChatHistory(list, opts({ showPinnedOnly: true })))).toEqual(['a']);
-    });
-
-    it('matches the search term against prompt and replies', () => {
-      const list = [quest('a', { prompt: 'about badgers' }), quest('b', { replies: ['mentions badgers'] }), quest('c')];
-      expect(ids(buildChatHistory(list, opts({ search: 'BADGERS' })))).toEqual(['a', 'b']);
-    });
-
-    it('matches a padded query like the typed one', () => {
-      const list = [quest('a', { prompt: 'ping pong' }), quest('b', { replies: ['pong back'] }), quest('c')];
-      expect(ids(buildChatHistory(list, opts({ search: '  pong  ' })))).toEqual(['a', 'b']);
-    });
-
-    it('collapses inner whitespace in the query', () => {
-      const list = [quest('a', { replies: ['foo bar baz'] }), quest('b')];
-      expect(ids(buildChatHistory(list, opts({ search: 'foo   bar' })))).toEqual(['a']);
-    });
-
-    it('treats a spaces-only query as no search', () => {
-      expect(ids(buildChatHistory([quest('a'), quest('b')], opts({ search: '   ' })))).toEqual(['a', 'b']);
-    });
-
-    it('returns nothing when no quest matches, but still seats the streaming quest', () => {
-      const list = [quest('a'), quest('b')];
-      expect(buildChatHistory(list, opts({ search: 'zzqqnomatch' }))).toEqual([]);
-
-      const streaming = quest('s', { status: 'running' });
-      const withStream = opts({ search: 'zzqqnomatch', activeStreamingQuestId: 's', streamingMessageData: streaming });
-      expect(ids(buildChatHistory(list, withStream))).toEqual(['s']);
     });
   });
 
@@ -103,24 +74,14 @@ describe('buildChatHistory', () => {
   });
 
   // The seat must happen AFTER every filter. These are the cases that regress if the
-  // order is swapped back: the running turn is unpinned and its reply is not written
-  // yet, so both filters would drop it while the footer spinner still spins.
+  // order is swapped back: the running turn is unpinned, so the filter would drop it
+  // while the footer spinner still spins.
   describe('the streaming quest survives every filter', () => {
     it('survives the pinned filter', () => {
       const streaming = quest('b', { status: 'running', pinned: false });
       const result = buildChatHistory(
         [quest('a', { pinned: true }), quest('b')],
         opts({ showPinnedOnly: true, activeStreamingQuestId: 'b', streamingMessageData: streaming })
-      );
-
-      expect(ids(result)).toEqual(['b', 'a']);
-    });
-
-    it('survives a search term it cannot match', () => {
-      const streaming = quest('b', { status: 'running', prompt: 'unrelated', replies: [] });
-      const result = buildChatHistory(
-        [quest('a', { prompt: 'about badgers' }), quest('b')],
-        opts({ search: 'badgers', activeStreamingQuestId: 'b', streamingMessageData: streaming })
       );
 
       expect(ids(result)).toEqual(['b', 'a']);
@@ -135,16 +96,5 @@ describe('buildChatHistory', () => {
 
       expect(ids(result)).toEqual(['sock']);
     });
-  });
-});
-
-describe('normalizeNotebookSearch', () => {
-  it('trims and collapses whitespace', () => {
-    expect(normalizeNotebookSearch('  foo \t  bar\n')).toBe('foo bar');
-  });
-
-  it('gives an empty string for empty or whitespace-only input', () => {
-    expect(normalizeNotebookSearch('')).toBe('');
-    expect(normalizeNotebookSearch(' \t ')).toBe('');
   });
 });

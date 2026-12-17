@@ -117,6 +117,8 @@ export interface ApprovalRequestOptions {
    */
   /** A callback rechecks whether consent may be retained when the user actually answers. */
   remember?: boolean | (() => boolean);
+  /** A card can offer a user-wide rule even when its answer cannot be remembered for this chat. */
+  saveEverywhere?: boolean;
   /**
    * On a card that offers a choice, which of its options may be recorded as standing. An answer
    * naming any other option is honoured for this call and forgotten - that is what stops a
@@ -369,8 +371,10 @@ export class ApprovalGate {
         // An 'always' on an irreversible tool allows THIS call and nothing after it: the
         // decision still stands, it just is not remembered. Same for an option the caller did
         // not list as rememberable - see ApprovalRequestOptions.rememberable.
+        const saveEverywhere = settledBy === 'user' && options.saveEverywhere && answer.everywhere === true;
         const keep =
           remember() &&
+          !saveEverywhere &&
           !options.always?.ungranted?.length &&
           answer.decision === 'always' &&
           (!options.rememberable || (!!answer.optionId && options.rememberable.includes(answer.optionId)));
@@ -388,7 +392,7 @@ export class ApprovalGate {
         }
         resolve({
           ...answer,
-          ...(answer.decision === 'always' && !keep ? { decision: 'once' } : {}),
+          ...(answer.decision === 'always' && !keep && !saveEverywhere ? { decision: 'once' } : {}),
           settledBy,
           asked: announced,
         });

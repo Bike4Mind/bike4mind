@@ -72,7 +72,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           verificationAttempts: authorization.verificationAttempts + 1,
         },
       },
-      { new: false }
+      { returnDocument: 'before' }
     );
 
     if (transitioned) {

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import Box from '@mui/joy/Box';
 import type { ChatApprovalAnswer } from '@shared/chat';
-import type { PendingDecision } from '@shared/pendingDecisions';
+import { spawnPathOf, type PendingDecision } from '@shared/pendingDecisions';
 import { hostChat } from '../../../host/hostChat';
 import { DecisionBody } from '../DecisionCard';
+import { viaLine } from '../decisionTree';
 import type { AgentView } from '../roster';
 import { useTreeDecisions } from '../useTreeDecisions';
 import {
@@ -17,6 +18,7 @@ import {
   type DialogueKeyAction,
 } from './dialogue';
 import { hueFilter, type SceneArt } from './cast';
+import type { DialogueLook } from './dialogueTokens';
 import type { AskOutcome } from './sceneAsk';
 
 /** Above sprites and answer bubbles, below the agent details panel (OrchestratorStage, z 400). */
@@ -24,51 +26,7 @@ const DIALOGUE_Z = 300;
 /** Queue portraits drawn before "+N". */
 const QUEUE_PORTRAITS = 5;
 
-type Look = {
-  surface: string;
-  frame: string;
-  inner: string;
-  ink: string;
-  name: string;
-  muted: string;
-  codeBg: string;
-  codeInk: string;
-  gutter: string;
-  button: string;
-  buttonInk: string;
-  keyBg: string;
-};
-
-// Dark wood by night, parchment by day; the scene art itself is the same in both.
-const WOOD: Look = {
-  surface: 'linear-gradient(#2e1f14, #24180f)',
-  frame: '#7a5430',
-  inner: '#120b06',
-  ink: '#f3e6cf',
-  name: '#ffd98a',
-  muted: '#c9b391',
-  codeBg: '#120c07',
-  codeInk: '#e9e1d2',
-  gutter: '#7d6850',
-  button: '#3a2817',
-  buttonInk: '#f3e6cf',
-  keyBg: '#1a110a',
-};
-
-const PARCHMENT: Look = {
-  surface: 'linear-gradient(#f5e8c8, #ecd9ad)',
-  frame: '#8b6a3d',
-  inner: '#5a3d1e',
-  ink: '#3b2a17',
-  name: '#7a3d10',
-  muted: '#6b5538',
-  codeBg: '#fffaf0',
-  codeInk: '#2b2015',
-  gutter: '#9c8462',
-  button: '#f8eed6',
-  buttonInk: '#3b2a17',
-  keyBg: '#efe0bb',
-};
+type Look = DialogueLook;
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -95,7 +53,8 @@ export interface SceneDialogueProps {
   onOpenDetails(sessionId: string): void;
   /** Bumped to bring the box forward and focus it (the stage's "N need you" pill). */
   focusRequest?: number;
-  look: 'wood' | 'parchment';
+  /** The scene's dialogue tokens for the current theme (resolveDialogue). */
+  look: DialogueLook;
 }
 
 /**
@@ -161,8 +120,10 @@ export function SceneDialogue({
     ) : null;
   }
 
-  const colors = look === 'wood' ? WOOD : PARCHMENT;
+  const colors = look;
   const name = nameOf(front.sessionId);
+  // From depth 2 down, whose agent this is: a direct child reads as it always has.
+  const via = viaLine(spawnPathOf(agents, front.sessionId).map(agent => nameOf(agent.id)));
   const move = (step: number) => {
     if (queue.length < 2) return;
     onFrontChange(decisionKey(queue[(index + step + queue.length) % queue.length]));
@@ -204,7 +165,6 @@ export function SceneDialogue({
           : `${name} needs you (${front.kind})`
       }
       data-testid="scene-dialogue"
-      data-look={look}
       data-kind={front.kind}
       onKeyDown={event => {
         if (isEditable(event.target)) return;
@@ -233,11 +193,10 @@ export function SceneDialogue({
         gap: '1.2cqw',
         maxHeight: '94%',
         p: '1cqh 1.4cqw',
-        background: colors.surface,
+        background: colors.panel,
         color: colors.ink,
-        border: `3px solid ${colors.inner}`,
-        borderRadius: '4px',
-        boxShadow: `inset 0 0 0 2px ${colors.frame}, 0 10px 30px rgba(0, 0, 0, 0.55)`,
+        ...boxEdge(colors),
+        borderRadius: `${colors.radius}px`,
         fontSize: 'clamp(11px, 2.2cqh, 14px)',
         lineHeight: 1.4,
         pointerEvents: 'auto',
@@ -252,7 +211,7 @@ export function SceneDialogue({
           <Box
             component="span"
             data-testid="scene-dialogue-name"
-            sx={{ font: '700 1.15em/1.2 Georgia, serif', color: colors.name }}
+            sx={{ font: `700 1.15em/1.2 ${colors.font}`, color: colors.name }}
           >
             {name}
           </Box>
@@ -271,6 +230,11 @@ export function SceneDialogue({
             />
           )}
         </Box>
+        {via && (
+          <Box data-testid="scene-dialogue-via" sx={{ fontSize: '0.85em', color: colors.muted, mt: '1px' }}>
+            {via}
+          </Box>
+        )}
         {/* Keyed on the request so expansion and any error never carry to the next one. */}
         <FrontBody
           key={decisionKey(front)}
@@ -302,8 +266,20 @@ function askOf(decision: PendingDecision): string {
   }
 }
 
-function tabSx(look: 'wood' | 'parchment') {
-  const colors = look === 'wood' ? WOOD : PARCHMENT;
+/** Framed: a dark border with the frame colour inset inside it. Flat: one hairline, plus an accent rule down the left. */
+function boxEdge(colors: Look) {
+  const lift = '0 10px 30px rgba(0, 0, 0, 0.55)';
+  if (colors.edge === 'framed') {
+    return { border: `3px solid ${colors.inner}`, boxShadow: `inset 0 0 0 2px ${colors.frame}, ${lift}` } as const;
+  }
+  return {
+    border: `1px solid ${colors.frame}`,
+    borderLeft: `${colors.rule || 1}px solid ${colors.rule ? colors.accent : colors.frame}`,
+    boxShadow: lift,
+  } as const;
+}
+
+function tabSx(colors: Look) {
   return {
     position: 'absolute',
     left: '2%',
@@ -311,10 +287,10 @@ function tabSx(look: 'wood' | 'parchment') {
     zIndex: DIALOGUE_Z,
     px: '0.9em',
     py: '0.35em',
-    background: colors.surface,
+    background: colors.panel,
     color: colors.ink,
     border: `2px solid ${colors.inner}`,
-    borderRadius: '4px',
+    borderRadius: `${colors.radius}px`,
     boxShadow: `inset 0 0 0 1px ${colors.frame}`,
     fontSize: 'clamp(11px, 2.2cqh, 14px)',
     pointerEvents: 'auto',
@@ -351,6 +327,7 @@ function Portrait({ art, colors }: { art: SceneArt | undefined; colors: Look }) 
         aspectRatio: '1',
         border: `2px solid ${colors.frame}`,
         boxShadow: `inset 0 0 0 2px ${colors.inner}`,
+        ...(colors.portrait === 'round' && { borderRadius: '50%', overflow: 'hidden' }),
         backgroundColor: 'rgba(0, 0, 0, 0.18)',
         ...artBackground(art, '125%', 'center 85%', 'no-repeat'),
       }}
@@ -434,9 +411,9 @@ function choiceSx(colors: Look, tone: 'plain' | 'primary' | 'deny' = 'plain') {
     py: '0.3em',
     cursor: 'pointer',
     borderRadius: '3px',
-    border: `2px solid ${primary ? '#9cc0ff' : tone === 'deny' ? '#a2523f' : colors.frame}`,
-    bgcolor: primary ? '#2f6fe0' : colors.button,
-    color: primary ? '#fff' : colors.buttonInk,
+    border: `2px solid ${primary ? colors.accentEdge : tone === 'deny' ? '#a2523f' : colors.frame}`,
+    bgcolor: primary ? colors.accent : colors.button,
+    color: primary ? colors.accentInk : colors.buttonInk,
     '&:focus-visible': { outline: '2px solid #f5c542', outlineOffset: 2 },
     '&:disabled': { opacity: 0.45, cursor: 'default' },
   } as const;
@@ -558,6 +535,9 @@ function CommandAsk({
 
   const run = (action: DialogueKeyAction): boolean => {
     switch (action) {
+      case 'approve':
+        if (!sending) void respond({ decision: command.chatByDefault ? 'always' : 'once' });
+        return true;
       case 'once':
         if (!sending) void respond({ decision: 'once' });
         return true;
@@ -590,7 +570,7 @@ function CommandAsk({
       {command.description && (
         <Box
           data-testid="scene-dialogue-description"
-          sx={{ font: 'italic 1em/1.35 Georgia, serif', mt: '0.2em', overflowWrap: 'anywhere' }}
+          sx={{ font: `italic 1em/1.35 ${colors.font}`, mt: '0.2em', overflowWrap: 'anywhere' }}
         >
           {`"${command.description}"`}
         </Box>
@@ -656,16 +636,6 @@ function CommandAsk({
         </Box>
       )}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4em', mt: '0.5em' }}>
-        <Box
-          component="button"
-          type="button"
-          disabled={sending}
-          onClick={() => run('once')}
-          data-testid="scene-dialogue-allow-once"
-          sx={choiceSx(colors, 'primary')}
-        >
-          Allow once <Key colors={colors}>A</Key>
-        </Box>
         {command.allowInChat && (
           <Box
             component="button"
@@ -673,11 +643,21 @@ function CommandAsk({
             disabled={sending}
             onClick={() => run('chat')}
             data-testid="scene-dialogue-allow-chat"
-            sx={choiceSx(colors)}
+            sx={choiceSx(colors, command.chatByDefault ? 'primary' : undefined)}
           >
-            Allow in this chat <Key colors={colors}>C</Key>
+            {command.allowLabel} <Key colors={colors}>{command.chatByDefault ? 'A' : 'C'}</Key>
           </Box>
         )}
+        <Box
+          component="button"
+          type="button"
+          disabled={sending}
+          onClick={() => run('once')}
+          data-testid="scene-dialogue-allow-once"
+          sx={choiceSx(colors, command.chatByDefault ? undefined : 'primary')}
+        >
+          Allow once <Key colors={colors}>{command.chatByDefault ? '1' : 'A'}</Key>
+        </Box>
         <Box
           component="button"
           type="button"
@@ -698,8 +678,8 @@ function CommandAsk({
           sx={{ mt: '0.35em', fontSize: '0.8em', color: colors.muted, overflowWrap: 'anywhere' }}
         >
           {command.scope
-            ? `"Allow in this chat" covers ${command.scope} for the rest of this agent's conversation.`
-            : `"Allow in this chat" applies for the rest of this agent's conversation.`}
+            ? `"${command.allowLabel}" covers ${command.scope} for the rest of this agent's conversation.`
+            : `"${command.allowLabel}" applies for the rest of this agent's conversation.`}
           {command.moreInDetails && ' More choices in Open session.'}
         </Box>
       )}

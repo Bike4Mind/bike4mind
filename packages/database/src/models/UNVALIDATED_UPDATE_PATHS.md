@@ -2,8 +2,8 @@
 
 Mongoose runs schema validators (`enum`, `maxlength`, `minlength`, `min`, `max`, `match`) on `create` and
 `save` only. An update (`findOneAndUpdate`, `updateOne`, `updateMany`, `findByIdAndUpdate`) reaches them only
-when the call passes `runValidators`, or when the model gates the path in a pre-update hook. Any other
-update that writes a constrained path is protected by whatever sits in front of it, or by nothing.
+when the call passes `runValidators`, or when the model gates the path in a pre-update hook. This file records the gate for each
+literal update listed below.
 
 This file lists every constrained schema path that a literal update call under `src/models` writes, and the
 gate that actually protects it. `src/__test__/unvalidatedUpdatePaths/unvalidatedUpdatePaths.test.ts`
@@ -32,11 +32,7 @@ can silently turn it into `none`.
 
 ## Scope
 
-- Literal update calls only. A call whose update document is a variable or a spread is not read, so
-  `BaseRepository.update` / `updateGuarded` / `updateMany` (db-core), which `$set` a caller-built patch
-  with no validators, is not enumerated per path: it reaches every path of every model with a repository.
-- Mongoose model calls only. Raw-driver writes (`this.model.collection.updateOne(...)`) and `bulkWrite` skip
-  validators and pre-update hooks alike, and are not scanned.
+- Literal update calls made through Mongoose models under `packages/database/src/models`.
 - Writers under `packages/database/src/models` only. Direct model writes in `apps/*` and `b4m-core/*` are
   not scanned.
 - Mongoose never runs update validators on an aggregation-pipeline update (an array update document), so such a
@@ -72,11 +68,6 @@ is accepted, and a legacy overlong source can be repaired. Existing service test
 caller gate. Existing `FabFileModel.statusEnumGate.test.ts` and the inventory hook-gate test cover the
 previously added status-family protections; this pass does not replace those gates.
 
-Remaining work is explicitly outside this focused repair: enumerate caller-built patch/spread writes
-through BaseRepository per constrained path; inspect direct writes outside this package, raw-driver
-and bulk writes; trace pipeline expressions and removal/move operators against their destination
-constraints; behaviorally verify route-schema and non-literal repository-check rows rather than only
-checking their references. Other tag creation/replacement/push paths are not newly audited here.
 The table below remains the literal-update inventory, not proof that all database updates are gated.
 
 | Model | Path | Constraint | Writer | Gate | Ref | Note |
@@ -264,9 +255,11 @@ The table below remains the literal-update inventory, not proof that all databas
 | ImportHistoryJob | `status` | enum | `content/ImportHistoryJobModel.ts#ImportHistoryJobRepository.markFailed` | repository-check | `literal` | writes "failed" |
 | ImportHistoryJob | `status` | enum | `content/ImportHistoryJobModel.ts#ImportHistoryJobRepository.updateProgress` | repository-check | `literal` | writes "processing" |
 | IngestedEmail | `visibilityLevel` | enum | `infra/email/IngestedEmailModel.ts#IngestedEmailRepository.releaseEmbargo` | repository-check | `literal` | writes "team" |
+| InstalledAppBundle | `state` | enum | `content/InstalledAppBundleModel.ts#claim` | schema | `runValidators` | writes "releasing" |
 | IntegrationCircuitOverride | `mode` | enum | `infra/integrations/IntegrationHealthCheckModel.ts#IntegrationCircuitOverrideRepository.setOverride` | route-schema | `apps/client/pages/api/admin/system-health/integration-health.ts#validModes` | Sole PUT route checks mode against validModes list, throws BadRequest |
 | IntegrationRequest | `integrationId` | maxlength | `infra/integrations/IntegrationRequestModel.ts#IntegrationRequestRepository.request` | route-schema | `apps/client/pages/api/integrations/requests.ts#IntegrationIdSchema` | Sole caller route parses z.string().max(64) and requires a planned integration id |
 | LakeConnectorClaim | `kind` | enum | `infra/integrations/LakeConnectorClaimModel.ts#LakeConnectorClaimRepository.takeOver` | route-schema | `packages/server-utils/src/dataLakes/assertLakeConnectorFree.ts#withLakeConnectorClaim` | Callers of withLakeConnectorClaim pass the literals 'googleDrive' or 'github' |
+| LakeDigestSubscription | `cadence` | enum | `ai/LakeDigestSubscriptionModel.ts#LakeDigestSubscriptionRepository.subscribe` | schema | `runValidators` | writes "daily" |
 | LakeFollow | `source` | enum | `ai/LakeFollowModel.ts#LakeFollowRepository.follow` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `decision` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `source` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
@@ -350,6 +343,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | PlatformAttempt | `state` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.stageUsage` | schema | `runValidators` | writes "usage_known" |
 | PlatformAttempt | `unresolvedReason` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.markUnresolved` | schema | `runValidators` | validates the runtime unresolved reason |
 | Project | `groups.permissions` | enum | `content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | repository-check | `packages/database/src/models/content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | Snapshot-checked ordinary updates preserve or remove stored grants; new grants contain only the literal permission 'read' |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#bumpToday` | schema | `runValidators` | increments today's count by 1 |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#recordPublishedArtifactView` | schema | `runValidators` | appends today's bucket with count 1 |
 | PublishedArtifactReport | `status` | enum | `content/purgeOwnerPublishedArtifacts.ts#purgeMatchingPublishedArtifacts` | repository-check | `literal` | writes "actioned" |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.armCallback` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.armCallback` | Writer hardcodes state 'pending' |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.claimCallbackDispatch` | repository-check | `literal` | writes "dispatched" |
@@ -361,6 +356,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | Quest | `promptMeta.citables.type` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | Quest | `promptMeta.tokenUsage.promptCacheTtl` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | Quest | `promptMeta.tokenUsage.settledBasis` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
+| Quest | `promptMeta.session.inputMode` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
+| Quest | `promptMeta.session.inputMode` | enum | `content/QuestModel.ts#QuestRepository.upsertRealtimeVoiceTurn` | schema | `runValidators` | writes "voice" |
 | Quest | `promptMeta.toolMode` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | QuestMasterPlan | `blockers.description` | maxlength | `content/QuestMasterPlanModel.ts#QuestMasterPlanRepository.addBlocker` | schema | `runValidators` | Validates pushed elements; $slice retains the array cap |
 | QuestMasterPlan | `blockers.resolution` | maxlength | `content/QuestMasterPlanModel.ts#QuestMasterPlanRepository.addBlocker` | schema | `runValidators` | Validates pushed elements; $slice retains the array cap |
@@ -474,6 +471,7 @@ The table below remains the literal-update inventory, not proof that all databas
 | User | `preferences.fileBrowserViewMode` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | User | `preferences.promptCacheTtl` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | User | `preferences.rechartsDisplayMode` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
+| User | `preferences.textSize` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | UserApiKey | `status` | enum | `auth/CcBridgeDeviceModel.ts#revoke` | repository-check | `packages/database/src/models/auth/CcBridgeDeviceModel.ts#revoke` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.deactivateAllByUserId` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.deactivateAllByUserId` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.reactivateByIds` | route-schema | `apps/client/server/admin/usersBulk/ports.ts#RevokedApiKeySchema` | Undo snapshot parsed by UndoRecordSchema; status is z.enum(ApiKeyStatus) |

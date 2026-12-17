@@ -1,5 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
+import { TurnSourceCounter } from '@shared/webSearch';
 import { toolsForRequest } from './registry';
 import type { ToolContext, WebContext } from './types';
 import { MAX_TOOL_OUTPUT_CHARS } from './types';
@@ -343,6 +344,12 @@ describe('web_fetch', () => {
     expect(ctx.web?.fetch).toHaveBeenCalledWith({ url: 'https://example.com/docs', offset: 40 }, ctx.signal);
     expect(out).toMatch(/^Content of https:\/\/example\.com\/docs from offset 40\./);
     expect(out).toContain('<<<web-content ');
+  });
+
+  it('labels a numbered fetch with the whole URL, however long', async () => {
+    const url = `https://example.com/${'a'.repeat(400)}`;
+    const out = await webFetch.run({ url }, context({ sources: new TurnSourceCounter() }));
+    expect(out.split('\n')[0]).toBe(`Source [1]: ${url}`);
   });
 
   it.each(['file:///etc/passwd', 'javascript:alert(1)', 'ftp://example.com/x', 'b4m-media://x'])(

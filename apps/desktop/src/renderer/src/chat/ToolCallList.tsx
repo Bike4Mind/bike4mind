@@ -1,3 +1,4 @@
+import { isWebToolCallId } from '@shared/claudeImport';
 import { useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -7,12 +8,14 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Link from '@mui/joy/Link';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { chatAllowLabel, defaultsToChatApproval } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -23,12 +26,19 @@ import type {
   ChatToolNotice,
   ChatToolStatus,
 } from '@shared/chat';
+import {
+  OUTBOUND_WRITE_RULE,
+  SANDBOX_ESCAPE_RULE,
+  isDesktopWideShellRule,
+  type RememberedLaunch,
+} from '@shared/permissions';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName, MCP_UPDATE_SERVER_TOOL_NAME, parseMcpServerRequest } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questions';
 import { own } from '@shared/ownKeys';
 import { WEB_FETCH_TOOL_NAME } from '@shared/webSearch';
 import { ApprovalChoiceButtons } from './ApprovalChoice';
+import { openExportApprovalLog } from './exportApprovalLogRequests';
 import { describeApproval } from './approvalAttribution';
 import { ClippedBlock } from './ClippedBlock';
 import { useRevealFindTarget } from './ThreadFindContext';
@@ -37,10 +47,12 @@ import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton, revealBlockCopyButtonSx } f
 import { DiffView } from './DiffView';
 import { DirectoryRequestCard } from './DirectoryRequestCard';
 import { McpServerRequestCard } from './McpServerRequestCard';
-import { CaretDownIcon, ChevronIcon } from './icons';
+import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -49,6 +61,7 @@ import {
   isModelRequestRefusal,
   summarizeInput,
   toolDuration,
+  rowLabelWraps,
   toolRowLabel,
   type DiffTotals,
   type ToolCallGroup,
@@ -200,7 +213,15 @@ function ruleScope(rule: string): string {
   return `${rule} (${rule === 'WebFetch' ? 'every site' : 'every call'})`;
 }
 
-function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
+/** The hosts of a card whose rules are all saved signed-in sites, else null. */
+function siteHosts(rules: readonly string[]): string | null {
+  const hosts = rules.map(signedInSiteOf);
+  return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
+}
+
+function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
+  const selectableRules = call.approvalRules ?? [];
+  const desktopWide = selectableRules.some(isDesktopWideShellRule);
   return (
     <Typography
       level="body-xs"
@@ -209,9 +230,10 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       sx={{ mt: 0.75, overflowWrap: 'anywhere' }}
       data-testid="chat-tool-approval-scope"
     >
-      {call.approvalAlways
-        ? `"Allow in this chat" covers ${call.approvalAlways} for the rest of this conversation.`
-        : '"Allow in this chat" applies for the rest of this conversation.'}
+      {!noChatAllowance &&
+        (call.approvalAlways
+          ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
+          : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`)}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -219,7 +241,11 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
+          {desktopWide
+            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Manage ${selectableRules.join(' or ')} in Settings > Permissions.`
+            : siteHosts(call.approvalRules)
+              ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
+              : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
         </span>
       )}
     </Typography>
@@ -272,9 +298,11 @@ function approvalDescriptionLine(description: string | undefined): string {
 type ApprovalWhy = NonNullable<ChatToolCall['approvalWhy']>;
 
 const WHY_TAG: Record<ApprovalWhy['by'], { label: string; color: ColorPaletteProp; variant: VariantProp }> = {
-  judge: { label: 'AI check', color: 'primary', variant: 'soft' },
   floor: { label: 'Always asks', color: 'danger', variant: 'outlined' },
-  unchecked: { label: 'Not checked', color: 'neutral', variant: 'soft' },
+  'ask-rule': { label: 'Your rule', color: 'neutral', variant: 'soft' },
+  loop: { label: 'Repeated call', color: 'neutral', variant: 'soft' },
+  escape: { label: 'Leaves the sandbox', color: 'neutral', variant: 'soft' },
+  identity: { label: 'Signed-in site', color: 'neutral', variant: 'soft' },
 };
 
 /** Why this card is asking, when something beyond the approval mode raised it; see ChatToolCall.approvalWhy. */
@@ -301,8 +329,6 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
           minHeight: 0,
           py: 0,
           mt: '1px',
-          // The card is itself primary soft, so the tag takes the next shade to stay visible on it.
-          ...(why.by === 'judge' ? { bgcolor: 'primary.softActiveBg' } : {}),
         }}
       >
         {tag.label}
@@ -315,12 +341,13 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
 }
 
 /**
- * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
- * line already says it, so it is dropped here rather than shown twice.
+ * The card's detail text. A why reason is sometimes also a paragraph of `approvalDetail`; the why
+ * line already says it, so a paragraph that is exactly the reason is dropped rather than shown twice.
+ * A paragraph that says anything more (a rule's text, a site, a second reason) stays whole.
  */
 function shownApprovalDetail(call: ChatToolCall): string | undefined {
   const detail = call.approvalDetail;
-  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
+  if (detail === undefined || !call.approvalWhy) return detail;
   const reason = call.approvalWhy.reason.trim();
   return detail
     .split('\n\n')
@@ -340,10 +367,13 @@ function ApprovalPrompt({
   call,
   approvalId,
   onRespond,
+  sessionId,
 }: {
   call: ChatToolCall;
   approvalId: string;
   onRespond: RespondToApproval;
+  /** The chat this card is in; the feedback link opens the export for it. */
+  sessionId?: string;
 }) {
   const diffs = call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : []);
   const diff = diffs[0];
@@ -351,12 +381,15 @@ function ApprovalPrompt({
   // "always" would be a single click standing in for consent to a later, different deletion.
   const irreversible = call.approvalIrreversible === true;
   const noAlways = irreversible || call.approvalOnceOnly === true;
+  const desktopWideRules = call.approvalRules?.filter(isDesktopWideShellRule) ?? [];
+  const canAlwaysAllow = !irreversible && desktopWideRules.length > 0;
   const choice = call.approvalChoice;
   const description = approvalDescriptionLine(call.approvalDescription);
   const argument = summarizeInput(call);
   const approvalText = shownApprovalDetail(call) || argument;
   const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
   const generation = isGeneration(call.name);
+  const allowInChatByDefault = defaultsToChatApproval(call);
   const onceLabel = irreversible
     ? deleteManyQuestion(call)
       ? 'Delete them'
@@ -456,10 +489,13 @@ function ApprovalPrompt({
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
             <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
-              <Button onClick={() => onRespond(approvalId, { decision: 'once' })} data-testid="chat-tool-approve-once">
-                {onceLabel}
+              <Button
+                onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
+                data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
+              >
+                {allowInChatByDefault ? chatAllowLabel(call) : onceLabel}
               </Button>
-              {!noAlways && (
+              {(!noAlways || canAlwaysAllow) && (
                 <Dropdown>
                   <MenuButton
                     slots={{ root: IconButton }}
@@ -475,13 +511,15 @@ function ApprovalPrompt({
                     data-testid="chat-tool-approval-options-menu"
                     onKeyDown={event => event.stopPropagation()}
                   >
-                    <MenuItem
-                      onClick={() => onRespond(approvalId, { decision: 'always' })}
-                      data-testid="chat-tool-approve-always"
-                    >
-                      Allow in this chat
-                    </MenuItem>
-                    {!!call.approvalProjectRules?.length && (
+                    {!noAlways && (
+                      <MenuItem
+                        onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'once' : 'always' })}
+                        data-testid={allowInChatByDefault ? 'chat-tool-approve-once' : 'chat-tool-approve-always'}
+                      >
+                        {allowInChatByDefault ? onceLabel : chatAllowLabel(call)}
+                      </MenuItem>
+                    )}
+                    {!noAlways && !!call.approvalProjectRules?.length && (
                       <MenuItem
                         title={call.approvalProjectRules.join('\n')}
                         onClick={() => onRespond(approvalId, { decision: 'always', project: true })}
@@ -490,19 +528,45 @@ function ApprovalPrompt({
                         Allow in this project
                       </MenuItem>
                     )}
-                    {!!call.approvalRules?.length && (
+                    {desktopWideRules.length > 1 &&
+                      desktopWideRules.map(rule => (
+                        <MenuItem
+                          key={rule}
+                          onClick={() =>
+                            onRespond(approvalId, { decision: 'always', everywhere: true, everywhereRule: rule })
+                          }
+                          data-testid={`chat-tool-approve-everywhere-${rule}`}
+                        >
+                          {rule === OUTBOUND_WRITE_RULE
+                            ? 'Always allow sending data'
+                            : 'Always allow outside the sandbox'}
+                        </MenuItem>
+                      ))}
+                    {desktopWideRules.length <= 1 && !!call.approvalRules?.length && (
                       <MenuItem
                         title={call.approvalRules.join('\n')}
                         onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
                         data-testid="chat-tool-approve-everywhere"
                       >
-                        Always allow
+                        {siteHosts(call.approvalRules) ? 'Always allow this site' : 'Always allow'}
                       </MenuItem>
                     )}
                   </Menu>
                 </Dropdown>
               )}
             </ButtonGroup>
+            {call.approvalLaunch && (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="primary"
+                aria-label="Allow in this project"
+                onClick={() => onRespond(approvalId, { decision: 'once', rememberLaunch: true })}
+                data-testid="chat-tool-approve-launch"
+              >
+                Allow in this project
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outlined"
@@ -521,9 +585,33 @@ function ApprovalPrompt({
                     : "Don't run"}
             </Button>
           </Stack>
-          {!noAlways && <AlwaysScopeLine call={call} />}
+          {(!noAlways || canAlwaysAllow) && <AlwaysScopeLine call={call} noChatAllowance={noAlways} />}
+          {call.approvalLaunch && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              sx={{ mt: 0.5 }}
+              data-testid="chat-tool-approve-launch-hint"
+            >
+              Remembers this exact command for this project only. A different command or project asks again. The agent
+              can still change the project's code that this command starts.
+            </Typography>
+          )}
         </>
       )}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          onClick={() => openExportApprovalLog(sessionId)}
+          data-testid="chat-tool-approval-feedback-link"
+        >
+          Why did this ask? Send feedback
+        </Link>
+      </Box>
     </Sheet>
   );
 }
@@ -578,17 +666,13 @@ function batchNotes(call: ChatToolCall): string[] {
     .filter(Boolean);
 }
 
-function newBatchId(): string {
-  return crypto.randomUUID();
-}
-
 /**
  * Several plain approval cards from one round, as one card: tools in a round run in parallel,
  * so their cards arrive together and answering them one by one is a wall of the same question.
  *
  * Every answer here is once or deny; a standing "always" stays on the single card, where its
  * scope line says what it covers. A footer click stamps the same `batch` id on every answer it
- * sends, so the judge breaker counts it as one denial. `othersWaiting` counts calls waiting in
+ * sends, so those answers can be told from separate clicks. `othersWaiting` counts calls waiting in
  * the same round outside this card, which "Allow all" does not reach.
  */
 function ApprovalBatchCard({
@@ -605,8 +689,7 @@ function ApprovalBatchCard({
   const noun = calls.every(call => SHELL_TOOLS.has(call.name)) ? 'commands' : 'actions';
 
   const answerAll = (answer: ChatApprovalAnswer) => {
-    const batch = newBatchId();
-    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, { ...answer, batch });
+    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, answer);
   };
   const sendNote = () => {
     const trimmed = note.trim();
@@ -734,6 +817,9 @@ function ApprovalBatchCard({
 /** Main caps a deny note at the same length; see ChatService denyNote. */
 const MAX_NOTE_CHARS = 500;
 
+/** A wrapped row's chevron stays beside its first line, where a one-line row has it. */
+const FIRST_LINE_CHEVRON_SX = { alignSelf: 'flex-start', mt: '5px' } as const;
+
 const BATCH_ROW_BUTTON_SX = { minHeight: 0, py: 0.25, px: 1, fontSize: 'xs' } as const;
 
 /** One call's full detail, behind the disclosure: what it was given, and what it returned. */
@@ -851,6 +937,16 @@ function ToolCallDetail({ call }: { call: ChatToolCall }) {
           )}
         </Stack>
       )}
+      {isWebToolCallId(call.id) && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          sx={{ mt: 0.75 }}
+          data-testid="chat-tool-detail-web-origin"
+        >
+          Ran on Bike4Mind web
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -913,7 +1009,7 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         component="summary"
         direction="row"
         spacing={0.75}
-        alignItems="center"
+        alignItems={rowLabelWraps(call) ? 'flex-start' : 'center'}
         sx={{
           cursor: 'pointer',
           listStyle: 'none',
@@ -926,13 +1022,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         data-testid="chat-tool-entry-summary"
         title={toolDuration(call)}
       >
-        <Typography level="body-sm" textColor="inherit" noWrap sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          level="body-sm"
+          textColor="inherit"
+          noWrap={!rowLabelWraps(call)}
+          sx={{ minWidth: 0, flex: 1, ...(rowLabelWraps(call) ? { overflowWrap: 'anywhere' } : {}) }}
+        >
           {toolRowLabel(call)}
         </Typography>
         {totals && <DiffStat totals={totals} />}
         <WebResultCount call={call} />
         {onMove && isMovable(call) && <MoveToBackgroundButton call={call} onMove={onMove} />}
-        <Box sx={{ display: 'flex', opacity: 0.6 }}>
+        <Box sx={{ display: 'flex', opacity: 0.6, ...(rowLabelWraps(call) ? FIRST_LINE_CHEVRON_SX : {}) }}>
           <ChevronIcon open={open} />
         </Box>
       </Stack>
@@ -971,9 +1072,12 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   );
   const running = group.status === 'running';
   const single = group.calls.length === 1;
+  const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
   // running several at once lists them, and each entry carries its own control instead.
   const movable = group.calls.filter(isMovable);
+  // A director's run reads as a list of finished steps.
+  const finishedStep = group.status === 'done' && group.calls.every(call => call.name.startsWith('production_'));
 
   return (
     <Box sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.25 }}>
@@ -988,7 +1092,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           component="summary"
           direction="row"
           spacing={0.75}
-          alignItems="center"
+          alignItems={wraps ? 'flex-start' : 'center'}
           sx={{
             cursor: 'pointer',
             listStyle: 'none',
@@ -1009,11 +1113,16 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
               }}
             />
           )}
+          {finishedStep && (
+            <Box sx={{ display: 'flex', color: 'success.plainColor' }} data-testid="chat-tool-row-done-check">
+              <CheckIcon />
+            </Box>
+          )}
           <Typography
             level="body-sm"
             textColor="inherit"
-            noWrap
-            sx={{ minWidth: 0, flex: '0 1 auto' }}
+            noWrap={!wraps}
+            sx={{ minWidth: 0, flex: '0 1 auto', ...(wraps ? { overflowWrap: 'anywhere' } : {}) }}
             data-testid="chat-tool-row-label"
           >
             {group.label}
@@ -1021,7 +1130,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           {group.diffstat && <DiffStat totals={group.diffstat} />}
           {single && <WebResultCount call={group.calls[0]} />}
           {onMove && movable.length === 1 && <MoveToBackgroundButton call={movable[0]} onMove={onMove} />}
-          <Box sx={{ display: 'flex', opacity: 0.6 }}>
+          <Box sx={{ display: 'flex', opacity: 0.6, ...(wraps ? FIRST_LINE_CHEVRON_SX : {}) }}>
             <ChevronIcon open={open} />
           </Box>
         </Stack>
@@ -1071,9 +1180,55 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
         </Box>
       ))}
     </Box>
+  );
+}
+
+/** The launch an allowed call left remembered for its project, whether just now or on an earlier run. */
+function rememberedLaunchOf(approval: ChatToolApproval): RememberedLaunch | null {
+  if (approval.outcome !== 'allowed') return null;
+  const { decidedBy } = approval;
+  if (decidedBy.kind === 'remembered-launch') return { directory: decidedBy.directory, command: decidedBy.command };
+  return decidedBy.kind === 'user' ? (decidedBy.launch ?? null) : null;
+}
+
+/** Says a launch no longer asks in its project, and lets the user make it ask again. */
+function RememberedLaunchChip({ launch }: { launch: RememberedLaunch }) {
+  const [forgotten, setForgotten] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" data-testid="tool-call-launch-remembered">
+      <Chip size="sm" variant="soft" color={forgotten ? 'neutral' : 'primary'}>
+        {forgotten ? 'Will ask again' : 'Remembered for this project'}
+      </Chip>
+      {!forgotten && (
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          onClick={() => {
+            setFailed(false);
+            window.b4m.permissions.forgetLaunch(launch).then(
+              () => setForgotten(true),
+              () => setFailed(true)
+            );
+          }}
+          data-testid="tool-call-launch-ask-again"
+        >
+          Ask again
+        </Link>
+      )}
+      {failed && (
+        <Typography level="body-xs" color="danger" role="alert">
+          Could not change this. Try Settings, Permissions.
+        </Typography>
+      )}
+    </Stack>
   );
 }
 
@@ -1083,14 +1238,20 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
  */
 function ApprovalAttribution({ calls }: { calls: readonly ChatToolCall[] }) {
   const lines = new Map<string, ChatToolApproval>();
+  const launches = new Map<string, RememberedLaunch>();
   for (const call of calls) {
     if (!call.approval || call.status === 'awaiting-approval') continue;
     const text = describeApproval(call.approval);
     if (text !== null) lines.set(text, call.approval);
+    const launch = rememberedLaunchOf(call.approval);
+    if (launch) launches.set(`${launch.directory} ${launch.command}`, launch);
   }
-  if (lines.size === 0) return null;
+  if (lines.size === 0 && launches.size === 0) return null;
   return (
     <>
+      {[...launches].map(([key, launch]) => (
+        <RememberedLaunchChip key={key} launch={launch} />
+      ))}
       {[...lines].map(([text, approval]) => (
         <Typography
           key={text}
@@ -1119,9 +1280,12 @@ export function ToolCallList({
   calls,
   onRespond,
   onMove,
+  sessionId,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
+  /** The open chat, so an approval card's feedback link can scope the export to it. */
+  sessionId?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1201,7 +1365,13 @@ export function ToolCallList({
           );
         }
         return group.status === 'awaiting-approval' && waiting.approvalId ? (
-          <ApprovalPrompt key={group.id} call={waiting} approvalId={waiting.approvalId} onRespond={onRespond} />
+          <ApprovalPrompt
+            key={group.id}
+            call={waiting}
+            approvalId={waiting.approvalId}
+            onRespond={onRespond}
+            {...(sessionId ? { sessionId } : {})}
+          />
         ) : (
           <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
         );

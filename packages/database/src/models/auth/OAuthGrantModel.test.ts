@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { oauthGrantRepository, OAuthGrantModel } from './OAuthGrantModel';
+import { LAST_USED_RESOLUTION_MS, oauthGrantRepository, OAuthGrantModel } from './OAuthGrantModel';
 import { setupMongoTest } from '../../__test__/utils';
 
 setupMongoTest();
@@ -219,5 +219,162 @@ describe('OAuthGrantModel repository', () => {
     await oauthGrantRepository.upsertGrant({ userId: 'u7', clientId: 'c7', scopes: ['email'], source: 'authorize' });
     const active = await oauthGrantRepository.listActiveByUser('u-other');
     expect(active).toHaveLength(0);
+  });
+});
+
+describe('OAuthGrantModel monthly spend meter and cap', () => {
+  const grant = (userId: string, clientId: string) =>
+    oauthGrantRepository.upsertGrant({ userId, clientId, scopes: ['openid'], source: 'authorize' });
+
+  it('meters spend per month and rolls the meter over in a new month', async () => {
+    await grant('s1', 'c1');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 10, '2026-11');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 4, '2026-12');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 6, '2026-12');
+    // A late charge stamped with the month already left does not wipe the new month.
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 99, '2026-11');
+
+    expect(await oauthGrantRepository.findSpendState('s1', 'c1')).toEqual({
+      monthSpend: { period: '2026-12', credits: 10 },
+    });
+  });
+
+  it('leaves updatedAt alone, since it is the approval time the Approved apps list shows', async () => {
+    const created = await grant('s2', 'c2');
+    await oauthGrantRepository.incrementMonthlySpend('s2', 'c2', 3, '2026-12');
+    await oauthGrantRepository.setMonthlySpendCap('s2', 'c2', 50);
+
+    const after = await OAuthGrantModel.findOne({ userId: 's2', clientId: 'c2' }).lean();
+    expect(after?.updatedAt).toEqual(created?.updatedAt);
+  });
+
+  it('sets and clears the cap on an active grant only', async () => {
+    await grant('s3', 'c3');
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', 75)).toBe(true);
+    expect((await oauthGrantRepository.findSpendState('s3', 'c3'))?.monthlySpendCap).toBe(75);
+
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', null)).toBe(true);
+    expect(await oauthGrantRepository.findSpendState('s3', 'c3')).toEqual({});
+
+    await oauthGrantRepository.revoke('s3', 'c3');
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', 75)).toBe(false);
+    expect(await oauthGrantRepository.findSpendState('s3', 'c3')).toBeNull();
+  });
+
+  it('meters and reads an active grant by its id, as an MCP connector request names it', async () => {
+    const created = await oauthGrantRepository.upsertGrant({
+      userId: 's4',
+      clientId: 'c4',
+      scopes: ['ai:chat'],
+      source: 'mcp-connector',
+      monthlySpendCap: 200,
+    });
+    const grantId = String(created?.id);
+    await oauthGrantRepository.incrementMonthlySpendById(grantId, 5, '2026-12');
+    await oauthGrantRepository.incrementMonthlySpendById(grantId, 7, '2026-12');
+
+    expect(await oauthGrantRepository.findSpendStateById(grantId)).toEqual({
+      monthlySpendCap: 200,
+      monthSpend: { period: '2026-12', credits: 12 },
+    });
+    // The (user, client) reads see the same meter: one grant, one meter.
+    expect((await oauthGrantRepository.findSpendState('s4', 'c4'))?.monthSpend?.credits).toBe(12);
+
+    await oauthGrantRepository.revoke('s4', 'c4');
+    expect(await oauthGrantRepository.findSpendStateById(grantId)).toBeNull();
+  });
+
+  it('reads nothing for an id that is not an ObjectId', async () => {
+    expect(await oauthGrantRepository.findSpendStateById('key-1')).toBeNull();
+    await expect(oauthGrantRepository.incrementMonthlySpendById('key-1', 5, '2026-12')).resolves.toBeUndefined();
+  });
+
+  it('a consent that passes no cap keeps the stored one', async () => {
+    await oauthGrantRepository.upsertGrant({
+      userId: 's5',
+      clientId: 'c5',
+      scopes: ['ai:chat'],
+      source: 'x',
+      monthlySpendCap: 40,
+    });
+    await oauthGrantRepository.upsertGrant({ userId: 's5', clientId: 'c5', scopes: ['me:read'], source: 'x' });
+    expect((await oauthGrantRepository.findSpendState('s5', 'c5'))?.monthlySpendCap).toBe(40);
+  });
+});
+
+describe('OAuthGrantModel connector consent details', () => {
+  const base = { userId: 'k1', clientId: 'https://client.example/meta.json', source: 'mcp-connector' };
+
+  it('stores the ceiling and client name, and a re-consent replaces a wider ceiling', async () => {
+    const created = await oauthGrantRepository.upsertGrant({
+      ...base,
+      scopes: ['notebooks:read'],
+      exposureCeiling: 'public',
+      clientName: 'Example',
+    });
+    expect(created).toMatchObject({ exposureCeiling: 'public', clientName: 'Example' });
+
+    const narrowed = await oauthGrantRepository.upsertGrant({
+      ...base,
+      scopes: ['notebooks:read', 'artifacts:publish'],
+      exposureCeiling: 'private',
+      clientName: 'Example 2',
+    });
+    expect(narrowed).toMatchObject({ exposureCeiling: 'private', clientName: 'Example 2' });
+  });
+
+  it('sets the ceiling on a reactivated grant', async () => {
+    await oauthGrantRepository.upsertGrant({ ...base, userId: 'k2', scopes: ['a'], exposureCeiling: 'organization' });
+    await oauthGrantRepository.revoke('k2', base.clientId);
+    const reactivated = await oauthGrantRepository.upsertGrant({
+      ...base,
+      userId: 'k2',
+      scopes: ['a'],
+      exposureCeiling: 'private',
+    });
+    expect(reactivated?.exposureCeiling).toBe('private');
+  });
+
+  it('keeps the stored ceiling when a consent passes none', async () => {
+    await oauthGrantRepository.upsertGrant({ ...base, userId: 'k3', scopes: ['a'], exposureCeiling: 'organization' });
+    const widened = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k3', scopes: ['b'] });
+    expect(widened?.exposureCeiling).toBe('organization');
+  });
+
+  it('clears lastUsedAt when a revoked grant is re-consented', async () => {
+    await oauthGrantRepository.upsertGrant({ ...base, userId: 'k6', scopes: ['a'] });
+    const grant = await oauthGrantRepository.findGrant('k6', base.clientId);
+    await oauthGrantRepository.touchLastUsed(String(grant?.id), new Date('2026-12-14T10:00:00Z'));
+    await oauthGrantRepository.revoke('k6', base.clientId);
+
+    const reactivated = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k6', scopes: ['a'] });
+    expect(reactivated?.lastUsedAt).toBeNull();
+  });
+
+  it('touchLastUsed records use at most once per resolution window and leaves updatedAt alone', async () => {
+    const created = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k4', scopes: ['a'] });
+    const grantId = String(created?.id);
+    const t0 = new Date('2026-12-14T10:00:00Z');
+    // Backdated through the raw collection, so a write landing in the same millisecond cannot hide a bumped updatedAt.
+    const epoch = new Date(0);
+    await OAuthGrantModel.collection.updateOne({ _id: created?._id }, { $set: { updatedAt: epoch } });
+
+    await oauthGrantRepository.touchLastUsed(grantId, t0);
+    await oauthGrantRepository.touchLastUsed(grantId, new Date(t0.getTime() + 60_000));
+    let row = await OAuthGrantModel.findById(grantId).lean();
+    expect(row?.lastUsedAt).toEqual(t0);
+    expect(row?.updatedAt).toEqual(epoch);
+
+    const later = new Date(t0.getTime() + LAST_USED_RESOLUTION_MS + 1);
+    await oauthGrantRepository.touchLastUsed(grantId, later);
+    row = await OAuthGrantModel.findById(grantId).lean();
+    expect(row?.lastUsedAt).toEqual(later);
+  });
+
+  it('touchLastUsed does not touch a revoked grant', async () => {
+    const created = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k5', scopes: ['a'] });
+    await oauthGrantRepository.revoke('k5', base.clientId);
+    await oauthGrantRepository.touchLastUsed(String(created?.id));
+    expect((await OAuthGrantModel.findById(created?.id).lean())?.lastUsedAt).toBeNull();
   });
 });

@@ -24,6 +24,7 @@ import {
   type ActivePlanResolver,
   type OperationalBillingCheck,
 } from './isOperationalBillingEnabled';
+import { recordKeySpendSafely, type KeySpendMeterDb } from './keyMonthlySpendCap';
 import { usageEventStatusForFinish } from '../llm/earlyStopStamp';
 
 /** The non-chat AI spend this helper records: operational-model calls and query embeddings. */
@@ -116,6 +117,8 @@ export type OperationalBillingAdapters = {
   organizations: IOrganizationRepository;
   /** Enables the free-tier carve-out (see isOperationalBillingEnabled); absent, only the toggle bills. */
   activePlans?: ActivePlanResolver;
+  /** Meters the debit against the request's API key (keyMonthlySpendCap.ts); wired where a key can spend. */
+  keySpend?: KeySpendMeterDb;
 };
 
 export interface RecordOperationalUsageAdapters {
@@ -215,6 +218,7 @@ export async function recordOperationalUsage(
           { creditTransactions: db.creditTransactions, users: db.users, organizations: db.organizations },
           logger
         );
+        if (db.keySpend) await recordKeySpendSafely(params.apiKeyId, settled, db.keySpend, logger);
         creditsCharged = credits;
         writtenOffCredits = credits - settled;
         if (writtenOffCredits > 0) {

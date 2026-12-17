@@ -162,7 +162,7 @@ export const aiHolders = {
   },
   DataLakeResearchRun: {
     kind: 'holder',
-    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize' }],
+    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['apiKeyId'] }],
   },
   DataLakeSpendNotification: {
     kind: 'holder',
@@ -201,6 +201,14 @@ export const aiHolders = {
       { path: 'requestedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     secretPaths: ['rawProviderError'],
+  },
+  LakeDigestSubscription: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  LakeDigestClaim: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   LakeFollow: {
     kind: 'holder',

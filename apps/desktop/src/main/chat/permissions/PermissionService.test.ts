@@ -1,11 +1,18 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { PermissionRuleStore } from './PermissionRuleStore';
 import { PermissionService } from './PermissionService';
 import type { PermissionSubject } from './rules';
+
+vi.mock('node:fs', async importOriginal => {
+  const { fakeFsWatch: fake } = await import('../../../../test-utils/fakeFsWatch');
+  return { ...(await importOriginal<typeof import('node:fs')>()), watch: fake.watch };
+});
 
 const bash = (command: string): PermissionSubject => ({
   tool: 'bash_execute',
@@ -18,9 +25,9 @@ async function writeSettings(path: string, permissions: Record<string, unknown>)
 }
 
 /**
- * Save until the watcher has picked the change up. macOS can drop an event that lands within
- * milliseconds of a watch starting, which a person editing the file never hits; saving again is
- * what an editor would do.
+ * Save, tell the watchers about it, and wait until the service has applied it. The events are
+ * delivered by hand because real ones are dropped under load; saving again is what an editor would
+ * do if the service had not caught up.
  */
 async function savedUntil(
   path: string,
@@ -33,6 +40,7 @@ async function savedUntil(
     // A dropped mkdir event is only seen again if the folder is made again.
     if (recreateFolder) await rm(join(path, '..'), { recursive: true, force: true });
     await writeSettings(path, permissions);
+    fakeFsWatch.emitChange(join(path, '..'), path);
     const until = Date.now() + 500;
     while (Date.now() < until) {
       if (await applied()) return;
@@ -43,6 +51,7 @@ async function savedUntil(
 }
 
 describe('PermissionService', () => {
+  beforeAll(requireOutsideSandbox);
   let home: string;
   let project: string;
   let userData: string;
@@ -78,6 +87,7 @@ describe('PermissionService', () => {
     (await service.rulesFor(scope)).evaluate(subject);
 
   beforeEach(async () => {
+    fakeFsWatch.reset();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-permissions-')));
     home = join(root, 'home');
     project = join(root, 'project');
@@ -273,9 +283,58 @@ describe('PermissionService', () => {
     const stored = await new PermissionRuleStore(join(userData, 'permission-rules.json')).read();
     expect(stored.projects[project]?.allow ?? []).toEqual([]);
   });
+
+  describe('remembered launches', () => {
+    const dev = () => ({ directory: project, command: 'pnpm dev', script: 'electron-vite dev' });
+
+    it('matches only the folder, command and script that were approved', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+      expect(await service.isLaunchRemembered({ ...dev(), command: 'pnpm start' })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), directory: join(project, 'other') })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(false);
+      expect(await service.isLaunchRemembered({ directory: project, command: 'pnpm dev' })).toBe(false);
+    });
+
+    it('keeps one entry per folder and command, the newest script winning', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ ...dev(), script: 'electron-vite dev --host' });
+
+      expect((await service.state()).launches).toEqual([{ directory: project, command: 'pnpm dev' }]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(true);
+    });
+
+    it('forgets a launch, so it asks again, and survives a restart until then', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      build();
+      await service.start();
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+    });
+
+    it('leaves the other launches when one is forgotten', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ directory: project, command: 'pnpm storybook' });
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([{ directory: project, command: 'pnpm storybook' }]);
+    });
+  });
 });
 
 describe('PermissionService in a git worktree', () => {
+  beforeAll(requireOutsideSandbox);
   let root: string;
   let home: string;
   let main: string;
@@ -294,6 +353,7 @@ describe('PermissionService in a git worktree', () => {
   const mainShared = () => join(main, '.claude', 'settings.json');
 
   beforeEach(async () => {
+    fakeFsWatch.reset();
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-permissions-worktree-')));
     home = join(root, 'home');
     main = join(root, 'repo');
@@ -503,6 +563,7 @@ describe('PermissionRuleStore', () => {
       shareClaudeCode: false,
       user: { allow: ['Bash(ls:*)'], ask: ['WebSearch'], deny: [] },
       projects: { '/work/x': { allow: [], ask: [], deny: ['Bash(rm:*)'] } },
+      launches: [],
     });
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8')).shareClaudeCode).toBe(false);
@@ -555,6 +616,7 @@ describe('PermissionRuleStore', () => {
         shareClaudeCode: true,
         user: { allow: [], ask: [], deny: [] },
         projects: {},
+        launches: [],
       });
     }
     await expect(new PermissionRuleStore(join(dir, 'bad.json')).read()).rejects.toThrow();

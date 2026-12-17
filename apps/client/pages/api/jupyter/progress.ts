@@ -72,7 +72,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     ? await Quest.findOneAndUpdate(
         { _id: questId, 'promptMeta.session.userId': userId },
         { $set: updateData },
-        { new: true }
+        { returnDocument: 'after' }
       )
     : null;
 

@@ -2,7 +2,7 @@ import { glob, lstat, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative } from 'node:path';
 import { git } from '../project/git';
 import { envReadPrompt, readsEnvFile } from './envFiles';
-import { hostRealpath, isWithin, resolveWithinRoots } from './paths';
+import { hostRealpath, isWithin, readableRoots, resolveWithinRoots } from './paths';
 import { recordRecentFile } from './recentFiles';
 import { ripgrepSearch, type RipgrepFile } from './ripgrep';
 import { listDistroFiles } from './wslFiles';
@@ -265,7 +265,11 @@ export const fileRead: ToolDefinition = {
   needsApproval: (input, context) => readsEnvFile(input.path, context),
   approval: (input, context) => envReadPrompt('file_read', input.path, context),
   async run(input, context) {
-    const target = await resolveWithinRoots(requireString(input, 'path'), context.roots, context.workingDirectory);
+    const target = await resolveWithinRoots(
+      requireString(input, 'path'),
+      readableRoots(context),
+      context.workingDirectory
+    );
     const info = await stat(target);
     if (info.isDirectory()) throw new Error(`${target} is a directory. Use glob_files to list it.`);
     recordRecentFile(context, target);
@@ -387,7 +391,7 @@ export const globFiles: ToolDefinition = {
   },
   async run(input, context) {
     const requested = typeof input.path === 'string' && input.path ? input.path : defaultBase(context);
-    const base = await resolveWithinRoots(requested, context.roots, context.workingDirectory);
+    const base = await resolveWithinRoots(requested, readableRoots(context), context.workingDirectory);
     const pattern = typeof input.pattern === 'string' && input.pattern ? input.pattern : '*';
 
     const listing = await listFiles(base, context);
@@ -661,7 +665,7 @@ export const grepSearch: ToolDefinition = {
   approval: (input, context) => envReadPrompt('grep_search', input.path, context),
   async run(input, context) {
     const requested = typeof input.path === 'string' && input.path ? input.path : defaultBase(context);
-    const base = await resolveWithinRoots(requested, context.roots, context.workingDirectory);
+    const base = await resolveWithinRoots(requested, readableRoots(context), context.workingDirectory);
 
     const requestedPattern = requireString(input, 'pattern');
     const flags = input.ignoreCase === true ? 'i' : undefined;

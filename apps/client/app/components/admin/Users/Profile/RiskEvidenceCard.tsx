@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Box, Skeleton, Stack, Typography } from '@mui/joy';
-import type { RiskEvidenceFactName, RiskEvidenceFacts } from '@bike4mind/common';
+import type { AnonymizingRelayProvider, RiskEvidenceFactName, RiskEvidenceFacts } from '@bike4mind/common';
 import { useAdminRiskEvidence } from '@client/app/hooks/data/adminRiskEvidence';
 import { ErrorState, RelativeTime, SectionCard, StatusChip, formatUtc } from '../../shared';
 
@@ -8,6 +8,7 @@ const FACT_LABELS: Record<RiskEvidenceFactName, string> = {
   signupNetwork: 'Signup network',
   edgeFingerprint: 'Edge fingerprint',
   wafSignals: 'WAF signals',
+  anonymizingRelay: 'Privacy relay',
   authActivity: 'Sign-in activity',
   apiKeys: 'API keys',
   usage: 'Usage',
@@ -37,8 +38,17 @@ const camelToWords = (key: string) => key.replace(/([A-Z])/g, ' $1').toLowerCase
 
 const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
+const RELAY_PROVIDER_LABELS: Record<AnonymizingRelayProvider, string> = {
+  cloudflare_relay: 'Cloudflare relay (WARP)',
+  icloud_private_relay: 'iCloud Private Relay',
+};
+
+const isRelayProvider = (value: unknown): value is AnonymizingRelayProvider =>
+  typeof value === 'string' && Object.hasOwn(RELAY_PROVIDER_LABELS, value);
+
 const formatValue = (key: string, value: unknown): string => {
   if (value === null || value === undefined) return EM_DASH;
+  if (key === 'provider' && isRelayProvider(value)) return RELAY_PROVIDER_LABELS[value];
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'number')
     return key === 'creditsSpent' ? `${numberFormat.format(Math.round(value))} credits` : numberFormat.format(value);
@@ -146,7 +156,8 @@ export const RiskEvidenceCard: React.FC<{ userId: string }> = ({ userId }) => {
     return (
       <Stack gap={1.5} sx={{ p: 2 }}>
         <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-          Observed means data was collected, not that the account is safe. The Suspected label is explained in Signup classification above. This evidence is shadow only and does not affect review state.
+          Observed means data was collected, not that the account is safe. The Suspected label is explained in Signup
+          classification above. This evidence is shadow only and does not affect review state.
         </Typography>
         {riskScore && (
           <Muted data-testid="risk-evidence-score">

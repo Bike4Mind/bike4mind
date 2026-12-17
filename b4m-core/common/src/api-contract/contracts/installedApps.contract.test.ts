@@ -17,13 +17,10 @@ describe('installed-app contracts', () => {
     expect(() => assertContractConventions(INSTALLED_APP_CONTRACTS)).not.toThrow();
   });
 
-  // They are registered with their handlers later; this keeps that registration collision-free.
-  it('collide with no registered contract on operation id or route', () => {
-    const registeredIds = new Set(CONTRACTS.map(c => c.operationId));
-    const registeredRoutes = new Set(CONTRACTS.map(c => `${c.method} ${c.path}`));
+  it('are registered in CONTRACTS exactly once each', () => {
     for (const contract of INSTALLED_APP_CONTRACTS) {
-      expect(registeredIds.has(contract.operationId)).toBe(false);
-      expect(registeredRoutes.has(`${contract.method} ${contract.path}`)).toBe(false);
+      expect(CONTRACTS.filter(registered => registered === contract)).toHaveLength(1);
+      expect(CONTRACTS.filter(registered => registered.operationId === contract.operationId)).toHaveLength(1);
     }
   });
 });

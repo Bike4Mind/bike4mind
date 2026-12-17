@@ -42,11 +42,16 @@ export const MCP_CONFIRMATION_STATUSES = [
 export const McpConfirmationResourceSchema = z.object({
   id: z.string(),
   status: z.enum(MCP_CONFIRMATION_STATUSES),
-  operation: z.string().describe('The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`.'),
+  operation: z
+    .string()
+    .describe(
+      'The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or ' +
+        '`startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`).'
+    ),
   public_id: z.string().nullable(),
   summary: z
     .object({ title: z.string().optional(), from: z.string().optional(), to: z.string() })
-    .describe('The page and the audience the action opens it to.'),
+    .describe('The page (or notebook) and the audience the action opens it to; `private` for a delete.'),
   expires_at: z.string(),
   result: z.record(z.string(), z.unknown()).optional().describe('With `approved`: what the action produced.'),
   error_code: z

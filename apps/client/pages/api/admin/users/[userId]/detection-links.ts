@@ -8,7 +8,7 @@ import { findDetectionLinkedAccounts } from '@server/admin/detectionLinkedAccoun
 const OBJECT_ID_PATTERN = /^[0-9a-f]{24}$/i;
 
 /**
- * Accounts that cohort shadow detections name together with this user. Read-only, so support:read,
+ * Accounts that cohort shadow detections name together with this user, or that share its mailbox. Read-only, so support:read,
  * like the shadow-detection reads (pages/api/admin/shadow-detections/index.ts).
  */
 const handler = adminApi({
@@ -24,6 +24,8 @@ const handler = adminApi({
 
   const links = await findDetectionLinkedAccounts(user.id, {
     listDetections: (id, query) => shadowDetectionRepository.listForUser(id, query),
+    findBurstPeers: detections => shadowDetectionRepository.findBurstPeers(detections),
+    findSameMailboxPeers: id => userRepository.findSameMailboxPeers(id),
     findLinkStates: ids => userRepository.findLinkStatesByIds(ids),
     aiSpendSince: (ids, ownerType, since) => creditTransactionRepository.aiSpendByOwnersSince(ids, ownerType, since),
     countActiveApiKeys: ids => userApiKeyRepository.countActiveByUserIds(ids),

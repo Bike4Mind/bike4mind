@@ -285,6 +285,29 @@ export function buildOwnershipConditions(
 }
 
 /**
+ * Session summaries stay out of every file browse, except those curated into a notebook. A
+ * top-level `$or`, so push it as an `$and` clause. `isExcludedSessionSummary` is its in-memory
+ * mirror; keep the two in sync.
+ */
+export function buildSessionSummaryExclusionFilter(): Record<string, unknown> {
+  return {
+    $or: [
+      { sessionId: { $eq: null } },
+      { sessionId: { $exists: false } },
+      { tags: { $elemMatch: { name: 'curated-notebook' } } },
+    ],
+  };
+}
+
+/** True for a file `buildSessionSummaryExclusionFilter` keeps out of a browse. */
+export function isExcludedSessionSummary(file: {
+  sessionId?: unknown;
+  tags?: ReadonlyArray<{ name: string }> | null;
+}): boolean {
+  return file.sessionId != null && !(file.tags ?? []).some(tag => tag.name === 'curated-notebook');
+}
+
+/**
  * The lake-membership $or arms for a set of access buckets - one arm per `lakeMemberships` scope,
  * one for `dataLakeTags` (exact meta-tag match), one for `dataLakeTagPrefixes` (open prefix match).
  * Shared by `buildOwnershipConditions` (retrieval) and `FabFileModel.getAccessibleFiles`
@@ -573,14 +596,7 @@ export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSea
     andConditions.push(buildLacksContentPrefixTagFilter(prefix));
   }
 
-  // Exclude session summaries (but allow curated notebooks)
-  andConditions.push({
-    $or: [
-      { sessionId: { $eq: null } },
-      { sessionId: { $exists: false } },
-      { tags: { $elemMatch: { name: 'curated-notebook' } } },
-    ],
-  });
+  andConditions.push(buildSessionSummaryExclusionFilter());
 
   // Generic retrieval exclusion (opt-in): drop unvectorized files and/or files whose name
   // begins with a caller-supplied marker, so RAG retrieval agrees with the caller's listing

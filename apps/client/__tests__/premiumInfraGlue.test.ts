@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -35,8 +35,24 @@ function parseExpectedDirsFromSstConfig(): string[] {
   return [...new Set(matches.map(m => m[1]))];
 }
 
+// Mirrors infraGlueNameOf() in generate-premium-glue.mjs: an overlay's glue name is
+// b4mContributions.infraGlueName when set, else its directory.
+function overlayDirsByGlueName(): Map<string, string> {
+  const byName = new Map<string, string>();
+  if (!existsSync(PREMIUM_DIR)) return byName;
+  for (const dir of readdirSync(PREMIUM_DIR)) {
+    const pkgPath = join(PREMIUM_DIR, dir, 'package.json');
+    if (!existsSync(pkgPath)) continue;
+    const contributions = JSON.parse(readFileSync(pkgPath, 'utf8')).b4mContributions;
+    if (!contributions?.infra) continue;
+    byName.set(typeof contributions.infraGlueName === 'string' ? contributions.infraGlueName : dir, dir);
+  }
+  return byName;
+}
+
 describe('premium infra codegen glue', () => {
   const expectedDirs = parseExpectedDirsFromSstConfig();
+  const overlayDirs = overlayDirsByGlueName();
 
   it('sst.config.ts references at least one infra overlay (sanity check — if zero, the scan itself broke)', () => {
     expect(expectedDirs.length).toBeGreaterThanOrEqual(1);
@@ -60,11 +76,12 @@ describe('premium infra codegen glue', () => {
     const glueFile = join(INFRA_GENERATED_DIR, `${dir}-infra.generated.ts`);
     if (!existsSync(glueFile)) return; // caught by prior test
     const content = readFileSync(glueFile, 'utf8');
-    const overlayPresent = existsSync(join(PREMIUM_DIR, dir, 'src', 'infra.ts'));
+    const overlayDir = overlayDirs.get(dir);
+    const overlayPresent = overlayDir !== undefined && existsSync(join(PREMIUM_DIR, overlayDir, 'src', 'infra.ts'));
 
     if (overlayPresent) {
       // Re-export form: must point at the overlay source via relative import.
-      expect(content).toContain(`from '../../packages/premium/${dir}/src/infra'`);
+      expect(content).toContain(`from '../../packages/premium/${overlayDir}/src/infra'`);
     } else {
       // No-op form: must declare a local function (not re-export).
       expect(content).toContain('export function contributeInfra');

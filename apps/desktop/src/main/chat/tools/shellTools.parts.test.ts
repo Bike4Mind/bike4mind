@@ -9,6 +9,13 @@ import { shellApproval } from './shellTools';
 import * as sessionScripts from './sessionScripts';
 import type { ApprovalPrompt, ToolContext } from './types';
 
+// The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
+// where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
+}));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -110,13 +117,22 @@ describe('shellApproval per part', () => {
   it.each([
     ['a script written during this session', 'git status && node generated.js', true],
     ['a failed check for session-written scripts', 'git status && printf ok', false],
-  ])('decides %s as a whole, which auto mode still runs', async (_, command, written) => {
+  ])('decides %s as a whole, which auto mode asks for under the guard profile', async (_, command, written) => {
     const check = vi.spyOn(sessionScripts, 'sessionScriptRun');
-    if (written) check.mockResolvedValueOnce({ names: ['generated.js'], hooks: [], untracked: false, generation: '1' });
+    if (written)
+      check.mockResolvedValueOnce({
+        names: ['generated.js'],
+        hooks: [],
+        hookWrites: [],
+        configWrites: [],
+        untracked: false,
+        generation: '1',
+      });
     else check.mockRejectedValueOnce(new Error('cannot inspect scripts'));
     const prompt = await approve(command, { sessionId: 'written-script' });
     expect(prompt.byPart).toBeUndefined();
-    expect(runsCheckedInAuto(prompt)).toBe(true);
+    expect(prompt.reasonCodes).toContain('session-code-outside');
+    expect(runsCheckedInAuto(prompt)).toBe(false);
   });
 
   describe('floors that hold for the whole script', () => {

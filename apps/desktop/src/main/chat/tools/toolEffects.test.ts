@@ -7,8 +7,8 @@ import type { ToolContext } from './types';
 
 const base: ToolContext = { roots: ['/project'], workingDirectory: '/project', signal: new AbortController().signal };
 
-/** The effects a tool outside the shadow run's labelled sets reports, and that they read back the same. */
-describe('effects reported by tools the shadow run does not reach', () => {
+/** The effects tools outside the labelled sets report. */
+describe('effects reported by tools the labelled sets do not reach', () => {
   it('reports a conversation delete as irreversible', async () => {
     // Only the I/O the prompt needs: the conversation's name.
     const context = { ...base, sessionId: 'current', host: { describeSession: async () => 'Old notes' } };

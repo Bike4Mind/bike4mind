@@ -9,7 +9,9 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { verifyVoiceSessionToken } from '@server/voice/voiceSessionToken';
+import { CONNECT_STALL_STATS, CONNECT_STEPS, type ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { Request } from 'express';
+import { z } from 'zod';
 
 /** The hold start a beat's token names; null when it names none (any open hold); undefined when it fails to verify. */
 function holdFromToken(token: unknown, sessionId: string, userId: string): Date | null | undefined {
@@ -23,9 +25,21 @@ function holdFromToken(token: unknown, sessionId: string, userId: string): Date 
   }
 }
 
+// A connect that takes longer than this has failed, so a larger figure is not a timing.
+const MAX_CONNECT_STEP_MS = 2 * 60 * 1000;
+const connectStepMs = z.number().int().min(0).max(MAX_CONNECT_STEP_MS).optional();
+const connectTimingsSchema = z
+  .object(
+    Object.fromEntries([...CONNECT_STEPS, ...CONNECT_STALL_STATS].map(key => [key, connectStepMs])) as Record<
+      keyof ConnectTimings,
+      typeof connectStepMs
+    >
+  )
+  .strict();
+
 // Same scope as the end endpoint, so an API-key caller that starts and ends calls can report them too.
 const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_GENERATE] }).post<
-  Request<unknown, unknown, { sessionToken?: unknown } | undefined, { id: string }>
+  Request<unknown, unknown, { sessionToken?: unknown; connectTimings?: unknown } | undefined, { id: string }>
 >(async (req, res) => {
   const { id } = req.query;
   if (!isValidObjectId(id)) throw new NotFoundError('Session not found');
@@ -40,6 +54,12 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_GENERATE] }).post<
   const holdStartedAt = holdFromToken(req.body?.sessionToken, session.id, req.user!.id);
   if (holdStartedAt !== undefined) {
     await sessionRepository.recordVoiceActivity(session.id, new Date(), holdStartedAt);
+  }
+
+  // The first beat of a realtime call says how long each step of connecting took in the browser.
+  const connectTimings = connectTimingsSchema.safeParse(req.body?.connectTimings);
+  if (connectTimings.success) {
+    req.logger.info('[voice/activity] connect timings', { sessionId: session.id, ...connectTimings.data });
   }
   return res.status(204).end();
 });

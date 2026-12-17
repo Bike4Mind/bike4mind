@@ -500,6 +500,24 @@ describe('Register - second-factor handoff', () => {
     expect(screen.getByTestId('register-invite-optional-hint')).toBeInTheDocument();
   });
 
+  it('puts focus on the invite field when a refused invite code returns to the form', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({
+      message: 'Invalid invite code',
+      field: 'inviteCode',
+      pendingToken: 'ptok-retry',
+    });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+    await submitCode(user);
+
+    await screen.findByTestId('register-invite-error');
+    const inviteInput = within(screen.getByTestId('register-invite-input')).getByRole('textbox');
+    expect(inviteInput).toHaveFocus();
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it('keeps other verify failures on the code step as a toast', async () => {
     mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.', pendingToken: 'ptok-retry' });
     const user = userEvent.setup();
@@ -613,7 +631,11 @@ describe('Register - second-factor handoff', () => {
     });
 
     it('does not refocus a code input that is gone when a refused invite sends the user back to the form', async () => {
-      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid invite code', field: 'inviteCode', pendingToken: 'p2' });
+      mocks.verifyOTC.mockRejectedValueOnce({
+        message: 'Invalid invite code',
+        field: 'inviteCode',
+        pendingToken: 'p2',
+      });
       const user = userEvent.setup();
       renderRegister();
 

@@ -210,3 +210,28 @@ describe('MyListingsPage open proposals', () => {
     expect(screen.getByTestId('market-mine-quiet')).not.toHaveTextContent('open proposal');
   });
 });
+
+describe('MyListingsPage withdrawn listing', () => {
+  const approvedVersion = {
+    id: 'ver-1',
+    version: 2,
+    scanStatus: 'passed',
+    reviewStatus: 'approved',
+    scanFindings: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  it('hides the live chip and marks an approved version as was live once withdrawn', () => {
+    h.listings = [
+      listing('gone', { currentVersion: 2, versions: [approvedVersion] }),
+      listing('open', { status: 'approved', currentVersion: 2, versions: [approvedVersion] }),
+    ];
+    renderPage();
+    const gone = screen.getByTestId('market-mine-gone');
+    const open = screen.getByTestId('market-mine-open');
+    expect(gone).not.toHaveTextContent('live: v2');
+    expect(gone).toHaveTextContent('Was live');
+    expect(open).toHaveTextContent('live: v2');
+    expect(open).not.toHaveTextContent('Was live');
+  });
+});

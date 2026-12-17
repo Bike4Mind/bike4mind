@@ -1,5 +1,87 @@
 # @bike4mind/cli
 
+## 5.9.0
+
+### Minor Changes
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+### Patch Changes
+
+- [#10564](https://github.com/Bike4Mind/bike4mind/pull/10564) [`a483340`](https://github.com/Bike4Mind/bike4mind/commit/a48334065f14db7ae20208bda5484e944f823c09) Thanks [@onoya](https://github.com/onoya)! - refuse commands when no sandbox runtime exists and unsandboxed commands are off
+
+- [#10568](https://github.com/Bike4Mind/bike4mind/pull/10568) [`1dc753d`](https://github.com/Bike4Mind/bike4mind/commit/1dc753d695effcfa5ceb623072f190bcbc2a02ed) Thanks [@onoya](https://github.com/onoya)! - limit auto-accept to file edits and refuse disabled tools in every mode
+
+- [#10569](https://github.com/Bike4Mind/bike4mind/pull/10569) [`85b521f`](https://github.com/Bike4Mind/bike4mind/commit/85b521ff8bfe33fa93726c41f2827143c5adbba5) Thanks [@juicewaa](https://github.com/juicewaa)! - let a subagent with no model inherit the session's model
+
+- [#10571](https://github.com/Bike4Mind/bike4mind/pull/10571) [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb) Thanks [@maconard](https://github.com/maconard)! - upgrade mongoose to 9.13 and the mongodb driver to 7.9
+
+## 5.8.2
+
+### Patch Changes
+
+- [#10443](https://github.com/Bike4Mind/bike4mind/pull/10443) [`276a806`](https://github.com/Bike4Mind/bike4mind/commit/276a8064ab137d8c9477fab1abe0f90de5e5a210) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - route-specific tools now come from the server tool manifest
+
+## 5.8.1
+
+### Patch Changes
+
+- [#10412](https://github.com/Bike4Mind/bike4mind/pull/10412) [`558c5b6`](https://github.com/Bike4Mind/bike4mind/commit/558c5b657db9ec75d7a01f3b49c3b292f43a4b81) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - move Firecrawl to its v2 API and fix error attribution
+
+## 5.8.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+## 5.7.0
+
+### Minor Changes
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - `b4m mcp serve` now runs on `@bike4mind/mcp-server`, the package behind the hosted `/api/mcp` endpoint, so stdio and the hosted server offer the same core tools. New `--toolsets` option picks them (comma-separated ids, `all` or `default`); an unknown id is an error printed to stderr before the server starts. The CLI's own tools come only when the selection covers the default set, so naming specific toolsets narrows the whole list; `--local` refuses `--toolsets`.
+
+  Renamed tools. The old names still work over stdio as deprecated aliases and are removed in the next minor release:
+
+  - `list_notebooks` -> `search_notebooks`. `limit` still works; `search` and `page` > 1 are refused (use `query` or `next_cursor`).
+  - `search_knowledge_base` -> `search_notebooks`. `query`, `limit` and `minSimilarity` still work.
+  - `publish_artifact` -> `publish_live_artifact`. `artifactId`, `visibility` and `title` still work.
+
+  Behaviour changes:
+
+  - `publish_artifact` / `publish_live_artifact` now publish **private** by default; pass `visibility: 'public'` to share. `publish_artifact` on an artifact that already has a page republishes your newest page for it in place, keeping its visibility unless you pass one; `publish_live_artifact` asks for that `page`.
+  - `send_message` takes `notebook_id` (`notebookId` still works over stdio), refuses `systemPrompt`, and returns a job after `wait_seconds` that `wait_for_job` waits on.
+  - `generate_image` requires `model`.
+  - `list_lakes` returns snake_case fields (`can_manage`, `access_reason`, `is_followed`) with `cursor` paging.
+  - The `b4m://notebook/{id}` resource now reads the notebook's latest turns as Markdown.
+  - A stored login that belongs to an administrator, or whose role the server does not report, gets read-only toolsets only (plus `stop_job` for its own jobs) and a stderr notice; pass `--api-key` or set `B4M_API_KEY` to use a scoped key.
+  - `--http` mode also hides tools outside the API key's scopes.
+
+  - Over stdio, a key holding any scope a tool's routes accept sees the tool (e.g. `send_message` with `ai:generate`, `search_notebooks` with `notebooks:write`, `list_lakes` with `datalake:query`), as the old CLI tools did.
+
+  `@bike4mind/mcp-server` adds stdio aliases that map old arguments, `stdioLegacyArgs`, `stdioAlternateScopes`, `hosted: false` for stdio-only tools, `readCaller` and `readOnlyToolsets`. `search_notebooks` takes `min_similarity`.
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
+## 5.6.0
+
+### Minor Changes
+
+- [#10304](https://github.com/Bike4Mind/bike4mind/pull/10304) [`68f9e2a`](https://github.com/Bike4Mind/bike4mind/commit/68f9e2a7c33f0e64e13c0ba1b81a094f4b8a2932) Thanks [@onoya](https://github.com/onoya)! - model servers over SSH verify host keys like Remote Connections
+
+## 5.5.2
+
+### Patch Changes
+
+- [#10078](https://github.com/Bike4Mind/bike4mind/pull/10078) [`84bf4ff`](https://github.com/Bike4Mind/bike4mind/commit/84bf4ffd26680662dffd93f6b8de4efa3f340194) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - move product scope and entitlement rows out of core
+
+## 5.5.1
+
+### Patch Changes
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - Stop configured model fallback when completion usage recording is unconfirmed.
+
 ## 5.5.0
 
 ### Minor Changes

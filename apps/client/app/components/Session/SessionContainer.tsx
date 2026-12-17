@@ -4,9 +4,9 @@ import { Box, Button, Modal, ModalDialog, Typography, Stack } from '@mui/joy';
 import ReplyStatus from '@client/app/components/common/ReplyStatus';
 import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SessionBottom from './SessionBottom';
+import AboveComposerSlot from './AboveComposerSlot';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
-import TemporaryChatMarker from './TemporaryChatMarker';
 import NotebookSplash from './NotebookSplash';
 import useSessionLayout, { type DefaultLayoutType } from '@client/app/hooks/useSessionLayout';
 import { useNotebookFilepond } from '@client/app/components/Session/NotebookFilepondProvider';
@@ -98,6 +98,8 @@ interface SessionLayoutProps {
   customSplash?: React.ReactNode;
   /** Opt-in splash shown inside the chat area when the active session has no messages yet. Forwarded to SessionMiddle. */
   emptySessionSplash?: React.ReactNode;
+  /** Opt-in content rendered directly above the composer once the active session has at least one reply. */
+  aboveComposer?: React.ReactNode;
   /** Extra action buttons rendered in the FloatingChatWindow header (before minimize/close) */
   floatingChatHeaderActions?: React.ReactNode;
   /** Overrides the docked/floating chat header's default "AI Chat" label (e.g. /opti swaps in the Data Lakes toggle). */
@@ -237,6 +239,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   autoHideOnEmpty,
   customSplash,
   emptySessionSplash,
+  aboveComposer,
   floatingChatHeaderActions,
   dockedChatTitle,
   floatingChatCloseToPill,
@@ -472,7 +475,10 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
   const composer = !readOnly ? (
-    <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+    <>
+      <AboveComposerSlot sessionId={currentSessionId ?? null}>{aboveComposer}</AboveComposerSlot>
+      <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+    </>
   ) : showViewOnlyComposer && currentSession ? (
     <ViewOnlyComposer ownerId={String(currentSession.userId)} />
   ) : null;
@@ -496,7 +502,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
             ref={knowledgeRef}
             sx={{ transition: 'all 0.3s ease', ...layoutStyles.knowledge, ...knowledgePanePadding }}
           >
-            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} />
+            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} routeSessionId={currentSessionId} />
           </Box>
         )}
         {/* Resizable splitter - only show in vertical layout when KnowledgeViewer is visible (and not on mobile) */}
@@ -522,7 +528,8 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                 width: '100%',
                 height: '100%',
                 border: layout === 'hide' || layout === 'pip' ? 'none' : '1px solid',
-                borderRadius: '8px',
+                // On phones the composer meets the screen's bottom edge, which the browser bar takes its color from.
+                borderRadius: isMobile ? '8px 8px 0 0' : '8px',
                 borderColor: 'divider',
                 marginX: 'auto',
                 position: 'relative',
@@ -562,10 +569,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                 >
                   <SessionTop listClosed={listClosed} onChatWidthToggle={setIsFullWidth} />
                 </Box>
-              )}
-              {/* Outside the SessionTop wrapper: that wrapper is display:none below 600px. */}
-              {layout !== 'floatingChat' && layout !== 'dockRight' && layout !== 'dockBottom' && (
-                <TemporaryChatMarker />
               )}
               {/* Skip rendering chat content when floatingChat/dock is active — FloatingChatWindow
                 or DockedChatPanel renders its own SessionMiddle + SessionBottom. Rendering duplicates
@@ -666,7 +669,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   off the input divider since the input has no top padding. */}
               {/* px aligns the message/status content with the input row (SessionBottom
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. */}
-              <TemporaryChatMarker />
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', px: '16px', pb: '24px' }}>
                 {!currentSessionId ? (
                   customSplash || <NotebookSplash />
@@ -739,7 +741,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. minHeight,
                   not overflow hidden: the scroll-to-bottom button (SessionMiddle) hangs below
                   this pane into the status line and must stay visible. */}
-              <TemporaryChatMarker />
               <Box
                 sx={{
                   flex: 1,

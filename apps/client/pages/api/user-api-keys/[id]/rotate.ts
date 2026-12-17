@@ -11,7 +11,7 @@ import { isApiKeyScopeOffered } from '@bike4mind/server-utils/app/constants/apiK
 import { resolveApiKeyScopeAccess } from '@server/entitlements/apiKeyScopeAccess';
 import { requireStepUp } from '@server/auth/stepUp';
 import { notifyApiKeyRotationReown } from '@server/utils/apiKeyRotationNotifier';
-import { assertApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { assertApiKeyMintAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 
 const handler = baseApi({
   requiredScopes: [ApiKeyScope.API_KEYS_MANAGE, ApiKeyScope.ADMIN],
@@ -37,12 +37,17 @@ const handler = baseApi({
       }
       await requireStepUp(req);
     }
-    await assertApiKeyAccessAllowed(
+    await assertApiKeyMintAllowed(
       req.user,
       {
         billingOwnerType: apiKey.billingOwnerType,
         organizationId: apiKey.organizationId,
         createdByUserId: apiKey.metadata?.createdByUserId,
+      },
+      {
+        scopes: apiKey.scopes ?? [],
+        explicitScopeOnly: apiKey.explicitScopeOnly === true,
+        exposureCeiling: apiKey.exposureCeiling,
       },
       req
     );

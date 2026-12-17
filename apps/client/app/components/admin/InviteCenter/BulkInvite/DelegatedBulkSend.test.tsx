@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MAX_DELEGATED_ADMIN_SEND } from '@bike4mind/common';
 import DelegatedBulkSend from './DelegatedBulkSend';
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), toastError: vi.fn() }));
@@ -14,9 +15,15 @@ vi.mock('../../shared/UserSelector', () => ({
   ),
 }));
 vi.mock('../shared/GrantPackageSelect', () => ({
-  default: ({ onChange, testId }: { onChange: (id: string | null) => void; testId: string }) => (
-    <button data-testid={testId} onClick={() => onChange('pk1')} />
-  ),
+  default: ({
+    onChange,
+    testId,
+    required,
+  }: {
+    onChange: (id: string | null) => void;
+    testId: string;
+    required?: boolean;
+  }) => <button data-testid={testId} data-required={required ? 'true' : undefined} onClick={() => onChange('pk1')} />,
   useSelectedGrantPackage: () => undefined,
 }));
 vi.mock('../shared/CopyButton', () => ({
@@ -31,12 +38,32 @@ describe('DelegatedBulkSend', () => {
 
   it('needs a package and at least one valid address', () => {
     render(<DelegatedBulkSend />);
+    expect(screen.getByTestId('bulk-invite-send-package-select')).toHaveAttribute('data-required', 'true');
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
     fireEvent.click(screen.getByTestId('bulk-invite-send-package-select'));
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
     type('bulk-invite-send-emails-input', 'a@example.com, not-an-email');
     expect(screen.getByTestId('bulk-invite-send-email-count')).toHaveTextContent('1 valid address');
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeEnabled();
+  });
+
+  it('names the first missing piece while Send is blocked', () => {
+    render(<DelegatedBulkSend />);
+    const hint = () => screen.queryByTestId('bulk-invite-send-blocked-hint');
+    expect(hint()).toHaveTextContent('Choose a package');
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).toHaveAttribute('aria-describedby', hint()?.id);
+    fireEvent.click(screen.getByTestId('bulk-invite-send-package-select'));
+    expect(hint()).toHaveTextContent('Add at least one address');
+    type('bulk-invite-send-emails-input', 'a@example.com');
+    type('bulk-invite-send-landing-input', 'nope');
+    expect(hint()).toHaveTextContent('Fix the landing path');
+    type('bulk-invite-send-landing-input', '/ok');
+    expect(hint()).not.toBeInTheDocument();
+    const many = Array.from({ length: MAX_DELEGATED_ADMIN_SEND + 1 }, (_, i) => `u${i}@example.com`).join(' ');
+    type('bulk-invite-send-emails-input', many);
+    expect(hint()).toHaveTextContent(
+      `Too many addresses: ${MAX_DELEGATED_ADMIN_SEND + 1} entered, the limit is ${MAX_DELEGATED_ADMIN_SEND}`
+    );
   });
 
   it('sends with on-behalf-of and landing, then lists each outcome', async () => {
@@ -65,6 +92,9 @@ describe('DelegatedBulkSend', () => {
     expect(screen.getByTestId('bulk-invite-send-result-0')).toHaveTextContent('CODE-1');
     expect(screen.getByTestId('bulk-invite-send-result-1')).toHaveAttribute('data-outcome', 'has_account');
     expect(screen.getByTestId('bulk-invite-send-result-2')).toHaveTextContent('Not sent: no free slots');
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
+    expect(screen.queryByTestId('bulk-invite-send-blocked-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).not.toHaveAttribute('aria-describedby');
   });
 
   it('omits optional fields when empty', async () => {

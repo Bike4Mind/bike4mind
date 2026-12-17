@@ -1,8 +1,6 @@
 # TodoStore write-through cache specification (WorkItem sync)
 
-Status: DRAFT - pending sign-off (CTO + one senior dev)
-Blocks: Q-WT-4 of the B4M-native work-tracking feature. No cache code lands
-until this spec is approved.
+Status: draft
 
 ## Background
 

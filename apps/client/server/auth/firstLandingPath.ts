@@ -13,7 +13,7 @@ export async function consumeFirstLandingPath(userId: string): Promise<string | 
     const before = await User.findOneAndUpdate(
       { _id: userId, firstLandingPath: { $type: 'string' } },
       { $unset: { firstLandingPath: 1 } },
-      { new: false, projection: { firstLandingPath: 1 }, runValidators: true }
+      { returnDocument: 'before', projection: { firstLandingPath: 1 }, runValidators: true }
     ).lean();
     return sanitizeLandingPath(before?.firstLandingPath);
   } catch (error) {

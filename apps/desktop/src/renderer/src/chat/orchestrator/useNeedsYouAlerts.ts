@@ -59,8 +59,8 @@ export function useNeedsYouAlerts(
     // Agent alerts keep firing for the viewed session, as they always have; only the wider scope skips it.
     const agentTree = alertableSessions(latestSessions.current, 'agents');
     const inView = (id: string) => id === latestViewingId.current && !agentTree.has(id) && document.hasFocus();
-    // An unread finished reply badges but never alerts, so it reads as 'done' here and a request
-    // arriving on top of it still counts as an entry.
+    // An unread finished reply badges but never alerts; the map already reads it as 'done' (shownStatus),
+    // and this guards a caller that passes a raw one, so a request landing on it still counts as an entry.
     const asking = new Map(
       [...statuses].map(([id, status]) => [id, latestUnread.current.has(id) ? 'done' : status] as const)
     );
@@ -78,7 +78,7 @@ export function useNeedsYouAlerts(
     void announce(announced, latestSessions.current);
   }, [statuses, loaded]);
 
-  const count = needsYouBadgeCount(statuses, sessions) + extraCount;
+  const count = needsYouBadgeCount(statuses, sessions, unreadReplies) + extraCount;
   useEffect(() => {
     void window.b4m.attention.setBadgeCount(count);
   }, [count]);

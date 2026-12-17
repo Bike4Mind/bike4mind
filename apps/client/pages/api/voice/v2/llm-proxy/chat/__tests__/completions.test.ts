@@ -138,7 +138,7 @@ vi.mock('@bike4mind/voice', () => ({
   writeStaticCompletion: (...args: unknown[]) => mockWriteStaticCompletion(...args),
 }));
 
-import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, TooManyRequestsError } from '@bike4mind/common';
+import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, ModerationThrottleError, TooManyRequestsError } from '@bike4mind/common';
 import handler from '../completions';
 import { VOICE_SESSION_TOKEN_TTL_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 
@@ -703,6 +703,19 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - pipeline failure loggi
 
     expect(req.logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ errorName: 'TooManyRequestsError' }),
+      '[voice-v2/llm-proxy] full pipeline failed'
+    );
+    expect(req.logger.error).not.toHaveBeenCalled();
+  });
+
+  it('logs a moderation throttle refusal at warn, not error', async () => {
+    mockInvoke.mockRejectedValue(new ModerationThrottleError('Your account is temporarily rate-limited.'));
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ errorName: 'ModerationThrottleError' }),
       '[voice-v2/llm-proxy] full pipeline failed'
     );
     expect(req.logger.error).not.toHaveBeenCalled();

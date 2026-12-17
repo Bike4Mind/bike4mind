@@ -74,6 +74,7 @@ export {
   sshServerUrl,
   suggestSshName,
   type SshDeps,
+  type SshSetup,
   type SshEndpoint,
 } from './ssh';
 export {

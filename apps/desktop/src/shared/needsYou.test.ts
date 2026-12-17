@@ -130,6 +130,12 @@ describe('needsYou', () => {
       expect(needsYouBadgeCount(waiting, sessions)).toBe(2);
     });
 
+    it('counts an unread finished reply, which the status map reads as done', () => {
+      const sessions = [session('chat'), session('read'), { ...session('shelved'), archived: true }];
+      const unread = new Set(['read', 'shelved', 'gone']);
+      expect(needsYouBadgeCount(statuses({ chat: 'needs-action' }), sessions, unread)).toBe(2);
+    });
+
     it('leaves archived and deleted sessions out', () => {
       const sessions = [{ ...session('shelved'), archived: true }, session('live')];
       const waiting = statuses({ shelved: 'needs-action', live: 'needs-action', gone: 'needs-action' });
@@ -183,11 +189,46 @@ describe('needsYou', () => {
           content: '',
           createdAt: at,
           toolCalls: [
-            { id: 'c1', name: 'bash', input: { command: 'pnpm test' }, status: 'awaiting-approval', approvalId: 'ap1' },
+            {
+              id: 'c1',
+              name: 'bash_execute',
+              input: { command: 'pnpm test' },
+              status: 'awaiting-approval',
+              approvalId: 'ap1',
+            },
           ],
         },
       ] as ChatMessage[];
-      expect(needsYouBody(messages)).toBe('bash pnpm test');
+      expect(needsYouBody(messages)).toBe('Run pnpm test');
+    });
+
+    const parked = (name: string, input: Record<string, unknown>) =>
+      [
+        {
+          id: 'm1',
+          role: 'assistant',
+          content: '',
+          createdAt: at,
+          toolCalls: [{ id: 'c1', name, input, status: 'awaiting-approval', approvalId: 'ap1' }],
+        },
+      ] as ChatMessage[];
+
+    it('uses the call description instead of the command', () => {
+      expect(
+        needsYouBody(parked('bash_execute', { command: 'git diff --stat', description: 'Lists the changed files' }))
+      ).toBe('Run: Lists the changed files');
+      expect(
+        needsYouBody(parked('bash_background', { command: 'pnpm dev', description: 'Starts the dev server' }))
+      ).toBe('Start in the background: Starts the dev server');
+    });
+
+    it('falls back to the cleaned command without a description', () => {
+      const command = 'cd /repo && FOO=1 python3 -I ~/.claude/skills/my-create-epic/scripts/create_epic.py --title x';
+      expect(needsYouBody(parked('bash_execute', { command, description: '  ' }))).toBe('Run python3');
+    });
+
+    it('names a long path argument by its basename', () => {
+      expect(needsYouBody(parked('web_fetch', { url: '/Users/me/project/docs/notes.md' }))).toBe('Read notes.md');
     });
 
     it('says it is waiting when there is no parked call to describe', () => {

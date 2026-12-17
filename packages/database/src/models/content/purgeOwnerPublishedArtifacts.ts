@@ -1,5 +1,5 @@
 import type { PublishScopeTier, PublishSourceKind, PublishVisibility } from '@bike4mind/common';
-import { Types, type FilterQuery } from 'mongoose';
+import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
 import { PublishedArtifact, type IPublishedArtifactDocument } from './PublishedArtifactModel';
@@ -124,11 +124,11 @@ export async function purgeOwnerPublishedArtifacts(
  * not, so a re-run after a partial failure finishes the job.
  */
 async function purgeMatchingPublishedArtifacts(
-  filter: FilterQuery<IPublishedArtifactDocument>,
+  filter: QueryFilter<IPublishedArtifactDocument>,
   { deletedBy }: { deletedBy: string }
 ): Promise<Omit<PurgeOwnerPublishedArtifactsResult, 'transferred'>> {
   const now = new Date();
-  const publicIds = await PublishedArtifact.distinct<string>('publicId', filter);
+  const publicIds = await PublishedArtifact.distinct('publicId', filter);
   if (publicIds.length === 0) {
     return { artifacts: [], annotations: 0, reports: 0, viewAudits: 0 };
   }

@@ -7,238 +7,79 @@ tags: [mementos, memory, ai, conversations]
 
 # Mementos - Intelligent Memory System
 
-*(Experimental Feature — enable in [Profile > Settings > Experimental Features](./profile-settings.md#experimental-features))*
+*(Beta feature - enable in [Profile > Settings > Beta Features](./profile-settings.md#beta-features))*
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
+> **Availability:** An administrator controls whether Mementos is available. If your administrator has not enabled it, the **Mementos** toggle does not appear in **Beta Features** (administrators still see it, marked "Disabled by administrator").
 
-Mementos is Bike4Mind's intelligent memory system that automatically captures, organizes, and recalls important information from your conversations. Like a personal assistant with perfect memory, it ensures that valuable insights, decisions, and context are never lost.
+Mementos is Bike4Mind's memory system. It saves personal information from your conversations and brings the relevant parts back into later conversations.
 
 ## How to Enable and Access
 
-1. Click your **avatar** in the sidebar footer to open your Profile
+1. Open the profile menu at the bottom of the sidebar and select **Profile**
 2. Go to the **Settings** tab
-3. Scroll to **Experimental Features** and toggle **Mementos** on
+3. In **Beta Features**, toggle **Mementos** on
 
-Once enabled, a **Mementos** tab appears in your Profile where you can view, manage, and delete individual memories. The AI will automatically start capturing and recalling mementos in your conversations.
+Once enabled, a **Mementos** sub-tab appears in **Settings**, next to **General**, where you can view, edit, and delete individual mementos.
+
+A separate **Mementos V2 (ledger)** toggle in **Beta Features** switches that sub-tab to a different memory view. This page describes the classic Mementos view.
 
 ## What are Mementos?
 
-Mementos are AI-curated memories extracted from your conversations. They:
-- **Capture** important facts, decisions, and insights automatically
-- **Organize** information with smart tagging and relevance scoring
-- **Recall** relevant memories when needed in future conversations
-- **Evolve** over time based on usage and importance
+Mementos are short memory notes about you, extracted from your messages. Each one has a summary, tags, a weight, and a tier.
 
 ## How Mementos Work
 
 ### Automatic Memory Creation
-When you have conversations with Bike4Mind, the AI:
-1. **Identifies** important information worth remembering
-2. **Evaluates** the significance (scored 0-10)
-3. **Summarizes** the key points concisely
-4. **Tags** the memory for easy retrieval
-5. **Stores** it in your personal memory bank
+
+After a chat turn, an AI model reviews your message for personal information. It saves:
+
+- Personal preferences, such as "I prefer dark mode"
+- Life circumstances, such as where you live or what you do
+- Goals and aspirations
+- Relationships
+- Personal experiences
+- Important context about your work, hobbies, or interests
+
+Its instructions tell it to skip general questions, technical help, casual conversation, and code requests, and to return at most 10 mementos per message.
+
+Each memento is rated for importance from 1 to 10, and that rating becomes its weight (100 to 1000). If a new memento is very similar to one you already have in the Hot tier, the existing memento is updated instead of a duplicate being created.
+
+The review runs on the model you chatted with. Temporary chats are never reviewed.
+
+### Recall
+
+Before the AI answers, Bike4Mind compares your message to your Hot mementos by meaning. It adds up to 10 of the closest matches to the AI's context, and only matches above a minimum similarity count. When mementos were used, the reply shows a memory indicator that you can click to see which ones.
 
 ### Memory Tiers
 
-Mementos are organized into three tiers based on relevance and recency:
+Every memento is in one of three tiers:
 
-#### 🔥 Hot Tier
-- Most recent and frequently accessed memories
-- Automatically injected into conversation context
-- Highest priority for recall
-- Limited capacity to maintain performance
+- **Hot** - where new mementos start. Only Hot mementos are recalled into conversations, and the **Mementos** sub-tab lists only Hot mementos.
+- **Warm** - mementos moved out of Hot. They are not recalled.
+- **Cold** - mementos moved out of Warm. They are not recalled.
 
-#### 🌡️ Warm Tier
-- Important but less frequently accessed
-- Available for manual recall
-- Medium priority
-- Larger capacity than hot tier
+The Hot tier has a size budget of 32,000 characters. The **Mementos** sub-tab shows a **HOT Memory** bar with your usage, and hovering it shows the Hot, Warm and Cold sizes. The bar counts the length of each memento's summary, full content and tags, and takes its limit from an administrator setting. Grooming counts only the summary and tags against 32,000 characters. The memory limit below also counts the new memento's full content.
 
-#### ❄️ Cold Tier
-- Archived memories for long-term storage
-- Rarely accessed but preserved
-- Lowest priority
-- Unlimited capacity
-
-### Intelligent Recall
-
-Mementos are automatically recalled when:
-- The current conversation relates to stored information
-- You ask questions about past discussions
-- Context would be helpful for the AI's response
-- Patterns emerge across multiple conversations
-
-## Types of Information Saved
-
-### Automatically Captured
-- **Key Decisions**: "We decided to use React for the frontend"
-- **Important Facts**: "The project deadline is March 15th"
-- **Personal Preferences**: "User prefers dark mode interfaces"
-- **Technical Details**: "The API endpoint is https://api.example.com/v2"
-- **Insights & Learnings**: "Performance improved 40% after optimization"
-
-### Examples of Mementos
-```
-[Memory] Project Architecture Decision
-Context: In our discussion about the new app, we decided to use a 
-microservices architecture with Docker containers. The main services 
-will be: auth-service, user-service, and payment-service.
-Tags: #architecture #project #microservices #docker
-Score: 8.5
-
-[Memory] User Preference - Code Style
-Context: User prefers TypeScript with strict mode enabled and uses 
-ESLint with Airbnb configuration. They like explicit type annotations 
-even when TypeScript can infer them.
-Tags: #preferences #typescript #coding-style
-Score: 7.0
-```
+When the Hot tier reaches 90% of its budget, Bike4Mind moves the lowest-weight, oldest Hot mementos to Warm until Hot is at 80%. It also moves about 15% of the Warm tier, lowest weight first, to Cold. Creating a memento in the sub-tab, importing memories, or changing a memento's tier runs this check. If a memento you create or an import would still not fit in the budget after grooming, it is refused with a "Memory limit exceeded" error.
 
 ## Managing Mementos
 
-### Manual Controls
-While Mementos work automatically, you can also:
-- **Create**: Explicitly save important information
-- **Edit**: Update or refine existing memories
-- **Delete**: Remove outdated or incorrect memories
-- **Search**: Find specific memories by content or tags
+In the **Mementos** sub-tab you can:
 
-### Memory Limits
-To maintain optimal performance:
-- Hot tier: ~50 active memories
-- Warm tier: ~200 memories
-- Cold tier: Unlimited
-- Automatic tier management based on usage
+- **Search** - type in the **Search mementos...** box to match summary, type, tier, tags and content
+- **Create** - fill in the new row at the top of the table (type, tier, weight, summary, tags) and save it. A notebook must be open to create a memento.
+- **Edit** - change a memento's weight (0 to 1000), summary, tier, or tags in the table, then use the save icon
+- **Delete** - delete one memento, or use **Delete All** to remove all of them
+- **Export CSV** - download your mementos as a CSV file
+- **Import Memories** - paste memories from OpenAI, one per line. Each line becomes a separate memento tagged "imported" and "openai".
 
-### Privacy & Security
-- Mementos are private to your account
-- End-to-end encrypted storage
-- Never shared between users
-- Full export/delete capabilities
+### Privacy
 
-## Best Practices
-
-### Maximize Memento Value
-
-1. **Be Explicit**: When making important decisions, state them clearly
-2. **Provide Context**: Include why decisions were made
-3. **Use Consistent Terms**: Helps with memory association
-4. **Review Periodically**: Check and update memories as needed
-
-### When to Create Manual Mementos
-
-Create manual memories for:
-- Project specifications
-- Personal preferences
-- Team decisions
-- Important URLs or credentials (encrypted)
-- Custom instructions for the AI
-
-### Memory Hygiene
-
-Regularly:
-- Review hot tier memories
-- Archive outdated information
-- Update changed details
-- Remove duplicate memories
-
-## Advanced Features
-
-### Smart Tagging
-Mementos are automatically tagged with:
-- Topic categories (#project, #personal, #technical)
-- Entities mentioned (@john, @company-name)
-- Technologies (#react, #python, #aws)
-- Time references (#deadline, #milestone)
-
-### Relevance Scoring
-Each memory receives a score (0-10) based on:
-- Explicit importance markers
-- Frequency of related topics
-- User interaction patterns
-- Recency and context
-
-### Cross-Session Learning
-Mementos enable:
-- Continuity across sessions
-- Pattern recognition
-- Preference learning
-- Context accumulation
-
-## Use Cases
-
-### Project Management
-- Track decisions across long projects
-- Remember team member preferences
-- Maintain context between meetings
-- Document evolving requirements
-
-### Learning & Research
-- Build knowledge incrementally
-- Connect insights across topics
-- Track learning progress
-- Create personal knowledge base
-
-### Personal Assistant
-- Remember your preferences
-- Track important dates
-- Maintain to-do context
-- Store quick references
-
-### Technical Documentation
-- Capture code patterns
-- Remember API details
-- Track bug solutions
-- Document system configurations
-
-## Integration with Other Features
-
-### With Quest Master
-- Quest results saved as memories
-- Context carried between quests
-- Learning from quest patterns
-
-### With Projects
-- Project-specific memory contexts
-- Shared team memories (coming soon)
-- Project documentation building
-
-### With Knowledge Base
-- Memories reference uploaded documents
-- Automatic linking between memories and files
-- Enhanced context understanding
-
-## Tips for Effective Use
-
-1. **Trust the System**: Let automatic capture work
-2. **Be Descriptive**: Clear communication helps memory creation
-3. **Use Natural Language**: No special syntax required
-4. **Iterate**: Memories improve with use
-5. **Provide Feedback**: Correct inaccurate memories
-
-## Memory Commands
-
-While Mementos work automatically, you can use phrases like:
-- "Remember that..." - Explicit memory creation
-- "What do you remember about..." - Memory recall
-- "Update the memory about..." - Memory modification
-- "Forget about..." - Memory deletion
-- "Show me memories about..." - Memory search
-
-## Future Enhancements
-
-- **Shared Team Memories**: Collaborative memory spaces
-- **Memory Templates**: Structured memory formats
-- **External Integration**: Sync with other tools
-- **Advanced Analytics**: Memory usage insights
-- **Voice Memories**: Audio note support
-
----
+- Mementos belong to your account, and the API returns only your own
+- **Delete All** permanently removes all of your mementos
 
 ## Related Features
 
 - [Notebooks](./notebooks.md) - Where memories are created
 - [Profile & Settings](./profile-settings.md) - Manage your mementos
-- [Quest Master](./quest-master.md) - Quest results saved as memories
-- [Knowledge Management](./knowledge-management.md) - Link memories to documents
+- [Knowledge Management](./knowledge-management.md) - Your document knowledge base

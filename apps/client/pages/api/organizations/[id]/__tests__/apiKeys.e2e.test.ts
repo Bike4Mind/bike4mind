@@ -409,7 +409,6 @@ describe('org-owned API keys', () => {
   it('accepts an entitlement-gated scope once the org is entitled to it', async () => {
     const { creator, orgId } = await seedOrg();
     resolveOrgScopeAccess.mockResolvedValueOnce({
-      hasOptiAccess: true,
       hasOverwatchAccess: true,
       hearthEnabled: true,
       bypass: false,

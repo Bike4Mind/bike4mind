@@ -10,8 +10,9 @@
  *   --apply           delete; without it this is a dry run that only reports counts and bytes
  * With neither --versions nor --backups, both passes run.
  *
- * On a stage with ENABLE_BUCKET_VERSIONING on, a delete only adds a delete marker: the bytes go
- * when the bucket's noncurrent-version lifecycle rule expires them (infra/buckets.ts), not now.
+ * On a versioned files bucket (production, dev, or ENABLE_BUCKET_VERSIONING), a delete only adds a
+ * delete marker: the bytes go when the bucket's noncurrent-version lifecycle rule expires them
+ * (infra/buckets.ts), not now.
  *
  * Usage (inside an SST shell so the Mongo URI and bucket resolve; dry run first):
  *   npx sst shell --stage <stage> pnpm --filter @bike4mind/scripts sweep:orphaned-storage

@@ -29,6 +29,7 @@ import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/Dat
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
 import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '../billing/userLimitEvents';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
@@ -69,6 +70,7 @@ import { premiumWorkspaceSessionSettings } from '../premium-generated/premiumWor
 import { buildMcpEnvVariables } from './mcpEnv';
 import { LLMEvents, ModerationEvents, TelemetryEvents } from './eventBus';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
+import { lakeSpaceMembership } from '../dataLakes/lakeSpaceMembership';
 
 /**
  * Publish telemetry alert events to EventBridge for async processing.
@@ -155,12 +157,14 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       fabfilechunks: fabFileChunkRepository,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       mementos: mementoRepository,
       projects: projectRepository,
       organizations: organizationRepository,
       spendFreezes: spendFreezeRepository,
       userApiKeys: userApiKeyRepository,
+      keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
       recordLimitEvent: recordUserLimitEvent,

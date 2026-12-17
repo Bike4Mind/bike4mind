@@ -1,6 +1,7 @@
 import type { IDataLakeAccessGrantRepository, IDataLakeDocument, IDataLakeRepository } from '@bike4mind/common';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, type ManageActor } from './manageRule';
+import { isPlatformLake } from './assertLakeAccess';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -40,7 +41,8 @@ export const demoteDataLake = async (
   }
 
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  // A curator passes canManageLake, but a platform lake is pulled by an admin only.
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to demote this data lake');
   }
 

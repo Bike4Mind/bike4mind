@@ -42,6 +42,7 @@ import { registerTelemetryCleanup } from './telemetryCleanup';
 import { registerSignupIpRetention } from './signupIpRetention';
 import { registerApiKeyBaselineCalculation } from './apiKeyBaselineCalculation';
 import { registerApiKeyExpiryReminder } from './apiKeyExpiryReminder';
+import { registerLakeDigest } from './lakeDigest';
 import { registerLakeInconsistencySweep } from './lakeInconsistencySweep';
 import { registerCreditLotSweep } from './creditLotSweep';
 import { registerSpendReconciliation } from './spendReconciliation';
@@ -165,6 +166,7 @@ async function main() {
   registerSignupIpRetention(worker);
   registerApiKeyBaselineCalculation(worker);
   registerApiKeyExpiryReminder(worker);
+  registerLakeDigest(worker);
   registerLakeInconsistencySweep(worker);
   registerCreditLotSweep(worker);
   registerSpendReconciliation(worker);

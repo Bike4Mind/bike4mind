@@ -237,6 +237,7 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
       'For SAML, enter Entry Point (SSO URL), Issuer and Certificate. For Okta, enter Audience (Okta Domain), Client ID and Client Secret.',
       'Open a row menu for View SP metadata (SAML only, gives the ACS URL and Entity ID for the identity provider side), Edit provider or Delete provider.',
       'To stop a provider without losing its setup, edit it and turn Active off. Deleting asks you to type the provider name and cannot be undone.',
+      'Adding or editing a provider needs full admin access; deleting needs Manage settings. The Manage identity permission (identity:manage) can view providers.',
     ],
     keywords: ['sso', 'saml', 'okta', 'single sign-on', 'login providers', 'email domain', 'sp metadata'],
   },

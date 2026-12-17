@@ -12,7 +12,6 @@ import { SendMessageOptions } from '@client/app/utils/llm';
 export type UserPromptProps = {
   prompt: string;
   messageFiles: IFabFileDocument[];
-  search?: string;
   onEdit?: (prompt: string) => void;
   onSendMessage: PromptReplyProps['onSendMessage'];
   messageId?: string;
@@ -47,10 +46,16 @@ export interface PromptReplyProps {
   };
   onSendMessage: (message: Partial<IChatHistoryItemDocument>, options: SendMessageOptions) => Promise<void>;
   showSyntaxHighlight?: boolean;
-  search?: string;
   isExpandable?: boolean;
   messageId?: string;
   onEdit?: (newReply: string) => void;
+  /**
+   * One answer among several in a Research Mode comparison, keyed by a synthetic id: folds its
+   * thinking and leaves out the per-turn accessories and actions that would act on that id.
+   */
+  comparisonCard?: boolean;
+  /** Prefixes footnote ids instead of the message id, for a second copy of a reply on the same page. */
+  footnoteScope?: string;
 }
 
 export interface ReplyContainerProps {
@@ -66,7 +71,6 @@ export interface ReplyContainerProps {
   generationJobs?: GenerationJobRef[];
   /** Audio tracks a tool generated this turn (audio_generation, or a pre-job music turn), rendered as inline players. */
   audio?: string[];
-  search?: string;
   isExpandable?: boolean;
   completed?: boolean;
   /** True once the turn is finished, whether it completed or was stopped. */
@@ -112,6 +116,8 @@ export interface ReplyContainerProps {
   jupyterNotebook?: IChatHistoryItem['jupyterNotebook'];
   /** The notebook JSON content (from generate_jupyter_notebook tool) */
   notebookContent?: string;
+  comparisonCard?: boolean;
+  footnoteScope?: string;
 }
 
 export interface CopyCodeButtonProps {

@@ -3,8 +3,10 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
+  DirectorStepsSchema,
   StudioBrandKitSchema,
   StudioCompositionBriefSchema,
+  type DirectorSteps,
   type GenerationJobState,
   type StudioBrandKit,
   type StudioCompositionBrief,
@@ -22,6 +24,7 @@ import {
   type StudioCompositionResponse,
   type StudioFileMediaKind,
 } from '@bike4mind/common';
+import type { DirectLocalSteps, DirectPricing, DirectStepModes } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -191,12 +194,72 @@ export interface ProductionsApi extends ProductionsPlanningApi {
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
+  /** Downloads a finished render if needed and shows it in the file manager. */
+  reveal(ref: ProductionFileRef): Promise<ProductionsResult<null>>;
 }
 
 export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending', 'running', 'storing'];
 
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+// Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+const directStepModeSchema = z.enum(['local', 'cloud']).optional();
+export const directStepModesSchema = z
+  .object({
+    images: directStepModeSchema,
+    clips: directStepModeSchema,
+    voiceover: directStepModeSchema,
+    music: directStepModeSchema,
+    soundEffects: directStepModeSchema,
+  })
+  .strict();
+
+export const productionDirectRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().min(1).max(1000),
+    steps: DirectorStepsSchema.optional(),
+    productFileId: productionIdSchema.optional(),
+    /** Saved on this computer for the production; absent leaves the saved choice alone. */
+    modes: directStepModesSchema.optional(),
+    productFileIds: z.array(productionIdSchema).max(20).optional(),
+    contextFileIds: z.array(productionIdSchema).max(50).optional(),
+  })
+  .strict();
+export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
+
+export interface DirectedSessionRef {
+  sessionId: string;
+  title: string;
+}
+
+export interface ProductionDirectState {
+  /** The newest unarchived session already directing this production, to offer to continue. */
+  session: DirectedSessionRef | null;
+  /** The saved brief, to start the dialog from. */
+  brief: string;
+  template: StudioCompositionTemplate;
+  durationMs?: number;
+  /** The saved step choices; an unset step is on. */
+  steps: DirectorSteps;
+  pricing: DirectPricing;
+  /** The saved local/cloud choice per step; an unset step runs in the cloud. */
+  modes?: DirectStepModes;
+  /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
+  local?: DirectLocalSteps;
+}
+
+export interface ProductionDirectStart {
+  sessionId: string;
+  /** The first turn to send, built as the web Direct launch builds it. */
+  prompt: string;
+}
+
+export interface ProductionDirectApi {
+  state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
+  start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+}
 
 // Brief, brand kit and the Library image picker.
 
@@ -231,6 +294,37 @@ export interface ProductionsPlanningApi {
   libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
   /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+  /** Picks a PNG, JPEG or WebP in the native dialog and uploads it to Files; null when cancelled. */
+  uploadImage?(): Promise<ProductionsResult<ProductionUploadedImage | null>>;
+  /**
+   * Product context: with no `paths` opens one native dialog for files and folders, else adds the dropped paths.
+   * Files upload to Files; a folder becomes the production's linked folder. Null when the dialog is cancelled.
+   */
+  addContext?(request: ProductionContextRequest): Promise<ProductionsResult<ProductionContextAdded | null>>;
+  /** Unlinks the production's linked folder. */
+  clearLinkedFolder?(ref: ProductionRef): Promise<ProductionsResult<null>>;
+  /** The production's linked folder, or null. */
+  linkedFolder?(ref: ProductionRef): Promise<ProductionsResult<string | null>>;
+}
+
+export const productionContextRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    paths: z.array(z.string().min(1).max(4096)).max(50, 'Add up to 50 files or folders at a time.').optional(),
+  })
+  .strict();
+export type ProductionContextRequest = z.infer<typeof productionContextRequestSchema>;
+
+export interface ProductionContextAdded {
+  files: Array<{ fileId: string; name: string; image: boolean }>;
+  /** The folder now linked to the production, when one was picked. */
+  folder: string | null;
+  skipped: Array<{ name: string; reason: string }>;
+}
+
+export interface ProductionUploadedImage {
+  fileId: string;
+  name: string;
 }
 
 /* --- Shots board and timeline editing --- */
@@ -287,4 +381,10 @@ export interface ProductionsEditingApi {
   /** A Library file a clip or take uses, cached locally for preview (for the app run). */
   asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
   speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+  /** A director tool call changed a production outside the editor; returns the unsubscribe. */
+  onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;
+}
+
+export interface ProductionChangedEvent {
+  id: string;
 }

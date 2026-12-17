@@ -1,3 +1,4 @@
+import { grantPackageUserTags } from '@bike4mind/common';
 import {
   grantPackageRepository,
   packageInviterAssignmentRepository,
@@ -25,7 +26,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
     )
     .map(({ assignment, pkg, pendingCount }) => ({
       id: assignment.id,
-      package: { id: pkg!.id, name: pkg!.name, tags: pkg!.tags ?? [] },
+      package: { id: pkg!.id, name: pkg!.name, tags: grantPackageUserTags(pkg!) },
       pendingCap: assignment.pendingCap,
       pendingCount,
     }));

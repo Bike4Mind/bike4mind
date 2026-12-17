@@ -13,7 +13,7 @@ chat's attachments. Today's behavior, both driven by the same
 - Chat-embedded surface (`DataLakeChatSurface`, passes `chatEmbedded`): click
   attaches the file to the session workbench AND opens the KnowledgeViewer
   split (`setSessionLayout({ layout: 'vertical', ... })`).
-- External-chat hosts (chatSlot without `chatEmbedded`, e.g. the OptiHashi
+- External-chat hosts (chatSlot without `chatEmbedded`, e.g. an overlay-provided
   surface): click attaches to the workbench and shows a toast; no viewer opens.
 
 The attach exists because the KnowledgeViewer builds its tabs from the

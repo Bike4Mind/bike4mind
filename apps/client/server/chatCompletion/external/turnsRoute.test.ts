@@ -34,6 +34,9 @@ vi.mock('@bike4mind/database', () => ({
     tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: db.updateUser } }));
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
 
 const resolveUserRateLimitPerMin = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin }));
@@ -64,6 +67,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   },
   SQSService: class {},
 }));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
@@ -107,11 +111,14 @@ vi.mock('@server/queueHandlers/questProcessor', () => ({
 }));
 const handleQuestProcessingFailure = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../internal/route', () => ({ handleQuestProcessingFailure }));
+const recordRequestFeatureAttempt = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@server/analytics/featureOperationAttempt', () => ({ recordRequestFeatureAttempt }));
 vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResolvedValue(undefined) }));
 
 import {
   ApiKeyScope,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  CLIENT_UNLIMITED_HISTORY_VALUE,
   FILE_READ_TOOL_NAMES,
   NotFoundError,
   SessionTurnStreamEventSchema,
@@ -120,6 +127,7 @@ import {
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
 const SESSION_ID = 'a'.repeat(24);
@@ -302,6 +310,185 @@ describe('POST /api/v1/turns', () => {
     });
   });
 
+  it.each([
+    { capabilities: {}, viaKey: false, tools: [] },
+    { capabilities: { desktop_shell: true }, viaKey: false, tools: ['desktop_shell'] },
+    {
+      capabilities: { desktop_shell: true, desktop_directory: true },
+      viaKey: false,
+      tools: ['desktop_shell', 'request_directory'],
+    },
+    { capabilities: { desktop_shell: true, desktop_directory: true }, viaKey: true, tools: [] },
+  ])(
+    'offers desktop tools $tools for capabilities $capabilities and API key $viaKey',
+    async ({ capabilities, viaKey, tools }) => {
+      processQuest.mockResolvedValueOnce(undefined);
+      if (viaKey) {
+        db.findUser.mockResolvedValue({ id: USER.id });
+        resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      }
+      const res = await post({ ...VALID_BODY, ...capabilities });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const options = processQuest.mock.calls[0][2];
+      const desktopTools = (options.desktopTools ?? []) as Array<
+        (getSignal: () => undefined) => { toolSchema: { name: string } }
+      >;
+      expect(desktopTools.map(create => create(() => undefined).toolSchema.name)).toEqual(tools);
+    }
+  );
+
+  describe('composer options', () => {
+    const COMPOSER = {
+      questId: QUEST_ID,
+      historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+      messageOnlyFileIds: ['file-9'],
+      enableMementos: true,
+      tools: ['web_search'],
+      timezone: 'Asia/Manila',
+      projectId: 'project-1',
+      params: { temperature: 0.4 },
+    };
+
+    it('carries the web composer fields into the invoke body and the session lookup for a signed-in caller', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({
+        questId: QUEST_ID,
+        historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+        enableMementos: true,
+        tools: ['web_search'],
+        timezone: 'Asia/Manila',
+        projectId: 'project-1',
+        params: { model: 'claude-opus-4-8', temperature: 0.4 },
+      });
+      expect(body).not.toHaveProperty('messageOnlyFileIds');
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageOnlyFileIds: ['file-9'] }));
+    });
+
+    it('accepts a workbench over the public 100-file cap and uses it for the invoke body and the lookup', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+      const fabFileIds = Array.from({ length: 150 }, (_, index) => `fab-${index}`);
+
+      const res = await post({ ...VALID_BODY, fab_file_ids: ['ignored'], composer: { fabFileIds } });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.fabFileIds).toEqual(fabFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ fabFileIds }));
+    });
+
+    it('still caps the public fab_file_ids at 100', async () => {
+      const res = await post({
+        ...VALID_BODY,
+        fab_file_ids: Array.from({ length: 101 }, (_, index) => `fab-${index}`),
+      });
+
+      expect(res.status).toBe(422);
+    });
+
+    it('keeps the request model and top-level params over the composer params', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({
+        ...VALID_BODY,
+        temperature: 1,
+        composer: { params: { temperature: 0.4, model: 'other-model', top_p: 0.5 } },
+      });
+      await res.text();
+
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body.params).toEqual({ model: 'claude-opus-4-8', temperature: 1, top_p: 0.5 });
+    });
+
+    it('records the chat attempt for a composer turn only', async () => {
+      processQuest.mockResolvedValue(undefined);
+
+      await (await post(VALID_BODY)).text();
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(recordRequestFeatureAttempt).toHaveBeenCalledWith(expect.objectContaining({ user: USER }), {
+        feature: 'chat',
+        operationId: QUEST_ID,
+        outcomeSource: 'quest',
+      });
+    });
+
+    it('refuses an API key that sends composer options with a JSON 403 before anything runs', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('does not record a chat attempt for the refused API key', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+    });
+
+    it('refuses an API key with 403 even when its composer object is malformed', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(403);
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+    });
+
+    it('answers a malformed composer object from a signed-in caller with 422 before any session lookup', async () => {
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(422);
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it.each([null, [], 'text'])('answers a non-object composer (%j) with 422', async composer => {
+      const res = await post({ ...VALID_BODY, composer });
+
+      expect(res.status).toBe(422);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { label: 'public attachments', composer: { enableMementos: false }, messageFileIds: ['public-1'] },
+      { label: 'composer attachments', composer: { messageFileIds: ['composer-1'] }, messageFileIds: ['composer-1'] },
+      { label: 'an explicitly empty composer list', composer: { messageFileIds: [] }, messageFileIds: [] },
+    ])('uses $label for both the invoke body and lookup', async ({ composer, messageFileIds }) => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, message_file_ids: ['public-1'], composer });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.messageFileIds).toEqual(messageFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageFileIds }));
+    });
+
+    it('still refuses the reserved unlimited mark on the public history_count', async () => {
+      const res = await post({ ...VALID_BODY, history_count: CLIENT_UNLIMITED_HISTORY_VALUE });
+
+      expect(res.status).toBe(422);
+    });
+  });
+
   it('keeps the turn running when the client disconnects', async () => {
     let finish: () => void = () => {};
     let sender: ClientFrameSender | undefined;
@@ -405,6 +592,20 @@ describe('POST /api/v1/turns', () => {
     expect(invoke.fn).toHaveBeenCalledWith(
       expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'key-1', adminRoleWithheld: true })
     );
+  });
+
+  it('resolves the billing organization against a request that still carries the transport and the caller', async () => {
+    const res = await post({ ...VALID_BODY, organization_id: 'c'.repeat(24) });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    const [billingReq, requestedOrgId] = vi.mocked(resolveRequestBillingOrgId).mock.calls[0];
+    expect(requestedOrgId).toBe('c'.repeat(24));
+    expect(billingReq).toMatchObject({
+      user: USER,
+      url: '/api/v1/turns',
+      headers: expect.objectContaining({ authorization: 'Bearer token' }),
+    });
   });
 
   it('answers an API key whose owner no longer exists with a JSON 401', async () => {

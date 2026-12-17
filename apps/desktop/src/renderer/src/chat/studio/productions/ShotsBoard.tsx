@@ -1,14 +1,15 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
+import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ProductionAction, StudioShot, StudioTimeline } from '@bike4mind/common';
 import type { ProductionAsset } from '@shared/productions';
-import { ArrowUpIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
+import { ArrowUpIcon, CloseIcon, PlusIcon, SparkIcon, SpeakerIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import {
   addShot,
@@ -36,6 +37,7 @@ function CommitText({
   disabled,
   testId,
   onCommit,
+  startDecorator,
 }: {
   value: string;
   label: string;
@@ -44,6 +46,7 @@ function CommitText({
   disabled: boolean;
   testId: string;
   onCommit: (value: string) => void;
+  startDecorator?: ReactNode;
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -68,6 +71,7 @@ function CommitText({
   ) : (
     <Input
       {...shared}
+      startDecorator={startDecorator}
       onKeyDown={event => {
         if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
       }}
@@ -192,6 +196,25 @@ const ShotRow = memo(function ShotRow({
           >
             <ArrowUpIcon />
           </IconButton>
+          {shot.chosenFileId && shot.fileIds.length > 1 && (
+            <Tooltip title="Drop this take" size="sm">
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="neutral"
+                aria-label="Drop this take"
+                disabled={disabled}
+                onClick={() => {
+                  const chosen = shot.chosenFileId;
+                  if (chosen) onEdit(shots => removeTake(shots, shot.id, chosen));
+                }}
+                sx={{ color: studioColor('text-muted') }}
+                data-testid={`${testId}-drop-take-btn`}
+              >
+                <CloseIcon />
+              </IconButton>
+            </Tooltip>
+          )}
         </Stack>
       </Stack>
       <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
@@ -255,7 +278,12 @@ const ShotRow = memo(function ShotRow({
         <CommitText
           value={shot.voiceLine ?? ''}
           label="Voice line"
-          placeholder="Voice line (optional)"
+          placeholder="What is said over this shot (optional)"
+          startDecorator={
+            <Box component="span" sx={{ display: 'inline-flex', color: studioColor('text-muted') }} title="Voice line">
+              <SpeakerIcon />
+            </Box>
+          }
           disabled={disabled}
           testId={`${testId}-voice-line-input`}
           onCommit={voiceLine => patch({ voiceLine })}
@@ -264,6 +292,7 @@ const ShotRow = memo(function ShotRow({
           <Button
             size="sm"
             variant="soft"
+            color="neutral"
             startDecorator={<PlusIcon />}
             loading={isRunning('regenerate_shot')}
             disabled={actionDisabled || !shot.prompt}
@@ -277,6 +306,7 @@ const ShotRow = memo(function ShotRow({
             size="sm"
             variant="soft"
             color="neutral"
+            startDecorator={<SparkIcon />}
             loading={isRunning('animate_shot')}
             disabled={actionDisabled || !shot.chosenFileId}
             title={shot.chosenFileId ? actionsBlocked : 'Choose a take first'}
@@ -285,21 +315,6 @@ const ShotRow = memo(function ShotRow({
           >
             {shot.clipFileId ? 'Animate again' : 'Animate'}
           </Button>
-          {shot.chosenFileId && shot.fileIds.length > 1 && (
-            <Button
-              size="sm"
-              variant="plain"
-              color="neutral"
-              disabled={disabled}
-              onClick={() => {
-                const chosen = shot.chosenFileId;
-                if (chosen) onEdit(shots => removeTake(shots, shot.id, chosen));
-              }}
-              data-testid={`${testId}-drop-take-btn`}
-            >
-              Drop this take
-            </Button>
-          )}
         </Stack>
       </Stack>
     </Stack>

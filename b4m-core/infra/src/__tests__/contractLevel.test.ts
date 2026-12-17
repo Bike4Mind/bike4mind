@@ -14,6 +14,14 @@ describe('assertContractLevels', () => {
     expect(() => assertContractLevels([REQUIRED_CONTRACT_LEVEL, 5])).not.toThrow();
   });
 
+  it('requires level 3 by default', () => {
+    expect(REQUIRED_CONTRACT_LEVEL).toBe(3);
+    expect(() => assertContractLevels([3])).not.toThrow();
+    expect(() => assertContractLevels([2])).toThrow(
+      /1 contributed package\(s\) at level\(s\) 2 predate contract level 3/
+    );
+  });
+
   it('counts every level below the requirement', () => {
     expect(() => assertContractLevels([1, 2, 3], 3)).toThrow(/2 contributed package\(s\) at level\(s\) 1, 2 predate/);
   });

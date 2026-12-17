@@ -1,4 +1,5 @@
-import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import type { ToolContext } from './context';
 import { jobTools } from './jobs/tools';
 import type { Prompt } from './prompt';
@@ -7,12 +8,22 @@ import { fail } from './results';
 import type { Tool } from './tool';
 import type { ToolsetId } from './toolsets';
 import { aboutTools } from './toolsets/about';
+import { agentTools } from './toolsets/agents';
+import { bobTools } from './toolsets/bob';
 import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
 import { chatTools } from './toolsets/chat';
 import { generateTools } from './toolsets/generate';
-import { liveArtifactTools } from './toolsets/liveArtifacts';
+import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
+import { skillTools } from './toolsets/skills';
+import { artifactWriteTools } from './toolsets/artifactsWrite';
+import { createTools } from './toolsets/create';
+import { fileTools } from './toolsets/files';
+import { functionTools } from './toolsets/functions';
+import { notebookAdminTools } from './toolsets/notebookAdmin';
+import { projectTools } from './toolsets/projects';
+import { researchTools } from './toolsets/research';
 
 /** Every tool the package ships. Add a toolset's tools here. */
 export const ALL_TOOLS: readonly Tool[] = [
@@ -24,33 +35,61 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...lakeTools,
   ...liveArtifactTools,
   ...notebookTools,
+  ...skillTools,
+  ...artifactWriteTools,
+  ...createTools,
+  ...fileTools,
+  ...functionTools,
+  ...notebookAdminTools,
+  ...projectTools,
+  ...researchTools,
+  ...agentTools,
+  ...bobTools,
 ];
-export const ALL_RESOURCES: readonly Resource[] = [...notebookResources];
-export const ALL_PROMPTS: readonly Prompt[] = [...notebookPrompts];
+export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
+export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
 
 interface Gated {
   name: string;
   toolset: ToolsetId;
   scope: string | null;
+  alsoScopes?: readonly string[];
+  stdioAlternateScopes?: readonly string[];
+  hosted?: false;
 }
 
-/** What `ctx` may see: toolset first, then scope, sorted by name. Pure, so listing is deterministic. */
-export function selectGated<T extends Gated>(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, items: readonly T[]): T[] {
+/** The parts of a ToolContext gating reads. `kind` absent counts as hosted, so a stdio-only item never leaks. */
+export type GateContext = Pick<ToolContext, 'toolsets' | 'scopes'> & { kind?: ToolContext['kind'] };
+
+/** What `ctx` may see: transport, toolset, then scope, sorted by name. Pure, so listing is deterministic. */
+export function selectGated<T extends Gated>(ctx: GateContext, items: readonly T[]): T[] {
   const scopes = ctx.scopes;
+  const accepted = (tool: T) => [
+    tool.scope,
+    ...(tool.alsoScopes ?? []),
+    ...(ctx.kind === 'stdio' ? (tool.stdioAlternateScopes ?? []) : []),
+  ];
   return items
+    .filter(t => t.hosted !== false || ctx.kind === 'stdio')
     .filter(t => ctx.toolsets.has(t.toolset))
-    .filter(t => t.scope === null || scopes === 'all' || scopes.includes(t.scope))
+    .filter(t => t.scope === null || scopes === 'all' || accepted(t).some(s => s !== null && scopes.includes(s)))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-export function selectTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
+export function selectTools(ctx: GateContext, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
   return selectGated(ctx, tools);
 }
 
 /** Tools in enabled toolsets that the credential's scopes keep it from seeing. */
-export function hiddenTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
+export function hiddenTools(ctx: GateContext, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
   const visible = new Set(selectTools(ctx, tools));
-  return selectTools({ toolsets: ctx.toolsets, scopes: 'all' }, tools).filter(tool => !visible.has(tool));
+  return selectTools({ ...ctx, scopes: 'all' }, tools).filter(tool => !visible.has(tool));
+}
+
+/** Toolsets whose every tool is read-only, derived from the annotations so a new write tool cannot slip in. */
+export function readOnlyToolsets(tools: readonly Tool[] = ALL_TOOLS): ToolsetId[] {
+  const writes = new Set(tools.filter(t => !t.annotations.readOnlyHint).map(t => t.toolset));
+  return [...new Set(tools.map(t => t.toolset))].filter(id => !writes.has(id)).sort();
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -59,29 +98,59 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  * Registers the tools `ctx` allows on `server` and returns their names. On stdio a tool's `stdioAliases` are
  * registered too, under the same handler, so configs written for the old CLI server keep working.
  */
-export function registerBike4MindTools(server: McpServer, ctx: ToolContext): string[] {
+export function registerBike4MindTools(
+  server: McpServer,
+  ctx: ToolContext,
+  tools: readonly Tool[] = ALL_TOOLS
+): string[] {
   const names: string[] = [];
-  for (const tool of selectTools(ctx)) {
-    const aliases = ctx.kind === 'stdio' ? (tool.stdioAliases ?? []) : [];
-    for (const name of [tool.name, ...aliases]) {
-      server.registerTool(
-        name,
-        {
-          title: tool.title,
-          description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
-          inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema,
-          annotations: tool.annotations,
-        },
-        async args => {
-          try {
-            return await tool.handler(args as Record<string, unknown>, ctx);
-          } catch (error) {
-            return fail(`${name} failed: ${errorText(error)}`);
-          }
+  const register = (
+    name: string,
+    tool: Tool,
+    inputSchema: z.ZodRawShape,
+    toArgs: (args: unknown) => unknown,
+    handler: Tool['handler'] = tool.handler
+  ) => {
+    server.registerTool(
+      name,
+      {
+        title: tool.title,
+        description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
+        inputSchema: z.object(inputSchema),
+        outputSchema: z.object(tool.outputSchema),
+        annotations: tool.annotations,
+      },
+      async (args: Record<string, unknown>) => {
+        try {
+          return await handler(toArgs(args) as Record<string, unknown>, ctx);
+        } catch (error) {
+          return fail(`${name} failed: ${errorText(error)}`);
         }
-      );
-      names.push(name);
+      }
+    );
+    names.push(name);
+  };
+
+  for (const tool of selectTools(ctx, tools)) {
+    const canonical = z.object(tool.inputSchema);
+    /** Maps old arguments, then parses them as the tool's own, so the handler only ever sees its own shape. */
+    const mapped = (mapArgs: (args: Record<string, unknown>) => Record<string, unknown>) => (args: unknown) => {
+      const parsed = canonical.safeParse(mapArgs(args as Record<string, unknown>));
+      if (!parsed.success) throw new Error(`use ${tool.name}: ${z.prettifyError(parsed.error)}`);
+      return parsed.data;
+    };
+    const legacy = ctx.kind === 'stdio' ? tool.stdioLegacyArgs : undefined;
+    if (legacy) {
+      register(tool.name, tool, { ...tool.inputSchema, ...legacy.inputSchema }, mapped(legacy.mapArgs));
+    } else {
+      register(tool.name, tool, tool.inputSchema, args => args);
+    }
+    for (const alias of ctx.kind === 'stdio' ? (tool.stdioAliases ?? []) : []) {
+      if (typeof alias === 'string') {
+        register(alias, tool, tool.inputSchema, args => args);
+        continue;
+      }
+      register(alias.name, tool, alias.inputSchema, mapped(alias.mapArgs), alias.handler);
     }
   }
   return names;

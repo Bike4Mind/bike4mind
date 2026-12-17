@@ -86,7 +86,8 @@ const ProductionEditorPage = ({
   }
   const chatOpen = chatSessionId !== null && !chatHidden;
   const run = useDirectRunProgress(chatSessionId, composition.data?.shots.length ?? 0);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportSignal, setExportSignal] = useState(0);
+  const showExport = () => setExportSignal(count => count + 1);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const readyToExport =
     !run.isActive && run.progress.steps.assemble.state === 'done' && run.executionId !== dismissedRunId;
@@ -104,16 +105,19 @@ const ProductionEditorPage = ({
 
   return (
     <StudioV2Frame area="productions" testId="production-editor-page">
-      <Button
-        component={Link}
-        to="/studio/productions"
-        size="sm"
-        variant="plain"
-        sx={{ alignSelf: 'flex-start' }}
-        data-testid="production-back-link"
-      >
-        All productions
-      </Button>
+      {/* Once the editor shows, its header carries the way back. */}
+      {(composition.isPending || composition.isError || !isReady) && (
+        <Button
+          component={Link}
+          to="/studio/productions"
+          size="sm"
+          variant="plain"
+          sx={{ alignSelf: 'flex-start' }}
+          data-testid="production-back-link"
+        >
+          All productions
+        </Button>
+      )}
       {chatSessionId && !chatOpen && (
         <Button
           size="sm"
@@ -143,7 +147,7 @@ const ProductionEditorPage = ({
             {readyToExport && (
               <ReadyToExportBanner
                 timeline={composition.data.timeline}
-                onExport={() => setExportOpen(true)}
+                onExport={showExport}
                 onDismiss={() => setDismissedRunId(run.executionId)}
               />
             )}
@@ -153,8 +157,7 @@ const ProductionEditorPage = ({
                 key={`${composition.data.id}:${editorMount}`}
                 composition={composition.data}
                 locked={isLocked}
-                exportOpen={exportOpen}
-                onExportOpenChange={setExportOpen}
+                exportSignal={exportSignal}
               />
             </ProductionActionsContext.Provider>
           </Box>
@@ -165,7 +168,7 @@ const ProductionEditorPage = ({
               composition={composition.data}
               progress={run.progress}
               isRunning={run.isActive}
-              onExport={() => setExportOpen(true)}
+              onExport={showExport}
               onClose={closeDirectChat}
             />
           )}

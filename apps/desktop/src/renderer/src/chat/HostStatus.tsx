@@ -50,9 +50,12 @@ export function HostErrorDetail({
   route,
   testId,
   title,
+  color = 'danger',
 }: {
   failure: HostConnectFailure | HostInstallFailure;
   hostKind?: HostEntry['kind'];
+  /** `warning` for a failure Desktop is still retrying past, `danger` for one that stopped it. */
+  color?: 'danger' | 'warning';
   /** Replaces failureTitle's, for a failure whose kind alone does not say what was attempted. */
   title?: string;
   /** How the machine is reached; its ssh command is offered to reproduce the failure. */
@@ -63,7 +66,7 @@ export function HostErrorDetail({
   const command = route && failure.kind !== 'runtimeDownloadFailed' ? sshRouteCommand(route) : null;
   const nextStep = failureNextStep(failure, hostKind);
   return (
-    <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
+    <Sheet variant="soft" color={color} sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
         {title ?? failureTitle(failure, hostKind)}
       </Typography>

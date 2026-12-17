@@ -18,7 +18,11 @@
   "apps/client/pages/api/auth/unlink.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/business-links/import.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/cc-bridge/redeem.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/feedback/[id]/update.ts": { "b4m/require-update-validators": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/read.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/update.ts": {
+    "b4m/require-update-validators": { "count": 1 },
+    "b4m/no-raw-entity-response": { "count": 1 }
+  },
   "apps/client/pages/api/google-drive/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/disconnect.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/token.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -42,7 +46,6 @@
   "apps/client/server/services/publish/restorePublishedVersion.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/server/services/publish/shareLinks.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/artifacts/[id]/report.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/publish/serve/[...path].ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/view.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/skills/market/[id]/moderate.ts": { "b4m/require-update-validators": { "count": 6 } },
   "apps/client/pages/api/skills/market/[id]/rating.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -104,7 +107,6 @@
   "apps/workers/src/jobs/dataSyncerHandler.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/queueHandlers/accountExportLease.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/fabFileChunk.ts": { "b4m/require-update-validators": { "count": 5 } },
-  "apps/workers/src/queueHandlers/orgFeedbackSummary.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/whatsNewHighlights.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/moderationRescueSweep.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/objectCreated.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -168,7 +170,6 @@
   "packages/database/src/models/auth/ErasureRecordModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/IdentityProviderModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/OAuthAuthorizationCodeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "packages/database/src/models/auth/OAuthGrantModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/auth/OAuthRefreshTokenModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/auth/PasskeyChallengeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/PasskeyCredentialModel.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -737,11 +738,6 @@
     }
   },
   "apps/client/app/components/Session/PromptMetaInspector.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/Session/ResearchModeResponseDisplay.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -1428,10 +1424,7 @@
     }
   },
   "apps/client/pages/api/admin/context-telemetry/[id].ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/admin/create-user.ts": {
     "@typescript-eslint/no-explicit-any": {
@@ -1629,11 +1622,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/security-dashboard/cloud.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/admin/security-dashboard/web-owasp-ingest.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1
@@ -1642,16 +1630,6 @@
   "apps/client/pages/api/admin/security-dashboard/web.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1
-    }
-  },
-  "apps/client/pages/api/admin/security-scan-schedule/[scanType].ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
-  "apps/client/pages/api/admin/security-scan-schedule/__tests__/scanType.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
     }
   },
   "apps/client/pages/api/admin/slack-app/__tests__/create.test.ts": {
@@ -2067,11 +2045,8 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/chat.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+  "apps/client/server/chatCompletion/turns/chatTurnRoute.ts": {
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
     "b4m/no-raw-entity-response": {
@@ -2123,7 +2098,7 @@
   },
   "apps/client/pages/api/feedback/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 2
+      "count": 3
     }
   },
   "apps/client/pages/api/files/__tests__/getFabFileNameById.test.ts": {
@@ -2388,11 +2363,6 @@
   "apps/client/pages/api/oauth/device/__tests__/token.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
-    }
-  },
-  "apps/client/pages/api/oauth/grants/__tests__/[clientId].test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
     }
   },
   "apps/client/pages/api/oauth/grants/__tests__/index.test.ts": {
@@ -2710,7 +2680,7 @@
   },
   "apps/client/pages/api/research/agents/[id]/tasks/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/client/pages/api/research/agents/index.ts": {
@@ -3097,6 +3067,12 @@
   "apps/client/pages/api/websocket/__tests__/ticket.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
+    }
+  },
+  "apps/client/pages/api/work-items/index.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
+  "apps/client/pages/api/work-items/__tests__/workItems.test.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 5
     }
   },
   "apps/client/scripts/test-slack-search.ts": {
@@ -3725,11 +3701,6 @@
       "count": 1
     }
   },
-  "b4m-core/services/src/artifactService/list.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/artifactService/update.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
@@ -3973,11 +3944,6 @@
   "b4m-core/services/src/llm/tools/ToolValidator.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
-    }
-  },
-  "b4m-core/services/src/llm/tools/implementation/blogEdit/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "b4m-core/services/src/llm/tools/implementation/excelGeneration/index.characterization.test.ts": {
@@ -4628,7 +4594,7 @@
     }
   },
   "packages/database/src/models/auth/UserApiKeyModel.ts": {
-    "b4m/require-update-validators": { "count": 17 },
+    "b4m/require-update-validators": { "count": 16 },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }

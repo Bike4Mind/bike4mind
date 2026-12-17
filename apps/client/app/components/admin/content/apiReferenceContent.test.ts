@@ -50,19 +50,19 @@ describe('API reference scopes table', () => {
     }
   });
 
-  it('names no premium scope when built from the list offered without Opti access', () => {
-    expect(
-      getApiReferenceContent(
-        'https://b4m.test',
-        genericApiKeyScopesFor({
-          hasOptiAccess: false,
-          hasOverwatchAccess: false,
-          hearthEnabled: false,
-          bypass: false,
-          entitlements: new Set(),
-        })
-      )
-    ).not.toContain('optihashi:');
+  it('names no product scope when built from the list offered without product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
+      genericApiKeyScopesFor({
+        hasOverwatchAccess,
+        hearthEnabled: false,
+        bypass: false,
+        entitlements: new Set(),
+      });
+    const without = offered(false);
+    const premium = offered(true).filter(s => !without.some(w => w.value === s.value));
+    expect(premium.length).toBeGreaterThan(0);
+    const content = getApiReferenceContent('https://b4m.test', without);
+    for (const scope of premium) expect(content).not.toContain(scope.value);
   });
 
   it('escapes pipes so a description cannot split its table row', () => {
@@ -75,7 +75,7 @@ describe('API reference scopes table', () => {
 describe('API reference base URL', () => {
   it('uses the given origin in place of a placeholder host', () => {
     expect(API_REFERENCE_CONTENT).toContain('served from `https://b4m.test`');
-    expect(API_REFERENCE_CONTENT).toContain('curl -i -X POST https://b4m.test/api/chat');
+    expect(API_REFERENCE_CONTENT).toContain('curl -i -N -X POST https://b4m.test/api/v1/turns');
     expect(API_REFERENCE_CONTENT).not.toContain('https://your-deployment.example.com');
   });
 });

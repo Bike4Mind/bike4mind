@@ -60,7 +60,7 @@ const serwist = new Serwist({
 // the *response* URL - and a Response served from a cache (or any `respondWith`) has no
 // fragment. Serwist's `defaultCache` matches `/_next/static/**.js`, so if the SW answers
 // the worker-entrypoint fetch, the `#params=` config is stripped and the worker aborts
-// with "Uncaught Error: Missing worker bootstrap config" (breaks the OptiHashi solver race
+// with "Uncaught Error: Missing worker bootstrap config" (breaks the premium solver race
 // and the pyodide runner in prod, where the SW is active; dev has no SW so it works).
 //
 // Do NOT `respondWith` here - even a NetworkOnly response drops the fragment. Running
@@ -69,9 +69,18 @@ const serwist = new Serwist({
 // fragment. Registered BEFORE `serwist.addEventListeners()` so it runs first.
 //
 // The Turnstile, analytics and ad-pixel origins take the same exit (see bypassesServiceWorker).
+//
+// So do keepalive requests, sent while their page unloads (a temporary chat's DELETE on close, see
+// hooks/useCloseTemporaryChat.ts): the worker's re-fetch could be dropped with the page, while the
+// browser's own keepalive fetch outlives it.
 self.addEventListener('fetch', (event: FetchEvent) => {
   const dest = event.request.destination;
-  if (dest === 'worker' || dest === 'sharedworker' || bypassesServiceWorker(new URL(event.request.url))) {
+  if (
+    event.request.keepalive ||
+    dest === 'worker' ||
+    dest === 'sharedworker' ||
+    bypassesServiceWorker(new URL(event.request.url))
+  ) {
     event.stopImmediatePropagation();
   }
 });

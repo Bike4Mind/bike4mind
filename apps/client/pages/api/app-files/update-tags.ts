@@ -25,7 +25,7 @@ const handler = baseApi().patch(
       ? await AppFile.findOneAndUpdate(
           { _id: data.id, userId },
           { tags: data.tags, description: data.description },
-          { new: true }
+          { returnDocument: 'after' }
         )
       : null;
     if (updatedAppFile === null) throw new NotFoundError('App file not found');

@@ -1,3 +1,5 @@
+import type { Types } from 'mongoose';
+import { Permission } from '@bike4mind/common';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isRewardPartyBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
@@ -42,20 +44,20 @@ export async function hasQualifyingSocialParty(beneficiaryId: string, partyIds: 
 
 const PROJECT_BATCH = 100;
 
-type ProjectMembers = { _id: unknown; users?: Array<{ userId?: unknown; permissions?: string[] }> };
+type ProjectMembers = { _id: Types.ObjectId; users?: Array<{ userId?: unknown; permissions?: string[] }> };
 
 /**
  * hasQualifyingSocialParty over the read-access members of every live project `ownerId` owns,
  * walked in _id order PROJECT_BATCH projects at a time and stopping at the first qualifying member.
  */
 export async function hasQualifyingProjectCollaborator(ownerId: string): Promise<boolean> {
-  let after: unknown;
+  let after: Types.ObjectId | undefined;
   for (;;) {
     const projects = await Project.find(
       {
         userId: ownerId,
         deletedAt: null,
-        'users.permissions': 'read',
+        'users.permissions': Permission.read,
         ...(after === undefined ? {} : { _id: { $gt: after } }),
       },
       { 'users.userId': 1, 'users.permissions': 1 }

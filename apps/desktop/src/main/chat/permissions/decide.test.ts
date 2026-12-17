@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import type { ApprovalPrompt } from '../tools/types';
 import {
   askedParts,
   COVER,
@@ -9,8 +11,8 @@ import {
   type Effect,
   EFFECTS,
   MODE_TABLE,
-  settleJudge,
 } from './decide';
+import { isOutsideSandboxShell } from './decideCall';
 
 const MODES: readonly ChatApprovalMode[] = ['ask', 'auto', 'full'];
 
@@ -21,8 +23,7 @@ const part = (effects: readonly Effect[], extra: Partial<DecisionPart> = {}): De
   ...extra,
 });
 
-const run = (parts: DecisionPart[], extra: Partial<DecisionInput> = {}) =>
-  decide({ mode: 'auto', judge: 'ready', parts, ...extra });
+const run = (parts: DecisionPart[], extra: Partial<DecisionInput> = {}) => decide({ mode: 'auto', parts, ...extra });
 
 const allow = { list: 'allow', text: 'Bash(x:*)' } as const;
 
@@ -39,12 +40,12 @@ describe('the mode table', () => {
   });
 
   it('never loosens from Ask to Approve for me to Full access for an effect a mode may decide', () => {
-    const rank = { allow: 0, judge: 1, ask: 2, deny: 3 };
+    const rank = { allow: 0, ask: 1, deny: 2 };
     for (const effect of EFFECTS) {
       const row = MODE_TABLE[effect];
       expect(rank[row.ask]).toBeGreaterThanOrEqual(rank[row.auto]);
-      // The one effect Full access asks about that Approve for me may pass on to the judge.
-      if (effect !== 'unverifiable') expect(rank[row.auto]).toBeGreaterThanOrEqual(rank[row.full]);
+      // Full access never asks where Approve for me does not.
+      expect(rank[row.auto]).toBeGreaterThanOrEqual(rank[row.full]);
     }
   });
 
@@ -56,6 +57,36 @@ describe('the mode table', () => {
 });
 
 describe('the decider order', () => {
+  it('lets a saved outbound rule cover only the outbound effect', () => {
+    const outbound = part(['remote-write']);
+    expect(run([outbound], { mode: 'ask' }).verdict).toBe('ask');
+    expect(run([outbound]).verdict).toBe('allow');
+    expect(run([outbound], { mode: 'full' }).verdict).toBe('allow');
+    const permission = { mode: 'ask' as const, outboundWriteRule: OUTBOUND_WRITE_RULE };
+    expect(run([outbound], permission).verdict).toBe('allow');
+    expect(run([outbound, part(['escape'])], permission).verdict).toBe('ask');
+    expect(run([outbound, part(['protected'])], permission).verdict).toBe('ask');
+    expect(run([part(['remote-write'], { rule: { list: 'ask', text: 'Bash(gh:*)' } })], permission).verdict).toBe(
+      'ask'
+    );
+  });
+  it('lets the sandbox rule settle a sandbox escape only, never code written in this session', () => {
+    const permission = { sandboxEscapeRule: SANDBOX_ESCAPE_RULE };
+    for (const mode of MODES) {
+      expect(run([part(['escape'])], { ...permission, mode }).verdict).toBe('allow');
+    }
+    expect(run([part(['session-code-outside'])], permission).verdict).toBe('ask');
+    expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
+  });
+
+  it('offers the sandbox rule only on an escape whose script check did not fail', () => {
+    const prompt = (effects: Effect[], reasonCodes: string[] = []) =>
+      ({ effects, reasonCodes }) as unknown as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(false);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
+  });
+
   it('lets a deny rule beat everything, an ungated call included', () => {
     const deny = { list: 'deny', text: 'Bash(rm:*)' } as const;
     for (const effects of [[], ['read'], ['protected'], ['refused']] as Effect[][]) {
@@ -122,13 +153,13 @@ describe('the decider order', () => {
   });
 
   it('never remembers consent for a part marked once', () => {
-    expect(run([part(['guarded'], { allowance: 'exact', once: true })]).verdict).toBe('judge');
-    expect(run([part(['consent'], { allowance: 'exact', once: true })]).verdict).toBe('ask');
+    expect(run([part(['guarded'], { allowance: 'exact', once: true })]).verdict).toBe('allow');
+    expect(run([part(['protected'], { allowance: 'exact', once: true })]).verdict).toBe('ask');
   });
 
   it('reports an ungated call as such', () => {
     expect(run([part([])], { mode: 'ask' }).parts[0]).toMatchObject({ verdict: 'allow', step: 'ungated' });
-    expect(decide({ mode: 'ask', judge: 'off', parts: [] }).verdict).toBe('allow');
+    expect(decide({ mode: 'ask', parts: [] }).verdict).toBe('allow');
   });
 });
 
@@ -143,39 +174,90 @@ describe('the repeat-call guard', () => {
   });
 });
 
-describe('the judge', () => {
-  it('is asked only when nothing else already asks, and only in Approve for me', () => {
-    expect(run([part(['remote-write'])]).verdict).toBe('judge');
-    expect(run([part(['remote-write']), part(['consent'])]).verdict).toBe('ask');
-    expect(run([part(['remote-write'])], { mode: 'ask' }).verdict).toBe('ask');
-    expect(run([part(['unverifiable'])], { mode: 'full' }).verdict).toBe('ask');
-  });
-
-  it('fails closed when it is off, has no model, or its breaker is open', () => {
-    for (const judge of ['off', 'unavailable', 'tripped'] as const) {
-      expect(run([part(['remote-write'])], { judge }).parts[0]).toMatchObject({ verdict: 'ask', step: 'judge', judge });
+describe('Approve for me and Full access', () => {
+  it('runs every effect the floor and the sandbox do not hold, in both', () => {
+    for (const effect of [
+      'remote-write',
+      'secret-read',
+      'discard',
+      'foreign-code',
+      'guarded',
+      'unverifiable',
+      'consent',
+    ] as const) {
+      expect(run([part([effect])]).verdict).toBe('allow');
+      expect(run([part([effect])], { mode: 'full' }).verdict).toBe('allow');
+      expect(run([part([effect])], { mode: 'ask' }).verdict).toBe('ask');
     }
   });
 
-  it('runs the call on an allow and asks on anything else', () => {
-    const pending = run([part(['write']), part(['secret-read']), part(['discard'])]);
-    expect(pending.verdict).toBe('judge');
-    const allowed = settleJudge(pending, 'allow');
-    expect(allowed.verdict).toBe('allow');
-    expect(allowed.parts.map(each => each.step)).toEqual(['mode', 'judge', 'judge']);
-    for (const outcome of ['ask', 'failed'] as const) {
-      const asked = settleJudge(pending, outcome);
-      expect(asked.verdict).toBe('ask');
-      expect(askedParts(asked).map(each => each.effect)).toEqual(['secret-read', 'discard']);
+  it('asks in every mode for a write it cannot read outside a containing profile, which an exact answer or rule settles', () => {
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect(run([part(['unread-write'])], { mode }).parts[0]).toMatchObject({ verdict: 'ask', step: 'mode' });
+      expect(run([part(['unread-write'], { allowance: 'exact' })], { mode }).verdict).toBe('allow');
+      expect(run([part(['unread-write'], { rule: allow })], { mode }).verdict).toBe('allow');
+      for (const allowance of ['pattern', 'shape', 'folder'] as const) {
+        expect(run([part(['unread-write'], { allowance })], { mode }).verdict, allowance).toBe('ask');
+      }
+      expect(run([part(['unread-write'], { allowance: 'exact', once: true })], { mode }).verdict).toBe('ask');
+      expect(run([part(['unread-write'], { rule: { list: 'deny', text: 'Bash(x)' } })], { mode }).verdict).toBe('deny');
     }
-    expect(settleJudge(pending, 'failed').parts[1].judge).toBe('failed');
+    expect(MODE_TABLE['unread-write']).toEqual({ ask: 'ask', auto: 'ask', full: 'ask' });
+    expect(COVER['unread-write']).toEqual({ rule: true, wholeTool: true, allowances: ['exact'] });
   });
 
-  it('cannot turn an ask or a refusal into an allow', () => {
-    for (const effect of ['consent', 'escape', 'protected', 'irreversible', 'refused'] as const) {
-      const decision = run([part(['remote-write']), part([effect])]);
-      expect(settleJudge(decision, 'allow')).toBe(decision);
+  it('lets an allow rule for the whole tool settle a write it cannot read, and no other effect', () => {
+    const toolRule = { list: 'allow' as const, text: 'Bash(*)' };
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect(run([part(['unread-write'], { toolRule })], { mode }).parts[0]).toMatchObject({
+        verdict: 'allow',
+        step: 'allow-rule',
+        rule: 'Bash(*)',
+      });
     }
+    expect(run([part(['unread-write', 'escape'], { toolRule })], { mode: 'auto' }).verdict).toBe('ask');
+    expect(run([part(['unread-write', 'protected'], { toolRule })], { mode: 'full' }).verdict).toBe('ask');
+    expect(run([part(['unread-write'], { toolRule, rule: { list: 'ask', text: 'Bash(x)' } })]).verdict).toBe('ask');
+  });
+
+  it('asks for a run outside the sandbox in Approve for me and in Ask, and runs it in Full', () => {
+    expect(run([part(['escape'])]).verdict).toBe('ask');
+    expect(run([part(['escape'])], { mode: 'ask' }).verdict).toBe('ask');
+    expect(run([part(['escape'])], { mode: 'full' }).verdict).toBe('allow');
+  });
+
+  it('is held by a protected or irreversible part in every mode', () => {
+    for (const effect of ['protected', 'irreversible'] as const) {
+      for (const mode of ['ask', 'auto', 'full'] as const) {
+        expect(run([part(['remote-write']), part([effect])], { mode }).verdict).toBe('ask');
+      }
+    }
+  });
+});
+
+describe('a signed-in site the user named', () => {
+  it('runs acting on it in Approve for me only, and not past the repeat-call guard', () => {
+    const named = [part(['identity'])];
+    expect(run(named, { namedSite: true }).parts[0]).toMatchObject({ verdict: 'allow', step: 'named-site' });
+    expect(run(named, { namedSite: true, mode: 'ask' }).verdict).toBe('ask');
+    expect(run(named, { namedSite: true, looping: true }).parts[0]).toMatchObject({ verdict: 'ask', step: 'loop' });
+    expect(run(named).verdict).toBe('ask');
+  });
+
+  it('waives nothing on a part that carries another guarded effect beside it', () => {
+    for (const other of ['write-outside', 'guarded', 'remote-write', 'secret-read'] as const) {
+      const decision = run([part(['identity', other])], { namedSite: true });
+      expect(decision.verdict, other).toBe('ask');
+      expect(decision.parts[0].step, other).not.toBe('named-site');
+    }
+  });
+
+  it('still asks for another part of the same call that the waiver does not reach', () => {
+    const decision = run([part(['identity']), part(['escape'], { kind: 'call' })], { namedSite: true });
+    expect(decision.parts.map(item => [item.verdict, item.step])).toEqual([
+      ['allow', 'named-site'],
+      ['ask', 'mode'],
+    ]);
   });
 });
 
@@ -186,8 +268,7 @@ describe('combining parts', () => {
       effect: 'escape',
     });
     expect(run([part(['write', 'remote-write'], { allowance: 'pattern' })]).parts[0]).toMatchObject({
-      verdict: 'judge',
-      effect: 'remote-write',
+      verdict: 'allow',
     });
   });
 

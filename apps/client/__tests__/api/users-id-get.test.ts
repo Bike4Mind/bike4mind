@@ -47,6 +47,14 @@ function mockUserDoc(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const SELF_ID = '0123456789abcdef0123a001';
+const TARGET_ID = '0123456789abcdef0123a002';
+const ADMIN_SELF_ID = '0123456789abcdef0123a003';
+const ADMIN_ID = '0123456789abcdef0123a004';
+const OTHER_ID = '0123456789abcdef0123a005';
+const SUBJECT_ID = '0123456789abcdef0123a006';
+const VIEWER_ID = '0123456789abcdef0123a007';
+
 function mockReq(queryId: string, currentUserId: string, isAdmin = false) {
   return {
     query: { id: queryId },
@@ -75,7 +83,7 @@ describe('GET /api/users/[id]', () => {
       select: vi.fn().mockResolvedValue(null),
     });
 
-    const req = mockReq('nonexistent-id', 'requester-id');
+    const req = mockReq('0123456789abcdef0123a0ff', 'requester-id');
     const res = mockRes();
 
     await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
@@ -90,20 +98,20 @@ describe('GET /api/users/[id]', () => {
   // plus securityQuestions, which the profile-edit form loads and round-trips. userNotes
   // are admin-authored notes ABOUT the subject and are gated on the VIEWER, not the subject.
   it('returns the profile with credentials stripped for the same user (self)', async () => {
-    const targetUser = mockUserDoc({ id: 'user-self-123' });
+    const targetUser = mockUserDoc({ id: SELF_ID });
     (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       populate: vi.fn().mockReturnThis(),
       select: vi.fn().mockResolvedValue(targetUser),
     });
 
-    const req = mockReq('user-self-123', 'user-self-123', false);
+    const req = mockReq(SELF_ID, SELF_ID, false);
     const res = mockRes();
 
     await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
 
     const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
     // self-only fields present (unlike the public DTO)
-    expect(payload.id).toBe('user-self-123');
+    expect(payload.id).toBe(SELF_ID);
     expect(payload.email).toBe('john@example.com');
     expect(payload.currentCredits).toBe(9999);
     // edit-form fields kept
@@ -120,19 +128,19 @@ describe('GET /api/users/[id]', () => {
   });
 
   it('returns the profile with credentials stripped for an admin viewing another user', async () => {
-    const targetUser = mockUserDoc({ id: 'user-target-456' });
+    const targetUser = mockUserDoc({ id: TARGET_ID });
     (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       populate: vi.fn().mockReturnThis(),
       select: vi.fn().mockResolvedValue(targetUser),
     });
 
-    const req = mockReq('user-target-456', 'admin-user-789', true);
+    const req = mockReq(TARGET_ID, ADMIN_ID, true);
     const res = mockRes();
 
     await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
 
     const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.id).toBe('user-target-456');
+    expect(payload.id).toBe(TARGET_ID);
     expect(payload.email).toBe('john@example.com');
     expect(payload.securityQuestions).toBeDefined();
     expect(payload.userNotes).toBeDefined();
@@ -145,19 +153,19 @@ describe('GET /api/users/[id]', () => {
   });
 
   it('returns the profile with credentials stripped when an admin fetches their own profile', async () => {
-    const targetUser = mockUserDoc({ id: 'admin-self-123', isAdmin: true });
+    const targetUser = mockUserDoc({ id: ADMIN_SELF_ID, isAdmin: true });
     (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       populate: vi.fn().mockReturnThis(),
       select: vi.fn().mockResolvedValue(targetUser),
     });
 
-    const req = mockReq('admin-self-123', 'admin-self-123', true);
+    const req = mockReq(ADMIN_SELF_ID, ADMIN_SELF_ID, true);
     const res = mockRes();
 
     await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
 
     const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.id).toBe('admin-self-123');
+    expect(payload.id).toBe(ADMIN_SELF_ID);
     expect(payload.isAdmin).toBe(true);
     expect(payload.oauthCredentials).toBeUndefined();
     expect(payload.loginRecords).toBeUndefined();
@@ -166,16 +174,16 @@ describe('GET /api/users/[id]', () => {
   });
 
   it('returns only identity fields when an unrelated non-admin user fetches another user', async () => {
-    const targetUser = mockUserDoc({ id: 'user-target-456' });
+    const targetUser = mockUserDoc({ id: TARGET_ID });
     vi.mocked(organizationRepository.findMembershipOrgIds).mockImplementation(async id =>
-      id === 'different-user-999' ? ['viewer-org'] : ['subject-org']
+      id === OTHER_ID ? ['viewer-org'] : ['subject-org']
     );
     (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       populate: vi.fn().mockReturnThis(),
       select: vi.fn().mockResolvedValue(targetUser),
     });
 
-    const req = mockReq('user-target-456', 'different-user-999', false);
+    const req = mockReq(TARGET_ID, OTHER_ID, false);
     const res = mockRes();
 
     await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
@@ -183,7 +191,7 @@ describe('GET /api/users/[id]', () => {
     const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
 
     // Public fields must be present
-    expect(payload.id).toBe('user-target-456');
+    expect(payload.id).toBe(TARGET_ID);
     expect(payload.username).toBe('johndoe');
     expect(payload.name).toBe('John Doe');
     expect(payload.photoUrl).toBe('https://example.com/photo.jpg');
@@ -211,7 +219,7 @@ describe('GET /api/users/[id]', () => {
     async workspace => {
       (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
         populate: vi.fn().mockReturnThis(),
-        select: vi.fn().mockResolvedValue(mockUserDoc({ id: 'subject' })),
+        select: vi.fn().mockResolvedValue(mockUserDoc({ id: SUBJECT_ID })),
       });
       if (workspace === 'organization') {
         vi.mocked(organizationRepository.findMembershipOrgIds).mockResolvedValue(['shared-org']);
@@ -222,10 +230,10 @@ describe('GET /api/users/[id]', () => {
       }
 
       const res = mockRes();
-      await (handler as (req: unknown, res: unknown) => Promise<void>)(mockReq('subject', 'viewer'), res);
+      await (handler as (req: unknown, res: unknown) => Promise<void>)(mockReq(SUBJECT_ID, VIEWER_ID), res);
       const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(payload).toMatchObject({
-        id: 'subject',
+        id: SUBJECT_ID,
         level: 'PaidUser',
         role: 'Engineer',
         team: 'Alpha',
@@ -236,7 +244,7 @@ describe('GET /api/users/[id]', () => {
         const model = workspace === 'project' ? Project : Session;
         expect(model.exists).toHaveBeenCalledWith({
           deletedAt: null,
-          $and: [{ $or: [{ userId: 'viewer' }] }, { $or: [{ userId: 'subject' }] }],
+          $and: [{ $or: [{ userId: VIEWER_ID }] }, { $or: [{ userId: SUBJECT_ID }] }],
         });
       }
     }
@@ -246,18 +254,18 @@ describe('GET /api/users/[id]', () => {
   // self/admin branch stops going through respond().
   it('strips a field IUser does not declare from the self and admin views', async () => {
     for (const [viewer, isAdmin] of [
-      ['user-self-123', false],
-      ['admin-user-789', true],
+      [SELF_ID, false],
+      [ADMIN_ID, true],
     ] as const) {
       vi.clearAllMocks();
       (User.findById as ReturnType<typeof vi.fn>).mockReturnValue({
         populate: vi.fn().mockReturnThis(),
-        select: vi.fn().mockResolvedValue(mockUserDoc({ id: 'user-self-123', notAUserField: 'x' })),
+        select: vi.fn().mockResolvedValue(mockUserDoc({ id: SELF_ID, notAUserField: 'x' })),
       });
       const res = mockRes();
-      await (handler as (req: unknown, res: unknown) => Promise<void>)(mockReq('user-self-123', viewer, isAdmin), res);
+      await (handler as (req: unknown, res: unknown) => Promise<void>)(mockReq(SELF_ID, viewer, isAdmin), res);
       const payload = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(payload.id).toBe('user-self-123');
+      expect(payload.id).toBe(SELF_ID);
       expect(payload).not.toHaveProperty('notAUserField');
     }
   });

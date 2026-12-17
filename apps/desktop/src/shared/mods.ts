@@ -131,6 +131,100 @@ const sceneName = z
   .regex(/^[a-z][a-z0-9-]*$/, 'must be a lower-case kebab name');
 const copyText = z.string().min(1).max(120);
 
+// A colour, or a linear-gradient of colours: a skin's value reaches inline styles, so nothing like url() fits.
+const paint = z
+  .string()
+  .max(160)
+  .regex(
+    /^(?!.*url)(#[0-9a-fA-F]{3,8}|rgba?\([0-9., %]+\)|linear-gradient\([#0-9a-zA-Z(),. %-]+\))$/,
+    'must be a colour or a linear-gradient of colours'
+  );
+
+const dialogueToneShape = {
+  /** The box's background. */
+  panel: paint,
+  frame: paint,
+  /** The box's dark inner border where the edge is 'framed'. */
+  inner: paint,
+  /** The primary answer button, and the left rule when the scene has one. */
+  accent: paint,
+  accentInk: paint,
+  accentEdge: paint,
+  name: paint,
+  ink: paint,
+  muted: paint,
+  button: paint,
+  buttonInk: paint,
+  keyBg: paint,
+  codeBg: paint,
+  codeInk: paint,
+  gutter: paint,
+  /** Quest-board note fill, ink and outline, the pin or clip on it, and the board behind the notes. */
+  note: paint,
+  noteInk: paint,
+  noteEdge: paint,
+  pin: paint,
+  pinEdge: paint,
+  cork: paint,
+};
+
+const dialogueBubbleShape = {
+  fill: paint,
+  border: paint,
+  ink: paint,
+  hover: paint,
+  /** The pressed or hovered primary button inside a bubble. */
+  strong: paint,
+  /** The host's reply bubble. */
+  replyFill: paint,
+  link: paint,
+  linkActive: paint,
+  /** The "+N" count chip on an overflow stack. */
+  chipFill: paint,
+  chipInk: paint,
+  /** An option chip inside an ask bubble. */
+  option: paint,
+};
+
+const dialogueSharedShape = {
+  /** The name font family, in the box, and the command description. */
+  font: z
+    .string()
+    .max(160)
+    .regex(/^[A-Za-z0-9 ,"'_-]+$/, 'must be a font family list'),
+  /** Corner radius of the box, px. */
+  radius: z.number().min(0).max(24),
+  edge: z.enum(['framed', 'flat']),
+  /** Width in px of the accent rule down the box's left side; 0 for none. */
+  rule: z.number().min(0).max(12),
+  portrait: z.enum(['square', 'round']),
+  /** The ink-shadow colour under nameplate and board-title text. */
+  shadow: paint,
+};
+
+/**
+ * How a scene dresses its dialogue box, host reply bubble, quest-board notes, speech bubbles and overflow
+ * stack, one set of colours per app theme. A scene omitting it gets the Tavern's (the renderer resolves it).
+ */
+export const sceneDialogueSchema = z.strictObject({
+  light: z.strictObject(dialogueToneShape),
+  dark: z.strictObject(dialogueToneShape),
+  ...dialogueSharedShape,
+  bubble: z.strictObject(dialogueBubbleShape),
+});
+
+export type SceneDialogueTokens = z.infer<typeof sceneDialogueSchema>;
+
+/** The same tokens with every one optional, for a skin that overrides a few. */
+const sceneDialogueSkinSchema = z
+  .strictObject({
+    light: z.strictObject(dialogueToneShape).partial(),
+    dark: z.strictObject(dialogueToneShape).partial(),
+    ...dialogueSharedShape,
+    bubble: z.strictObject(dialogueBubbleShape).partial(),
+  })
+  .partial();
+
 /**
  * What a skin may change in one scene, merged over that scene's definition by the renderer
  * (scene/sceneSkin.ts), which validates the result against the scene's own schema. This schema only
@@ -204,6 +298,7 @@ export const sceneSkinSchema = z
         embers: point,
       })
       .partial(),
+    look: z.strictObject({ dialogue: sceneDialogueSkinSchema }).partial(),
     copy: z
       .strictObject({
         name: copyText,

@@ -7,6 +7,7 @@ import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/ch
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { MessageQueue } from './MessageQueue';
+import type { SkillCatalog } from './skills/SkillCatalog';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -39,6 +40,8 @@ describe('ChatService request_directory', () => {
   let project: string;
   let outside: string;
   let grant: ReturnType<typeof vi.fn>;
+  /** The installed skill folders the session may read without asking (SkillCatalog.readableDirectories). */
+  let skillFolders: string[];
 
   const calls = (status: ChatToolCall['status'], name = 'request_directory'): ChatToolCall[] =>
     events
@@ -76,6 +79,7 @@ describe('ChatService request_directory', () => {
     });
     const testPost = post;
     grant = vi.fn();
+    skillFolders = [];
 
     service = new ChatService({
       store,
@@ -91,6 +95,12 @@ describe('ChatService request_directory', () => {
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
+      skills: {
+        readableDirectories: async () => skillFolders,
+        forModel: async () => [],
+        get: async () => undefined,
+        dispose: () => {},
+      } as unknown as SkillCatalog,
     });
   });
 
@@ -265,6 +275,30 @@ describe('ChatService request_directory', () => {
     expect(stored?.project?.contextDirectories).toEqual([outside]);
     expect(stored?.grantedDirectories).toBeUndefined();
     expect(grant).not.toHaveBeenCalled();
+  });
+
+  it('returns at once, read-only, for an installed skill folder the session can already read', async () => {
+    skillFolders = [outside];
+    const session = await startChat();
+    request(outside);
+    const done = await awaitStatus('done');
+    expect(done.input.outcome).toEqual({ status: 'readable' });
+    expect(calls('awaiting-approval')).toHaveLength(0);
+    expect((await store.get(session.id))?.grantedDirectories ?? []).toEqual([]);
+
+    await awaitRound(2);
+    streams[1].write(toolTurn('f1', 'file_read', { path: join(outside, 'SKILL.md') }));
+    streams[1].write(frame('[DONE]'));
+    const read = await awaitStatus('done', 'file_read');
+    expect(read.preview).toContain('skill body');
+  });
+
+  it('still shows a card when the model asks to write into an installed skill folder', async () => {
+    skillFolders = [outside];
+    await startChat();
+    request(outside, 0, 'r1', { write: true });
+    const card = await awaitStatus('awaiting-approval');
+    expect(card.approvalDetail).toBe(outside);
   });
 
   it('returns at once for a folder already shared', async () => {

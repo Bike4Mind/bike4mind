@@ -121,10 +121,6 @@ export interface SessionsController {
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
   renameError: string | null;
   clearRenameError: () => void;
-  /** Save a conversation to a file the user picks; a failure sets `exportError`. */
-  exportSession: (session: ChatSessionSummary) => Promise<void>;
-  exportError: string | null;
-  clearExportError: () => void;
   /** Apply a summary main just returned, so the sidebar reorders without a full reload. */
   apply: (summary: ChatSessionSummary) => void;
   /** More sessions exist past the pages loaded so far, on some host. */
@@ -245,7 +241,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const [creatingCode, setCreatingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const keepKey = keepIds.join('\n');
   const sessions = useMemo(
@@ -696,16 +691,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
 
   const clearCodeError = useCallback(() => setCodeError(null), []);
   const clearRenameError = useCallback(() => setRenameError(null), []);
-  const clearExportError = useCallback(() => setExportError(null), []);
-
-  const exportSession = useCallback(async (session: ChatSessionSummary) => {
-    setExportError(null);
-    try {
-      await window.b4m.chat.exportSession(session.id);
-    } catch {
-      setExportError(`Could not download "${session.title}".`);
-    }
-  }, []);
 
   // Only a serving host can page further; an offline host's rows count once it is back.
   const pagings = servingHosts.flatMap(hostId => pagingByHost.get(hostId) ?? []);
@@ -728,9 +713,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     rename,
     renameError,
     clearRenameError,
-    exportSession,
-    exportError,
-    clearExportError,
     apply,
     hasMore: pagings.some(paging => paging.nextCursor !== null),
     loadingMore: pagesInFlight > 0,
@@ -1105,7 +1087,9 @@ export interface ConversationController {
     text: string,
     attachments?: readonly ChatAttachment[],
     notes?: readonly string[],
-    onQueued?: () => void
+    onQueued?: () => void,
+    /** What the person typed, for a send from the composer; see SendMessageRequest.typedText. */
+    typedText?: string
   ) => Promise<boolean>;
   /** Device-local: move a conversation whose model is not installed to the one a send would use. */
   settleLocalModel: () => Promise<void>;
@@ -1789,7 +1773,8 @@ export function useConversation(
       text: string,
       attachments: readonly ChatAttachment[] = [],
       notes: readonly string[] = [],
-      onQueued?: () => void
+      onQueued?: () => void,
+      typedText?: string
     ): Promise<boolean> => {
       if (!sessionId) return true;
       const prompt = text.trim();
@@ -1838,6 +1823,7 @@ export function useConversation(
           text: prompt,
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           ...(notes.length > 0 ? { notes: [...notes] } : {}),
+          ...(typedText !== undefined ? { typedText } : {}),
         })
         .finally(() => {
           if (!goingOut) return;
@@ -2052,17 +2038,6 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
-      if (session?.id === target && isLinkedWebSession(session)) {
-        setLocalCopy({
-          sessionId: target,
-          reason: 'folder',
-          replay: async copyId => {
-            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
-            return shared.status === 'refused' ? shared.error : null;
-          },
-        });
-        return;
-      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -2082,7 +2057,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, session, applySummary]
+    [sessionId, applySummary]
   );
 
   /**

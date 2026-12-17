@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,13 @@ import {
   shellCommandRan,
 } from './sessionScripts';
 import type { ToolContext } from './types';
+
+// Whether the shell's git refuses to find a bare repository by itself depends on the host's git version.
+const bareGit = vi.hoisted(() => ({ refuses: true }));
+vi.mock('./shellWrites', async importOriginal => ({
+  ...(await importOriginal<typeof import('./shellWrites')>()),
+  gitRefusesImplicitBare: async () => bareGit.refuses,
+}));
 
 const WRITTEN = [
   'setup.sh',
@@ -138,6 +146,10 @@ describe('sessionScriptRun', () => {
     ['git -c core.editor=./tools/hook.js commit', './tools/hook.js'],
     ['bash -c "cd sub && ./y.sh"', './y.sh'],
     ['bash -c "cd sub; bash y.sh"', 'y.sh'],
+    ['bash -c "$(echo) ./run.sh"', './run.sh'],
+    ['bash -c "$X ./run.sh"', './run.sh'],
+    ['bash -c "`echo` ./run.sh"', './run.sh'],
+    ["bash -c 'eval ./run.sh'", './run.sh'],
     ['bash +ec "cd sub; bash y.sh"', 'y.sh'],
     ['sudo -u bob bash -c "cd sub && ./y.sh"', './y.sh'],
     ['timeout -s KILL 5 bash -c "cd sub && ./y.sh"', './y.sh'],
@@ -220,6 +232,27 @@ describe('sessionScriptRun', () => {
     expect(await runs(command)).toBeNull();
   });
 
+  it('does not take a file the same call writes for one its -c string runs', async () => {
+    const output = join(root, 'out.txt');
+    await writeFile(output, 'x\n', 'utf8');
+    await recordSessionWrite(context, output);
+    const command = "true; bash -c 'echo x > out.txt'";
+    expect((await sessionScriptRun(command, root, session, [output]))?.names ?? null).toBeNull();
+    expect((await sessionScriptRun("bash -c 'echo x > out.txt; ./run.sh'", root, session, [output]))?.names).toEqual([
+      './run.sh',
+    ]);
+  });
+
+  it.each([
+    "true; bash -c 'echo y > run.sh; eval ./run.sh'",
+    "true; bash -c 'echo y > run.sh; eval bash run.sh'",
+    "true; bash -c 'echo y > run.sh; builtin eval ./run.sh'",
+    `true; sh -c "echo y > run.sh; eval ./run.sh"`,
+  ])('finds a file the same call writes and its -c string evals: %s', async command => {
+    const names = (await sessionScriptRun(command, root, session, [join(root, 'run.sh')]))?.names ?? [];
+    expect(names.some(name => name.endsWith('run.sh'))).toBe(true);
+  });
+
   it('only counts files the same session wrote', async () => {
     expect(await runs('bash setup.sh', 'another-session')).toBeNull();
   });
@@ -231,7 +264,7 @@ describe('sessionScriptRun', () => {
     expect(after?.generation).not.toBe(before?.generation);
   });
 
-  it('flags git in a repository whose hooks were written until an approved run', async () => {
+  it('flags git in a repository whose hooks were written, past an approved run', async () => {
     const id = 'session-scripts-hooks';
     const repo = join(root, 'repo');
     await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
@@ -244,7 +277,8 @@ describe('sessionScriptRun', () => {
 
     expectShellRun('key', id, run!.hooks);
     shellCommandRan({ sessionId: id, approvedKey: 'key' } as ToolContext);
-    expect(await sessionScriptRun('git status', repo, id)).toBeNull();
+    // The run clears the wider floor; the hook itself is still this session's.
+    expect((await sessionScriptRun('git status', repo, id))?.hookWrites).toEqual([repo]);
   });
 
   it('flags git in the enclosing repository after a config write from a subfolder', async () => {
@@ -401,6 +435,23 @@ describe('sessionScriptRun', () => {
     expect(await sessionScriptRun('cd bare && git diff HEAD~1 HEAD', root, id)).toBeNull();
   });
 
+  it('flags git run in a bare layout the session wrote where the shell finds it by itself', async () => {
+    const id = 'session-scripts-bare-found';
+    const folder = join(root, 'bare-found');
+    await mkdir(join(folder, 'objects'), { recursive: true });
+    await mkdir(join(folder, 'refs'), { recursive: true });
+    await writeFile(join(folder, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await writeFile(join(folder, 'config'), '[diff]\n\texternal = touch MARK\n', 'utf8');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(folder, 'config'));
+    bareGit.refuses = false;
+    try {
+      expect(await sessionScriptRun('git -C bare-found diff HEAD~1 HEAD', root, id)).not.toBeNull();
+      expect(await sessionScriptRun('cd bare-found && git diff HEAD~1 HEAD', root, id)).not.toBeNull();
+    } finally {
+      bareGit.refuses = true;
+    }
+  });
+
   it('runs a launched file from the folder env -C names', async () => {
     const id = 'session-scripts-env-c';
     await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'sub', 'y.sh'));
@@ -424,6 +475,81 @@ describe('sessionScriptRun', () => {
     const id = 'session-scripts-husky';
     await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'repo', '.husky', 'pre-push'));
     expect((await sessionScriptRun('git push', join(root, 'repo'), id))?.hooks).toHaveLength(1);
+  });
+
+  describe('in a repository with core.hooksPath set', () => {
+    let repo: string;
+    const hookFile = (): string => join(repo, 'tools', 'githooks', 'pre-push');
+    beforeAll(async () => {
+      repo = join(root, 'hooks-path-repo');
+      await mkdir(join(repo, 'tools', 'githooks'), { recursive: true });
+      execFileSync('git', ['init', '-q', repo]);
+      execFileSync('git', ['-C', repo, 'config', 'core.hooksPath', 'tools/githooks']);
+    });
+
+    it('flags git after a write in the configured hooks folder, from a subfolder too', async () => {
+      const id = 'session-scripts-hooks-path';
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      expect((await sessionScriptRun('git push', repo, id))?.hooks).toEqual([[repo, expect.any(Number)]]);
+      await mkdir(join(repo, 'tools', 'sub'), { recursive: true });
+      expect((await sessionScriptRun('git push', join(repo, 'tools', 'sub'), id))?.hooks).toHaveLength(1);
+      expect((await sessionScriptRun(`git -C ${repo} fetch`, root, id))?.hooks).toHaveLength(1);
+    });
+
+    it('does not flag git after a write elsewhere in the repository', async () => {
+      const id = 'session-scripts-hooks-path-other';
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, 'tools', 'build.sh'));
+      expect(await sessionScriptRun('git push', repo, id)).toBeNull();
+    });
+
+    it('keeps flagging the hook after a run, with a new generation once it is rewritten', async () => {
+      const id = 'session-scripts-hooks-path-seen';
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      const first = await sessionScriptRun('git push', repo, id);
+      expectShellRun('hooks-path-key', id, first!.hooks);
+      shellCommandRan({ sessionId: id, approvedKey: 'hooks-path-key' } as ToolContext);
+      expect((await sessionScriptRun('git push', repo, id))?.hookWrites).toEqual([repo]);
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      const again = await sessionScriptRun('git push', repo, id);
+      expect(again?.hookWrites).toEqual([repo]);
+      expect(again?.generation).not.toBe(first?.generation);
+    });
+
+    it.each([
+      'gh pr checkout 1',
+      'gh pr create --fill',
+      'gh pr merge 1 --squash',
+      'gh pr -R o/r checkout 1',
+      'gh repo sync',
+      'gh repo clone o/r',
+      'gh repo fork --clone',
+      'gh repo fork o/r --clone=true',
+      'gh gist clone 1',
+      'gh pr close 1 -d',
+      'gh pr close 1 --delete-branch',
+      'gh issue develop 1 --checkout',
+      'gh repo create o/r --source .',
+      'gh repo create o/r --clone',
+    ])('flags %s, which runs git locally', async command => {
+      const id = 'session-scripts-hooks-path-gh';
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      expect((await sessionScriptRun(command, repo, id))?.hooks).toHaveLength(1);
+    });
+
+    it.each([
+      'gh pr view 1',
+      'gh api repos/o/r',
+      'gh repo fork o/r',
+      'gh issue create',
+      'gh repo view',
+      'gh pr close 1',
+      'gh issue develop 1',
+      'gh repo create o/r --public',
+    ])('does not flag %s', async command => {
+      const id = 'session-scripts-hooks-path-gh';
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      expect(await sessionScriptRun(command, repo, id)).toBeNull();
+    });
   });
 
   it('asks before any script run once more files were written than it keeps', async () => {

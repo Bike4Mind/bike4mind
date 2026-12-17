@@ -17,6 +17,8 @@ import {
 } from './prompt';
 
 describe('expand', () => {
+  const BASE_LINE = 'Base directory for this skill: /tmp/demo\n\n';
+
   function command(body: string): CustomCommand {
     return { name: 'demo', description: 'demo', body, source: 'project', filePath: '/tmp/demo/SKILL.md' };
   }
@@ -61,13 +63,31 @@ describe('expand', () => {
 
     it('substitutes positional and whole-argument patterns', async () => {
       const result = await expandSkill(command('Deploy $1 to $2 ($ARGUMENTS)'), 'app staging', [granted], granted);
-      expect(result.body).toBe('Deploy app to staging (app staging)');
+      expect(result.body).toBe(`${BASE_LINE}Deploy app to staging (app staging)`);
       expect(result.errors).toEqual([]);
     });
 
     it('keeps quoted arguments together', async () => {
       const result = await expandSkill(command('Say $1'), '"one two"', [granted], granted);
-      expect(result.body).toBe('Say one two');
+      expect(result.body).toBe(`${BASE_LINE}Say one two`);
+    });
+
+    // The folder is readable without asking (SkillCatalog.readableDirectories), and naming it is
+    // how the model finds the skill's own files, as Claude Code does.
+    it("names a local skill's own folder, and no folder for a flat command", async () => {
+      const skill = { ...command('Read references/charter.md'), source: 'global' as const };
+      const inFolder = await expandSkill({ ...skill, filePath: join(base, 'skills', 'demo', 'SKILL.md') }, '', [
+        granted,
+      ]);
+      expect(inFolder.body).toBe(
+        `Base directory for this skill: ${join(base, 'skills', 'demo')}\n\nRead references/charter.md`
+      );
+      const flat = await expandSkill({ ...skill, filePath: join(base, 'commands', 'demo.md') }, '', [granted]);
+      expect(flat.body).toBe('Read references/charter.md');
+    });
+
+    it('keeps an empty local skill empty rather than sending only its folder', async () => {
+      expect((await expandSkill(command('   '), '', [granted], granted)).body.trim()).toBe('');
     });
 
     it('inlines an @file inside the granted roots', async () => {

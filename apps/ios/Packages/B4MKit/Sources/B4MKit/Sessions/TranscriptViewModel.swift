@@ -25,6 +25,7 @@ public final class TranscriptViewModel {
   @ObservationIgnored private var loadedPages: [Page<QuestTurn>] = []
   @ObservationIgnored private var revalidateLastPage = false
   @ObservationIgnored private var canCache = true
+  @ObservationIgnored private var loadGuard = LoadMoreGuard()
 
   public init(sessionID: String, api: any B4MAPI, pageSize: Int = 50, cache: SettledTranscriptCache? = nil) {
     self.sessionID = sessionID
@@ -61,6 +62,7 @@ public final class TranscriptViewModel {
     seedCacheIfNeeded()
     if revalidateLastPage {
       await reloadCachedTail()
+      await retryDroppedLoadMore()
       return
     }
     guard !pages.hasLoadedFirstPage else { return }
@@ -83,10 +85,12 @@ public final class TranscriptViewModel {
       loadedPages[loadedPages.count - 1] = page
       pages = PageAccumulator()
       for page in loadedPages { pages.append(page) }
+      loadGuard.listReplaced()
       revalidateLastPage = false
       publish(cacheToken: requestToken)
       state = .loaded
     } catch {
+      guard !Task.isCancelled else { return }
       state = .failed((error as? APIError) ?? .malformedResponse)
     }
   }
@@ -106,6 +110,12 @@ public final class TranscriptViewModel {
   public func refresh() async {
     guard !isRefreshing else { return }
     isRefreshing = true
+    await performRefresh()
+    await retryDroppedLoadMore()
+  }
+
+  /// Expects `isRefreshing` already set by the caller, so a concurrent `refresh()` returns at once.
+  private func performRefresh() async {
     defer { isRefreshing = false }
     let requestToken = beginCacheRequest()?.token
 
@@ -114,6 +124,8 @@ public final class TranscriptViewModel {
       var fresh = PageAccumulator<QuestTurn>()
       var freshPages: [Page<QuestTurn>] = []
       var fetchedPages = 0
+      // Reads loadedPageCount live: a load-more accepted mid-refresh raises the target, so its page is
+      // re-fetched here instead of being lost when `pages` is replaced.
       repeat {
         let page = try await api.listSessionQuests(sessionID: sessionID, cursor: fresh.nextCursor, limit: pageSize)
         fresh.append(page)
@@ -121,6 +133,7 @@ public final class TranscriptViewModel {
         fetchedPages += 1
       } while fresh.hasMore && fetchedPages < loadedPageCount
       pages = fresh
+      loadGuard.listReplaced()
       loadedPageCount = fetchedPages
       loadedPages = freshPages
       revalidateLastPage = false
@@ -140,6 +153,11 @@ public final class TranscriptViewModel {
   }
 
   public func loadMore() async {
+    await performLoadMore()
+    await retryDroppedLoadMore()
+  }
+
+  private func performLoadMore() async {
     seedCacheIfNeeded()
     if revalidateLastPage {
       await reloadCachedTail()
@@ -149,15 +167,58 @@ public final class TranscriptViewModel {
     isLoadingMore = true
     defer { isLoadingMore = false }
     let requestToken = cacheToken
+    let ticket = loadGuard.begin()
     do {
       let page = try await api.listSessionQuests(sessionID: sessionID, cursor: cursor, limit: pageSize)
+      guard loadGuard.accept(ticket) else { return }
       pages.append(page)
       loadedPages.append(page)
       loadedPageCount += 1
       publish(cacheToken: requestToken)
       loadMoreError = nil
+    } catch let error where LoadMoreGuard.isCancellation(error) {
+      // No error for a cancelled request, but a page a refresh replaced still arms its retry.
+      _ = loadGuard.accept(ticket)
     } catch {
+      guard loadGuard.accept(ticket) else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
     }
+  }
+
+  /// Pages forward until every turn is held, so an export reaches the newest turns (pages run
+  /// oldest-first). Waits out a refresh or a page already in flight. Returns false on a failed page, a
+  /// page that makes no progress, or cancellation; the turns already held stay either way.
+  @discardableResult
+  public func loadAll() async -> Bool {
+    while isRefreshing, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    guard !Task.isCancelled else { return false }
+    if !pages.hasLoadedFirstPage || revalidateLastPage {
+      await load()
+      if !pages.hasLoadedFirstPage || revalidateLastPage { return false }
+    }
+    while hasMore, !Task.isCancelled {
+      if isRefreshing || isLoadingMore {
+        try? await Task.sleep(for: .milliseconds(50))
+        continue
+      }
+      let cursorBefore = pages.nextCursor
+      await loadMore()
+      if loadMoreError != nil || pages.nextCursor == cursorBefore { return false }
+    }
+    return !hasMore && loadMoreError == nil
+  }
+
+  /// Runs the load-more a refresh dropped, once neither that refresh nor a load-more is still running.
+  private func retryDroppedLoadMore() async {
+    guard !isRefreshing else { return }
+    if Task.isCancelled {
+      // SwiftUI cancels a row's .task when the row goes away; a retry run inside it could not fetch.
+      if loadGuard.isRetryArmed { Task { await self.retryDroppedLoadMore() } }
+      return
+    }
+    guard loadGuard.takeRetry(), pages.hasMore, !isLoadingMore else { return }
+    await loadMore()
   }
 }

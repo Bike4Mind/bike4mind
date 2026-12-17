@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { json, makeCtx, mockTransport } from '../../testUtils';
+import { connectClient, json, makeCtx, mockTransport, resultText } from '../../testUtils';
 import { sendMessage } from './sendMessage';
 
 const QUEST = '65a0000000000000000000aa';
@@ -24,7 +24,7 @@ describe('send_message', () => {
     );
     const res = await run({}, transport);
     expect(transport.call).toHaveBeenCalledWith('sendChatMessage', {
-      body: { message: 'hi', wait: false, toolMode: 'fast', skip_auto_offers: true },
+      body: { message: 'hi', newConversation: true, wait: false, toolMode: 'fast', skip_auto_offers: true },
     });
     expect(res.structuredContent).toMatchObject({
       status: 'done',
@@ -40,6 +40,7 @@ describe('send_message', () => {
     expect(transport.call).toHaveBeenCalledWith('sendChatMessage', {
       body: { message: 'hi', sessionId: NOTEBOOK, model: 'm2', wait: false, toolMode: 'smart', skip_auto_offers: true },
     });
+    expect(transport.call.mock.calls[0][1].body).not.toHaveProperty('newConversation');
   });
 
   it('returns a chat_reply job with the notebook when the reply is not ready within the wait', async () => {
@@ -109,5 +110,38 @@ describe('send_message', () => {
     const calls = transport.call.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(transport.call).toHaveBeenCalledTimes(calls);
+  });
+});
+
+describe('send_message: the old CLI arguments on stdio', () => {
+  const call = async (kind: 'stdio' | 'http', args: Record<string, unknown>) => {
+    const transport = mockTransport(async op =>
+      op === 'sendChatMessage' ? ack : json(200, { id: QUEST, status: 'done', type: 'message', reply: 'Hi.' })
+    );
+    const client = await connectClient(makeCtx({ transport, kind }));
+    return { res: await client.callTool({ name: 'send_message', arguments: { message: 'hi', ...args } }), transport };
+  };
+
+  it('continues the notebook passed as notebookId', async () => {
+    const { res, transport } = await call('stdio', { notebookId: NOTEBOOK });
+    expect(res.isError).toBeFalsy();
+    expect(transport.call).toHaveBeenCalledWith('sendChatMessage', {
+      body: expect.objectContaining({ sessionId: NOTEBOOK }),
+    });
+  });
+
+  it.each([
+    [{ systemPrompt: 'Be brief.' }, /systemPrompt is no longer supported/],
+    [{ notebookId: NOTEBOOK, notebook_id: QUEST }, /differ/],
+  ])('refuses %o before sending anything', async (args, message) => {
+    const { res, transport } = await call('stdio', args);
+    expect(resultText(res)).toMatch(message);
+    expect(transport.call).not.toHaveBeenCalled();
+  });
+
+  it('does not list the old arguments on hosted', async () => {
+    const client = await connectClient(makeCtx({ kind: 'http' }));
+    const tool = (await client.listTools()).tools.find(t => t.name === 'send_message')!;
+    expect(Object.keys(tool.inputSchema.properties ?? {})).not.toContain('notebookId');
   });
 });

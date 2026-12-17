@@ -312,4 +312,6 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
   findOrCreate: (email: string, userId?: string, subscriberId?: string) => Promise<IEmailPreferencesDocument>;
   unsubscribeFromCategory: (email: string, category: EmailCategory) => Promise<void>;
   globalUnsubscribe: (email: string) => Promise<void>;
+  /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
+  findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

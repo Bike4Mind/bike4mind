@@ -15,6 +15,7 @@ import {
   assertKnownSubscriptionPlan,
 } from '@bike4mind/server-utils/entitlements/partnerRules';
 import { assertGrantPackageExists, assertOrganizationExists } from '@server/entitlements/assertOrganizationExists';
+import { assertPartnerRuleWritable } from '@server/entitlements/assertPartnerRuleWritable';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 
@@ -36,8 +37,7 @@ const diffRuleFields = <T extends Partial<Record<RuleField, unknown>>>(
   });
 
 const handler = adminApi({
-  adminPermissions: { PUT: 'settings:manage', DELETE: 'settings:manage' },
-  fullAdminMethods: ['PUT'],
+  adminPermissions: { PUT: 'identity:manage', DELETE: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .put(
@@ -56,11 +56,18 @@ const handler = adminApi({
       }
       // Only present on a partial update that touches entitlements.
       if (data.entitlements) assertKnownEntitlements(data.entitlements);
-      // Present (and non-null) only when the update sets/changes the org association.
-      if (data.organizationId) await assertOrganizationExists(data.organizationId);
       // Also the "before" side of the audit diff. Read outside the transaction, so a concurrent PUT
       // can leave `before` stale; acceptable for a last-writer-wins edit.
       const stored = await partnerSignupRuleRepository.findById(id);
+      // Checked on the rule as it will be saved, so an edit cannot keep a grant it could not have set.
+      assertPartnerRuleWritable(req.user, {
+        signupCredits: data.signupCredits ?? stored?.signupCredits,
+        subscription: data.subscription !== undefined ? data.subscription : stored?.subscription,
+        grantPackageId: data.grantPackageId !== undefined ? data.grantPackageId : stored?.grantPackageId,
+        organizationId: data.organizationId !== undefined ? data.organizationId : stored?.organizationId,
+      });
+      // Present (and non-null) only when the update sets/changes the org association.
+      if (data.organizationId) await assertOrganizationExists(data.organizationId);
       // Only a changed package must be active: the edit form re-sends the current id, and a rule
       // linked to a since-deactivated package must stay editable.
       await assertGrantPackageExists(data.grantPackageId, {

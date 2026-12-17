@@ -16,7 +16,6 @@ const runner = (overrides: Partial<RequestScanRunner> = {}): RequestScanRunner =
   label: 'Run active defense probes',
   action: 'Run probes',
   pending: false,
-  queued: false,
   cooldown: null,
   blockedReason: null,
   error: null,

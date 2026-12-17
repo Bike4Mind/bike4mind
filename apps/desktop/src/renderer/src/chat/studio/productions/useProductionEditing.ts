@@ -15,7 +15,9 @@ const FILE_ID = /^[a-f0-9]{24}$/;
 
 /**
  * The full production the editor works on. `refresh` re-reads it after an AI action; `version` moves only when the
- * server copy changed, and the editor remounts on it so its drafts start from the new copy.
+ * server copy changed, and the editor remounts on it so its drafts start from the new copy. `sync` re-reads it after a
+ * director tool call without moving `version`: the editor merges the new copy into drafts that hold no edits, and
+ * `syncs` counts the re-reads so previews that were not ready are asked for again.
  */
 export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'editor'>, id: string) {
   const [state, setState] = useState<ProductionEditorState | null>(null);
@@ -23,6 +25,16 @@ export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'edito
   const [version, setVersion] = useState(0);
   const [run, setRun] = useState(0);
   const updatedAt = useRef<string | null>(null);
+  const [syncs, setSyncs] = useState(0);
+  const mounted = useRef(true);
+  const syncing = useRef<Promise<void> | null>(null);
+  const syncAgain = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -48,16 +60,41 @@ export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'edito
     }
   }, [api, id]);
 
-  return { state, error, version, refresh, retry: () => setRun(v => v + 1) };
+  // Calls that land while one is reading fold into one more read, so a burst of tool results costs two reads.
+  const sync = useCallback((): Promise<void> => {
+    if (syncing.current) {
+      syncAgain.current = true;
+      return syncing.current;
+    }
+    const run = (async () => {
+      do {
+        syncAgain.current = false;
+        const result = await call(() => api.editor({ id }));
+        if (!mounted.current) return;
+        if (result.ok && result.value.updatedAt !== updatedAt.current) {
+          updatedAt.current = result.value.updatedAt;
+          setState(result.value);
+        }
+        setSyncs(v => v + 1);
+      } while (syncAgain.current);
+    })().finally(() => {
+      syncing.current = null;
+    });
+    syncing.current = run;
+    return run;
+  }, [api, id]);
+
+  return { state, error, version, syncs, refresh, sync, retry: () => setRun(v => v + 1) };
 }
 
 /**
  * Local copies of the Library files the editor shows, each asked for once. A file that failed (or is still being
- * scanned) is asked for again the next time the set of ids changes.
+ * scanned) is asked for again the next time the set of ids or `generation` changes.
  */
 export function useProductionAssets(
   api: Pick<ProductionsEditingApi, 'asset'>,
-  fileIds: readonly string[]
+  fileIds: readonly string[],
+  generation = 0
 ): ReadonlyMap<string, ProductionAsset> {
   const [assets, setAssets] = useState<ReadonlyMap<string, ProductionAsset>>(new Map());
   const requested = useRef(new Set<string>());
@@ -81,7 +118,7 @@ export function useProductionAssets(
         if (live.current) setAssets(current => new Map(current).set(fileId, result.value));
       });
     }
-  }, [api, key]);
+  }, [api, key, generation]);
   return assets;
 }
 

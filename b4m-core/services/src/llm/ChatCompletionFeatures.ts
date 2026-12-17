@@ -10,6 +10,7 @@ import {
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
 import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
+import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
 export type LimitEventRecord = {
   userId: string;
@@ -200,6 +201,7 @@ import uniq from 'lodash/uniq.js';
 import type { CustomMcpToolHost } from './tools/customMcpTools';
 import { mergeRetrievalSummary, type RetrievalSummary } from './tools/retrievalSummaryMerge';
 import { scrubStaleProjectFiles } from '../sessionService/scrubStaleFileReferences';
+import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 
 interface DatabaseAdapters {
   // The `pull*` methods back the stale-attachment detach (scrubMissingKnowledgeIds and
@@ -258,6 +260,11 @@ interface DatabaseAdapters {
    * turn, and without it no exception ever applies.
    */
   userApiKeys?: Pick<IUserApiKeyRepository, 'findModerationException'>;
+  /**
+   * The per-key spend meter and monthly cap (billing/keyMonthlySpendCap.ts). Optional: wired only where an
+   * API key can start a turn; without it a key's turn is neither metered nor capped.
+   */
+  keySpend?: KeySpendMeterDb;
   /**
    * Records a refusal or a settlement that left the balance negative, for the admin user timeline
    * (packages/server-utils/src/billing/userLimitEvents.ts). Required, so a completion path that forgets it fails
@@ -345,6 +352,8 @@ interface DatabaseAdapters {
    */
   dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes'> &
     Partial<Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>>;
+  /** Live Space membership for Space reader grants (getDynamicDataLakeAccess). Absent -> none. */
+  spaceMembership?: LakeSpaceMembership;
   /** Forwarded to ToolContext.db for the data-lake write tools - see its doc comment there. */
   lakeMembershipRemovals?: Pick<ILakeMembershipRemovalRepository, 'findLive'>;
   lakeConfigChangeEvents?: Pick<ILakeConfigChangeEventRepository, 'record'>;

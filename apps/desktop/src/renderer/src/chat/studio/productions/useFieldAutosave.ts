@@ -15,7 +15,9 @@ export type FieldSaveStatus =
  */
 export function useFieldAutosave<Value>(
   initial: Value,
-  send: (value: Value) => Promise<ProductionsResult<ProductionDetail>>
+  send: (value: Value) => Promise<ProductionsResult<ProductionDetail>>,
+  /** Nothing is sent, not even on unmount: the director is changing the production. */
+  paused = false
 ): { value: Value; set: Dispatch<SetStateAction<Value>>; status: FieldSaveStatus } {
   const [value, setValue] = useState<Value>(initial);
   const [saved, setSaved] = useState<Value>(initial);
@@ -40,7 +42,7 @@ export function useFieldAutosave<Value>(
   const isFailedDraft = failure !== null && failure.value === value;
 
   useEffect(() => {
-    if (!isDirty || isFailedDraft || value === sentRef.current) return;
+    if (paused || !isDirty || isFailedDraft || value === sentRef.current) return;
     const timer = setTimeout(() => {
       setSavingCount(count => count + 1);
       void enqueue(value).then(result => {
@@ -53,11 +55,12 @@ export function useFieldAutosave<Value>(
       });
     }, FIELD_AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [isDirty, isFailedDraft, value, enqueue]);
+  }, [paused, isDirty, isFailedDraft, value, enqueue]);
 
   const exitSaveRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    exitSaveRef.current = isDirty && !isFailedDraft && value !== sentRef.current ? () => void enqueue(value) : null;
+    exitSaveRef.current =
+      !paused && isDirty && !isFailedDraft && value !== sentRef.current ? () => void enqueue(value) : null;
   });
   useEffect(() => () => exitSaveRef.current?.(), []);
 

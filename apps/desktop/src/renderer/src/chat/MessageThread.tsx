@@ -29,9 +29,10 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
+  type ChatToolCall,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
-import { splitTaskPreamble } from '@shared/taskPreamble';
+import { openingDelegatedTask, splitTaskPreamble } from '@shared/taskPreamble';
 import {
   editWarnings,
   regenerableReply,
@@ -42,6 +43,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
 import { EditMessageButton, PromptEditor, RegenerateButton } from './RewindControls';
@@ -73,6 +75,12 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import { WebFileRow, WebMediaList } from './WebParts';
+import { isWebMirroredId } from '@shared/claudeImport';
+import { stripCitationMarkers } from '@shared/webCitations';
+import { numberTurnSources } from '@shared/webSearch';
+import { TurnSourcesContext } from './CitationChip';
+import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -371,6 +379,11 @@ const UserTurn = memo(function UserTurn({
             <AttachmentRow sessionId={sessionId} attachments={attachments} />
           </Box>
         )}
+        {(message.web?.files?.length ?? 0) > 0 && (
+          <Box sx={{ mb: message.content ? 1 : 0 }}>
+            <WebFileRow sessionId={sessionId} message={message} />
+          </Box>
+        )}
         {modelEdit && modelEdit.parts.length > 0 && (
           <Chip
             size="sm"
@@ -537,6 +550,12 @@ function ReplyCost({ message }: { message: ChatMessage }) {
  * Memoized, as every turn is: a streaming reply re-renders the thread once a frame, and only the
  * last turn's props change on those frames.
  */
+/** What a web reply's image was asked for, from its image-generation step; its caption. */
+function imagePromptOf(calls: readonly ChatToolCall[]): string {
+  const prompt = calls.find(call => call.name === 'image_generation')?.input.prompt;
+  return typeof prompt === 'string' && prompt.trim() ? prompt.trim() : 'Generated image';
+}
+
 const AssistantTurn = memo(function AssistantTurn({
   message,
   onRespond,
@@ -572,7 +591,9 @@ const AssistantTurn = memo(function AssistantTurn({
   rail?: boolean;
 }) {
   const railDrawn = useRailDrawn(message.id) && rail;
+  const webMirrored = !!message.web || isWebMirroredId(message.id);
   const toolCalls = message.toolCalls ?? [];
+  const sources = useMemo(() => numberTurnSources(toolCalls), [toolCalls]);
   const rounds = roundsOf(message);
   // Hidden from the front of the WHOLE list rather than drawn from a slice of it, so a round
   // keeps its key as the window grows over it: re-keyed, every round would re-parse and every
@@ -609,7 +630,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        const presented = presentReply(round.text, streaming);
+        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
+        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -624,7 +646,9 @@ const AssistantTurn = memo(function AssistantTurn({
                 because the next round is a parse of its own. */}
             {presented.text.length > 0 && (
               <Box data-find-scope={roundScope(message.id, index)}>
-                <ReplyMarkdown text={presented.text} />
+                <TurnSourcesContext.Provider value={sources}>
+                  <ReplyMarkdown text={presented.text} streaming={streaming} />
+                </TurnSourcesContext.Provider>
               </Box>
             )}
             {presented.unfinishedArtifact !== null && (
@@ -634,14 +658,25 @@ const AssistantTurn = memo(function AssistantTurn({
                   : 'An artifact was cut off before it was finished, so it was not saved.'}
               </Typography>
             )}
-            <ToolCallList calls={callsIn(round, toolCalls)} onRespond={onRespond} {...(onMove ? { onMove } : {})} />
+            <ToolCallList
+              calls={callsIn(round, toolCalls)}
+              onRespond={onRespond}
+              {...(onMove ? { onMove } : {})}
+              {...(sessionId ? { sessionId } : {})}
+            />
           </Box>
         );
       })}
 
       {/* After both, because an artifact is what the turn produced rather than part of how it
           got there. `content` has already had the markup removed, so nothing is shown twice. */}
-      <ArtifactList artifacts={message.artifacts ?? []} />
+      {!live && !webMirrored && <ReplySources sources={citedSources(message.content, sources)} />}
+
+      <ArtifactList artifacts={message.artifacts ?? []} showPublish={!webMirrored} />
+
+      {(message.web?.media?.length ?? 0) > 0 && (
+        <WebMediaList sessionId={sessionId ?? null} message={message} caption={imagePromptOf(toolCalls)} />
+      )}
 
       {/* A paused turn says so in its stop row; the window's re-auth notice carries the why. */}
       {message.error && message.stopReason !== SESSION_EXPIRED_STOP && (
@@ -662,7 +697,10 @@ const AssistantTurn = memo(function AssistantTurn({
       {!live && (message.content.trim().length > 0 || onRegenerate) && (
         <Box sx={{ position: 'absolute', top: '100%', left: 0, display: 'flex', alignItems: 'center', gap: 0.5 }}>
           {message.content.trim().length > 0 && (
-            <CopyMessageButton text={message.content} testId="chat-message-assistant-copy-btn" />
+            <CopyMessageButton
+              text={withSourcesBlock(message.content, sources)}
+              testId="chat-message-assistant-copy-btn"
+            />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
         </Box>
@@ -1167,6 +1205,7 @@ export function MessageThread({
   sessionId,
   noSession,
   emptySession,
+  sendError,
   streaming,
   onRespond,
   onMove,
@@ -1182,6 +1221,7 @@ export function MessageThread({
   onRegenerate,
   findable = false,
   childSessions,
+  seedPrompt,
   compact = false,
   autoCompaction = null,
   onCompactStatusInView,
@@ -1198,6 +1238,7 @@ export function MessageThread({
   noSession?: ReactNode;
   /** Replaces the ordinary invitation for an existing session whose transcript is still empty. */
   emptySession?: ReactNode;
+  sendError?: string | null;
   /**
    * A reply is in flight for this conversation, however this window came to know it - so there
    * is nothing to resume, and the live line belongs at the foot of the last turn.
@@ -1237,6 +1278,7 @@ export function MessageThread({
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
   childSessions?: ChildCardsLive;
+  seedPrompt?: string;
   /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
   compact?: boolean;
   /** An automatic compaction: its live row in the turn line's slot, or its failure under the prompt. */
@@ -1260,11 +1302,26 @@ export function MessageThread({
   // By id: a queued prompt or a relayed message can land after the reply while it is still written.
   const liveReplyId = streaming ? (liveTurn?.messageId ?? last?.id) : undefined;
   const warnings = useMemo(() => editWarnings(messages), [messages]);
+  const openingTask = useMemo(() => openingDelegatedTask(messages, seedPrompt), [messages, seedPrompt]);
   const regenerable = !streaming && onRegenerate ? regenerableReply(messages) : null;
   const budgetPaused = useMemo(() => budgetPausedReplyIndex(messages), [messages]);
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
   const childCards = useMemo(() => childCardLayout(messages, childSessions), [messages, childSessions]);
   const compactFailedAfter = useMemo(() => failureAnchor(autoCompaction, messages), [autoCompaction, messages]);
+  // A host-stopped notice is stale once a later reply has finished: that turn ran after the host came back.
+  const lastSettledReply = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (
+        message.role === 'assistant' &&
+        !message.system &&
+        message.id !== liveReplyId &&
+        message.stopReason !== HOST_STOPPED_STOP
+      )
+        return index;
+    }
+    return -1;
+  }, [messages, liveReplyId]);
   const drawnAt = (index: number) => {
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
@@ -1289,19 +1346,26 @@ export function MessageThread({
         <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
       ) : null;
     }
-    if (message.system) return <SystemTurn key={message.id} message={message} />;
+    if (message.system) {
+      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
+      return stale ? null : <SystemTurn key={message.id} message={message} />;
+    }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
       return (
         <Fragment key={message.id}>
-          <UserTurn
-            message={message}
-            sessionId={sessionId}
-            compact={compact}
-            {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
-          />
+          {message === openingTask ? (
+            <DelegatedTaskCard message={message} />
+          ) : (
+            <UserTurn
+              message={message}
+              sessionId={sessionId}
+              compact={compact}
+              {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
+            />
+          )}
           {autoCompaction?.status === 'failed' && compactFailedAfter === message.id && (
             <CompactFailedRow error={autoCompaction.error} />
           )}
@@ -1381,6 +1445,7 @@ export function MessageThread({
 
   const find = useThreadFind({
     messages,
+    openingTask,
     host,
     enabled: findable && !empty,
     onReveal: () => {
@@ -1388,10 +1453,24 @@ export function MessageThread({
     },
   });
 
+  const sendAlert = sendError && (
+    <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">
+      {sendError}
+    </Alert>
+  );
+
   if (empty) {
     return (
       <Box
-        sx={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'safe center', p: 3, ...scrollingColumnHostSx }}
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: 'grid',
+          placeItems: 'safe center',
+          p: 3,
+          ...scrollingColumnHostSx,
+          ...(sendAlert && { gridTemplateRows: '1fr auto', rowGap: 2 }),
+        }}
         data-testid="chat-thread-empty-host"
       >
         {sessionId && emptySession ? (
@@ -1402,6 +1481,11 @@ export function MessageThread({
           </Typography>
         ) : (
           noSession
+        )}
+        {sendAlert && (
+          <Box sx={contentColumnSx} ref={bottom}>
+            {sendAlert}
+          </Box>
         )}
       </Box>
     );
@@ -1448,6 +1532,7 @@ export function MessageThread({
             <OrphanVideoJobs messages={messages} />
             {footer}
             {queuedMessages}
+            {sendAlert}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

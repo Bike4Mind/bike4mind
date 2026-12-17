@@ -246,7 +246,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
     const result = await this.workItemModel.findOneAndUpdate(
       { _id: id, loopId, deletedAt: null, status: 'open' },
       { $set: { status: 'in_progress' }, $inc: { runCount: 1 } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -261,7 +261,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
     const result = await this.workItemModel.findOneAndUpdate(
       { _id: id, userId, loopId, deletedAt: null, status: 'open', stage: { $in: inStages } },
       { $set: { status: 'in_progress', executionId }, $inc: { runCount: 1 } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -403,7 +403,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
             $unset: { statusReason: '', blockedOn: '' },
             ...(last && last !== item.stage && stageHistoryPush({ stage: last, at: new Date(), by: 'scheduler' })),
           },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         );
         if (result) reopened.push(result.toJSON());
       }
@@ -447,7 +447,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
         ...(guard?.executionId !== undefined && { executionId: guard.executionId ?? { $exists: false } }),
       },
       patchUpdate(patch),
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -462,7 +462,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
     const result = await this.workItemModel.findOneAndUpdate(
       { _id: id, userId, loopId, status: 'closed', deletedAt: null },
       rating ? { $set: { ownerRating: rating } } : { $unset: { ownerRating: '' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }

@@ -585,4 +585,31 @@ describe('file tools', () => {
       expect(regex).not.toContain('Note:');
     });
   });
+
+  // Installed skill folders: a running skill may read its own files and other skills' without a
+  // folder card, and nothing outside them comes along.
+  describe('read-only roots', () => {
+    let skill: string;
+    let readOnly: ToolContext;
+
+    beforeEach(async () => {
+      skill = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-')));
+      await writeFile(join(skill, 'SKILL.md'), 'Read the charter first.\n', 'utf8');
+      await mkdir(join(skill, 'references'), { recursive: true });
+      await writeFile(join(skill, 'references', 'charter.md'), 'charter line\n', 'utf8');
+      readOnly = { ...context, readOnlyRoots: [skill] };
+    });
+
+    it('lets file_read, glob_files and grep_search reach a read-only root', async () => {
+      await expect(fileRead.run({ path: join(skill, 'SKILL.md') }, readOnly)).resolves.toContain('charter first');
+      await expect(globFiles.run({ path: skill, pattern: '**/*.md' }, readOnly)).resolves.toContain('charter.md');
+      await expect(grepSearch.run({ path: skill, pattern: 'charter line' }, readOnly)).resolves.toContain(
+        '1 matching line(s)'
+      );
+    });
+
+    it('still refuses the same folder when it is not a read-only root', async () => {
+      await expect(fileRead.run({ path: join(skill, 'SKILL.md') }, context)).rejects.toThrow(PathAccessDenied);
+    });
+  });
 });

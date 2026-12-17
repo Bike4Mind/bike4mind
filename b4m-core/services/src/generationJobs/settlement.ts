@@ -7,6 +7,7 @@ import {
   type CreditLedgerEntry,
 } from '../creditService/creditHold';
 import type { RunBudgetAdapters } from './types';
+import { recordKeySpendSafely, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 
 export type JobSettlementDeps = {
   repository: Pick<IGenerationJobRepository, 'recordSettlement'>;
@@ -14,6 +15,8 @@ export type JobSettlementDeps = {
   logger: Logger;
   /** Releases a job's `runClaim` in the settlement's transaction; a job carrying one without it logs the claim. */
   runBudget?: Pick<RunBudgetAdapters, 'release' | 'transact'>;
+  /** Meters a key-made job's charge (billing/keyMonthlySpendCap.ts); a job without an apiKeyId is untouched. */
+  keySpend?: KeySpendMeterDb;
 };
 
 // recordSettlement is written right after credits move, before anything else can fail, so a manual repair of a
@@ -80,15 +83,19 @@ export async function settleJobHold(
   deps: JobSettlementDeps
 ): Promise<number> {
   const { creditHold } = job;
-  return settle(job, deps, async inTransaction =>
+  const entry = ledgerEntryFor(job, params.entry);
+  const charged = await settle(job, deps, async inTransaction =>
     creditHold
       ? settleCreditHold(
           creditHold,
           params.credits,
-          ledgerEntryFor(job, params.entry),
+          entry,
           { featureLabel: params.featureLabel, logger: deps.logger, throwOnWriteFailure: inTransaction },
           deps.credits
         )
       : 0
   );
+  // After the settlement commits; onTerminal runs once per job, so the charge is metered once.
+  if (deps.keySpend) await recordKeySpendSafely(entry.apiKeyId, charged, deps.keySpend, deps.logger);
+  return charged;
 }

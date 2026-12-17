@@ -1,6 +1,7 @@
 ---
 sidebar_position: 2
 title: "Managing Context Files in Notebooks"
+description: "How to add files to a notebook as context the AI can reference in its responses."
 content_type: ["conceptual", "how-to"]
 feature_status: stable
 audience: ["end-users", "developers"]
@@ -105,13 +106,13 @@ When you send a message, the AI:
 
 ## Best Practices
 
-### Do's ✅
+### Do's
 - **Be Selective**: Only attach relevant files
 - **Organize**: Remove files no longer needed
 - **Check Compatibility**: Ensure model supports file type
 - **Update Context**: Add new files as conversation evolves
 
-### Don'ts ❌
+### Don'ts
 - **Overload**: Too many files can slow responses
 - **Large Files**: Extremely large files may hit limits
 - **Sensitive Data**: Be cautious with confidential information
@@ -176,10 +177,3 @@ When working in a project, additional context includes:
 - Enterprise accounts have additional controls
 - Files are encrypted in storage
 
-## Coming Soon
-
-- 🔍 **File Search**: Search within attached files
-- 📁 **Folders**: Organize files in collections
-- 🔄 **Auto-sync**: Keep files updated automatically
-- 🤖 **Smart Suggestions**: AI-recommended files
-- 📊 **Usage Analytics**: See which files are most helpful 

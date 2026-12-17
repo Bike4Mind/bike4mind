@@ -23,6 +23,8 @@ export const PENDING_SOURCE_PARAM = 'pendingSource';
 export const PENDING_INVITE_PARAM = 'pendingInvite';
 export const PENDING_ACTIVE_DAYS_PARAM = 'pendingActiveDays';
 export const PENDING_SORT_PARAM = 'pendingSort';
+export const PACKAGES_STATUS_PARAM = 'packagesStatus';
+export const PACKAGES_STATUSES = ['inactive', 'all'] as const;
 export const PENDING_STATUSES = ['held', 'dripping', 'locked', 'blocked'] as const;
 export const PENDING_HELD_REASONS = ['budget_exhausted', 'risk_review'] as const;
 export const PENDING_SOURCES = ['default', 'package'] as const;
@@ -44,8 +46,16 @@ export const PENDING_SEARCH_KEYS = {
   },
 };
 
+// Unset means Active. The query and view keys are never written: the Packages list has neither.
+export const PACKAGES_SEARCH_KEYS = {
+  query: 'packagesQuery',
+  view: 'packagesView',
+  filters: { status: PACKAGES_STATUS_PARAM },
+};
+
 export const INVITE_CENTER_TAB_PARAMS = [
   INVITE_CENTER_SECTION_PARAM,
+  PACKAGES_STATUS_PARAM,
   PENDING_STATUS_PARAM,
   PENDING_REASON_PARAM,
   PENDING_SOURCE_PARAM,
@@ -57,6 +67,7 @@ export const INVITE_CENTER_TAB_PARAMS = [
 
 export type InviteCenterSearch = {
   [INVITE_CENTER_SECTION_PARAM]?: InviteCenterSectionId;
+  [PACKAGES_STATUS_PARAM]?: (typeof PACKAGES_STATUSES)[number];
   [PENDING_STATUS_PARAM]?: (typeof PENDING_STATUSES)[number];
   [PENDING_REASON_PARAM]?: (typeof PENDING_HELD_REASONS)[number];
   [PENDING_SOURCE_PARAM]?: (typeof PENDING_SOURCES)[number];
@@ -71,6 +82,7 @@ export const INVITE_CENTER_SEARCH_PARSERS: {
   readonly [K in keyof InviteCenterSearch]-?: (value: unknown) => InviteCenterSearch[K];
 } = {
   [INVITE_CENTER_SECTION_PARAM]: oneOf(INVITE_CENTER_SECTION_IDS),
+  [PACKAGES_STATUS_PARAM]: oneOf(PACKAGES_STATUSES),
   [PENDING_STATUS_PARAM]: oneOf(PENDING_STATUSES),
   [PENDING_REASON_PARAM]: oneOf(PENDING_HELD_REASONS),
   [PENDING_SOURCE_PARAM]: oneOf(PENDING_SOURCES),

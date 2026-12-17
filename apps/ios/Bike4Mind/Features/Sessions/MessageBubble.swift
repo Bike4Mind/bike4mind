@@ -73,7 +73,9 @@ struct MessageBubble: View {
   @ViewBuilder
   private var contextActions: some View {
     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-    ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
+    if message.isSettled {
+      ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
+    }
   }
 
   private var promptBubble: some View {

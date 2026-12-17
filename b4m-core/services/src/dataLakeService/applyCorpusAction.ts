@@ -138,7 +138,7 @@ export type CorpusActionActor = MembershipActor & { auditPrincipal?: LakeAuditPr
  * invented one.
  */
 function assertCuratorRung(
-  lake: Pick<IDataLakeDocument, 'createdByUserId' | 'organizationId'>,
+  lake: Pick<IDataLakeDocument, 'createdByUserId' | 'ownerKind' | 'organizationId'>,
   actor: CorpusActionActor,
   grants: Parameters<typeof resolveLakeManageRung>[2]
 ) {
@@ -229,7 +229,9 @@ async function candidateAttributionLakes(
   ];
 
   if (ownerUserId) {
-    const ownedIds = (await db.dataLakes.findIdsCreatedBy(ownerUserId)).filter(id => id !== lake.id);
+    const ownedIds = (await db.dataLakes.findIdsCreatedBy(ownerUserId))
+      .map(created => created.id)
+      .filter(id => id !== lake.id);
     for (const ownedId of ownedIds) {
       const doc = await db.dataLakes.findById(ownedId);
       // `findIdsCreatedBy` returns ids in any status, but the read scope this guard exists to

@@ -155,7 +155,10 @@ describe('/api/agents/[id] access levels', () => {
       agentRepositoryMock.update.mockResolvedValue({ id: 'a1', name: 'renamed' });
       const { res, run } = invoke('PUT', 'owner');
       await run();
-      expect(agentRepositoryMock.update).toHaveBeenCalledWith({ name: 'renamed', id: 'a1' }, { new: true });
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        { name: 'renamed', id: 'a1' },
+        { returnDocument: 'after' }
+      );
       expect(res._getJSONData()).toMatchObject({ name: 'renamed' });
     });
 
@@ -168,7 +171,7 @@ describe('/api/agents/[id] access levels', () => {
       expect(getCallerModelList).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner' }), logger);
       expect(agentRepositoryMock.update).toHaveBeenCalledWith(
         { preferredModel: 'gpt-6-astra', id: 'a1' },
-        { new: true }
+        { returnDocument: 'after' }
       );
     });
 
@@ -178,7 +181,10 @@ describe('/api/agents/[id] access levels', () => {
       const { run } = invoke('PUT', 'owner', { body: { name: 'renamed', preferredModel: 'gpt-6-astra' } });
       await run();
       expect(getCallerModelList).not.toHaveBeenCalled();
-      expect(agentRepositoryMock.update).toHaveBeenCalledWith({ name: 'renamed', id: 'a1' }, { new: true });
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        { name: 'renamed', id: 'a1' },
+        { returnDocument: 'after' }
+      );
     });
 
     it.each([
@@ -203,14 +209,20 @@ describe('/api/agents/[id] access levels', () => {
       agentRepositoryMock.update.mockResolvedValue({ id: 'a1', name: 'renamed' });
       const { run } = invoke('PUT', 'owner', { body: { name: 'renamed', tavernSessionId: 'victim-session' } });
       await run();
-      expect(agentRepositoryMock.update).toHaveBeenCalledWith({ name: 'renamed', id: 'a1' }, { new: true });
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        { name: 'renamed', id: 'a1' },
+        { returnDocument: 'after' }
+      );
     });
 
     it('strips currentCredits so a PUT cannot set the agent balance', async () => {
       agentRepositoryMock.update.mockResolvedValue({ id: 'a1', name: 'renamed' });
       const { res, run } = invoke('PUT', 'owner', { body: { name: 'renamed', currentCredits: 1e9 } });
       await run();
-      expect(agentRepositoryMock.update).toHaveBeenCalledWith({ name: 'renamed', id: 'a1' }, { new: true });
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        { name: 'renamed', id: 'a1' },
+        { returnDocument: 'after' }
+      );
       expect(res._getStatusCode()).toBe(200);
     });
 
@@ -218,7 +230,10 @@ describe('/api/agents/[id] access levels', () => {
       agentRepositoryMock.update.mockResolvedValue({ id: 'a1', name: 'renamed' });
       const { res, run } = invoke('PUT', 'owner', { body: { name: 'renamed', useOwnCredits: true } });
       await run();
-      expect(agentRepositoryMock.update).toHaveBeenCalledWith({ name: 'renamed', id: 'a1' }, { new: true });
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        { name: 'renamed', id: 'a1' },
+        { returnDocument: 'after' }
+      );
       expect(res._getStatusCode()).toBe(200);
     });
 
@@ -228,7 +243,7 @@ describe('/api/agents/[id] access levels', () => {
       await run();
       expect(agentRepositoryMock.update).toHaveBeenCalledWith(
         expect.objectContaining({ pendingMessages: [expect.objectContaining({ text: 'a'.repeat(2000) })] }),
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(res._getStatusCode()).toBe(200);
     });

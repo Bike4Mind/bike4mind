@@ -141,7 +141,7 @@ class InboxRepository extends BaseRepository<IInboxDocument> implements IInboxRe
     const query = this.model.findOneAndUpdate(
       { _id: messageId, receiverId },
       { $set: { deletedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity.
@@ -184,7 +184,11 @@ class InboxRepository extends BaseRepository<IInboxDocument> implements IInboxRe
   async resolveKeyed(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     // Soft-delete before freeing the key, so a failure in between never leaves an open, unkeyed notice.
-    await this.model.updateMany({ _id: { $in: ids }, deletedAt: null }, { $set: { deletedAt: new Date() } }, { runValidators: true });
+    await this.model.updateMany(
+      { _id: { $in: ids }, deletedAt: null },
+      { $set: { deletedAt: new Date() } },
+      { runValidators: true }
+    );
     await this.model
       .updateMany({ _id: { $in: ids } }, { $unset: { sourceKey: '' } })
       .setOptions({ includeDeleted: true, runValidators: true });

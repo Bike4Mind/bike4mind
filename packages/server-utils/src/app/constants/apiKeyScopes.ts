@@ -52,7 +52,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.WRITE_NOTEBOOKS,
     label: 'Write Notebooks',
     description: 'Create and modify notebooks',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.ARTIFACTS_PUBLISH,
@@ -71,7 +71,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.WRITE_FILES,
     label: 'Write Files',
     description: 'Upload and modify files',
-    endpoints: ['POST /api/files/createFabFile (datalake:write to tag into a lake)'],
+    endpoints: ['POST /api/files/createFabFile (datalake:write to tag into a lake)', MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.AI_GENERATE,
@@ -95,19 +95,19 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.READ_PROJECTS,
     label: 'Read Projects',
     description: 'View projects',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_PROJECTS,
     label: 'Write Projects',
     description: 'Create, modify, share and delete projects',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.READ_AGENTS,
     label: 'Read Agents',
     description: 'View agents',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_AGENTS,
@@ -135,7 +135,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Skill Market: Write',
     description:
       'Create, update and read your own skills from a SKILL.md, publish them to the Skill Market, submit new versions, manage and withdraw your listings, and browse and import listings. Unlike skills:read, it is not confined: it also reaches API routes that declare no scope',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.SKILLS_REVIEW,
@@ -181,18 +181,6 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     endpoints: [],
   },
   {
-    value: ApiKeyScope.OPTIHASHI_READ,
-    label: 'OptiHashi: Read',
-    description: 'Inspect OptiHashi problems, runs, and run artifacts without commissioning any compute',
-    endpoints: ['OptiHashi run and problem reads'],
-  },
-  {
-    value: ApiKeyScope.OPTIHASHI_COMPUTE,
-    label: 'OptiHashi: Compute',
-    description: 'Submit OptiHashi compute runs and cancel them. Spends credits - grant only to keys that must solve',
-    endpoints: ['OptiHashi run submit and cancel'],
-  },
-  {
     value: ApiKeyScope.DATALAKE_READ,
     label: 'Data Lakes: Read',
     description: 'List and browse data lakes the key owner can already reach',
@@ -209,7 +197,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.DATALAKE_WRITE,
     label: 'Data Lakes: Write',
     description: 'Create and update lakes, and attach, retag, or remove their files',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.DATALAKE_SHARE,
@@ -236,7 +224,12 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Bob: Read',
     description:
       "Read the key owner's own Bob reports - site reads, comparisons and re-checks - plus the recent-reports list and runs left. Starts nothing and spends no credits",
-    endpoints: ['GET /api/premium-bob/bob-run', 'GET /api/premium-bob/bob-compare', 'GET /api/premium-bob/bob-recheck'],
+    endpoints: [
+      'GET /api/premium-bob/bob-run',
+      'GET /api/premium-bob/bob-compare',
+      'GET /api/premium-bob/bob-recheck',
+      MCP_ENDPOINT,
+    ],
   },
   {
     value: ApiKeyScope.BOB_RUN,
@@ -247,6 +240,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
       'POST /api/premium-bob/bob-run',
       'POST /api/premium-bob/bob-compare',
       'POST /api/premium-bob/bob-recheck',
+      MCP_ENDPOINT,
     ],
   },
   {
@@ -448,8 +442,6 @@ export const GENERIC_MODAL_API_KEY_SCOPES: ApiKeyScopeOption[] = USER_API_KEY_SC
 /**
  * What a viewer may reach, for gating product scopes. Each flag mirrors the gate the scope's
  * routes enforce on the key's owner:
- * - `hasOptiAccess`: admin || developer || `optihashi:pro` (useOptiAccess; requestHasOptiAccess
- *   in the OptiHashi overlay).
  * - `hasOverwatchAccess`: admin || developer || `overwatch:pro` (requestHasOverwatchAccess in the
  *   Overwatch overlay, which also serves the marketing-reports routes).
  * - `hearthEnabled`: the `EnableHearth` admin setting (requireFeatureEnabled on pages/api/hearth/*).
@@ -458,7 +450,6 @@ export const GENERIC_MODAL_API_KEY_SCOPES: ApiKeyScopeOption[] = USER_API_KEY_SC
  * Resolved by useApiKeyScopeAccess on the client and resolveApiKeyScopeAccess on the mint route.
  */
 export interface ApiKeyScopeAccess {
-  hasOptiAccess: boolean;
   hasOverwatchAccess: boolean;
   hearthEnabled: boolean;
   bypass: boolean;
@@ -466,7 +457,7 @@ export interface ApiKeyScopeAccess {
   entitlements: ReadonlySet<string>;
 }
 
-type ProductAccessFlag = 'hasOptiAccess' | 'hasOverwatchAccess' | 'hearthEnabled' | 'bypass';
+type ProductAccessFlag = 'hasOverwatchAccess' | 'hearthEnabled' | 'bypass';
 
 /**
  * Product scopes offered only when the matching ApiKeyScopeAccess flag holds; see isApiKeyScopeOffered.
@@ -474,8 +465,6 @@ type ProductAccessFlag = 'hasOptiAccess' | 'hasOverwatchAccess' | 'hearthEnabled
  * flag holds for some viewers and not others (see the `bob` row in lib/entitlements/registry.ts).
  */
 export const GATED_API_KEY_SCOPES: Readonly<Partial<Record<ApiKeyScope, ProductAccessFlag>>> = {
-  [ApiKeyScope.OPTIHASHI_READ]: 'hasOptiAccess',
-  [ApiKeyScope.OPTIHASHI_COMPUTE]: 'hasOptiAccess',
   [ApiKeyScope.OVERWATCH_READ]: 'hasOverwatchAccess',
   [ApiKeyScope.MARKETING_REPORTS_READ]: 'hasOverwatchAccess',
   [ApiKeyScope.MARKETING_REPORTS_WRITE]: 'hasOverwatchAccess',
@@ -529,7 +518,7 @@ export const genericApiKeyScopesFor = (access: ApiKeyScopeAccess): ApiKeyScopeOp
   // Only the entitlements some contributed row requires can change the result, so the key holds
   // exactly those; keying on the whole set would grow the cache per distinct viewer.
   const heldRequired = REQUIRED_ENTITLEMENTS.filter(key => access.bypass || access.entitlements.has(key));
-  const cacheKey = `${access.bypass}:${access.hasOptiAccess}:${access.hasOverwatchAccess}:${access.hearthEnabled}:${heldRequired.join(',')}`;
+  const cacheKey = `${access.bypass}:${access.hasOverwatchAccess}:${access.hearthEnabled}:${heldRequired.join(',')}`;
   let scopes = genericScopesCache.get(cacheKey);
   if (!scopes) {
     const offered = GENERIC_MODAL_API_KEY_SCOPES.filter(s => isApiKeyScopeOffered(s.value, access));

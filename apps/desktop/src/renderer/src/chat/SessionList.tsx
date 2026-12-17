@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
@@ -35,6 +34,7 @@ import {
   awaitsWorktree,
   normalizeSessionTitle,
   SESSION_TITLE_MAX_LENGTH,
+  type ChatSessionExportFormat,
   type ChatSessionMode,
   type ChatSessionStatus,
   type ChatSessionSummary,
@@ -67,6 +67,13 @@ import { useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
+import { MenuShortcut, onMenuShortcutKeyDown } from './menuShortcuts';
+import {
+  CopyMarkdownItem,
+  SessionExportEntryItem,
+  SessionExportMenuItems,
+  useExportViewFocus,
+} from './SessionExportMenuItems';
 import { MessageSessionDialog } from './MessageSessionDialog';
 import {
   AgentsIcon,
@@ -96,7 +103,10 @@ import { summaryHostId } from '../host/sessionDirectory';
 import { HostBadge, HostListPlaceholder, HostProjectFrame, HostStaleNote } from './HostBadge';
 import { HostNewMenu } from './HostNewMenu';
 import type { HostListingState } from './useChat';
-import { useHostSessionCapabilities } from '../host/sessionCapabilities';
+import { sessionCapabilities, useHostSessionCapabilities } from '../host/sessionCapabilities';
+import { hostRegistry } from '../host/hostRegistry';
+import { isMac } from './platform';
+import { BulkDeleteDialog } from './BulkDeleteDialog';
 import {
   clampSidebarWidth,
   readSidebarWidth,
@@ -367,15 +377,33 @@ function OrchestratorGlyph() {
   );
 }
 
+type RowClickModifiers = Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>;
+
+const NO_SELECTION: ReadonlySet<string> = new Set();
+
+/** The rows the sidebar draws right now, in order; folded and "Show more" rows are not among them. */
+function drawnRowIds(root: HTMLElement | null): string[] {
+  if (!root) return [];
+  return Array.from(
+    root.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]'),
+    row => row.dataset.sessionId ?? ''
+  ).filter(Boolean);
+}
+
 /** One object for the whole list, stable across renders, so a memoized row only redraws when its own data does. */
 interface RowActions {
-  select: (sessionId: string) => void;
+  /** Shift extends the multi-selection, the primary modifier toggles a row in it; plain opens. */
+  select: (sessionId: string, modifiers?: RowClickModifiers) => void;
+  bulkPin: () => void;
+  bulkArchive: () => void;
+  /** Absent leaves Delete out of the bulk menu. */
+  bulkDelete?: () => void;
   remove: (sessionId: string) => void;
   togglePin: (session: ChatSessionSummary) => void;
   toggleArchived: (session: ChatSessionSummary) => void;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   rename: (session: ChatSessionSummary, title: string) => void;
-  download: (session: ChatSessionSummary) => void;
+  exportAs: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Absent hides the Copy items; see useSessionCopy. */
   copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
@@ -407,28 +435,14 @@ interface RowProps extends NestProps {
   orchestratorAutomatic?: boolean;
   /** Badge a remote session's host on the row; off inside a project group, whose header carries it. */
   showHost?: boolean;
-}
-
-/** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
-function MenuShortcut({ letter }: { letter: string }) {
-  return (
-    <Typography aria-hidden level="body-xs" textColor="text.tertiary" sx={{ ml: 3, fontFamily: 'monospace' }}>
-      {letter}
-    </Typography>
-  );
-}
-
-/**
- * A bare letter runs the item whose data-shortcut it is, by clicking it so the item's own handler
- * decides what happens (closing, switching view). Marked handled so Joy's type-to-focus stays out.
- */
-function onRowMenuKeyDown(event: ReactKeyboardEvent<HTMLElement> & { defaultMuiPrevented?: boolean }) {
-  if (event.metaKey || event.ctrlKey || event.altKey || !/^[a-z]$/i.test(event.key)) return;
-  const item = event.currentTarget.querySelector<HTMLElement>(`[data-shortcut="${event.key.toUpperCase()}"]`);
-  if (!item || item.getAttribute('aria-disabled') === 'true') return;
-  event.preventDefault();
-  event.defaultMuiPrevented = true;
-  item.click();
+  /** In the multi-selection, which is apart from `selected`, the open session. */
+  multiSelected?: boolean;
+  /** One of two or more selected rows, whose menu then acts on all of them. */
+  bulk?: boolean;
+  /** Every selected session is pinned, so the bulk menu offers Unpin. */
+  bulkUnpin?: boolean;
+  /** Every selected session is archived, so the bulk menu offers Unarchive. */
+  bulkUnarchive?: boolean;
 }
 
 /** Shown in place of the main menu items, not as a flyout: Joy has no nested menu. */
@@ -480,6 +494,41 @@ function MoveToItems({
         </ListItemDecorator>
         New section
       </MenuItem>
+    </>
+  );
+}
+
+function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: boolean; actions: RowActions }) {
+  return (
+    <>
+      <MenuItem onClick={actions.bulkPin} data-testid="chat-bulk-pin-btn" data-shortcut="P" aria-keyshortcuts="P">
+        <Box sx={{ flex: 1 }}>{unpin ? 'Unpin' : 'Pin'}</Box>
+        <MenuShortcut letter="P" />
+      </MenuItem>
+      <MenuItem
+        onClick={actions.bulkArchive}
+        data-testid="chat-bulk-archive-btn"
+        data-shortcut="A"
+        aria-keyshortcuts="A"
+      >
+        <Box sx={{ flex: 1 }}>{unarchive ? 'Unarchive' : 'Archive'}</Box>
+        <MenuShortcut letter="A" />
+      </MenuItem>
+      {actions.bulkDelete && (
+        <>
+          <ListDivider />
+          <MenuItem
+            color="danger"
+            onClick={actions.bulkDelete}
+            data-testid="chat-bulk-delete-btn"
+            data-shortcut="D"
+            aria-keyshortcuts="D"
+          >
+            <Box sx={{ flex: 1 }}>Delete</Box>
+            <MenuShortcut letter="D" />
+          </MenuItem>
+        </>
+      )}
     </>
   );
 }
@@ -607,9 +656,14 @@ const SessionRow = memo(function SessionRow({
   orchestrator = false,
   orchestratorAutomatic = false,
   showHost = false,
+  multiSelected = false,
+  bulk = false,
+  bulkUnpin = false,
+  bulkUnarchive = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuView, setMenuView] = useState<'main' | 'move'>('main');
+  const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
+  const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
   const nestHeat: SubActivity =
     status === 'needs-action' || subActivity === 'needs-action'
@@ -622,8 +676,8 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
-  // Download is Desktop's own call, so only a local session offers it; Pin needs a host that serves
-  // session actions.
+  // Export and Copy as Markdown are Desktop's own calls, so only a local session offers them; Pin needs a host
+  // that serves session actions.
   const hostId = summaryHostId(session);
   const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
 
@@ -637,6 +691,15 @@ const SessionRow = memo(function SessionRow({
       data-nest-depth={nestDepth || undefined}
       data-nest-guides={nestGuides || undefined}
       data-nest-heat={nestDepth > 0 ? nestHeat : undefined}
+      onContextMenu={
+        bulk
+          ? event => {
+              event.preventDefault();
+              event.stopPropagation();
+              setMenuOpen(true);
+            }
+          : undefined
+      }
       sx={{
         ...(nestDepth > 0 && railSx(nestDepth, nestFirst, nestLast, nestGuides, nestHeat, nestDeeper === 0)),
         ...(editing
@@ -684,8 +747,25 @@ const SessionRow = memo(function SessionRow({
               >
                 <MoreIcon />
               </MenuButton>
-              <Menu size="sm" placement="bottom-end" onKeyDown={onRowMenuKeyDown} sx={{ minWidth: 200 }}>
-                {menuView === 'move' ? (
+              <Menu
+                size="sm"
+                placement="bottom-end"
+                actions={exportFocus.actions}
+                onItemsChange={exportFocus.onItemsChange}
+                onKeyDown={onMenuShortcutKeyDown}
+                sx={{ minWidth: 200 }}
+              >
+                {bulk ? (
+                  <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
+                ) : menuView === 'export' ? (
+                  <SessionExportMenuItems
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                    onExport={format => actions.exportAs(session, format)}
+                  />
+                ) : menuView === 'move' ? (
                   <MoveToItems
                     session={session}
                     userSections={userSections}
@@ -735,15 +815,7 @@ const SessionRow = memo(function SessionRow({
                     </MenuItem>
                     {desktopChat && (
                       <>
-                        <MenuItem
-                          onClick={() => actions.download(session)}
-                          data-testid="chat-download-session-btn"
-                          data-shortcut="L"
-                          aria-keyshortcuts="L"
-                        >
-                          <Box sx={{ flex: 1 }}>Download</Box>
-                          <MenuShortcut letter="L" />
-                        </MenuItem>
+                        <SessionExportEntryItem onOpen={() => setMenuView('export')} testId="chat-export-session-btn" />
                         <MenuItem
                           onClick={() =>
                             actions.setOrchestratorLabel(
@@ -765,6 +837,12 @@ const SessionRow = memo(function SessionRow({
                     {actions.copy && (
                       <>
                         <ListDivider />
+                        {desktopChat && (
+                          <CopyMarkdownItem
+                            onCopy={() => actions.copy?.(session, 'markdown')}
+                            testId="chat-copy-session-markdown-btn"
+                          />
+                        )}
                         <MenuItem
                           onClick={() => actions.copy?.(session, 'id')}
                           data-testid="chat-copy-session-id-btn"
@@ -831,7 +909,11 @@ const SessionRow = memo(function SessionRow({
       <ListItemButton
         selected={selected}
         aria-current={selected ? 'true' : undefined}
-        onClick={editing ? undefined : () => actions.select(session.id)}
+        onClick={editing ? undefined : event => actions.select(session.id, event)}
+        // Shift+click picks a range of rows, not the text between two clicks.
+        onMouseDown={event => {
+          if (event.shiftKey && !editing) event.preventDefault();
+        }}
         aria-expanded={subCount > 0 ? !subFolded : undefined}
         onKeyDown={event => {
           // A tree's own keys: right opens a folded parent, left folds an open one.
@@ -858,8 +940,15 @@ const SessionRow = memo(function SessionRow({
           // Paired with the opacity the button fades in on, so the title's edge travels with
           // the button instead of snapping the moment the pointer lands.
           transition: 'padding-inline-end 120ms',
+          ...(multiSelected && {
+            bgcolor: 'primary.softBg',
+            boxShadow: 'inset 0 0 0 1px var(--joy-palette-primary-outlinedBorder)',
+            '&:hover': { bgcolor: 'primary.softHoverBg' },
+          }),
         }}
         data-testid="chat-session-item"
+        data-session-id={session.id}
+        data-multi-selected={multiSelected ? 'true' : undefined}
         data-session-status={status}
         data-session-pr-state={pr?.state}
       >
@@ -1241,16 +1330,15 @@ export function SessionList({
   onAddProject,
   hostListings,
   onDelete,
+  onDeleteMany,
   onTogglePin,
   onToggleArchived,
   onSetOrchestratorLabel,
   onRename,
-  onDownload,
+  onExport,
   onCopySession,
   renameError,
   onDismissRenameError,
-  downloadError,
-  onDismissDownloadError,
   sectionError,
   onDismissSectionError,
   userSections,
@@ -1288,20 +1376,20 @@ export function SessionList({
   /** New session that starts inside the user section with this id. */
   onCreateInSection: (sectionId: string) => void;
   onDelete: (sessionId: string) => void;
+  /** Deletes these sessions without asking again; the list has confirmed. Absent leaves Delete out of the bulk menu. */
+  onDeleteMany?: (sessionIds: string[]) => void;
   onTogglePin: (session: ChatSessionSummary) => void;
   onToggleArchived: (session: ChatSessionSummary) => void;
   /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
   onSetOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   onRename: (session: ChatSessionSummary, title: string) => void;
-  onDownload: (session: ChatSessionSummary) => void;
+  /** Saves the session in `format`; the caller owns the save dialog and the result toast. */
+  onExport: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Copies a session's ID or debug info; absent leaves the Copy items out of the row menu. */
   onCopySession?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
   renameError?: string | null;
   onDismissRenameError?: () => void;
-  /** Set when saving a conversation to a file failed; cleared by clicking it. */
-  downloadError?: string | null;
-  onDismissDownloadError?: () => void;
   sectionError?: string | null;
   onDismissSectionError?: () => void;
   /** The user's own sections and which sessions sit in them; see useSidebarSections. */
@@ -1373,6 +1461,9 @@ export function SessionList({
   const dragFrame = useRef(0);
   const [nameRequest, setNameRequest] = useState<SectionNameRequest | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
+  const [selection, setSelection] = useState<ReadonlySet<string>>(NO_SELECTION);
+  const selectionAnchor = useRef<string | null>(null);
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
   const requestRename = (section: SidebarSection) =>
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
 
@@ -1467,34 +1558,59 @@ export function SessionList({
   // keystroke in the search box, which re-orders this list. The row actions read it for the
   // same reason: the shell hands down fresh callbacks on every render, and passing those to
   // the rows would redraw all of them each time.
-  const target = useRef({
+  const latest = {
     ordered,
     collapsed,
+    activeId,
+    sessions,
+    matching,
+    selection,
+    scrollRoot,
     onSelect,
     onToggleCollapsed,
     onDelete,
+    onDeleteMany,
     onTogglePin,
     onToggleArchived,
     onSetOrchestratorLabel,
     onRename,
-    onDownload,
-    onCopySession,
-    sectionActions,
-  });
-  target.current = {
-    ordered,
-    collapsed,
-    onSelect,
-    onToggleCollapsed,
-    onDelete,
-    onTogglePin,
-    onToggleArchived,
-    onSetOrchestratorLabel,
-    onRename,
-    onDownload,
+    onExport,
     onCopySession,
     sectionActions,
   };
+  const target = useRef(latest);
+  target.current = latest;
+
+  const bulk = selection.size > 1;
+  const [allSelectedPinned, allSelectedArchived] = useMemo(() => {
+    if (selection.size < 2) return [false, false];
+    let found = false;
+    let pinned = true;
+    let archived = true;
+    // `ordered` leaves out the Archived block, whose rows can be selected too.
+    for (const session of [...ordered, ...sections.archived]) {
+      if (!selection.has(session.id)) continue;
+      found = true;
+      pinned &&= !!session.pinned;
+      archived &&= !!session.archived;
+    }
+    return [found && pinned, found && archived];
+  }, [ordered, sections.archived, selection]);
+
+  useEffect(() => setSelection(NO_SELECTION), [mode]);
+
+  const selecting = selection.size > 0;
+  useEffect(() => {
+    if (!selecting || bulkDeleteIds) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Escape that shuts a menu or dialog is that surface's own; the selection outlives it.
+      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
+      setSelection(NO_SELECTION);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selecting, bulkDeleteIds]);
 
   /**
    * A moved row keeps its updatedAt slot in the group it lands in, which on a long group is past
@@ -1506,15 +1622,76 @@ export function SessionList({
   }, []);
 
   const canCopy = !!onCopySession;
-  const actions = useMemo<RowActions>(
-    () => ({
-      select: sessionId => target.current.onSelect(sessionId),
+  const canDeleteMany = !!onDeleteMany;
+  const actions = useMemo<RowActions>(() => {
+    // Only selected rows still drawn: a search or a fold since may have taken some out of view.
+    const selectedSessions = (): ChatSessionSummary[] => {
+      const { selection: chosen, scrollRoot: root, sessions: all, matching: shown } = target.current;
+      const byId = new Map([...all, ...shown].map(session => [session.id, session]));
+      return drawnRowIds(root).flatMap(id => {
+        const session = chosen.has(id) ? byId.get(id) : undefined;
+        return session ? [session] : [];
+      });
+    };
+    return {
+      select: (sessionId, modifiers) => {
+        const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
+        if (modifiers?.shiftKey) {
+          const drawn = drawnRowIds(target.current.scrollRoot);
+          const to = drawn.indexOf(sessionId);
+          if (to < 0) return;
+          const { activeId: open } = target.current;
+          let from = selectionAnchor.current ? drawn.indexOf(selectionAnchor.current) : -1;
+          if (from < 0 && open) from = drawn.indexOf(open);
+          if (from < 0) from = to;
+          selectionAnchor.current = drawn[from];
+          const range = drawn.slice(Math.min(from, to), Math.max(from, to) + 1);
+          setSelection(current => new Set(primary ? [...current, ...range] : range));
+          return;
+        }
+        selectionAnchor.current = sessionId;
+        if (primary) {
+          setSelection(current => {
+            const next = new Set(current);
+            if (!next.delete(sessionId)) next.add(sessionId);
+            return next;
+          });
+          return;
+        }
+        setSelection(NO_SELECTION);
+        target.current.onSelect(sessionId);
+      },
+      bulkPin: () => {
+        const chosen = selectedSessions();
+        const pin = !chosen.every(session => session.pinned);
+        const hosts = hostRegistry.entries();
+        for (const session of chosen) {
+          if (!!session.pinned === pin) continue;
+          if (!sessionCapabilities({ hostId: summaryHostId(session) }, hosts).sessionActions) continue;
+          target.current.onTogglePin(session);
+        }
+        setSelection(NO_SELECTION);
+      },
+      bulkArchive: () => {
+        const chosen = selectedSessions();
+        const archive = !chosen.every(session => session.archived);
+        for (const session of chosen) if (!!session.archived !== archive) target.current.onToggleArchived(session);
+        setSelection(NO_SELECTION);
+      },
+      ...(canDeleteMany
+        ? {
+            bulkDelete: () => {
+              const ids = selectedSessions().map(session => session.id);
+              if (ids.length > 0) setBulkDeleteIds(ids);
+            },
+          }
+        : {}),
       remove: sessionId => target.current.onDelete(sessionId),
       togglePin: session => target.current.onTogglePin(session),
       toggleArchived: session => target.current.onToggleArchived(session),
       setOrchestratorLabel: (session, label) => target.current.onSetOrchestratorLabel(session, label),
       rename: (session, title) => target.current.onRename(session, title),
-      download: session => target.current.onDownload(session),
+      exportAs: (session, format) => target.current.onExport(session, format),
       ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
       message: session => setMessageTarget(session),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
@@ -1530,9 +1707,18 @@ export function SessionList({
         // starting one is what opens the empty sections' drop slots.
         dragFrame.current = requestAnimationFrame(() => setDraggedSession(sessionId));
       },
-    }),
-    [moveSession, canCopy]
-  );
+    };
+  }, [moveSession, canCopy, canDeleteMany]);
+
+  const selectionProps = (sessionId: string) => {
+    const chosen = selection.has(sessionId);
+    return {
+      multiSelected: chosen,
+      bulk: bulk && chosen,
+      bulkUnpin: allSelectedPinned && chosen,
+      bulkUnarchive: allSelectedArchived && chosen,
+    };
+  };
 
   /**
    * Ctrl+1-9 on macOS (Alt+1-9 elsewhere) opens the nth row, counted the way the sidebar draws
@@ -1625,6 +1811,7 @@ export function SessionList({
         orchestrator={orchestrators.shown.has(session.id)}
         orchestratorAutomatic={orchestrators.automatic.has(session.id)}
         showHost={showHost}
+        {...selectionProps(session.id)}
       />,
       ...(folded
         ? []
@@ -1652,6 +1839,7 @@ export function SessionList({
       orchestrator={orchestrators.shown.has(session.id)}
       orchestratorAutomatic={orchestrators.automatic.has(session.id)}
       showHost
+      {...selectionProps(session.id)}
     />
   );
 
@@ -1909,18 +2097,6 @@ export function SessionList({
             {renameError}
           </Alert>
         )}
-        {downloadError && (
-          <Alert
-            size="sm"
-            color="danger"
-            variant="soft"
-            sx={{ cursor: 'pointer', mx: 0.5 }}
-            onClick={onDismissDownloadError}
-            data-testid="chat-download-error"
-          >
-            {downloadError}
-          </Alert>
-        )}
         {sectionError && (
           <Alert
             size="sm"
@@ -2166,6 +2342,18 @@ export function SessionList({
       )}
 
       {messageTarget && <MessageSessionDialog session={messageTarget} onClose={() => setMessageTarget(null)} />}
+
+      {bulkDeleteIds && (
+        <BulkDeleteDialog
+          count={bulkDeleteIds.length}
+          onConfirm={() => {
+            target.current.onDeleteMany?.(bulkDeleteIds);
+            setSelection(NO_SELECTION);
+            setBulkDeleteIds(null);
+          }}
+          onClose={() => setBulkDeleteIds(null)}
+        />
+      )}
     </Stack>
   );
 }

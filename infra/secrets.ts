@@ -133,9 +133,7 @@ export const secrets = {
   // Secrets for Website Security (OWASP ZAP) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
-  SECOPS_ZAP_DISPATCH_TOKEN: new sst.Secret('SECOPS_ZAP_DISPATCH_TOKEN', 'not-configured'),
   SECOPS_ZAP_INGEST_TOKEN: new sst.Secret('SECOPS_ZAP_INGEST_TOKEN', 'not-configured'),
-  GITHUB_ZAP_REF: new sst.Secret('GITHUB_ZAP_REF', 'main'),
   // Secrets for Cloud Security (Prowler) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
@@ -185,13 +183,6 @@ export const secrets = {
   // End-to-end token refresh requires OAuth callback routes in #8079.
   LINKEDIN_CLIENT_ID: new sst.Secret('LINKEDIN_CLIENT_ID', 'not-configured'),
   LINKEDIN_CLIENT_SECRET: new sst.Secret('LINKEDIN_CLIENT_SECRET', 'not-configured'),
-  // Bearer token for an internal service, plus the previous one for zero-downtime rotation.
-  // 'not-configured' disables consumption.
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_TOKEN', 'not-configured'),
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS: new sst.Secret(
-    'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
-    'not-configured'
-  ),
   // Overwatch HTTP ingest kill switch. Default 'true' (enabled).
   // Set to 'false' to disable the POST /api/overwatch/v1/events endpoint.
   // Per-stage. Flipping takes effect on next Lambda cold-start (~10-30min under traffic).

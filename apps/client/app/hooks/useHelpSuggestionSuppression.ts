@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useId, useLayoutEffect } from 'react';
 
 type HelpSuggestionSuppression = {
   activeTokens: ReadonlySet<string>;
@@ -22,3 +23,14 @@ export const useHelpSuggestionSuppression = create<HelpSuggestionSuppression>(se
       return { activeTokens };
     }),
 }));
+
+/** Hides the help suggestion banner while `active` and this component stay mounted. */
+export function useSuppressHelpSuggestion(active: boolean): void {
+  const token = useId();
+  useLayoutEffect(() => {
+    if (!active) return;
+    const { acquire, release } = useHelpSuggestionSuppression.getState();
+    acquire(token);
+    return () => release(token);
+  }, [active, token]);
+}

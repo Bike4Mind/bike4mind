@@ -5,7 +5,12 @@ import { tmpdir } from 'os';
 import { ConfigStore } from '../../../storage/ConfigStore.js';
 import { PermissionManager } from '../../../utils/PermissionManager.js';
 import { ToolCatalog } from '../toolCatalog.js';
-import { applyPromptResponse, canRunWithoutPrompt, persistToolTrust } from './permissionDecision.js';
+import {
+  applyPromptResponse,
+  canRunWithoutPrompt,
+  disabledToolRefusal,
+  persistToolTrust,
+} from './permissionDecision.js';
 import { __resetHostAllowlistCacheForTests } from './hostAllowlist.js';
 
 describe('persistToolTrust (folder-trust gate)', () => {
@@ -81,17 +86,9 @@ describe('canRunWithoutPrompt', () => {
     expect(canRunWithoutPrompt({ ...base, permissionManager })).toBe(false);
   });
 
-  it('runs a trusted tool and anything in auto-accept mode', () => {
+  it('runs a trusted tool', () => {
     expect(
       canRunWithoutPrompt({ ...base, permissionManager: new PermissionManager(new ToolCatalog(), ['file_read']) })
-    ).toBe(true);
-    expect(
-      canRunWithoutPrompt({
-        ...base,
-        toolName: 'bash_execute',
-        interactionMode: 'auto-accept',
-        permissionManager: new PermissionManager(new ToolCatalog()),
-      })
     ).toBe(true);
   });
 
@@ -105,6 +102,122 @@ describe('canRunWithoutPrompt', () => {
         permissionManager: new PermissionManager(new ToolCatalog()),
       })
     ).toBe(false);
+  });
+});
+
+describe('auto-accept scope', () => {
+  const autoAccept = {
+    isMcpTool: false,
+    forcePrompt: false,
+    isSandboxed: false,
+    interactionMode: 'auto-accept' as const,
+  };
+  const runsUnprompted = (toolName: string, permissionManager = new PermissionManager(new ToolCatalog())) =>
+    canRunWithoutPrompt({ ...autoAccept, toolName, permissionManager });
+
+  it.each(['create_file', 'edit_local_file', 'delete_file'])('auto-accepts the checkpointed file edit %s', toolName => {
+    expect(runsUnprompted(toolName)).toBe(true);
+  });
+
+  it.each(['file_read', 'grep_search', 'web_fetch', 'git_status', 'lattice_query'])(
+    'auto-accepts the prompt_default tool %s that has no rule',
+    toolName => {
+      expect(runsUnprompted(toolName)).toBe(true);
+    }
+  );
+
+  it('auto-accepts a tool the catalog cannot resolve (prompt_default fallback)', () => {
+    expect(runsUnprompted('some_feature_module_tool')).toBe(true);
+  });
+
+  it.each([
+    'bash_execute',
+    'shell_execute',
+    'write_shell_stdin',
+    'kill_background_shell',
+    'git_commit',
+    'git_push',
+    'skill',
+    'edit_file',
+  ])('still prompts for the prompt_always tool %s', toolName => {
+    expect(runsUnprompted(toolName)).toBe(false);
+  });
+
+  it('still prompts for an MCP tool and a hook', () => {
+    const catalog = new ToolCatalog();
+    catalog.markMcpTool('github__create_issue');
+    const permissionManager = new PermissionManager(catalog);
+    expect(
+      canRunWithoutPrompt({ ...autoAccept, toolName: 'github__create_issue', isMcpTool: true, permissionManager })
+    ).toBe(false);
+    expect(runsUnprompted('agent_hook:pre_tool', permissionManager)).toBe(false);
+  });
+
+  it('a session trust still lets a prompt_always tool skip the prompt, as in normal mode', () => {
+    const permissionManager = new PermissionManager(new ToolCatalog());
+    permissionManager.trustToolForSession('bash_execute');
+    expect(runsUnprompted('bash_execute', permissionManager)).toBe(true);
+  });
+
+  it.each(['create_file', 'file_read', 'math_evaluate'])(
+    'never auto-accepts the disabled or denied tool %s, even one that is otherwise covered',
+    toolName => {
+      const permissionManager = new PermissionManager(new ToolCatalog(), [toolName], [toolName]);
+      expect(runsUnprompted(toolName, permissionManager)).toBe(false);
+      expect(canRunWithoutPrompt({ ...autoAccept, interactionMode: 'normal', toolName, permissionManager })).toBe(
+        false
+      );
+    }
+  );
+});
+
+describe('disabledToolRefusal', () => {
+  let base: string;
+  let projectDir: string;
+  let globalConfigPath: string;
+  let originalCwd: string;
+
+  beforeEach(async () => {
+    originalCwd = process.cwd();
+    base = await fs.mkdtemp(path.join(tmpdir(), 'b4m-disabled-tools-'));
+    projectDir = path.join(base, 'proj');
+    await fs.mkdir(path.join(projectDir, '.git'), { recursive: true }); // findProjectConfigDir marker
+    await fs.mkdir(path.join(projectDir, '.bike4mind'), { recursive: true });
+    await fs.writeFile(
+      path.join(projectDir, '.bike4mind', 'config.json'),
+      JSON.stringify({ tools: { denied: ['delete_file'] } })
+    );
+    globalConfigPath = path.join(base, 'global', 'config.json');
+    await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+    process.chdir(projectDir);
+  });
+
+  afterEach(async () => {
+    process.chdir(originalCwd);
+    await fs.rm(base, { recursive: true, force: true }).catch(() => {});
+  });
+
+  async function permissionManagerFromConfig(): Promise<PermissionManager> {
+    const store = new ConfigStore(globalConfigPath);
+    await store.load();
+    expect(await store.trustProject()).toBe(true);
+    const globalRaw = JSON.parse(await fs.readFile(globalConfigPath, 'utf-8'));
+    globalRaw.tools.disabled = [...globalRaw.tools.disabled, 'web_fetch'];
+    await fs.writeFile(globalConfigPath, JSON.stringify(globalRaw));
+    const config = await new ConfigStore(globalConfigPath).load();
+    expect(config.tools.disabled).toEqual(expect.arrayContaining(['delete_file', 'web_fetch']));
+    return new PermissionManager(new ToolCatalog(), config.trustedTools ?? [], config.tools.disabled);
+  }
+
+  it('refuses a project-denied tool and a globally disabled tool', async () => {
+    const permissionManager = await permissionManagerFromConfig();
+    expect(disabledToolRefusal('delete_file', permissionManager)).toMatch(/"delete_file" is disabled/);
+    expect(disabledToolRefusal('web_fetch', permissionManager)).toMatch(/"web_fetch" is disabled/);
+  });
+
+  it('lets a tool with no disable or deny rule through', async () => {
+    const permissionManager = await permissionManagerFromConfig();
+    expect(disabledToolRefusal('create_file', permissionManager)).toBeNull();
   });
 });
 
@@ -135,6 +248,14 @@ describe('canRunWithoutPrompt with a host allowlist (claude --allowedTools)', ()
     expect(canRunWithoutPrompt({ ...base, toolName: 'github__create_issue', isMcpTool: true, permissionManager })).toBe(
       false
     );
+  });
+
+  it('a disabled or denied tool is not run even when the allowlist names it', () => {
+    const permissionManager = new PermissionManager(new ToolCatalog(), [], ['host__read_self']);
+    expect(canRunWithoutPrompt({ ...base, toolName: 'host__read_self', isMcpTool: true, permissionManager })).toBe(
+      false
+    );
+    expect(disabledToolRefusal('host__read_self', permissionManager)).toMatch(/is disabled/);
   });
 
   it('a forced prompt still wins over the allowlist', () => {

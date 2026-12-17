@@ -17,7 +17,7 @@ export type InterventionTier = (typeof INTERVENTION_TIERS)[number];
 export type GraduatedInterventionTier = Exclude<InterventionTier, 'contain'>;
 
 /** Bumped whenever the wouldAction-to-tier table or a skip rule changes, so graded decisions stay comparable. */
-export const INTERVENTION_POLICY_VERSION = 2;
+export const INTERVENTION_POLICY_VERSION = 3;
 
 /**
  * Deterministic link rules that can decide a graduated tier when the abuse model abstains

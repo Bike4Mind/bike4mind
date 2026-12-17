@@ -39,13 +39,15 @@ vi.mock('@bike4mind/services', () => ({
   sharingService: { cancelInviteById, authorizeByInviteType, resolveRedeemableInvite, resolveAddressedInvite },
 }));
 const recordSpaceAudit = vi.hoisted(() => vi.fn(async () => undefined));
+const markRevoked = vi.hoisted(() => vi.fn());
+const findInviteById = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({
   spaceAuditRepository: { record: recordSpaceAudit },
   withTransaction: async (fn: () => unknown) => fn(),
   spaceRepository: {},
   adminSettingsRepository: {},
   Invite: { findById: vi.fn() },
-  inviteRepository: {},
+  inviteRepository: { markRevoked, findById: findInviteById },
   fabFileRepository: {},
   sessionRepository: {},
   projectRepository: {},
@@ -177,6 +179,80 @@ describe('DELETE /api/invites/[id]', () => {
       expect.objectContaining({ db: expect.any(Object) })
     );
     expect(res._getJSONData()).toEqual({ id: '507f1f77bcf86cd799439021', remaining: 0 });
+  });
+
+  it('stamps revokedAt on a link-only Session invite so its link reads as revoked', async () => {
+    const closed = { id: '507f1f77bcf86cd799439021', type: 'Session', isLinkOnly: true, remaining: 0 };
+    findInviteById.mockResolvedValueOnce({ ...closed, remaining: 5 });
+    cancelInviteById.mockResolvedValue(closed);
+    markRevoked.mockResolvedValue({ ...closed, revokedAt: '2026-01-01T00:00:00.000Z' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: closed.id } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).toHaveBeenCalledWith(closed.id);
+    expect(res._getJSONData()).toMatchObject({ revokedAt: '2026-01-01T00:00:00.000Z' });
+  });
+
+  it('stamps revokedAt on a Space invite link, matching the Space invite-links revoke', async () => {
+    const closed = {
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: true,
+      remaining: 0,
+    };
+    findInviteById.mockResolvedValueOnce({ ...closed, remaining: 5 });
+    cancelInviteById.mockResolvedValue(closed);
+    markRevoked.mockResolvedValue({ ...closed, revokedAt: '2026-01-01T00:00:00.000Z' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: closed.id } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).toHaveBeenCalledWith(closed.id);
+    expect(recordSpaceAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'invite_link.revoked' }));
+  });
+
+  it('leaves revokedAt alone on a pre-flag named Session invite that the cancel left with no pending', async () => {
+    // No isLinkOnly flag: isLinkOnlyInvite infers from recipients, and closeInvite has just emptied pending.
+    const id = '507f1f77bcf86cd799439021';
+    findInviteById.mockResolvedValueOnce({
+      id,
+      type: 'Session',
+      remaining: 1,
+      recipients: { pending: ['b@example.com'], accepted: [], refused: [] },
+    });
+    cancelInviteById.mockResolvedValue({
+      id,
+      type: 'Session',
+      remaining: 0,
+      recipients: { pending: [], accepted: [], refused: [] },
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).not.toHaveBeenCalled();
+  });
+
+  it('leaves revokedAt alone on a named Session invite', async () => {
+    findInviteById.mockResolvedValueOnce({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Session',
+      isLinkOnly: false,
+      remaining: 1,
+    });
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Session',
+      isLinkOnly: false,
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).not.toHaveBeenCalled();
   });
 
   it('returns 400 when id is missing', async () => {
@@ -408,7 +484,7 @@ describe('GET /api/invites/[id] - Space preview', () => {
   it.each([
     ['revoked', { ...spaceLink, revokedAt: new Date().toISOString(), remaining: 0 }, 410],
     ['expired', { ...spaceLink, expiresAt: new Date(Date.now() - 60_000).toISOString() }, 410],
-    ['exhausted', { ...spaceLink, remaining: 0 }, 404],
+    ['exhausted', { ...spaceLink, remaining: 0 }, 410],
     ['unknown', null, 404],
   ])('reveals no Space details for a %s link', async (_label, invite, status) => {
     resolveRedeemableInvite.mockResolvedValue(invite);
@@ -418,6 +494,14 @@ describe('GET /api/invites/[id] - Space preview', () => {
     expect(getSpaceInvitePreview).not.toHaveBeenCalled();
     expect(getInviteDetails).not.toHaveBeenCalled();
     expect(res._getData()).not.toContain('Guild');
+  });
+
+  it('marks a used-up link as exhausted so the client can show the used-up screen', async () => {
+    resolveRedeemableInvite.mockResolvedValue({ ...spaceLink, remaining: 0 });
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(410);
+    expect(res._getJSONData()).toMatchObject({ exhausted: true });
   });
 
   it('adds the preview for a named invite the caller has not yet answered', async () => {

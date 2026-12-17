@@ -9,23 +9,25 @@ tags: [agents, ai, customization, personality]
 
 Agents are customizable AI personalities that you can create, configure, and use across your notebooks. Each agent has a unique personality, expertise, and behavior style.
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
+> **Availability:** An administrator can turn this feature on or off. If the toggle is grayed out with "Disabled by administrator", contact your administrator to request access.
 
 ## Enabling Agents
 
 Agents is an experimental feature that must be enabled before it appears in your sidebar.
 
 **To enable Agents:**
-1. Click your **avatar** in the sidebar footer to open your Profile
+1. Click your profile card (your avatar and name) at the bottom of the sidebar, then select **Profile**
 2. Go to the **Settings** tab
-3. Scroll to **Experimental Features**
+3. Scroll to the **Beta Features** section
 4. Toggle **Agents** on
 
 Once enabled:
-- **"Agents"** appears in your left sidebar navigation where you can create, edit, and manage your agents.
-- An **Agents** button appears in the chat footer toolbar of every notebook (next to the Smart Tools button), giving you quick access to toggle agents on or off for the current session.
+- **Agents** appears in your left sidebar navigation where you can create, edit, and manage your agents.
+- On desktop, an **Agents** button appears in the message composer toolbar, next to the **Tools** button. It opens a panel where you switch individual agents on or off for the current notebook.
 
-> **Don't see the Agents toggle?** Your organization admin may need to enable it at the organization level first. Contact your admin for access.
+An administrator can also turn Agents on by default for users who have never toggled it.
+
+> **Don't see the Agents toggle?** An administrator may need to enable the feature first. Contact your administrator for access.
 
 ---
 
@@ -35,7 +37,7 @@ Agents let you:
 - **Create specialized assistants** for specific tasks
 - **Define personalities** with motivations, quirks, and communication styles
 - **Use trigger words** to activate agents in conversations
-- **Share agents** publicly or keep them private
+- **Attach agents to a notebook** so they shape its replies
 
 ---
 
@@ -44,37 +46,44 @@ Agents let you:
 ### Getting Started
 
 1. Navigate to **Agents** in the sidebar
-2. Click **Create Agent** or go to `/agents/new`
+2. Click **New Agent** or go to `/agents/new`
 3. Fill in the configuration sections
-4. Click **Create**
+4. Click **Create Agent**
+
+**Agent Name** and at least one trigger word are required. The **Create Agent** button stays disabled until both are set.
+
+The form opens in **Simple Mode**, which shows the name, description, avatar, trigger words and system prompt. Click **Full Custom** to show the remaining sections described below, including **Project**, **Style**, **Gender Identity**, the response style and credit settings. When you edit an existing agent, the form shows all sections.
+
+The **Auto Fill** button next to **Create Agent** fills in a random personality, response style, special behaviors, and any empty name, description, system prompt and trigger words.
 
 ### Basic Information
 
 | Field | Description |
 |-------|-------------|
-| **Name** | Your agent's display name |
+| **Agent Name** | Your agent's display name |
 | **Description** | What the agent does and excels at |
 | **Project** | Associate with a project (optional) |
-| **Avatar** | Upload or AI-generate a portrait |
+| **Avatar** | Choose or drag in an image. When you edit an existing agent, you can also generate a portrait with the **Generate avatar** button |
 | **Style** | Visual style: Modern, Classic, Futuristic, Minimalist, Playful |
 
 ### Trigger Words
 
-Trigger words activate your agent when mentioned in conversations.
+Trigger words let you invoke your agent by mentioning it in a message.
 
-- Words must start with `@` (e.g., `@helper`, `@coder`)
-- Add multiple trigger words for flexibility
-- Users type trigger words in their messages to invoke the agent
+- Trigger words start with `@` (e.g., `@helper`, `@coder`). If you leave out the `@`, it is added for you.
+- After the `@`, use 1 to 31 letters, numbers, underscores or hyphens. A trigger word cannot start or end with a hyphen.
+- You can add up to 20 trigger words. Duplicates (ignoring case) are rejected.
+- A trigger word in a message only invokes your own agents, and only when no agent is already attached to the notebook. Agents that others shared with you join a chat when you attach them.
 
-**Example:** If your agent has trigger word `@research`, typing "@research find articles about AI" will activate it.
+**Example:** If your agent has trigger word `@research`, typing "@research find articles about AI" invokes it.
 
 ---
 
 ## Personality Configuration
 
-### Core Personality (Required)
+### Core Personality
 
-The four fundamental dimensions that define your agent:
+The four fundamental dimensions that define your agent. They are optional, but the **Auto Fill** button fills them in for you:
 
 | Dimension | Description | Example |
 |-----------|-------------|---------|
@@ -99,13 +108,13 @@ What makes your agent feel like a real being:
 Fine-tune communication and behavior:
 
 - **Emotional Intelligence** - How they process emotions
-- **Communication Pattern** - Conversation structure style
-- **Memory Style** - How they process and recall information
-- **Energy Level** - Pacing and enthusiasm
-- **Cultural Flavor** - Background influences
-- **Humor Style** - Type of humor used
-- **Backstory** - Personal history
-- **Problem Solving** - Approach to challenges
+- **Communication Pattern** - How they structure conversations
+- **Memory Style** - How they process information
+- **Energy Level** - Their energy and pacing
+- **Cultural Flavor** - Cultural background and influences
+- **Humor Style** - Their sense of humor and wit
+- **Backstory** - Their personal history and experiences
+- **Problem Solving Approach** - How they approach challenges and problems
 
 ---
 
@@ -133,17 +142,11 @@ Add custom tags that define specific behaviors your agent should exhibit. These 
 
 ## Identity Settings
 
-### Gender & Pronouns
+### Gender Identity
 
-Configure how your agent identifies:
+The **Gender Identity** field in **Full Custom** offers:
 
-- **Gender options:** Male, Female, Non-binary, Agender, Genderfluid, Other, Prefer not to say
-- **Pronouns:** Automatically set based on gender, or customize:
-  - Subject (they, he, she, xe)
-  - Object (them, him, her, xem)
-  - Possessive (their, his, her, xir)
-  - Reflexive (themselves, himself, herself, xemself)
-- **Custom Pronouns:** Free-text field for any pronoun set
+- **Options:** Male, Female, Non-binary, Agender, Genderfluid, Other, Prefer not to say (the default)
 
 ---
 
@@ -160,31 +163,30 @@ The system prompt provides detailed instructions for how your agent should behav
 
 ### Auto-Generation
 
-Click **Generate** to have AI create a system prompt based on:
-- Agent name and description
-- Personality configuration
-- Capabilities and response style
+Click the **Generate system prompt** button (the sparkle icon) to create a system prompt from the agent's name, description, personality, response style and special behaviors.
+
+- When you create a new agent, the prompt is assembled in your browser from a template.
+- When you edit an existing agent, the prompt is generated by AI using a meta-prompt that an administrator configures in **Admin > Agent Ops**. If none is configured, you see a message asking an administrator to set it up.
+
+The download icon next to it saves the current system prompt as a Markdown file.
 
 ---
 
-## AI-Powered Generation
+## Generation Helpers
 
-Use AI to help create and enhance your agent:
+The sparkle icon buttons in the form help you fill fields:
 
 ### Generate Description
-Auto-create a description from the agent's name.
+Builds a description from the details already in the form (name, personality, response style and special behaviors). It is assembled from a template in your browser.
 
 ### Generate Avatar
-Create a portrait image based on:
-- Agent personality
-- Selected visual style
-- Custom generation prompt
+Available when you edit an existing agent. Creates a portrait image from the saved agent's name, description, personality, visual style and previous generation prompt, so save your changes first for them to count.
 
-### Enhance Fields
-Use the magic wand icon on any personality field to get AI suggestions.
+### Personality Fields
+The sparkle icon on a personality field fills it with random content. When you edit an existing agent and the field already has text, it uses AI to enhance your text instead.
 
-### Randomize Personality
-Generate random personality traits for inspiration.
+### Auto Fill
+Generates a random personality, response style and special behaviors, and fills any empty name, description, system prompt and trigger words.
 
 ---
 
@@ -192,26 +194,24 @@ Generate random personality traits for inspiration.
 
 ### Activating Agents
 
-1. **Agents button** - Click the **Agents** button in the chat footer toolbar (next to Smart Tools) to open the agents panel and toggle agents on or off for the current session
-2. **Trigger Words** - Type `@agentname` in your message to invoke a specific agent
-3. **Attach to Session** - Add agents via AI Settings
-4. **Proactive Mode** - Enable agents to message automatically
+1. **Agents button** - On desktop, click the **Agents** button in the message composer toolbar (next to **Tools**) to open the agents panel. Each agent has a toggle that attaches it to, or removes it from, the current notebook.
+2. **Trigger Words** - Type one of your own agents' trigger words, such as `@research`, in your message. This works when no agent is attached yet, and the agent is then attached to the notebook.
+3. **Proactive Messaging** - Open an attached agent's settings (gear icon) in the agents panel. This appears only in an existing notebook and only when an administrator has enabled agent proactive messages.
 
 ### Proactive Messaging
 
-Configure agents to proactively contribute:
+Configure an attached agent to send messages in the notebook on its own. In the **Proactive Messaging Settings** dialog:
 
-- **Active Hours** - Set when agent can send messages
-- **Timezone** - Specify your timezone
-- **Minimum Interval** - Time between proactive messages
-- **Custom Prompt** - Override system prompt for proactive context
+- **Enable Proactive Messaging** - Turn the behavior on
+- **Active Hours** - Set a **Start Hour** and **End Hour**. The range can run overnight. It uses your browser's timezone.
+- **Minimum Interval Between Messages (hours)** - At least 1 hour (24 by default)
+- **Custom System Prompt (Optional)** - How the agent should communicate when it starts a message
 
 ### Multiple Agents
 
-You can have multiple agents active in a session:
-- Each responds to their trigger words
-- Agents can work together on complex tasks
-- Use different agents for different expertise areas
+You can attach more than one agent to a notebook:
+- Replies are written as one answer from the agents together, drawing on each agent's personality and perspective
+- Each agent is toggled separately in the agents panel
 
 ---
 
@@ -221,50 +221,39 @@ You can have multiple agents active in a session:
 
 Agents can use credits in two ways:
 
-1. **User Credits** - Uses your account's credit balance
-2. **Agent Credits** - Agent has its own credit pool
+1. **Your account credits balance** - Uses your account's credit balance
+2. **Agent's own credits balance** - Agent has its own credit pool
+
+You choose the credit source in **Full Custom** when you create the agent. It cannot be changed afterwards.
 
 ### Managing Credits
 
-- **Transfer Credits** - Move credits between your account and agent
-- **Low Credit Warning** - Alerts when credits drop below 1000
-- **Credit Display** - See credit balance on agent cards
+- **Transfer Credits** - Move credits from your account to the agent. Transfers go one way only: credits cannot be moved back out of an agent by transfer. Deleting an agent returns its remaining credits to you.
+- **Low Credit Warning** - The balance on the agent card turns red when it drops below the low credits threshold (1000 by default, set by an administrator)
+- **Credit Display** - The agent card shows the balance in use: **Agent credits** or **Account credits**
 
 ---
 
-## Sharing Agents
+## Agent Visibility
 
-### Making Agents Public
-
-Toggle **Public** to share your agent with all users:
-- Anyone can use public agents
-- Only you can edit or delete
-- Great for team-wide assistants
-
-### Private Agents
-
-Private agents are only visible to:
-- You (the creator)
-- Users you explicitly share with
+Agents you create are visible to you. Agents that another user has shared with you also appear in your list and in the agents panel.
 
 ---
 
-## Agent Gallery
+## Agents Page
 
 ### Browsing Agents
 
-On the `/agents` page:
-- **Search** - Find agents by name or description
-- **Sort** - By name, date created, or popularity
-- **Filter** - Your agents, public agents, shared with you
+On the `/agents` page, use the **Search agents** box to find agents by name, description or trigger word.
 
 ### Agent Cards
 
 Each card shows:
 - Avatar and name
-- Description preview
+- Description preview (or "No description provided")
+- Trigger words
 - Credit balance
-- Quick actions (edit, delete, share)
+- Quick actions (edit, delete)
 
 ---
 
@@ -286,9 +275,8 @@ Each card shows:
 
 ### For Teams
 
-1. **Create shared agents** - Public agents for common tasks
-2. **Document usage** - Include instructions in description
-3. **Standardize triggers** - Team-wide naming conventions
+1. **Document usage** - Include instructions in description
+2. **Standardize triggers** - Team-wide naming conventions
 
 ---
 
@@ -329,7 +317,6 @@ Response Style: Playful
 ## Related Features
 
 - [Notebooks](./notebooks.md) - Use agents in conversations
-- [Smart Tools](./smart-tools.md) - Tools available alongside agents in the chat footer
+- [Smart Tools](./smart-tools.md) - The **Tools** button next to the **Agents** button in the composer
 - [Projects](./projects.md) - Associate agents with projects
-- [Quest Master](./quest-master.md) - Agents in complex workflows
 - [Subagents](./subagents.md) - Specialized CLI subagents for code exploration, planning, and review

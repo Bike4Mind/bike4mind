@@ -14,7 +14,8 @@ export interface BlobResponse {
 export interface BlobClient {
   /** The absolute URL a transfer to `url` would reach, or a BlobHostError; for URLs handed to someone else. */
   resolve(url: string): Promise<string>;
-  get(url: string, signal?: AbortSignal): Promise<BlobResponse>;
+  /** `headers` is for request headers storage honors on a signed GET, such as `Range`. */
+  get(url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<BlobResponse>;
   put(
     url: string,
     init: { headers?: Record<string, string>; body: Uint8Array },
@@ -35,9 +36,10 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * Resolves `url` against `baseUrl` and refuses it unless its origin is `baseUrl`'s or on `allowedOrigins`, it is
  * https (http only for a local host or `baseUrl` itself) and it carries no credentials. Callers pass a configured
  * `baseUrl` (never the request's Host) and `allowedOrigins`, never tool arguments, so a signed URL a route returns
- * can only point at the deployment or its own storage.
+ * can only point at the deployment or its own storage. `'any-https'` drops the origin list for stdio, which cannot
+ * know the storage origins and runs on the user's machine against the backend they configured.
  */
-export function assertBlobHost(url: string, baseUrl: string, allowedOrigins: readonly string[]): URL {
+export function assertBlobHost(url: string, baseUrl: string, allowedOrigins: AllowedOrigins): URL {
   let parsed: URL;
   try {
     parsed = new URL(url, baseUrl);
@@ -51,6 +53,7 @@ export function assertBlobHost(url: string, baseUrl: string, allowedOrigins: rea
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && plainOk)) {
     throw new BlobHostError(`Refused a transfer URL over ${parsed.protocol.replace(':', '')}: only https is allowed.`);
   }
+  if (allowedOrigins === 'any-https') return parsed;
   const allowed = new Set([base, ...allowedOrigins.filter(Boolean)]);
   if (!allowed.has(parsed.origin)) {
     throw new BlobHostError(`Refused a transfer to ${parsed.host}: not this deployment or its storage.`);
@@ -87,11 +90,14 @@ async function readCapped(response: Response, maxBytes: number): Promise<Uint8Ar
   return out;
 }
 
+/** Exact storage origins, or `'any-https'` (stdio only; see assertBlobHost). */
+export type AllowedOrigins = readonly string[] | 'any-https';
+
 export interface FetchBlobsOptions {
   /** Deployment origin; relative URLs (the self-host upload proxy) resolve against it and it is always allowed. */
   baseUrl: string;
   /** Storage origins besides `baseUrl`, e.g. the published-pages bucket's signing origin. Exact origins. */
-  allowedOrigins: readonly string[] | (() => Promise<readonly string[]>);
+  allowedOrigins: AllowedOrigins | (() => Promise<readonly string[]>);
   fetch?: typeof fetch;
   /** Largest body either way, in bytes. Defaults to MCP_INLINE_CONTENT_MAX_BYTES. */
   maxBytes?: number;
@@ -105,7 +111,7 @@ export function createFetchBlobs({
   maxBytes = MCP_INLINE_CONTENT_MAX_BYTES,
 }: FetchBlobsOptions): BlobClient {
   const doFetch = fetchImpl ?? globalThis.fetch;
-  let origins: Promise<readonly string[]> | undefined;
+  let origins: Promise<AllowedOrigins> | undefined;
   const allowed = () =>
     (origins ??= typeof allowedOrigins === 'function' ? allowedOrigins() : Promise.resolve(allowedOrigins));
 
@@ -113,9 +119,9 @@ export function createFetchBlobs({
     async resolve(url) {
       return assertBlobHost(url, baseUrl, await allowed()).toString();
     },
-    async get(url, signal) {
+    async get(url, signal, headers) {
       const target = assertBlobHost(url, baseUrl, await allowed());
-      const response = await doFetch(target, { method: 'GET', redirect: 'error', signal });
+      const response = await doFetch(target, { method: 'GET', headers, redirect: 'error', signal });
       return {
         status: response.status,
         headers: Object.fromEntries(response.headers.entries()),

@@ -1,18 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let runtimePlatform = 'linux';
+let runtimeMissing = false;
 
 // A runtime that is "available" so buildSandbox enters the network branch.
 vi.mock('../sandbox/runtime/SandboxRuntimeAdapter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../sandbox/runtime/SandboxRuntimeAdapter.js')>();
   return {
     ...actual,
-    createSandboxRuntime: async () => ({
-      platform: runtimePlatform,
-      name: 'mock-runtime',
-      isAvailable: () => true,
-      wrapCommand: () => ({ executable: 'sh', args: [], env: {}, commandString: '', cleanupPaths: [] }),
-    }),
+    createSandboxRuntime: async () =>
+      runtimeMissing
+        ? null
+        : {
+            platform: runtimePlatform,
+            name: 'mock-runtime',
+            isAvailable: () => true,
+            wrapCommand: () => ({ executable: 'sh', args: [], env: {}, commandString: '', cleanupPaths: [] }),
+          },
   };
 });
 
@@ -58,9 +62,9 @@ function networkEnabledConfig() {
   } as never;
 }
 
-async function run(info: (line: string) => void, warn: (line: string) => void) {
+async function run(info: (line: string) => void, warn: (line: string) => void, config = networkEnabledConfig()) {
   return buildSandbox({
-    config: networkEnabledConfig(),
+    config,
     sessionId: 'sess-1',
     permissionManager: { setSandboxState: vi.fn() } as never,
     checkpointStore: { init: vi.fn().mockResolvedValue(undefined) } as never,
@@ -72,6 +76,7 @@ describe('buildSandbox network branch', () => {
   beforeEach(() => {
     proxyStarts = false;
     runtimePlatform = 'linux';
+    runtimeMissing = false;
   });
 
   it.each([
@@ -106,5 +111,29 @@ describe('buildSandbox network branch', () => {
     expect(info).toHaveBeenCalledWith(expect.stringContaining('Network proxy: filtering on port 8080'));
     expect(sandboxOrchestrator.getConfig().network.enabled).toBe(true);
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('proxy failed to start'));
+  });
+});
+
+describe('buildSandbox without a runtime', () => {
+  beforeEach(() => {
+    runtimeMissing = true;
+  });
+
+  const configWith = (allowUnsandboxedCommands: boolean) =>
+    ({
+      sandbox: { ...DEFAULT_SANDBOX_CONFIG, enabled: true, mode: 'auto-allow', allowUnsandboxedCommands },
+    }) as never;
+
+  it('warns that commands will be refused when unsandboxed commands are off', async () => {
+    const warn = vi.fn();
+    await run(vi.fn(), warn, configWith(false));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Commands will be refused'));
+  });
+
+  it('does not warn about refusal when unsandboxed commands are allowed', async () => {
+    const warn = vi.fn();
+    await run(vi.fn(), warn, configWith(true));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('runtime not available'));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Commands will be refused'));
   });
 });

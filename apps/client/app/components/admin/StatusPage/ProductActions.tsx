@@ -17,12 +17,13 @@ import {
   useFullAdminOnlyReason,
   useMissingAdminPermission,
 } from '../shared';
-import { needsEgress } from './statusPageLabels';
+import { lacksDependency, needsEgress } from './statusPageLabels';
 import { WriteErrorAlert } from './statusWriteErrors';
 
 export type ProductDialogMode = 'edit' | 'publish' | 'egress' | 'clearEgress' | 'retire';
 
 const EGRESS_FIRST = 'A full administrator must set egress before this product can be published.';
+const DEPENDENCY_FIRST = 'Add at least one component this product runs on before publishing it.';
 
 const splitList = (value: string): string[] =>
   value
@@ -155,7 +156,7 @@ export function ProductActionDialog({ product, mode, onClose, onDone }: ActionPr
       description: 'The product joins the ecosystem section of the public status page on the next publish.',
       confirm: 'Publish product',
       presets: [] as readonly string[],
-      blocked: needsEgress(product) ? EGRESS_FIRST : null,
+      blocked: lacksDependency(product) ? DEPENDENCY_FIRST : needsEgress(product) ? EGRESS_FIRST : null,
     },
     egress: {
       title: product.egress ? 'Change egress' : 'Set egress',

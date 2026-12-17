@@ -92,6 +92,7 @@ export const ADMIN_REASON_PRESETS = {
     'Event or conference signups',
     'Internal testing',
   ],
+  grantPackageDelete: ['Created in error', 'Superseded by another package', 'Test or leftover package'],
   signupGrantBlock: ['Abuse / automated signups', 'Credit farming', 'Suspicious usage', 'Under investigation'],
   signupGrantUnblock: ['Reviewed, not abusive', 'Blocked in error', 'Appeal accepted'],
   signupGrantRelease: ['Goodwill grant', 'Support request', 'Verified customer', 'Internal testing'],
@@ -174,6 +175,13 @@ export const ADMIN_REASON_PRESETS = {
     'Already shut down by the provider',
     'Successor corrected by hand',
     "Gone from the provider's model list",
+  ],
+  modelLifecycleEdit: [
+    'Confirmed on the vendor page',
+    'Provider announced the deprecation',
+    'Successor added or corrected',
+    'Date added or corrected',
+    'Deprecation withdrawn',
   ],
   modelLifecycleDismiss: [
     'Provider signal is wrong',

@@ -40,6 +40,7 @@ const {
   mockTryIncrement,
   mockResolveUserRateLimitPerMin,
   mockOrgFindAccessibleById,
+  mockRecordNonMember,
   mockOrgFindById,
   mockSystemPromptText,
   mockTerminalError,
@@ -70,6 +71,7 @@ const {
   mockTryIncrement: vi.fn(),
   mockResolveUserRateLimitPerMin: vi.fn(),
   mockOrgFindAccessibleById: vi.fn(),
+  mockRecordNonMember: vi.fn().mockResolvedValue(undefined),
   mockOrgFindById: vi.fn(),
   // Fresh-session creation for API-key / newConversation callers (see resolveChatSessionId).
   mockCreateSession: vi.fn(),
@@ -133,6 +135,20 @@ const RATE_LIMIT_HEADERS = {
   'X-RateLimit-Reset-Day': '0',
 };
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 // The Mongo-backed per-API-key rate-limit counter (buffers forever against a
 // stubbed connectDB otherwise). Overridable per-test.
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
@@ -147,6 +163,10 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 }));
 
 // Keep fire-and-forget analytics writes from touching the DB.
+vi.mock('@bike4mind/server-utils/utils/orgBillingAudit', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  recordAdminNonMemberBilling: (...a: unknown[]) => mockRecordNonMember(...a),
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
 // The per-user tier rate-limit middleware resolves the caller's limit from their
@@ -1213,6 +1233,40 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(403);
       expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    describe('audit of an admin naming a non-member org', () => {
+      const orgId = new Types.ObjectId().toHexString();
+
+      beforeEach(() => {
+        mockFindById.mockReturnValue(
+          Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, isAdmin: true })
+        );
+        validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.ADMIN]);
+        mockOrgFindAccessibleById.mockResolvedValue({ id: orgId, name: 'Acme' });
+      });
+
+      it('records the named org once before the turn starts', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(200);
+        expect(mockRecordNonMember).toHaveBeenCalledTimes(1);
+        expect(mockRecordNonMember).toHaveBeenCalledWith(req, orgId);
+      });
+
+      it('fails the request before any spend when the audit write fails', async () => {
+        mockRecordNonMember.mockRejectedValueOnce(new Error('audit down'));
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBeGreaterThanOrEqual(500);
+        expect(mockInvoke).not.toHaveBeenCalled();
+      });
+
+      it('records nothing for a personal turn', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1' } });
+        await handler(req, res);
+        expect(mockRecordNonMember).not.toHaveBeenCalled();
+      });
     });
 
     // An org-billed key bills the key's org whether or not the body names one (resolveRequestBillingOrgId).
@@ -2445,5 +2499,73 @@ describe('POST /api/chat (integration - untrusted owner quotas)', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(mockAdmitApiKeyCompletion).not.toHaveBeenCalled();
+  });
+});
+
+describe('hosted sendChatMessage handler (same chat turn chain, no deprecation headers)', () => {
+  const MCP_KEY = { explicitScopeOnly: true };
+  type Route = (req: unknown, res: unknown) => Promise<void>;
+
+  async function loadHosted() {
+    return (await import('@server/mcp/hosted/sendChatMessageRoute')).default as Route;
+  }
+
+  async function run(route: Route, body: Record<string, unknown>, hosted: boolean) {
+    validateWithScopes([ApiKeyScope.AI_CHAT], MCP_KEY);
+    const { req, res } = fire({ body });
+    if (hosted) markInProcessDispatch(req);
+    await route(req, res);
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindActiveFreeze.mockResolvedValue(null);
+    mockGetSettingsMap.mockResolvedValue({});
+    mockInvoke.mockResolvedValue({ id: 'quest-1', status: 'queued' });
+    mockFindById.mockReturnValue(
+      Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false })
+    );
+    mockRateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: RATE_LIMIT_HEADERS });
+    mockResolveUserRateLimitPerMin.mockResolvedValue(60);
+    mockTryIncrement.mockResolvedValue({ success: true, expiresAt: new Date(Date.now() + 60_000) });
+    mockCreateSession.mockResolvedValue({ id: 'new-session' });
+    mockFindByIdAndUpdate.mockResolvedValue(undefined);
+    mockResolveDefaultChatModel.mockImplementation(
+      async ({ configuredModel }: { configuredModel?: string | null }) => ({
+        model: configuredModel || 'test-default-model',
+      })
+    );
+    mockIsChatModelUsable.mockReturnValue(true);
+  });
+
+  it('queues a new conversation with the same ack as the pages route, minus the deprecation headers', async () => {
+    const hosted = await run(await loadHosted(), { message: 'hello' }, true);
+    const pages = await run(handler as Route, { message: 'hello' }, true);
+    expect(hosted._getStatusCode()).toBe(200);
+    expect(hosted._getJSONData()).toMatchObject({ id: 'quest-1', message_received: true });
+    expect(hosted._getStatusCode()).toBe(pages._getStatusCode());
+    const { timestamp: _a, ...hostedAck } = hosted._getJSONData();
+    const { timestamp: _b, ...pagesAck } = pages._getJSONData();
+    expect(hostedAck).toEqual(pagesAck);
+    for (const name of ['Deprecation', 'Sunset', 'Link']) {
+      expect(hosted.getHeader(name)).toBeUndefined();
+      expect(pages.getHeader(name)).toBeDefined();
+    }
+  });
+
+  it('runs a turn in a notebook the caller owns', async () => {
+    mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'user-1' });
+    const res = await run(await loadHosted(), { message: 'hello', sessionId: 'sess-1' }, true);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses another user's notebook with notebook_not_owned before invoking", async () => {
+    mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'someone-else' });
+    const res = await run(await loadHosted(), { message: 'hello', sessionId: 'sess-1' }, true);
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData().errorCode).toBe('notebook_not_owned');
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
-import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
+import { codeTheme } from './src/codeTheme';
+import { filterContributing } from './scripts/sidebar-helpers.mjs';
 import type * as Preset from '@docusaurus/preset-classic';
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
@@ -30,6 +31,13 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           routeBasePath: '/', // Serve docs at the root
+          editUrl: 'https://github.com/Bike4Mind/bike4mind/tree/main/docs-site/',
+          // sidebars.ts lists developers/contributing under Contribute, so drop it from the Developers category.
+          async sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) {
+            const items = await defaultSidebarItemsGenerator(args);
+            if (args.item.dirName !== 'developers') return items;
+            return filterContributing(items);
+          },
           // Pages that live in the in-app help corpus but are not reviewed for the public site yet.
           // Default-excluded globs are repeated because setting `exclude` replaces them.
           exclude: [
@@ -40,7 +48,6 @@ const config: Config = {
             'security/**',
             'developers/fleet-usage-export.md',
             'admin/data-lake-cost-governance.md',
-            'features/optihashi.md',
             'features/libreoncology.md',
             'features/tavern/**',
             'features/b4m-pi.md',
@@ -62,6 +69,25 @@ const config: Config = {
         redirects: [
           { from: '/admin/subscribers', to: '/admin/waitlist' },
           { from: '/admin/llm-dashboard', to: '/admin/models' },
+          { from: '/admin/feedbacks', to: '/admin/feedback' },
+          { from: '/features/desktop-model-servers', to: '/desktop/model-servers' },
+          { from: '/features/desktop-loops', to: '/desktop/loops' },
+          { from: '/features/desktop-billing', to: '/desktop/billing' },
+          { from: '/getting-started/development', to: '/developers/contributing/development' },
+          { from: '/getting-started/fork-setup-guide', to: '/developers/contributing/fork-setup-guide' },
+          { from: '/agents/architecture/chat-routing-and-react-mode', to: '/agents' },
+          { from: '/agents/architecture/realtime-api-integration', to: '/agents' },
+          { from: '/agents/architecture/voice-serverless-persistence', to: '/agents' },
+          { from: '/agents/architecture/websocket-architecture-review', to: '/agents' },
+          { from: '/agents/architecture/overview', to: '/agents' },
+          { from: '/agents/development/realtime-quick-start', to: '/agents' },
+          { from: '/agents/development/voice-agents-comprehensive', to: '/agents' },
+          { from: '/agents/development/voice-implementation-guide', to: '/agents' },
+          { from: '/agents/development/websocket-architecture-guide', to: '/agents' },
+          { from: '/model-cards/fable-5-mythos-5', to: '/model-cards' },
+          { from: '/agents/integration/api-reference', to: '/api/agents' },
+          { from: '/agents/architecture', to: '/agents' },
+          { from: '/agents/integration', to: '/agents' },
         ],
       },
     ],
@@ -72,6 +98,9 @@ const config: Config = {
       '@easyops-cn/docusaurus-search-local',
       {
         hashed: true,
+        // Docs are served at the root. The plugin's default of /docs matches no page, so no index is built.
+        docsRouteBasePath: '/',
+        indexBlog: false,
         language: ['en'],
         highlightSearchTermsOnTargetPage: true,
         explicitSearchResultPath: true,
@@ -89,15 +118,13 @@ const config: Config = {
       },
       items: [
         {
-          type: 'docSidebar',
-          sidebarId: 'tutorialSidebar',
+          to: '/getting-started',
+          label: 'Get started',
           position: 'left',
-          label: 'Documentation',
-          to: '/',
         },
         {
-          to: '/features/overview',
-          label: 'Features',
+          href: 'https://app.bike4mind.com/api/v1/docs',
+          label: 'API reference',
           position: 'left',
         },
         {
@@ -113,13 +140,6 @@ const config: Config = {
       ],
     },
     footer: {
-      style: 'dark',
-      logo: {
-        alt: 'Bike4Mind',
-        src: 'img/b4m-wordmark-dark.png',
-        href: 'https://bike4mind.com',
-        width: 220,
-      },
       links: [
         {
           title: 'Docs',
@@ -129,8 +149,20 @@ const config: Config = {
               to: '/getting-started',
             },
             {
+              label: 'Tutorials',
+              to: '/tutorials',
+            },
+            {
+              label: "What's new",
+              to: '/getting-started/whats-new',
+            },
+            {
               label: 'Features',
               to: '/features/overview',
+            },
+            {
+              label: 'Desktop',
+              to: '/desktop',
             },
             {
               label: 'Self-Hosting',
@@ -151,6 +183,10 @@ const config: Config = {
           title: 'More',
           items: [
             {
+              label: 'Website',
+              href: 'https://bike4mind.com',
+            },
+            {
               label: 'App',
               href: 'https://app.bike4mind.com',
             },
@@ -164,8 +200,8 @@ const config: Config = {
       copyright: `Copyright \u00A9 ${new Date().getFullYear()} Bike4Mind, Inc. Built with Docusaurus.`,
     },
     prism: {
-      theme: prismThemes.github,
-      darkTheme: prismThemes.dracula,
+      theme: codeTheme,
+      darkTheme: codeTheme,
       additionalLanguages: ['bash', 'diff', 'json'],
     },
   } satisfies Preset.ThemeConfig,

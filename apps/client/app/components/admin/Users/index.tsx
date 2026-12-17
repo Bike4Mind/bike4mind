@@ -19,6 +19,7 @@ import {
   type DataTableSort,
 } from '../shared';
 import { adminFocus } from '../shared/adminStyles';
+import { AnalyticsTermHelp } from '../EventMetrics/components/AnalyticsTermHelp';
 import { AnomalyBanner } from './AnomalyBanner';
 import { SignupActivityPanel } from '../Signups/SignupActivityPanel';
 import { useSignupTimeseries, useSignupVerdicts } from '../Signups/useSignupTimeseries';
@@ -193,9 +194,17 @@ const UsersTab: React.FC = () => {
   };
 
   const summary = summaryQuery.data;
-  const description = summary
-    ? `${summary.total.toLocaleString()} accounts \u00b7 ${summary.activeThisWeek.toLocaleString()} active this week`
-    : undefined;
+  // lastActiveAt-based, so it must not read as Analytics WAU (AI requests only, staff and test accounts excluded).
+  const description = summary ? (
+    <>
+      {`${summary.total.toLocaleString()} accounts \u00b7 ${summary.activeThisWeek.toLocaleString()} seen this week`}
+      <AnalyticsTermHelp
+        term="seen this week"
+        testId="admin-users-seen-help-btn"
+        description="Accounts that took any signed-in action in the last 7 days, including staff and test accounts. This is not weekly active users in Analytics, which counts only accounts that made an AI request and excludes staff and test accounts."
+      />
+    </>
+  ) : undefined;
 
   return (
     <Stack gap={2} sx={{ width: '100%', minWidth: 0 }} data-testid="admin-users-tab">

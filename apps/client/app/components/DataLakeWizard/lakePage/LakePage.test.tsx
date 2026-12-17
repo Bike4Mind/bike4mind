@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useAccessToken } from '@client/app/hooks/useAccessToken';
+import { isDiscoverySkippedThisLoad, resetDiscoverySkipForTests } from '@client/lib/gears/discovery';
 import LakePage from './LakePage';
 import type { LakePageTab, LakeSettingsSheetTab } from './lakePageSearch';
 
@@ -104,6 +106,7 @@ const proposal = {
 
 let lakeResponse: () => unknown;
 let runsResponse: () => unknown[];
+let digestRows: { dataLakeId: string; name: string | null; subscribedAt: string }[] = [];
 let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
@@ -118,6 +121,7 @@ const feedWith = (items: unknown[]) => () => Promise.resolve({ data: { items, ha
 const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   if (url === '/api/data-lakes/lake1') return Promise.resolve({ data: lakeResponse() });
   if (url === '/api/data-lakes/builtin1') return Promise.resolve({ data: { ...lakeResponse(), id: 'builtin1' } });
+  if (url === '/api/lake-digest/subscriptions') return Promise.resolve({ data: { data: digestRows } });
   if (url === '/api/data-lakes/lake1/feed') return feedResponse(config);
   if (url === '/api/data-lakes')
     return Promise.resolve({ data: { data: [{ ...LAKE, canManage: true, isOwn: true }] } });
@@ -129,10 +133,11 @@ const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab) => {
+const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab, digest?: 'on') => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onTabChange = vi.fn();
   const onSettingsClose = vi.fn();
+  const onDigestHandled = vi.fn();
   const tree = (t?: LakePageTab) => (
     <QueryClientProvider client={client}>
       <CssVarsProvider theme={appTheme}>
@@ -142,12 +147,14 @@ const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettings
           onTabChange={onTabChange}
           settings={settings}
           onSettingsClose={onSettingsClose}
+          digest={digest}
+          onDigestHandled={onDigestHandled}
         />
       </CssVarsProvider>
     </QueryClientProvider>
   );
   const view = render(tree(tab));
-  return { onTabChange, onSettingsClose, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+  return { onTabChange, onSettingsClose, onDigestHandled, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
 };
 
 const feedPages = (pages: { items: unknown[]; hasMore: boolean }[]) => (config?: { params?: { before?: string } }) => {
@@ -517,5 +524,145 @@ describe('LakePage', () => {
       expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
       expect(calledUrls().filter(u => u.includes('/research/'))).toEqual([]);
     });
+  });
+});
+
+describe('LakePage daily digest toggle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
+    h.get.mockImplementation(routeGet);
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedWith([]);
+    runsResponse = () => [];
+    digestRows = [];
+  });
+
+  const openMenu = async () => {
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByTestId('lake-page-more-menu'));
+    return { user, toggle: await screen.findByTestId('lake-page-digest-toggle') };
+  };
+
+  it('hides the menu and reads no subscriptions while EnableLakeDigest is off', async () => {
+    h.flags = { EnableDataLakes: true };
+    renderPage();
+    await screen.findByTestId('lake-page-title');
+    expect(screen.queryByTestId('lake-page-more-menu')).toBeNull();
+    expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
+  });
+
+  it('shows an unchecked toggle and subscribes on click', async () => {
+    h.post.mockResolvedValue({ data: {} });
+    renderPage();
+    const { user, toggle } = await openMenu();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveTextContent('Email me a daily digest');
+
+    await user.click(toggle);
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+  });
+
+  it('shows a checked toggle for a subscribed lake and unsubscribes on click', async () => {
+    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    h.del.mockResolvedValue({ data: {} });
+    renderPage();
+    const { user, toggle } = await openMenu();
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+
+    await user.click(toggle);
+    expect(h.del).toHaveBeenCalledWith('/api/lake-digest/subscriptions/lake1');
+    expect(h.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('LakePage digest deep link', () => {
+  afterEach(() => resetDiscoverySkipForTests());
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
+    h.get.mockImplementation(routeGet);
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedWith([]);
+    runsResponse = () => [];
+    digestRows = [];
+    h.post.mockResolvedValue({ data: {} });
+  });
+
+  it('skips the discovery promo only when entered with digest=on', async () => {
+    renderPage('knows', 'lake1');
+    await screen.findByTestId('lake-page-tablist');
+    expect(isDiscoverySkippedThisLoad()).toBe(false);
+    renderPage('knows', 'lake1', undefined, 'on');
+    await screen.findByTestId('lake-page-digest-confirm');
+    expect(isDiscoverySkippedThisLoad()).toBe(true);
+  });
+
+  it('asks before subscribing, and Turn on subscribes once and clears the param', async () => {
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    const modal = await screen.findByTestId('lake-page-digest-confirm');
+    expect(modal).toHaveTextContent('Turn on the daily digest for Harbour notes?');
+    expect(h.post).not.toHaveBeenCalled();
+    expect(onDigestHandled).not.toHaveBeenCalled();
+
+    await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-page-digest-confirm-on-btn'));
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+    expect(onDigestHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it('Not now never subscribes and clears the param', async () => {
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await screen.findByTestId('lake-page-digest-confirm');
+    await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-page-digest-confirm-cancel-btn'));
+    expect(h.post).not.toHaveBeenCalled();
+    expect(onDigestHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it('an already subscribed user sees no modal and the param is cleared', async () => {
+    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('with the flag off there is no modal, no subscription read, and the param is cleared', async () => {
+    h.flags = { EnableDataLakes: true };
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+    expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('impersonation starting while the subscription read is in flight clears the param and never asks', async () => {
+    // The lake and subscription reads are both disabled while impersonating, so the session can only flip mid-flight.
+    let release: (value: unknown) => void = () => {};
+    const pending = new Promise(resolve => {
+      release = resolve;
+    });
+    h.get.mockImplementation((url: string, config?: { params?: { before?: string } }) =>
+      url === '/api/lake-digest/subscriptions' ? pending : routeGet(url, config)
+    );
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(calledUrls()).toContain('/api/lake-digest/subscriptions'));
+    try {
+      act(() => useAccessToken.setState({ impersonating: true }));
+      await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+      await act(async () => release({ data: { data: [] } }));
+      expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      useAccessToken.setState({ impersonating: false });
+    }
+  });
+
+  it('on a built-in lake there is no modal, no subscribe, and the param is cleared', async () => {
+    const { onDigestHandled } = renderPage(undefined, 'builtin1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+    expect(h.post).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 import { PUBLISHED_SEARCH_TERMS_CAP, type PublishedArtifactEventName } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { recordPublishedArtifactView } from '@bike4mind/database/models/content/recordPublishedArtifactView';
 
 const LAST_TERM_SLOT = `searchTerms.${PUBLISHED_SEARCH_TERMS_CAP - 1}`;
 
@@ -44,5 +45,5 @@ export async function recordArtifactEvent(
 
 /** Count one page view the widget reported. Same preconditions as recordArtifactEvent. */
 export async function recordPageView(publicId: string): Promise<void> {
-  await PublishedArtifact.updateOne({ publicId, deletedAt: null }, { $inc: { viewCount: 1 } }, { runValidators: true });
+  await recordPublishedArtifactView({ publicId, deletedAt: null }, { inc: { viewCount: 1 } });
 }

@@ -337,13 +337,11 @@ SkillSchema.plugin(softDeletePlugin);
 
 // Scope discriminator validation - mirrors AgentModel. Mongoose has no
 // native "exactly one of" constraint, so enforce it at the model layer.
-SkillSchema.pre('validate', function (next) {
+SkillSchema.pre('validate', function () {
   const setCount = [Boolean(this.userId), Boolean(this.organizationId), Boolean(this.isSystem)].filter(Boolean).length;
   if (setCount !== 1) {
-    next(new Error('ISkill must have exactly one of: userId, organizationId, isSystem'));
-    return;
+    throw new Error('ISkill must have exactly one of: userId, organizationId, isSystem');
   }
-  next();
 });
 
 // Per CLAUDE.md MongoDB guideline: all performance indexes declared together

@@ -24,6 +24,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
+import { realPx } from '@client/app/utils/pxToRem';
 import { api } from '@client/app/contexts/ApiContext';
 import { GRANT_PACKAGES_QUERY_KEY } from '@client/app/utils/grantPackageAPICalls';
 import { PREDEFINED_USER_TAGS, randomUuid, sanitizeLandingPath } from '@bike4mind/common';
@@ -252,9 +253,9 @@ const TagsCell = ({ tags, onChange, allTags, disabled }: TagsCellProps) => {
             sx={{
               position: 'absolute',
               zIndex: 1400,
-              top: dropdownPos.top,
-              left: dropdownPos.left,
-              width: dropdownPos.width,
+              top: realPx(dropdownPos.top),
+              left: realPx(dropdownPos.left),
+              width: realPx(dropdownPos.width),
               maxHeight: 250,
               overflow: 'auto',
               borderRadius: 'sm',

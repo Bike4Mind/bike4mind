@@ -1,12 +1,16 @@
 import { stat } from 'fs/promises';
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { getTestUsers } from './helpers/test-users';
 import {
   AUDIO_USAGE_TRANSACTION_TYPE,
+  MEDIA_USAGE_TRANSACTION_TYPE,
   STUDIO_MODALITIES,
   parseAudioEstimate,
   type AudioMode,
+  type CheapestMediaModel,
+  type MediaJobKind,
   type StudioPage,
 } from './pages/StudioPage';
 
@@ -233,6 +237,11 @@ async function billingSnapshot(studioPage: StudioPage, mode: AudioMode) {
   };
 }
 
+const FULL_RENDER = process.env.E2E_STUDIO_FULL_RENDER === '1';
+const FULL_RENDER_TAG = '@studio-full-render';
+const FULL_RENDER_SKIP_REASON =
+  'full renders run only with E2E_STUDIO_FULL_RENDER=1 (they take minutes and cost credits)';
+
 // Real generations: cheap, short audio only. Each prompt carries a per-run marker so the card
 // lookup never matches a clip from an earlier attempt.
 test.describe('Studio - generated media', () => {
@@ -347,4 +356,222 @@ test.describe('Studio - generated media', () => {
       await expect(studioPage.audioCard(prompt)).toHaveCount(0);
     });
   });
+
+  // Video and music are queued jobs: the POST holds the estimate, and the job's terminal handling settles the hold
+  // (succeeded) or returns it whole (failed, cancelled). Kept inside this serial group because the checks read the
+  // same balance as the audio generations above.
+  test.describe('video and music jobs', () => {
+    test('video: a queued job cancels from the gallery and its credit hold is returned', async ({
+      page,
+      studioPage,
+    }) => {
+      test.setTimeout(3 * TIMEOUTS.TEST);
+      const model = await studioPage.cheapestVideoModel(studioAccessToken());
+      test.skip(!model, 'no video model has a provider key on this stage (GET /api/v1/video-models is empty)');
+      await submitAndCancel(page, studioPage, 'video', model as CheapestMediaModel);
+    });
+
+    test('music: a queued job cancels from the gallery and its credit hold is returned', async ({
+      page,
+      studioPage,
+    }) => {
+      // A lost cancel race renders the song, so allow for a full render.
+      test.setTimeout(TIMEOUTS.MEDIA_JOB_RENDER + 2 * TIMEOUTS.TEST);
+      const model = await studioPage.cheapestMusicModel(studioAccessToken());
+      test.skip(!model, 'no music model has a provider key on this stage (GET /api/v1/music-models is empty)');
+      await submitAndCancel(page, studioPage, 'music', model as CheapestMediaModel);
+    });
+
+    // Full renders take minutes and spend real provider money, so they run only when asked for (see e2e/README.md).
+    test(
+      'video: a full render succeeds, plays in the gallery and is billed at its estimate',
+      { tag: FULL_RENDER_TAG },
+      async ({ studioPage }) => {
+        test.skip(!FULL_RENDER, FULL_RENDER_SKIP_REASON);
+        test.setTimeout(TIMEOUTS.MEDIA_JOB_RENDER + 2 * TIMEOUTS.TEST);
+        const model = await studioPage.cheapestVideoModel(studioAccessToken());
+        test.skip(!model, 'no video model has a provider key on this stage (GET /api/v1/video-models is empty)');
+        const card = await renderAndCheckBilling(studioPage, 'video', model as CheapestMediaModel);
+        await studioPage.expectPlayableVideo(card);
+      }
+    );
+
+    test(
+      'music: a full render succeeds, plays in the gallery and is billed at its estimate',
+      { tag: FULL_RENDER_TAG },
+      async ({ studioPage }) => {
+        test.skip(!FULL_RENDER, FULL_RENDER_SKIP_REASON);
+        test.setTimeout(TIMEOUTS.MEDIA_JOB_RENDER + 2 * TIMEOUTS.TEST);
+        const model = await studioPage.cheapestMusicModel(studioAccessToken());
+        test.skip(!model, 'no music model has a provider key on this stage (GET /api/v1/music-models is empty)');
+        const card = await renderAndCheckBilling(studioPage, 'music', model as CheapestMediaModel);
+        const mediaPlayer = card.getByTestId('media-player-audio');
+        if ((await mediaPlayer.count()) > 0) {
+          await studioPage.expectPlayableAudio(card);
+        } else {
+          // A song stored outside Files plays from a bare <audio> on its signed URL (MusicJobCard).
+          await expect(card.getByTestId('music-job-card-player')).toHaveAttribute('src', /^https?:\/\//);
+        }
+      }
+    );
+  });
 });
+
+/** Balance and the kind's existing ledger rows, read right before Generate is clicked. */
+async function mediaBillingSnapshot(studioPage: StudioPage, kind: MediaJobKind) {
+  const token = studioAccessToken();
+  const rows = await studioPage.usageTransactions(token, MEDIA_USAGE_TRANSACTION_TYPE[kind]);
+  return {
+    balanceBefore: await studioPage.creditBalance(token),
+    ledgerIdsBefore: new Set(rows.map(row => String(row._id ?? row.id))),
+  };
+}
+
+async function newMediaLedgerRows(studioPage: StudioPage, kind: MediaJobKind, before: Set<string>) {
+  const rows = await studioPage.usageTransactions(studioAccessToken(), MEDIA_USAGE_TRANSACTION_TYPE[kind]);
+  return rows.filter(row => !before.has(String(row._id ?? row.id)));
+}
+
+/** Picks the cheapest model at its shortest length (and cheapest resolution) in the form. */
+async function fillCheapestForm(studioPage: StudioPage, kind: MediaJobKind, model: CheapestMediaModel) {
+  await studioPage.goto(kind);
+  await studioPage.selectModel(kind, model);
+  await studioPage.selectShortestDuration(kind, model.seconds);
+  if (kind === 'video' && model.resolution) await studioPage.selectVideoResolution(model.resolution);
+}
+
+/**
+ * Submits from the form, sees the job queued in the gallery, cancels it and checks it ends `cancelled` with the
+ * hold back on the balance and no usage row.
+ *
+ * Video cancels from the card's Cancel button: the server takes a cancel in `pending` or `running` and cancels the
+ * provider job best-effort. Music cancels only before its single blocking provider call starts (the provider bills
+ * once it does), and on staging the worker starts it well under a second after the 202, too soon for a click.
+ * So music cancels through the API right after the 202 and accepts either answer the server may give: 200 and a
+ * cancelled, uncharged job; or 409 `not_cancellable`, when the card must offer no Cancel and the song is billed
+ * within its hold like any finished one.
+ */
+async function submitAndCancel(page: Page, studioPage: StudioPage, kind: MediaJobKind, model: CheapestMediaModel) {
+  const token = studioAccessToken();
+  const prompt =
+    kind === 'video'
+      ? `Studio cancel check ${Date.now()}: a paper boat on a puddle, still camera`
+      : `Studio cancel check ${Date.now()}: a short calm piano phrase`;
+  await fillCheapestForm(studioPage, kind, model);
+  const { balanceBefore, ledgerIdsBefore } = await mediaBillingSnapshot(studioPage, kind);
+
+  const job = await studioPage.submitMediaJob(kind, prompt);
+  const musicCancel = kind === 'music' ? studioPage.cancelMediaJob(token, kind, job.id) : null;
+  const card = studioPage.jobCard(kind, job.id);
+  const { reserved } = job.credits;
+
+  await test.step('the job is queued in the gallery and its estimate is held', async () => {
+    expect(['pending', 'running'], `the new job is already ${job.state}`).toContain(job.state);
+    await expect(card).toBeVisible({ timeout: TIMEOUTS.ACTION });
+    await expect(card.getByTestId(`${kind}-job-card-prompt`)).toHaveText(prompt);
+    if (reserved !== null) expect(reserved).toBeGreaterThan(0);
+  });
+
+  if (musicCancel) {
+    const response = await musicCancel;
+    if (response.status() === 409) {
+      const body = await response.text();
+      expect(body, 'a refused cancel is not_cancellable').toContain('not_cancellable');
+      test.info().annotations.push({
+        type: 'cancel race',
+        description: 'the worker started the music provider call before the cancel; checked the refusal and billing',
+      });
+      await test.step('a started song offers no Cancel and is billed within its hold', async () => {
+        await expect(card.getByTestId('music-job-card-cancel-btn')).toHaveCount(0, { timeout: TIMEOUTS.ACTION });
+        const finished = await studioPage.waitForTerminalJob(token, kind, job.id, TIMEOUTS.MEDIA_JOB_RENDER);
+        expect(finished.state, `the music job ended ${finished.state}: ${JSON.stringify(finished.error)}`).toBe(
+          'succeeded'
+        );
+        const charged = finished.credits.settled ?? 0;
+        const context = `music: charged ${charged} for a hold of ${reserved}`;
+        if (reserved !== null) {
+          expect(charged, context).toBeLessThanOrEqual(reserved);
+          expect(charged, context).toBeGreaterThanOrEqual(reserved - 1);
+        }
+        await expect
+          .poll(() => studioPage.creditBalance(token), { timeout: TIMEOUTS.ACTION, message: context })
+          .toBe(balanceBefore - charged);
+        const rows = await newMediaLedgerRows(studioPage, kind, ledgerIdsBefore);
+        expect(rows, `${context}; expected one new usage row`).toHaveLength(1);
+        expect(rows[0].credits, context).toBe(-charged);
+      });
+      return;
+    }
+    expect(response.status(), `cancel answered ${response.status()}: ${await response.text()}`).toBe(200);
+  } else {
+    await test.step('cancel from the card', async () => {
+      const cancelResponse = page.waitForResponse(
+        r =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname === `/api/v1/${kind}-generations/${job.id}/cancel`,
+        { timeout: TIMEOUTS.ACTION }
+      );
+      await card.getByTestId(`${kind}-job-card-cancel-btn`).click({ timeout: TIMEOUTS.ACTION });
+      const response = await cancelResponse;
+      expect(response.status(), `cancel answered ${response.status()}: ${await response.text()}`).toBe(200);
+    });
+  }
+
+  await test.step('the job ends cancelled, in the gallery and the API', async () => {
+    await expect(card.getByTestId(`${kind}-job-card-status`)).toHaveText('Cancelled', { timeout: TIMEOUTS.ACTION });
+    const finished = await studioPage.waitForTerminalJob(token, kind, job.id, TIMEOUTS.ACTION);
+    expect(finished.state).toBe('cancelled');
+    expect(finished.error?.code).toBe('cancelled');
+    expect(finished.credits.settled ?? 0, 'a cancelled job was charged').toBe(0);
+  });
+
+  await test.step('the hold is returned and nothing is charged', async () => {
+    await expect
+      .poll(() => studioPage.creditBalance(token), { timeout: TIMEOUTS.ACTION, message: 'the hold was not returned' })
+      .toBe(balanceBefore);
+    expect(await newMediaLedgerRows(studioPage, kind, ledgerIdsBefore), 'a cancelled job wrote a usage row').toEqual(
+      []
+    );
+  });
+}
+
+/**
+ * Generates with the cheapest model at its shortest length, waits for `succeeded` and checks the settlement against
+ * the estimate: the hold is the form's estimate (usdToCredits, rounded up) and the settlement draws
+ * usdToCreditsStochastic of the same price, so the charge is the estimate or one less. Returns the job's card.
+ */
+async function renderAndCheckBilling(studioPage: StudioPage, kind: MediaJobKind, model: CheapestMediaModel) {
+  const token = studioAccessToken();
+  const prompt =
+    kind === 'video'
+      ? `Studio render check ${Date.now()}: a paper boat on a puddle, still camera`
+      : `Studio render check ${Date.now()}: a short calm piano phrase, instrumental`;
+  await fillCheapestForm(studioPage, kind, model);
+  const estimate = await studioPage.formEstimate(kind);
+  const { balanceBefore, ledgerIdsBefore } = await mediaBillingSnapshot(studioPage, kind);
+
+  const job = await studioPage.submitMediaJob(kind, prompt);
+  expect(job.credits.reserved, 'the hold is not the shown estimate').toBe(estimate);
+  const card = studioPage.jobCard(kind, job.id);
+  await expect(card).toBeVisible({ timeout: TIMEOUTS.ACTION });
+
+  const finished = await studioPage.waitForTerminalJob(token, kind, job.id, TIMEOUTS.MEDIA_JOB_RENDER);
+  expect(finished.state, `the ${kind} job ended ${finished.state}: ${JSON.stringify(finished.error)}`).toBe(
+    'succeeded'
+  );
+
+  const charged = finished.credits.settled ?? 0;
+  const context = `${kind} (${model.id}): charged ${charged} for an estimate of ${estimate}`;
+  expect(charged, context).toBeLessThanOrEqual(estimate);
+  expect(charged, context).toBeGreaterThanOrEqual(estimate - 1);
+  await expect
+    .poll(() => studioPage.creditBalance(token), { timeout: TIMEOUTS.ACTION, message: context })
+    .toBe(balanceBefore - charged);
+  const rows = await newMediaLedgerRows(studioPage, kind, ledgerIdsBefore);
+  expect(rows, `${context}; expected one new usage row`).toHaveLength(1);
+  expect(rows[0].credits, context).toBe(-charged);
+
+  await expect(card.getByTestId(`${kind}-job-card-status`)).toHaveText('Ready', { timeout: TIMEOUTS.AUDIO_SRC });
+  await expect(card.getByTestId(`${kind}-job-card-error`)).toHaveCount(0);
+  return card;
+}

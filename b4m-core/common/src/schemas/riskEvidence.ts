@@ -82,6 +82,10 @@ function factSchema<T extends z.ZodTypeAny>(value: T) {
 
 const count = z.number().int().nonnegative();
 
+/** Consumer privacy relays matched by b4m-core/services/src/userService/anonymizingRelays.ts. */
+export const ANONYMIZING_RELAY_PROVIDERS = ['cloudflare_relay', 'icloud_private_relay'] as const;
+export type AnonymizingRelayProvider = (typeof ANONYMIZING_RELAY_PROVIDERS)[number];
+
 /** Each fact's value shape: counts and flags only. Advisory assessments copy values through these. */
 export const riskEvidenceFactValueSchemas = {
   signupNetwork: z.object({
@@ -91,6 +95,7 @@ export const riskEvidenceFactValueSchemas = {
   }),
   edgeFingerprint: z.object({ ja4Present: z.boolean() }),
   wafSignals: z.object({ anonIp: z.boolean(), botSignal: z.boolean() }),
+  anonymizingRelay: z.object({ relay: z.boolean(), provider: z.enum(ANONYMIZING_RELAY_PROVIDERS).nullable() }),
   authActivity: z.object({ logins: count, signups: count, distinctIps: count, distinctNetworks: count }),
   apiKeys: z.object({ created: count, minutesToFirstKey: z.number().nonnegative().nullable() }),
   usage: z.object({ events: count, completed: count, failed: count, creditsSpent: z.number() }),
@@ -108,6 +113,12 @@ export const riskEvidenceFactsSchema = z.object({
   signupNetwork: factSchema(riskEvidenceFactValueSchemas.signupNetwork),
   edgeFingerprint: factSchema(riskEvidenceFactValueSchemas.edgeFingerprint),
   wafSignals: factSchema(riskEvidenceFactValueSchemas.wafSignals),
+  // Added after version 1 shipped: a stored summary without it reads as not captured, not unreadable.
+  anonymizingRelay: factSchema(riskEvidenceFactValueSchemas.anonymizingRelay).default({
+    status: 'missing',
+    provenance: 'signup_request',
+    reason: 'not_captured',
+  }),
   authActivity: factSchema(riskEvidenceFactValueSchemas.authActivity),
   apiKeys: factSchema(riskEvidenceFactValueSchemas.apiKeys),
   usage: factSchema(riskEvidenceFactValueSchemas.usage),

@@ -1,0 +1,9 @@
+{
+  "label": "Contributing and Running from Source",
+  "position": 2,
+  "link": {
+    "type": "generated-index",
+    "title": "Contributing and Running from Source",
+    "description": "Set up a local development environment, run the open core from source, and deploy your own fork."
+  }
+}

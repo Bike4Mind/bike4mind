@@ -84,16 +84,16 @@ object BrandTokens {
             dark = Color(0xFFD3DFE8),
         )
 
-        /** Send button fill (web primary solidBg light; dark is the accent, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts). */
+        /** Send button fill (web primary solidBg; dark keeps the brand blue, not the reading accent). */
         val sendButton = BrandColorPair(
             light = Color(0xFF0066C1),
-            dark = Color(0xFF61AFEF),
+            dark = Color(0xFF0B6BCB),
         )
 
-        /** Glyph on the send button fill (web Joy solid white light; dark is background.body, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts). */
+        /** Glyph on the send button fill (web Joy solid white in both modes). */
         val sendButtonGlyph = BrandColorPair(
             light = Color(0xFFFFFFFF),
-            dark = Color(0xFF0E1214),
+            dark = Color(0xFFFFFFFF),
         )
 
         /** Code panel fill inside a reply (web reading.surface). */

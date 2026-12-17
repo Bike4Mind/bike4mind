@@ -8,7 +8,6 @@ import {
   researchAgentRepository,
   withTransaction,
   researchTaskRepository,
-  researchDataRepository,
   taskScheduleRepository,
 } from '@bike4mind/database';
 import { researchTaskJobs } from '@bike4mind/server-utils/utils/researchTasks';
@@ -43,7 +42,7 @@ const taskCreateBodySchema = z.object({
   maxDepth: z.number().min(1).max(10).optional(),
 });
 
-// Research agents are agents: reads take agents:read, creating or deleting takes agents:write.
+// Research agents are agents: reads take agents:read, creating takes agents:write.
 function assertResearchWriteScope(req: Parameters<typeof assertApiKeyScope>[0]): void {
   assertApiKeyScope(
     req,
@@ -95,24 +94,6 @@ const handler = baseApi({
           },
           jobs: {
             researchTasks: researchTaskJobs,
-          },
-        }
-      );
-
-      return res.json(result);
-    })
-  )
-  .delete(
-    asyncHandler(async (req, res) => {
-      assertResearchWriteScope(req);
-      const { id } = idParamSchema.parse(req.query);
-      const result = await researchTaskService.remove(
-        req.user as any,
-        { id },
-        {
-          db: {
-            researchTasks: researchTaskRepository,
-            researchDatas: researchDataRepository,
           },
         }
       );

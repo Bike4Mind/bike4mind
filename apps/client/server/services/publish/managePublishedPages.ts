@@ -1,6 +1,6 @@
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
-import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
+import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type PublishVisibility } from '@bike4mind/common';
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
@@ -23,7 +23,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
-import { mayManagePublication, type ControlledPublication } from './publicationControl';
+import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
@@ -166,6 +166,8 @@ export type PublishedPageAccessGatePatch =
 export interface PublishedPagePatch {
   title?: string;
   description?: string;
+  /** Link-card image; `null` clears it, falling back to the deploy default image. */
+  shareImageUrl?: string | null;
   /** Full replace: `[]` clears every tag. */
   tags?: string[];
   visibility?: PublishVisibility;
@@ -202,12 +204,20 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
         }
       : input.patch;
 
-  // Both are rendered into the cached share page (header, title, link preview, markdown export).
+  // All three are rendered into the cached share page (header, title, link preview, markdown export).
+  const shareImageUrl =
+    patch.shareImageUrl === undefined
+      ? undefined
+      : patch.shareImageUrl === null
+        ? null
+        : parseShareImageUrl(patch.shareImageUrl);
   const displayChanged =
     (patch.title !== undefined && patch.title !== artifact.title) ||
-    (patch.description !== undefined && patch.description !== (artifact.description ?? ''));
+    (patch.description !== undefined && patch.description !== (artifact.description ?? '')) ||
+    (shareImageUrl !== undefined && (shareImageUrl ?? undefined) !== (artifact.shareImageUrl ?? undefined));
   if (patch.title !== undefined) artifact.title = patch.title;
   if (patch.description !== undefined) artifact.description = patch.description;
+  if (shareImageUrl !== undefined) artifact.shareImageUrl = shareImageUrl ?? undefined;
   // Normalized at the write site so one label cannot end up stored two ways across write paths.
   if (patch.tags !== undefined) artifact.tags = normalizePublishTags(patch.tags);
   // "Open public" = cacheable, anonymous, ungated: adding a gate to a public artifact leaves
@@ -365,7 +375,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
 
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,
-  // (c) discoverability (robots header and meta), (d) title or description, (e) comment policy (the
+  // (c) discoverability (robots header and meta), (d) title, description or card image, (e) comment policy (the
   // widget is cached markup). Awaited: a Lambda can freeze before a dangling promise sends.
   if (
     (wasOpenPublic && !isOpenPublicNow) ||
@@ -378,8 +388,8 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   if (patch.visibility !== undefined) {
     await restrictDuplicatePublications(artifact, logger);
   }
-  const json = artifact.toJSON() as PublishedPageRecord & {
-    accessGate?: { passphraseHash?: string | null } | null;
+  const json: PublishedPageRecord & { accessGate?: { passphraseHash?: string | null } | null } = {
+    ...artifact.toJSON(),
   };
   // Defense in depth: the hash is select:false, but this doc was loaded in the write path.
   if (json.accessGate && 'passphraseHash' in json.accessGate) delete json.accessGate.passphraseHash;
@@ -463,3 +473,50 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.
   await deletePublishThumbnails([publicId], logger);
 }
+
+const UNPUBLISH_CONCURRENCY = 5;
+
+export interface UnpublishArtifactPagesInput {
+  user: PublishUser;
+  logger: ManageLogger;
+  /** The library artifact's `id` (uuid), as stored in a page's `source.artifactId`. */
+  artifactId: string;
+  credential?: PublicationCredential;
+}
+
+/**
+ * Take down every live page the caller owns that was published from one library artifact. Each page
+ * goes through deletePublishedPage, so the per-page permission, exposure ceiling, CDN purge and
+ * thumbnail cleanup all still apply. Returns how many pages this call took down.
+ */
+export async function unpublishArtifactPages(input: UnpublishArtifactPagesInput): Promise<number> {
+  const { user, logger, artifactId, credential } = input;
+  const pages = await PublishedArtifact.find({
+    ...(await ownerLivePublicationsFilter(String(user.id))),
+    'source.artifactId': artifactId,
+  })
+    .select('publicId')
+    .lean<Array<{ publicId: string }>>();
+  // A ceilinged key confirms every unpublish, so it goes one page at a time to freeze one confirmation per call.
+  const batchSize = credential?.exposureCeiling ? 1 : UNPUBLISH_CONCURRENCY;
+  let unpublished = 0;
+  for (let start = 0; start < pages.length; start += batchSize) {
+    const batch = pages.slice(start, start + batchSize);
+    const results = await Promise.allSettled(
+      batch.map(({ publicId }) => deletePublishedPage({ user, logger, publicId, credential }))
+    );
+    // A page a concurrent request already took down is done, not a failure.
+    const failure = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected' && !isPageGone(result.reason)
+    );
+    unpublished += results.filter(result => result.status === 'fulfilled').length;
+    if (failure) {
+      logger.warn(`unpublishArtifactPages stopped: ${unpublished} of ${pages.length} pages taken down`);
+      throw failure.reason;
+    }
+  }
+  return unpublished;
+}
+
+const isPageGone = (error: unknown): boolean =>
+  isManagePublishedPageError(error) && error.additionalInfo?.errorCode === 'not_found';

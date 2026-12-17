@@ -33,6 +33,8 @@ import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 
 const SessionIdsSchema = z.array(z.string().min(1)).max(MAX_BULK_ITEMS);
 const MAX_TAGS_PER_REQUEST = 20;
+const ONE_AT_A_TIME =
+  'This API key deletes notebooks one at a time with DELETE /api/sessions/{id}, each approved by the owner';
 const MAX_TAG_LENGTH = 100;
 
 const FavoriteBodySchema = z.object({ action: z.literal('favorite'), add: SessionIdsSchema, remove: SessionIdsSchema });
@@ -143,6 +145,9 @@ const handler = baseApi({
     asyncHandler<{}, { deletedCount: number; newLastNotebookId: string | null }, { sessionIds: string[] }>(
       async (req, res) => {
         assertApiKeyScope(req, [ApiKeyScope.WRITE_NOTEBOOKS], 'Insufficient API key permissions');
+        // Same rule as DELETE /api/sessions: an MCP key or connector deletes only one notebook at a time,
+        // through DELETE /api/sessions/{id}, which holds each delete for the owner's approval.
+        if (req.apiKeyInfo?.exposureCeiling) throw new ForbiddenError(ONE_AT_A_TIME);
         const userId = req.user?.id;
         const { sessionIds } = req.body;
 

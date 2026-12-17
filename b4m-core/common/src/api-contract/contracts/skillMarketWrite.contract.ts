@@ -21,6 +21,7 @@ import {
   SkillVersionIdParamSchema,
   SubmitSkillListingVersionRequestSchema,
 } from '../../schemas/skillMarketPublic';
+import { SKILL_EXPOSURE_403_NOTE, SkillWriteForbiddenSchema } from './skillExposureResponses';
 
 /**
  * Skill Market authoring and browsing over an API key. Each route is a `/api/v1` twin of an SPA
@@ -131,8 +132,8 @@ export const publishSkillMarketListingContract = defineEndpoint({
     403: {
       description:
         `${WRITE_FORBIDDEN} Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public ` +
-        'listing, or moderators removed this skill from the market.',
-      schema: ScopeForbiddenErrorSchema,
+        `listing, or moderators removed this skill from the market.${SKILL_EXPOSURE_403_NOTE}`,
+      schema: SkillWriteForbiddenSchema,
     },
     404: { description: 'No skill with that id is yours.', schema: ApiErrorSchema },
     409: { description: 'This skill already has a live listing.', schema: ApiErrorSchema },
@@ -178,7 +179,12 @@ export const withdrawSkillMarketListingContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     204: { description: 'The listing was withdrawn.', noBody: true },
-    403: { description: `${WRITE_FORBIDDEN} Only the author can withdraw.`, schema: ScopeForbiddenErrorSchema },
+    403: {
+      description:
+        `${WRITE_FORBIDDEN} Only the author can withdraw. An API key with an exposure ceiling never withdraws a ` +
+        'listing (`errorCode: exposure_ceiling_exceeded`): withdraw it in the app.',
+      schema: SkillWriteForbiddenSchema,
+    },
     404: { description: 'No listing with that id exists.', schema: ApiErrorSchema },
     409: { description: 'The listing is already withdrawn or delisted.', schema: ApiErrorSchema },
     429: { description: KEY_429, schema: ApiErrorSchema },
@@ -209,8 +215,8 @@ export const submitSkillMarketListingVersionContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     403: {
-      description: `${WRITE_FORBIDDEN} The author can submit, and so can an administrator of an Organization or Space listing's audience (with \`from_skill_id\`). Both must still belong to it.`,
-      schema: ScopeForbiddenErrorSchema,
+      description: `${WRITE_FORBIDDEN} The author can submit, and so can an administrator of an Organization or Space listing's audience (with \`from_skill_id\`). Both must still belong to it.${SKILL_EXPOSURE_403_NOTE}`,
+      schema: SkillWriteForbiddenSchema,
     },
     404: { description: 'The listing, or the skill it was published from, no longer exists.', schema: ApiErrorSchema },
     409: {
@@ -277,7 +283,10 @@ export const rescanSkillMarketVersionContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The rescanned version.', schema: RescanSkillVersionResponseSchema },
-    403: { description: `${WRITE_FORBIDDEN} Only the author can rescan.`, schema: ScopeForbiddenErrorSchema },
+    403: {
+      description: `${WRITE_FORBIDDEN} Only the author can rescan.${SKILL_EXPOSURE_403_NOTE}`,
+      schema: SkillWriteForbiddenSchema,
+    },
     404: { description: 'No version with that id exists.', schema: ApiErrorSchema },
     409: {
       description: 'The version is not waiting for a rescan: its scan finished, or another one is running.',

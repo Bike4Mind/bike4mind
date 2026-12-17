@@ -183,6 +183,9 @@ async function cardPlacement(input: Record<string, unknown>, host: HostContext):
 
 export const SESSION_SPAWN_TOOL_NAME = 'session_spawn';
 
+const SPAWN_PROMPT_DESCRIPTION =
+  'Put the self-contained assignment and its requirements first. If background is needed, put it last under a standalone ## Context heading.';
+
 export const sessionSpawn: ToolDefinition = {
   schema: {
     name: SESSION_SPAWN_TOOL_NAME,
@@ -210,7 +213,7 @@ export const sessionSpawn: ToolDefinition = {
       properties: {
         prompt: {
           type: 'string',
-          description: 'The complete, self-contained task for the new conversation to start on.',
+          description: SPAWN_PROMPT_DESCRIPTION,
         },
         title: { type: 'string', description: 'Optional short name for its sidebar row.' },
         summary: {
@@ -437,7 +440,7 @@ export const sessionSuggestionUpdate: ToolDefinition = {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'The suggestion id session_spawn returned.' },
-        prompt: { type: 'string', description: 'The complete revised task.' },
+        prompt: { type: 'string', description: SPAWN_PROMPT_DESCRIPTION },
         title: { type: 'string', description: 'A new short name.' },
         summary: { type: 'string', description: 'A new one-line summary for the card.' },
       },

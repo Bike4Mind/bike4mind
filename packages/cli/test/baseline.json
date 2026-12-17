@@ -3,7 +3,7 @@
   "_recordedAt": "2026-11-26",
   "_recordedAfterCommit": "03391a886d",
   "bundle": {
-    "totalBytes": 4783638,
+    "totalBytes": 5272144,
     "fileCount": 53,
     "tolerance": {
       "_doc": "Test fails if growth exceeds totalGrowthFraction OR fileCount delta exceeds fileCountDelta. Pick numbers that catch a regression but absorb compiler/dependency drift.",

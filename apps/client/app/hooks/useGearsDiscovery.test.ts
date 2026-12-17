@@ -8,6 +8,8 @@ import {
   DISCOVERY_SETTLE_MS,
   holdDiscoveryForCampaign,
   readDiscoveryState,
+  resetDiscoverySkipForTests,
+  skipDiscoveryThisLoad,
   resetCampaignHoldForTests,
   writeDiscoveryState,
 } from '@client/lib/gears/discovery';
@@ -98,7 +100,10 @@ beforeEach(() => {
   h.logEvent.mockReset();
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  resetDiscoverySkipForTests();
+});
 
 describe('useGearsDiscovery', () => {
   it('opens after the settle delay with the top 3 by priority, and records the show', () => {
@@ -113,6 +118,16 @@ describe('useGearsDiscovery', () => {
       type: FirstRunEvents.GEARS_DISCOVERY_SHOWN,
       metadata: { count: 3, keys: 'models,agents,websearch' },
     });
+  });
+
+  it('stays closed and writes no state when this page load skips discovery', () => {
+    skipDiscoveryThisLoad();
+    const { result } = renderHook(() => useGearsDiscovery());
+    settle();
+    act(() => vi.advanceTimersByTime(DISCOVERY_RECHECK_MS * 3));
+    expect(result.current.open).toBe(false);
+    expect(localStorage.getItem('gears_discovery_u1')).toBeNull();
+    expect(wasGearsDiscoveryShown()).toBe(false);
   });
 
   it('rotates on the next show', () => {

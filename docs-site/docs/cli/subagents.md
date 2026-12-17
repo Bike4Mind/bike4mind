@@ -1,144 +1,130 @@
 ---
 title: Agents
-description: Markdown-defined agents for exploration, planning, implementation, review, and testing
+description: Built-in and custom markdown-defined agents the B4M CLI delegates exploration, planning, implementation, review and testing to
 sidebar_position: 7
+last_reviewed: 2026-12-16
 ---
 
 # Agents
 
-The B4M CLI includes a markdown-based agent system that delegates specialized tasks to focused agents. Each agent is defined by a markdown file with YAML frontmatter controlling its model, tools, iterations, and behavior.
+The B4M CLI can hand a task to a focused agent, defined by a markdown file whose YAML front matter sets its model, tools and iteration limits.
 
 ## Overview
 
-Agents are lightweight, specialized workers that:
-- Are defined declaratively in markdown files
-- Run with models optimized for their specific task type
-- Have scoped tool access (e.g., read-only for explore/review)
-- Return concise summaries to the main agent
-- Can run in foreground (blocking) or background (concurrent)
+The main agent delegates with the `agent_delegate` tool. An agent:
 
-```
-┌──────────────────┐
-│   Main Agent     │
-│  (Full Access)   │
-└────────┬─────────┘
-         │ agent_delegate
-         ▼
-┌──────────────────┐     ┌──────────────────┐
-│   Explore Agent  │     │  Review Agent    │
-│   (Read-only)    │     │  (Read-only)     │
-└────────┬─────────┘     └────────┬─────────┘
-         │ summary                │ summary
-         ▼                        ▼
-┌──────────────────────────────────────────┐
-│   Main Agent (Continues with results)    │
-└──────────────────────────────────────────┘
+- Is defined in a markdown file
+- Runs on the model its definition names
+- Gets only the built-in CLI tools its definition allows (MCP server tools are not passed to agents)
+- Also gets the `skill` tool, and in a [`coordinate_task` pipeline](./agent-orchestration.md#shared-context) the shared-context tools its `shared-context` field declares
+- Returns a summary to the main agent: its final answer, cut to 1,500 characters, with the iteration, tool-call and token counts
+- Runs in the foreground (the main agent waits) or in the background
+
+```text
+Main agent
+   |
+   | agent_delegate (task, agent, thoroughness)
+   v
+explore / plan / review / test / general-purpose / your own agent
+   |
+   | summary
+   v
+Main agent continues with the result
 ```
 
-## Built-in Agents
+## Built-in agents
 
-### Explore
+The built-in agents ship with the CLI. Every built-in agent except `general-purpose` gets only the tools in its table, and none of those tools creates, edits or deletes a file. Every built-in agent can run `bash_execute`.
 
-Fast, read-only codebase exploration.
+### explore
+
+Codebase search and analysis.
 
 | Property | Value |
 |----------|-------|
-| **Model** | `claude-haiku-4-5` (fast, economical) |
+| **Model** | `claude-haiku-4-5-20251001` |
 | **Tools** | `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime`, `math_evaluate` |
 | **Iterations** | quick: 4, medium: 10, very_thorough: 20 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-**When to use:**
-- "Find all authentication-related files"
-- "Where is the user model defined?"
-- "What patterns are used for API routes?"
+Use it for requests like "Find all authentication-related files" or "Where is the user model defined?".
 
-### Plan
+### plan
 
-Task breakdown and implementation planning with strong reasoning.
+Task breakdown and implementation planning.
 
 | Property | Value |
 |----------|-------|
-| **Model** | `claude-opus-4-6` (deep reasoning) |
+| **Model** | `claude-opus-4-6` |
 | **Tools** | `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime`, `math_evaluate` |
 | **Iterations** | quick: 6, medium: 14, very_thorough: 24 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-**When to use:**
-- "Create a plan to implement user authentication"
-- "Break down the steps for adding dark mode"
-- "Design the architecture for the new feature"
+Use it for requests like "Break down the steps for adding dark mode".
 
-### General-Purpose
+### general-purpose
 
-Full tool access for implementation tasks.
+Implementation work: writing code, editing files and running commands.
 
 | Property | Value |
 |----------|-------|
-| **Model** | Inherits from main session |
-| **Tools** | All tools (no restrictions) |
+| **Model** | None set, so it inherits your session's model (see [Frontmatter reference](#frontmatter-reference)) |
+| **Tools** | Every built-in CLI tool in the session, including `create_file`, `edit_local_file` and `delete_file`. Signed out, the session has no `web_search`, `web_fetch` or `weather_info` |
 | **Iterations** | quick: 6, medium: 16, very_thorough: 30 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-**When to use:**
-- Writing code, creating files, editing
-- Running commands and scripts
-- Any task requiring write access
+### review
 
-### Review
-
-Code quality analysis with strong analytical model.
+Code quality analysis.
 
 | Property | Value |
 |----------|-------|
-| **Model** | `claude-sonnet-4-5` (balanced reasoning) |
+| **Model** | `claude-sonnet-5-5` |
 | **Tools** | `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime` |
 | **Iterations** | quick: 6, medium: 16, very_thorough: 30 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-**When to use:**
-- "Review the payment module for security issues"
-- "Analyze database queries for performance"
-- "Check this code for bugs and edge cases"
+Use it for requests like "Check this code for bugs and edge cases".
 
-### Test
+### test
 
-Test execution and failure analysis.
+Running tests and analyzing failures.
 
 | Property | Value |
 |----------|-------|
-| **Model** | `claude-sonnet-4-5` |
+| **Model** | `claude-sonnet-5-5` |
 | **Tools** | `bash_execute`, `file_read`, `grep_search`, `glob_files`, `current_datetime` |
 | **Iterations** | quick: 4, medium: 10, very_thorough: 16 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-**When to use:**
-- "Run the test suite and report failures"
-- "Execute tests for the auth module"
-- "Verify no regressions in the API tests"
+Use it for requests like "Run the test suite and report failures".
 
-### Coordinator
+### coordinator
 
-Decomposes complex tasks into subtask pipelines. See [Agent Orchestration](./agent-orchestration.md) for details.
+Splits a complex task into a pipeline of subtasks. `coordinate_task` runs it with the `decompose_task` tool added. The main agent has `coordinate_task` only when `preferences.enableCoordinatorMode` is `true` (default `false`); see [Agent Orchestration](./agent-orchestration.md). The `decompose_task` tool exists only in that run.
 
 | Property | Value |
 |----------|-------|
-| **Model** | `claude-opus-4-6` (deep reasoning for decomposition) |
+| **Model** | `claude-opus-4-6` |
 | **Tools** | `decompose_task`, `file_read`, `grep_search`, `glob_files`, `bash_execute`, `current_datetime` |
 | **Iterations** | quick: 4, medium: 8, very_thorough: 14 |
-| **Default** | medium |
+| **Default thoroughness** | medium |
 
-## Agent Definition Format
+## Agent definition format
 
-Agents are defined as markdown files with YAML frontmatter. They are loaded from multiple directories with precedence (highest wins):
+An agent is a markdown file with YAML front matter. The file name, without `.md`, is the agent's name. The CLI loads agents from these directories, and a file in a higher one replaces an agent of the same name in a lower one:
 
-1. `.claude/agents/` (project-level, highest priority)
-2. `.bike4mind/agents/` (project-level)
-3. `~/.claude/agents/` (global)
-4. `~/.bike4mind/agents/` (global)
-5. Built-in defaults (lowest priority)
+1. `.claude/agents/` in the project (highest)
+2. `.bike4mind/agents/` in the project
+3. `~/.claude/agents/`
+4. `~/.bike4mind/agents/`
+5. The built-in agents (lowest)
 
-### Example Agent Definition
+The CLI also scans subdirectories of each directory. The agent's name comes from the file name alone, whichever subdirectory holds it. Symlinks are followed; in the project directories, a symlink must resolve to a path inside the project.
+
+The project directories load only when you trust the project folder. Trusting it from the prompt `b4m` shows at startup loads them at once; after `/trust folder`, restart `b4m` to load them. A file that fails to parse is skipped with a warning.
+
+### Example agent definition
 
 ```markdown
 ---
@@ -151,7 +137,7 @@ allowed-tools:
   - bash_execute
 denied-tools:
   - create_file
-  - edit_file
+  - edit_local_file
   - delete_file
 max-iterations:
   quick: 4
@@ -165,118 +151,88 @@ shared-context:
 
 You are a code exploration specialist. Your job is to search
 and analyze codebases efficiently.
-
-## Focus Areas
-- Finding relevant files and functions
-- Understanding code structure and patterns
-- Providing clear, concise summaries
 ```
 
-### Frontmatter Reference
+### Frontmatter reference
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `description` | string | Yes | Short description of the agent's purpose |
-| `model` | string | No | Model to use (inherits from session if omitted) |
-| `allowed-tools` | string[] | No | Whitelist of tools (supports wildcards like `mcp__github__*`) |
-| `denied-tools` | string[] | No | Blacklist of tools |
-| `skills` | string[] | No | Allowed skill names |
-| `max-iterations` | object | No | Max iterations per thoroughness level |
-| `default-thoroughness` | string | No | Default thoroughness (`quick`, `medium`, `very_thorough`) |
-| `shared-context` | string[] | No | Shared context access: `[read]`, `[write]`, or `[read, write]` |
-| `variables` | object | No | Default variable values for `$VARIABLE` substitution in prompt |
-| `hooks` | object | No | Lifecycle hooks (PreToolUse, PostToolUse, Stop) |
-| `retry` | object | No | Retry config: `maxRetries`, `initialDelay` |
+| `model` | string | No | Model id or alias, such as `opus`, `sonnet` or `haiku`. If omitted, the agent inherits a model: the starting agent's model when another agent started it through a skill, otherwise the model your session is running on. If it names an alias the CLI does not recognize or a retired model, the CLI prints a warning and the agent inherits a model the same way. Set a model to keep an agent on a cheaper or stronger one than your session. A skill that runs in an agent and names a model overrides this field |
+| `allowed-tools` | string[] | No | Tools the agent may use; supports `*` wildcards. If omitted, every built-in CLI tool in the session (signed out, the web tools are not added) |
+| `denied-tools` | string[] | No | Tools the agent may not use; supports `*` wildcards and wins over `allowed-tools` |
+| `skills` | string[] | No | Skill names the agent may run with the `skill` tool. If omitted, every skill |
+| `max-iterations` | object | No | Iterations for `quick`, `medium` and `very_thorough`; a missing level defaults to 4, 10 or 20 |
+| `default-thoroughness` | string | No | `quick`, `medium` or `very_thorough`; default `medium` |
+| `shared-context` | string[] | No | `read`, `write` or both, for [shared context](./agent-orchestration.md#shared-context) in a pipeline |
+| `variables` | object | No | Default string values for `$NAME` substitution in the prompt |
+| `hooks` | object | No | Lifecycle hooks: `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` |
+| `retry` | object | No | `maxRetries` (default 2) and `initialDelay` in milliseconds (default 1000), for retrying a run that fails with a transient error |
 
-### Variable Substitution
+### Variable substitution
 
-The system prompt body supports `$VARIABLE` substitution:
+The CLI replaces these names in the prompt body:
 
-| Variable | Description |
-|----------|-------------|
-| `$TASK` | The task description passed to the agent |
-| `$MAX_ITERATIONS` | Resolved max iterations for the chosen thoroughness |
+| Variable | Replaced with |
+|----------|---------------|
+| `$TASK` | The task passed to the agent |
+| `$MAX_ITERATIONS` | The iteration limit for the chosen thoroughness |
 | `$THOROUGHNESS` | The thoroughness level name |
-| Custom variables | Any key defined in `variables` frontmatter or passed at spawn time |
+| `$NAME` | A value from the `variables` front matter, or from the `variables` argument of `agent_delegate`, which wins |
 
-## Foreground vs Background Execution
+## Foreground and background
 
-### Foreground (Default)
+### Foreground (default)
 
-The main agent waits for the subagent to complete before continuing:
-
-```
-You: Find all components using React hooks
-→ Main agent delegates to explore agent
-→ Explore agent searches codebase (blocks main agent)
-→ Summary returned to main agent
-→ Main agent continues
-```
+The main agent waits for the agent to finish, then gets its summary and a resume id it can pass to `resume_agent` to continue that agent's session. A background job's id works the same way. The CLI keeps a finished agent's history in memory for 1 hour (set `preferences.subagentHistoryTtlMs`, in milliseconds, in `~/.bike4mind/config.json` to change it), for at most 100 agents, and not across a restart.
 
 ### Background
 
-The subagent runs concurrently while the main agent continues:
+When `agent_delegate` is called with `run_in_background`, it returns a job id at once and the main agent continues. The main agent can use `check_agent_status`, `list_background_agents` and `cancel_background_agent` to follow the jobs.
 
-```
-You: In the background, search for all TODO comments
-→ Background agent starts
-→ Main agent continues immediately
-→ [notification appears when background agent finishes]
-```
+- **Concurrency**: up to 4 background agents run at once.
+- **Queue**: further jobs wait and start as slots free up.
+- **Grouping**: jobs started in the same turn are grouped, and you get one notification when the whole group has finished.
+- **Cancellation**: a running or queued job can be cancelled.
 
-Background agents are managed by the `BackgroundAgentManager`:
-- **Concurrency limit**: Up to 4 background agents run simultaneously
-- **Queuing**: Excess spawns are queued and start as slots open
-- **Turn grouping**: Agents spawned in the same turn get consolidated notifications
-- **Cancellation**: Running or queued agents can be cancelled
-
-## Thoroughness Levels
-
-| Level | Use Case | Example |
-|-------|----------|---------|
-| `quick` | Simple lookups, known locations | "Find the User model" |
-| `medium` | Standard exploration and analysis | "Explore the auth system" |
-| `very_thorough` | Comprehensive analysis, large codebases | "Do a thorough security review" |
-
-The main agent automatically selects thoroughness based on the task complexity, or you can request it explicitly: *"Do a very thorough review of the payment code."*
-
-## Security
-
-Certain tools are always denied for agents to prevent dangerous patterns:
-
-- `agent_delegate` — No agent chaining (agents cannot spawn agents)
-- `create_dynamic_agent` — No recursive agent creation
-- `coordinate_task` — No recursive coordination loops
-
-## Best Practices
-
-### Let the Main Agent Decide
-
-The main agent automatically delegates to the right agent type. You don't need to specify — just describe your task naturally:
-
-```
-# These all trigger the right agent automatically:
-"Find where user authentication is handled"     → explore
-"Review the payment code for security issues"   → review
-"Break down the steps to add OAuth support"     → plan
+```text
+In the background, search for all TODO comments
 ```
 
-### Be Specific in Requests
+## Thoroughness levels
 
-More specific tasks produce better results:
+| Level | Use for |
+|-------|---------|
+| `quick` | Simple lookups in known locations |
+| `medium` | Standard exploration and analysis |
+| `very_thorough` | Comprehensive analysis |
 
-```
-# Less effective:
-"Look at the code"
+The main agent picks the level when it calls `agent_delegate`. If it does not pick one, the agent's `default-thoroughness` applies. You can ask for a level in your message: "Do a very thorough review of the payment code."
 
-# More effective:
-"Find all API route handlers that don't validate input parameters"
-```
+## Tools agents never get
 
-### Use Background for Independent Tasks
+These tools are always removed from an agent's tools, whatever its definition says:
 
-When you have work that doesn't block your next step:
+- `agent_delegate`
+- `create_dynamic_agent`
+- `coordinate_task`
+- `resume_agent`
 
-```
-"In the background, do a thorough review of the error handling patterns"
-```
+An agent can still start another agent by running a skill that runs in an agent. That nesting is capped: the main agent is depth 0, and starting an agent at depth 3 or deeper fails.
+
+## Permissions
+
+An agent's tool calls go through the same permission checks as the main agent's: the same prompts, trusted tools, denied tools and sandbox. An agent never runs in a more permissive mode than the session that started it. If you change the mode while it runs, it follows the change, up to the mode it started in.
+
+In auto-accept mode its calls follow the same rules as the main agent's (see [Auto-accept mode](./tools.md#auto-accept-mode)): file edits and prompt-by-default tools run without prompts, while shell commands, git commits and pushes, skills and MCP tools still ask. An edit placed by fuzzy matching, retrying a command outside the sandbox after the sandbox denied it, and granting access to a directory outside the workspace also ask. In plan mode its tools that are not read-only are refused, except a write to the plan file.
+
+## Tips
+
+- Describe the task; the main agent chooses which agent to use.
+- Be specific: "Find all API route handlers that don't validate input parameters" works better than "Look at the code".
+- Ask for background work when you don't need the result before your next step.
+
+## Next steps
+
+- [Agent Orchestration](./agent-orchestration.md) - split a complex task across several agents.
+- [Tools](./tools.md) - the tools agents use.

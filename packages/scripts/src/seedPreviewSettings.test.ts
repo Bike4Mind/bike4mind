@@ -27,9 +27,26 @@ describe('resolvePreviewStage', () => {
     expect(resolvePreviewStage({ stage: 'pr7694' })).toBe('pr7694');
   });
 
+  it('accepts an opti<N> stage', () => {
+    expect(resolvePreviewStage({ stage: 'opti42' })).toBe('opti42');
+  });
+
+  it.each(['pr1234567', 'opti1234567'])('accepts the 7-digit stage %s', stage => {
+    expect(resolvePreviewStage({ stage })).toBe(stage);
+  });
+
   it.each([
     'dev',
     'staging',
+    'opti',
+    'opti0',
+    'opti01',
+    'opti12a',
+    'OPTI12',
+    'opti-12',
+    'opti12.evil',
+    'opti12345678',
+    'optiprod',
     'production',
     'prod',
     'previews',
@@ -40,6 +57,7 @@ describe('resolvePreviewStage', () => {
     'PR12',
     'pr-12',
     'pr12.evil',
+    'pr12345678',
   ])('refuses stage %s', stage => {
     expect(() => resolvePreviewStage({ stage })).toThrow(/Refusing stage/);
   });
@@ -55,6 +73,7 @@ describe('resolvePreviewStage', () => {
 
   it('builds the preview URL only for a preview stage', () => {
     expect(previewBaseUrl('pr7694')).toBe('https://app.pr7694.preview.bike4mind.com');
+    expect(previewBaseUrl('opti42')).toBe('https://app.opti42.preview.bike4mind.com');
     expect(() => previewBaseUrl('production')).toThrow(/Refusing stage/);
   });
 });
@@ -73,6 +92,10 @@ describe('parseSeedArgs', () => {
   it('refuses an unknown --only key and positional values', () => {
     expect(() => parseSeedArgs(['--pr', '12', '--only', 'openaiDemoKey,notASetting'])).toThrow(/notASetting/);
     expect(() => parseSeedArgs(['--pr', '12', 'sk-something'])).toThrow();
+  });
+
+  it('accepts an opti<N> stage by name', () => {
+    expect(parseSeedArgs(['--stage', 'opti42', '--dry-run'])).toMatchObject({ stage: 'opti42', dryRun: true });
   });
 
   it('refuses a non-preview stage before anything else happens', () => {

@@ -53,6 +53,7 @@ export const SIGNAL_LABELS: Record<SignupRiskSignal, string> = {
   emailSubdomainBurst: 'Email subdomain burst',
   bannedEmailSubdomainSibling: 'Banned subdomain sibling',
   instantApiKey: 'Instant API key',
+  anonymizingRelay: 'Privacy relay',
 };
 
 // Every row is at or above the review threshold, so the split is only between "look" and "look first":

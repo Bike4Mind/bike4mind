@@ -12,6 +12,8 @@ type ProductionActionButtonProps = {
   testId: string;
   /** Why this item cannot take the action yet, e.g. a shot with no prompt; the button is disabled with this reason. */
   unavailableReason?: string;
+  /** A small plain button for a timeline lane header; the cost stays in the tooltip. */
+  compact?: boolean;
 };
 
 /**
@@ -19,7 +21,13 @@ type ProductionActionButtonProps = {
  * never hidden, only disabled with its reason in the tooltip. A lock (Direct editing, unsaved edits) is named before
  * the item's own reason, since it is temporary and nothing can run until it clears.
  */
-const ProductionActionButton = ({ action, label, testId, unavailableReason }: ProductionActionButtonProps) => {
+const ProductionActionButton = ({
+  action,
+  label,
+  testId,
+  unavailableReason,
+  compact = false,
+}: ProductionActionButtonProps) => {
   const actions = useContext(ProductionActionsContext);
   const reasonId = useId();
   if (!actions) return null;
@@ -35,9 +43,10 @@ const ProductionActionButton = ({ action, label, testId, unavailableReason }: Pr
       <span>
         <Button
           size="sm"
-          variant="soft"
+          variant={compact ? 'plain' : 'soft'}
           color="primary"
-          startDecorator={<AutoAwesomeIcon fontSize="small" />}
+          startDecorator={<AutoAwesomeIcon sx={{ fontSize: compact ? 14 : 20 }} />}
+          sx={compact ? { minHeight: 24, px: 0.75, fontSize: '12px', gap: 0.25 } : undefined}
           loading={isRunning}
           loadingPosition="start"
           disabled={reason !== undefined}
@@ -46,7 +55,7 @@ const ProductionActionButton = ({ action, label, testId, unavailableReason }: Pr
           data-testid={testId}
         >
           {label}
-          {credits !== null && ` (~${formatAnswerCostAmount(credits)})`}
+          {!compact && credits !== null && ` (~${formatAnswerCostAmount(credits)})`}
         </Button>
         {/* The tooltip needs a hover, so the reason is also here for screen readers. */}
         {reason !== undefined && (

@@ -999,6 +999,20 @@ describe('AgentExecutionRepository', () => {
     });
   });
 
+  describe('setAbortFlag', () => {
+    it('flags an active run', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(true);
+    });
+
+    it.each(['completed', 'failed', 'aborted'] as const)('leaves a %s run unflagged', async status => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(false);
+    });
+  });
+
   describe('incrementSubagentHandoffCount', () => {
     it('increments the counter independently of lambdaInvocationCount', async () => {
       const exec = await agentExecutionRepository.create(makeBaseExecution({ lambdaInvocationCount: 2 }));
@@ -1481,6 +1495,19 @@ describe('AgentExecutionRepository', () => {
       }
     });
 
+    it('returns the linked quest id and the updatedAt from before the sweep wrote', async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const created = await agentExecutionRepository.create(
+        makeBaseExecution({ userId, status: 'running', linkedQuestId: 'real-quest-1' })
+      );
+      const before = (await AgentExecutionModel.findById(created.id))!.updatedAt;
+
+      const [swept] = await agentExecutionRepository.markAbandoned([created.id]);
+
+      expect(swept.linkedQuestId).toBe('real-quest-1');
+      expect(swept.lastUpdatedAt).toEqual(before);
+    });
+
     it('refuses to clobber an execution that has already reached a terminal state', async () => {
       const userId = new mongoose.Types.ObjectId().toString();
       const completed = await agentExecutionRepository.create(makeBaseExecution({ userId, status: 'completed' }));
@@ -1583,7 +1610,7 @@ describe('AgentExecutionRepository', () => {
       // guarded write - the only place this race can happen.
       const realUpdateMany = AgentExecutionModel.updateMany.bind(AgentExecutionModel);
       const spy = vi.spyOn(AgentExecutionModel, 'updateMany').mockImplementation((async (
-        filter: mongoose.FilterQuery<unknown>,
+        filter: mongoose.QueryFilter<unknown>,
         update: mongoose.UpdateQuery<unknown>
       ) => {
         await AgentExecutionModel.collection.updateOne(

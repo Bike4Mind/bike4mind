@@ -1,7 +1,7 @@
 /**
  * Human labels, units and meanings for the business metrics the hourly anomaly cron compares.
- * The Slack formatter reads from here; docs/security/business-metric-alerts.md is written by
- * hand and must stay in sync with these labels and meanings. Metric names are `family` or
+ * The Slack formatter reads from here; the internal business metric alerts runbook is
+ * written by hand and must stay in sync with these labels and meanings. Metric names are `family` or
  * `family:cut` (spendUsd:openai, requests:user, revenueMinor:usd); unknown families fall back
  * to a count with the raw name as label.
  */

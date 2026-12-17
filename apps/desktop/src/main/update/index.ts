@@ -9,6 +9,8 @@ import { releasePageUrl, resolveFeedUrl } from './feed';
 import { parseUpdatePublicKeys } from './manifestSignature';
 import { SignedFeed } from './signedFeed';
 import { UpdateService, type UpdaterPort } from './UpdateService';
+import { registerWhatsNew } from './whatsNew';
+import { WhatsNewPreference, type WhatsNewMemory } from './WhatsNewPreference';
 import { appWindows } from '../windows';
 
 /**
@@ -59,6 +61,8 @@ export interface RegisteredUpdates {
 export interface UpdateDeps {
   busy: () => UpdateBusyReport;
   prepareQuit: () => Promise<void>;
+  /** Where the last-run and seen versions live; defaults to `<userData>/last-run-version.json`. */
+  whatsNewMemory?: WhatsNewMemory;
 }
 
 /**
@@ -131,6 +135,12 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
     log,
   });
   void service.restoreDismissed();
+
+  void registerWhatsNew({
+    memory: deps.whatsNewMemory ?? new WhatsNewPreference(join(app.getPath('userData'), 'last-run-version.json')),
+    currentVersion: currentVersion(),
+    log,
+  });
 
   if (real) {
     autoUpdater.on('update-available', info => {

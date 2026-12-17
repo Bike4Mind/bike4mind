@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
-import { realpathNearest, resolveWithinRoots } from './paths';
+import { readableRoots, realpathNearest, resolveWithinRoots } from './paths';
 import type { ApprovalPrompt, ToolContext } from './types';
 
 /**
@@ -44,7 +44,7 @@ export async function readsEnvFile(requested: unknown, context: ToolContext): Pr
 /** Refuses a path outside the granted folders before asking: a denial the user can click through is not one. */
 export async function envReadPrompt(tool: string, requested: unknown, context: ToolContext): Promise<ApprovalPrompt> {
   const path = typeof requested === 'string' ? requested : '';
-  await resolveWithinRoots(path, context.roots, context.workingDirectory);
+  await resolveWithinRoots(path, readableRoots(context), context.workingDirectory);
   return {
     detail: `Read ${path}\n\nThis file usually holds secrets.`,
     key: `${tool}\x00${path}`,

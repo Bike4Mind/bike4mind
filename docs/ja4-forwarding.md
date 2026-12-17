@@ -11,9 +11,7 @@ the account's saved signup network. Checkout JA4 is forwarded but is not persist
 or sent to Stripe by the current handlers.
 `infra/__tests__/authNetworkPathCoverage.test.ts` fails when a route starts
 reading network meta outside those patterns.
-Existing signup and login capture stores the value; no new blocking rule is added.
-Old signup records remain unchanged, and HTTP or otherwise unavailable fingerprints
-remain null. Self-hosted requests do not gain a trusted fingerprint from this change.
+Signup and login capture stores the value.
 
 The authentication behaviors inherit the router's cache policy, methods and edge
 functions. Their origin request policy forwards all viewer headers, cookies and
@@ -23,14 +21,8 @@ CloudFront does not generate viewer city, region or coordinates on the
 authentication behaviors, so code under these paths must not rely on geo headers.
 Shared development routers must receive this change through their owning stage.
 
-Real ASN values also switch on signup checks that were dormant while
-`network.asn` was always null on deployed stages. On these routes, email-code
-and self-serve OAuth signups enforce the admin `maxSignupsPerAsnPerHour` cap
-(`packages/server-utils/src/auth/signupNetworkLimits.ts`), which refuses signups with a
-429 once a non-zero cap is exceeded. Datacenter networks add `datacenterNetwork`
-risk points (`b4m-core/services/src/userService/signupRiskScore.ts`), and signup
-clustering gains `asn` keys. Check that setting in each environment before
-deploying.
+Real ASN values also feed the signup checks that use network data. Review the signup settings
+in each environment before deploying.
 
 The router request function must stay under CloudFront's 10,240-byte limit
 (`CLOUDFRONT_FUNCTION_MAX_BYTES` in `infra/routerFunctionCode.ts`). Its local

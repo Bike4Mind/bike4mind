@@ -1,4 +1,8 @@
-import { Chip, CircularProgress, Stack, Typography } from '@mui/joy';
+import type { ReactNode } from 'react';
+import { CircularProgress, Stack, Typography } from '@mui/joy';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
+import RadioButtonUncheckedRoundedIcon from '@mui/icons-material/RadioButtonUncheckedRounded';
 import {
   DIRECT_STEP_KEYS,
   type DirectProgress,
@@ -13,11 +17,13 @@ const STEP_LABEL: Record<DirectStepKey, string> = {
   assemble: 'Assembled',
 };
 
-const STEP_COLOR: Record<DirectStepState, 'neutral' | 'primary' | 'success' | 'danger'> = {
-  pending: 'neutral',
-  running: 'primary',
-  done: 'success',
-  failed: 'danger',
+const ICON_SX = { fontSize: 16 } as const;
+
+const STEP_ICON: Record<DirectStepState, ReactNode> = {
+  pending: <RadioButtonUncheckedRoundedIcon sx={{ ...ICON_SX, color: 'text.tertiary' }} />,
+  running: <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />,
+  done: <CheckCircleRoundedIcon color="success" sx={ICON_SX} />,
+  failed: <ErrorOutlineRoundedIcon color="error" sx={ICON_SX} />,
 };
 
 const stepLabel = (key: DirectStepKey, progress: DirectProgress) =>
@@ -25,40 +31,39 @@ const stepLabel = (key: DirectStepKey, progress: DirectProgress) =>
     ? `Shots ${progress.shots.done}/${progress.shots.total}`
     : STEP_LABEL[key];
 
-/** Direct's steps in order with each one's state, and the error of any step that failed. */
+/** Direct's steps as a short checklist, each with its state, and the error of any step that failed. */
 const DirectProgressTracker = ({ progress }: { progress: DirectProgress }) => (
   <Stack
-    spacing={0.75}
+    component="ol"
+    spacing={0.5}
+    aria-label="Direct steps"
     data-testid="production-direct-progress"
-    sx={{ px: 2, py: 1, flexShrink: 0, borderBottom: '1px solid', borderColor: 'divider' }}
+    sx={{ m: 0, px: 2, py: 1, listStyle: 'none', flexShrink: 0, borderBottom: '1px solid', borderColor: 'divider' }}
   >
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-      {DIRECT_STEP_KEYS.map(key => {
-        const { state } = progress.steps[key];
-        return (
-          <Chip
-            key={key}
-            size="sm"
-            variant={state === 'pending' ? 'outlined' : 'soft'}
-            color={STEP_COLOR[state]}
-            startDecorator={
-              state === 'running' ? (
-                <CircularProgress size="sm" sx={{ '--CircularProgress-size': '12px' }} />
-              ) : undefined
-            }
-            data-testid={`production-direct-step-${key}`}
-            data-state={state}
+    {DIRECT_STEP_KEYS.map(key => {
+      const { state, error } = progress.steps[key];
+      return (
+        <Stack key={key} component="li" spacing={0.25} data-testid={`production-direct-step-${key}`} data-state={state}>
+          <Typography
+            level="body-sm"
+            startDecorator={STEP_ICON[state]}
+            textColor={state === 'pending' ? 'text.tertiary' : 'text.primary'}
           >
             {stepLabel(key, progress)}
-          </Chip>
-        );
-      })}
-    </Stack>
-    {DIRECT_STEP_KEYS.filter(key => progress.steps[key].state === 'failed').map(key => (
-      <Typography key={key} level="body-xs" color="danger" data-testid={`production-direct-step-${key}-error`}>
-        {STEP_LABEL[key]}: {progress.steps[key].error}
-      </Typography>
-    ))}
+          </Typography>
+          {state === 'failed' && (
+            <Typography
+              level="body-xs"
+              color="danger"
+              sx={{ pl: 3 }}
+              data-testid={`production-direct-step-${key}-error`}
+            >
+              {error}
+            </Typography>
+          )}
+        </Stack>
+      );
+    })}
   </Stack>
 );
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { scrapeWithRetry } from './scrapeWithRetry';
+import { SdkError } from '@mendable/firecrawl-js';
 import { UnsafeScrapeTargetError } from './errors';
 import { type FirecrawlClient } from './firecrawlApp';
 
@@ -32,6 +33,22 @@ describe('scrapeWithRetry', () => {
       refusal
     );
     expect(mockScrapeUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the default v2 scrape params: markdown and html with wait, scroll and wait actions', async () => {
+    const mockScrapeUrl = vi.fn().mockResolvedValue(VALID_SCRAPE_RESULT);
+
+    await scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger);
+
+    expect(mockScrapeUrl).toHaveBeenCalledWith('https://example.com', {
+      formats: ['markdown', 'html'],
+      timeout: 60_000,
+      actions: [
+        { type: 'wait', milliseconds: 1000 },
+        { type: 'scroll', direction: 'down' },
+        { type: 'wait', milliseconds: 2000 },
+      ],
+    });
   });
 
   it('returns scraped content on first successful attempt', async () => {
@@ -99,6 +116,7 @@ describe('scrapeWithRetry', () => {
     // Second call should NOT have actions
     const secondCallArgs = mockScrapeUrl.mock.calls[1][1];
     expect(secondCallArgs).not.toHaveProperty('actions');
+    expect(secondCallArgs).toHaveProperty('timeout', 60_000);
     expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('Actions not supported'));
   });
 
@@ -122,14 +140,56 @@ describe('scrapeWithRetry', () => {
     await expect(scrapeWithRetry(app, 'https://example.com', mockLogger)).rejects.toThrow('Failed to scrape URL');
   });
 
-  it('throws when scrape result has error flag', async () => {
-    const mockScrapeUrl = vi.fn().mockResolvedValue({
-      html: '<html></html>',
-      error: true,
-      metadata: {},
-    });
-    const app = createMockApp(mockScrapeUrl);
+  describe('which failures are retried', () => {
+    const sdkError = (status: number | undefined, code?: string) => new SdkError(`failure ${status}`, status, code);
 
-    await expect(scrapeWithRetry(app, 'https://example.com', mockLogger)).rejects.toThrow('Failed to scrape URL');
+    it.each([
+      ['401 unauthorized', sdkError(401)],
+      ['402 insufficient credits', sdkError(402)],
+      ['400 bad request', sdkError(400)],
+      ['403 forbidden', sdkError(403)],
+      ['404 not found', sdkError(404)],
+      ['410 endpoint removed', sdkError(410)],
+      ['a SCRAPE_ page failure answered with 200', sdkError(200, 'SCRAPE_DNS_RESOLUTION_ERROR')],
+    ])('attempts %s once and rethrows it unchanged', async (_label, failure) => {
+      const mockScrapeUrl = vi.fn().mockRejectedValue(failure);
+
+      await expect(
+        scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger, NO_DELAY)
+      ).rejects.toBe(failure);
+      expect(mockScrapeUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['503 service unavailable', sdkError(503)],
+      ['429 rate limited', sdkError(429)],
+      ['408 SCRAPE_TIMEOUT', sdkError(408, 'SCRAPE_TIMEOUT')],
+      ['SCRAPE_TIMEOUT code without a 408 status', sdkError(200, 'SCRAPE_TIMEOUT')],
+      ['no response (no status)', sdkError(undefined, 'ECONNABORTED')],
+    ])('retries %s up to the attempt cap', async (_label, failure) => {
+      const mockScrapeUrl = vi.fn().mockRejectedValue(failure);
+
+      await expect(
+        scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger, { ...NO_DELAY, maxRetries: 3 })
+      ).rejects.toThrow('Retry limit reached for URL: https://example.com');
+      expect(mockScrapeUrl).toHaveBeenCalledTimes(3);
+    });
+
+    it('succeeds when a transient failure clears on a later attempt', async () => {
+      const mockScrapeUrl = vi.fn().mockRejectedValueOnce(sdkError(503)).mockResolvedValue(VALID_SCRAPE_RESULT);
+
+      const result = await scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger, NO_DELAY);
+
+      expect(result.rawHtml).toBe(VALID_SCRAPE_RESULT.html);
+      expect(mockScrapeUrl).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('bounds every scrape request with an explicit timeout', async () => {
+    const mockScrapeUrl = vi.fn().mockResolvedValue(VALID_SCRAPE_RESULT);
+
+    await scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger);
+
+    expect(mockScrapeUrl).toHaveBeenCalledWith('https://example.com', expect.objectContaining({ timeout: 60_000 }));
   });
 });

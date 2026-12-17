@@ -58,6 +58,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         const config = await buildProductionActionConfig({
           userId: req.user.id,
           runId,
+          organizationId,
           needs: {
             image: action.kind === 'regenerate_shot',
             video: action.kind === 'animate_shot',

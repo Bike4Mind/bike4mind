@@ -2,115 +2,89 @@
 title: Data Lake Cost Governance
 description: Set the embedding spend and throughput levers for data-lake ingestion, and read the provider's live rate limits to set them from
 sidebar_position: 38
+last_reviewed: 2026-12-16
 tags: [admin, data-lakes, cost, embedding, rate-limits]
 ---
 
 # Data Lake Cost Governance
 
-Every file that enters a data lake gets embedded, and every embedding call spends both money and a
-share of the provider's rate limit. This settings group is where a platform admin bounds both.
+These settings bound the money and the provider rate limit that data-lake embedding work (ingestion, reprocessing and convergence) can spend.
 
-Find it under **Admin -> Settings -> AI -> Data Lake Cost Governance**.
+Find them under **Settings > General** in the admin sidebar, on the **AI Configuration** tab, in the **Data Lake Cost Governance** group. The **General** settings page needs the `settings:manage` admin permission.
 
 ## The levers
 
 | Lever | What it bounds |
 |---|---|
-| **Data Lake Embedding Spend Enabled** | Master switch. Off means no data-lake file indexes at all. |
-| **Embedding Budget Per Run / Per Lake / Per Period (USD)** | Money, at three scopes. `0` means stop, not "unlimited". |
-| **Embedding Budget Period (hours)** | The window the per-period budget resets on. |
-| **Embedding Max Calls Per Minute** | Provider requests per minute across all data-lake work. |
-| **Embedding Max Tokens Per Minute** | Provider tokens per minute -- the quantity providers actually meter. |
-| **Vectorize Chunk Batch Size** | How many passages ride in one provider call. |
-| **Cost Tier Multipliers** | Scale the run and lake budgets by whether a lake is individual- or organization-owned. |
+| **Data Lake Embedding Spend Enabled** | Master switch. Off halts all provider embedding calls on the data-lake paths; cached embeddings still apply. |
+| **Embedding Budget Per Run (USD)** | Most one ingestion or reprocess run (upload batch) may spend. `0` stops runs from spending. |
+| **Embedding Budget Per Lake (USD)** | Most one data lake may spend over its lifetime. `0` stops all lakes from spending. |
+| **Embedding Budget Per Period (USD)** | Most the whole platform may spend per period. `0` stops all spend. |
+| **Embedding Budget Period (hours)** | Length of the period window. Minimum 1. |
+| **Embedding Max Calls Per Minute** | Provider embedding calls per minute across all data-lake work. `0` stops all calls. |
+| **Embedding Max Tokens Per Minute** | Provider embedding tokens per minute across all data-lake work. `0` stops all calls. |
+| **Vectorize Chunk Batch Size** | How many chunks are packed into one vectorize-queue message. Minimum 1. |
+| **Cost Tier Multiplier - Individual-Owned Lakes** | Scales the per-run, per-lake and per-owner budgets for lakes owned by a user. `0` stops those lakes from spending. |
+| **Cost Tier Multiplier - Organization-Owned Lakes** | Scales the per-run, per-lake and per-owner budgets for lakes owned by an organization. `0` stops those lakes from spending. |
+| **Embedding Budget Per Owner Per Period (USD)** | Most one lake owner (the organization for an organization-owned lake, otherwise the user) may spend per period, scaled by that owner's tier. An owner over it pauses only its own lakes until the window resets. Unlike the other budgets, `0` turns this window off. |
 
-The two throughput levers are complementary and a call must fit **both**. Calls-per-minute bounds
-requests; tokens-per-minute bounds tokens. A call cap alone does not bound tokens, because one call
-carries a whole batch of passages.
+For every budget except the per-owner one, `0` means stop, not "use the default".
+
+A lever applies its built-in default only when it has no stored value. If the levers cannot be read, or a stored value is negative or not a number, data-lake embedding stops until the value is fixed; it never falls back to a default.
+
+The two throughput levers are complementary and a call must fit both. A call cap alone does not bound tokens, because one call carries a batch of passages.
+
+Query-side embedding (searching a lake) does not pass through these levers, so a search never waits behind a bulk re-index. It still draws on the same provider quota.
+
+## Spend notifications
+
+When a lever stops, throttles or denies data-lake embedding, the affected lake's owner gets an email, as do the owner, admins and billing managers of the organization that owns the lake or holds an owner or curator grant on it. Each recipient gets a separate message, a notice goes to at most 20 recipients, and a spend-switch or rate-limit notice repeats at most once an hour per lake. A lake also triggers one email when its spend crosses 80% of **Embedding Budget Per Lake (USD)**. A platform-owned lake's notices go to platform admins instead.
 
 ## Provider limits
 
-Underneath the levers is a **Check provider limits** button. It asks the configured embedding
-provider what it currently allows, using the credential that environment already holds, and shows
-the answer beside the levers.
+Below the levers, the **Provider limits** panel has a **Check provider limits** button. It asks the configured embedding provider what it currently allows, using the platform's embedding credential (never your personal key), and shows:
 
-Use it before setting the throughput levers. A rate limit belongs to the provider organization
-behind the key, so it cannot be known from the code and it differs between environments -- the
-shipped defaults are deliberately conservative, sized to be safe on the smallest tier any
-deployment might be on, not to describe yours.
+- the measured tokens/min and requests/min, and the provider and model;
+- what percentage of each measured ceiling your current **Embedding Max Tokens Per Minute** and **Embedding Max Calls Per Minute** represent;
+- a suggested **Embedding Max Tokens Per Minute** of 60% of the measured ceiling, leaving the rest for query-side embedding.
 
-The panel reports measured tokens/min and requests/min, what percentage of that your current levers
-represent, and a suggested value that leaves headroom for query-side embedding. Query embedding
-shares the same per-model pool but is deliberately exempt from these levers, so that a search never
-queues behind a bulk re-index.
+A rate limit belongs to the provider organization behind the key, so it can differ between environments. Use the button before you set the throughput levers.
 
 :::note This costs one small embedding call
-The limits only appear on a real provider response, so the button spends a few tokens each time it
-is pressed. It never runs on its own -- opening this page reads nothing.
-:::
-
-:::warning Re-check after a provider key rotation
-A rate limit belongs to the provider organization behind the key, so rotating that key can change
-the ceiling -- to a different tier, or to a different organization entirely.
-
-On OpenAI you do not have to remember to look. Every OpenAI embedding call already carries the
-ceiling in its response headers, from ingest and from query alike, so workers report what they
-measure without being asked and without spending anything extra:
-
-- A key rotated to a **different provider organization** reports as a fresh `[embedding-limits] ...
-  ceiling measured` line at info level, naming an organization the log has not carried before. A new
-  organization appearing there is itself the signal that the account behind the key moved.
-- A ceiling that moves **on the organization you already had** -- a tier or quota change -- logs an
-  `[embedding-limits] ... ceiling CHANGED` warning naming the old figure and the new one.
-
-Every line names the provider account it describes. That matters because a user can store their own
-provider key under **Profile menu -> More -> API Keys**, and their embedding calls then report their
-own organization's ceiling rather than the platform account's. Check which account a line names
-before reconciling a platform lever against its figure.
-
-Automatic reporting is OpenAI-only today. VoyageAI publishes the same headers but reaches the
-provider through a different SDK call, so it reports nothing on its own -- **Check provider limits**
-still reads it on demand. Bedrock and Ollama publish no such headers at all; see [When it says the
-limits are unavailable](#when-it-says-the-limits-are-unavailable).
-
-That reporting tells you a reconciliation is due; it does not perform one. Press **Check provider
-limits** and bring the levers back in line with what it reports. This matters most on environments
-where the key is set by an operator and not held by anyone day to day, which is precisely where a
-stale number could otherwise sit unnoticed for a long time.
+The limits only come back on a real provider response, so each press spends a few tokens. The panel never checks on its own; opening the page reads nothing.
 :::
 
 ### When it says the limits are unavailable
 
-- **Bedrock** publishes quotas through AWS Service Quotas rather than response headers, so they
-  cannot be read this way. Check the AWS console instead.
-- **Ollama** runs locally and has no provider rate limit to report.
-- **No credential configured** means there is no account whose limits could be read. Set the
-  provider key first.
-- **Could not reach the provider** means the reading failed. That is *unknown*, not *unlimited* --
-  leave the levers where they are and retry rather than raising them.
+The panel shows "Not available for" the provider and model, with one of these reasons:
+
+- **Bedrock** publishes quotas through AWS Service Quotas rather than response headers.
+- **Ollama** runs locally and imposes no provider rate limit.
+- **No credential configured**: there is no account whose limits could be read. Set the provider key first.
+- **Could not reach the provider**, the provider returned an HTTP error, or the response carried no rate-limit headers.
+
+If the request itself fails, the panel shows "Could not read the provider limits. This is unknown, not unlimited - leave the levers as they are and retry."
+
+## Ceiling changes in the logs
+
+OpenAI embedding responses carry the rate-limit ceiling in their headers, so each process logs what it sees at no extra cost. Each line names the provider account: the OpenAI organization, or a fingerprint of the credential when the response does not name one.
+
+- The first ceiling a process sees for an account logs an info line containing `[embedding-limits]` and `ceiling measured`. After a key rotation to a different OpenAI organization, a new account appears here.
+- A ceiling that changes for an account it already saw logs a warning containing `ceiling CHANGED`, with the old and new figures.
+- When an account has 10% or less of its token or request window left, a warning containing `is at or below 10%` is logged, at most once a minute per account.
+
+This logging covers OpenAI only. Other providers are read only on demand with **Check provider limits**.
+
+A user can store their own provider key under **Profile menu > More > API Keys**, and their embedding calls then report their own account's ceiling. Check which account a line names before reconciling a platform lever against its figure.
+
+The logs tell you a reconciliation is due; they do not change any lever. Press **Check provider limits** and adjust the levers yourself.
 
 ## Troubleshooting
 
-**A file failed with "data-lake cost governance denied it".** Expected when a lever is doing its
-job. The message names which one: a budget, the master switch, or a throughput limit. Adjust the
-named lever, then re-index the file with **Re-process** on the file itself.
+**A file failed with "data-lake cost governance denied it".** A lever denied the embedding call. The message names the reason, such as the spend switch, a rate limit or a budget. Adjust that lever, then re-index the file with **Re-process**.
 
-**The measured ceiling changed since last time.** Expected after a provider key rotation - the new
-key may belong to a different tier or organization. Search the ingest logs for `[embedding-limits]`
-to see what each worker measured, when, and for which account. Confirm the line names the platform
-account before acting on it: a user with their own stored provider key reports their organization's
-ceiling, not yours. Then re-read the levers against the new figure - the change reports itself, but
-reconciling it is still a deliberate operator action.
+**A lever change did not take effect.** Settings are cached in each process for up to five minutes, so a running worker can keep the previous value for a few minutes after you save.
 
-**A lever change did not take effect.** Settings are cached in-process for up to five minutes, so a
-running worker can keep using the previous value for a few minutes after a save. Wait it out before
-concluding the change did not apply.
+**Indexing is slower than expected.** Compare each throughput lever with the measured ceiling from **Check provider limits**. A lever set far below the measured capacity throttles bulk re-indexing.
 
-**Indexing is slower than expected.** Compare each throughput lever against the measured ceiling
-using **Check provider limits**. A lever sitting at a small fraction of measured capacity throttles
-bulk re-indexing without any other symptom -- nothing else in the product surfaces that mismatch.
-
-**A single file will not index no matter what.** If one call's tokens exceed the entire
-tokens-per-minute window, no amount of waiting helps and the failure is reported as permanent.
-Either raise the tokens-per-minute lever or lower the vectorize chunk batch size so each call is
-smaller.
+**A single file will not index no matter what.** If one message's tokens exceed the whole **Embedding Max Tokens Per Minute** window, waiting cannot help and the denial is not retried. Raise **Embedding Max Tokens Per Minute** or lower **Vectorize Chunk Batch Size** so each message is smaller.

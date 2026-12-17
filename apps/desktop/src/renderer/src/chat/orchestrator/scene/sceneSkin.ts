@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SceneSkin } from '@shared/mods';
 import { useSkinTheme } from '../skins';
+import { TAVERN_DIALOGUE } from './dialogueTokens';
 import { sceneDefinitionSchema, type SceneDefinition } from './sceneDefinition';
 
 /**
@@ -56,7 +57,7 @@ function mergeDeep(base: Plain, over: Plain): Plain {
 }
 
 function overlay(scene: SceneDefinition, block: SceneSkin): unknown {
-  const { backdrop, cast = {}, map = {}, copy = {} } = block;
+  const { backdrop, cast = {}, map = {}, copy = {}, look } = block;
   // `reply` is a choice of anchors, so the skin's replaces the scene's rather than mixing a left with a right.
   const { reply, zones = {}, ...anchors } = map;
   const sceneZones: Plain = scene.map.zones;
@@ -69,5 +70,9 @@ function overlay(scene: SceneDefinition, block: SceneSkin): unknown {
     },
     cast: mergeDeep(scene.cast, cast),
     copy: mergeDeep(scene.copy, copy),
+    // Only the dialogue tokens are skinnable; a scene that sets none is overridden over the Tavern's.
+    ...(look?.dialogue && {
+      look: { ...scene.look, dialogue: mergeDeep(scene.look.dialogue ?? TAVERN_DIALOGUE, look.dialogue) },
+    }),
   };
 }

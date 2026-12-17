@@ -12,7 +12,8 @@ export interface paths {
     put?: never;
     /**
      * Send a chat message
-     * @description Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. `spend_cap_exceeded` is thrown only by the embed chat route's pre-flight, which fires outside the process try/catch that would classify it onto a quest, and `run_budget_exhausted` only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
+     * @deprecated
+     * @description **Deprecated, sunset 2027-06-30.** Use `/api/v1/turns` instead. Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. `spend_cap_exceeded`: an API key (or the connected app behind an OAuth key) at its monthly spend cap is refused synchronously with a 422, and one that reaches the cap after the ACK reaches the quest. `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
      */
     post: operations['sendChatMessage'];
     delete?: never;
@@ -32,7 +33,7 @@ export interface paths {
     put?: never;
     /**
      * Start an agent execution
-     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. Authenticate with an API key (`b4m_live_`) or a JWT.
+     * @description Runs the tool-using agent (ReAct) loop against a session - the same pipeline the product UI's Agent Mode toggle dispatches to, and the REST equivalent of the `agent_execute` WebSocket command. The run is asynchronous: this returns `202` with an execution id, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed`, or `aborted`). Nothing is streamed back over REST - for live iteration events, use the WebSocket route instead. Omit `agent_id` to get the profile the session's own surface resolves to, which is what reproduces the in-app toggle. The final reply is also written to the session as a normal chat message, so it appears in history. Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to answer a permission prompt, so a run that calls an approval-gated tool you did not name fails with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key (`b4m_live_`) or a JWT.
      */
     post: operations['startAgentExecution'];
     delete?: never;
@@ -61,6 +62,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/agent-executions/{id}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel an agent execution
+     * @description Stops a run started by `POST /api/v1/agent-executions` and returns it in the same shape as `GET /api/v1/agent-executions/{id}` - the REST equivalent of the `abort` command of the `agent_execute` WebSocket route. The stop cascades to the subagent the run is waiting on, to its DAG children and to its background children. A run that is paused or waiting (on a permission, a subagent or DAG children) is `aborted` at once and returned with `200`. A run whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`): a run may finish its last iteration before it stops. A run that already finished is returned unchanged with `200`; only its children still running (the waiting subagent, DAG and background children) are stopped, so repeating a cancel is safe. Only the user who started the run may cancel it.
+     */
+    post: operations['cancelAgentExecution'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/sessions/{id}': {
     parameters: {
       query?: never;
@@ -81,7 +102,7 @@ export interface paths {
     post?: never;
     /**
      * Delete a session
-     * @description Deletes one of your sessions (called a "notebook" in the product UI). This cannot be undone through the API. Files you uploaded into the session are deleted with it; files other people uploaded into it are kept, and every access grant this session gave out on a file is revoked. A session you do not own, or one already deleted, is `404`. A `409` means a concurrent change touched one of those files mid-delete; nothing was deleted, so retry. An API key needs `notebooks:write`.
+     * @description Deletes one of your sessions (called a "notebook" in the product UI). This cannot be undone through the API. Files you uploaded into the session are deleted with it; files other people uploaded into it are kept, and every access grant this session gave out on a file is revoked. A session you do not own, or one already deleted, is `404`. A `409` means a concurrent change touched one of those files mid-delete; nothing was deleted, so retry. An API key needs `notebooks:write`. An MCP key or connector (one with an exposure ceiling) never deletes on its own: it gets `202 needs_confirmation` and the session is deleted only once its owner approves.
      */
     delete: operations['deleteSession'];
     options?: never;
@@ -395,7 +416,7 @@ export interface paths {
     };
     /**
      * Get the authenticated caller
-     * @description Returns the authenticated caller: stable id, display name, plan tier, personal credit balance, and entitlement keys. The subject is always the credential holder - this endpoint accepts no user id, owner id, or impersonation parameter of any kind, so a key can only ever read its own owner. `credits.balance` is the caller's personal ledger; a call billed to an organization draws on a pool this number does not describe. `credits.monthly_allowance` totals monthly personal plan grants, including custom grants; it is null when unavailable and may be omitted by older servers. `credits.expiring` lists the part of the personal balance due to expire, soonest first. Each `amount` is what remains of that grant once the balance has fallen below the grants' total: credits no entry covers are spent first and do not expire. It may be omitted by older servers. Gate on `tier != "free"` for "does this caller hold a paid plan (own or org seat)" and on `subscription.price_id` for which product - the `basic`/`pro` rungs come from an internal plan ladder and do not track a plan's marketing name. An org seat (a Team plan held by the caller's organization) confers that org plan's tier and `subscription`, even when the caller pays nothing personally, so `tier != "free"` does not by itself mean the caller is billed. Responses are never cacheable. Authenticate with an API key (`b4m_live_`) carrying `me:read`, or a JWT.
+     * @description Returns the authenticated caller: stable id, display name, plan tier, personal credit balance, and entitlement keys. The subject is always the credential holder - this endpoint accepts no user id, owner id, or impersonation parameter of any kind, so a key can only ever read its own owner. `credits.balance` is the caller's personal ledger; a call billed to an organization draws on a pool this number does not describe. `credits.monthly_allowance` totals monthly personal plan grants, including custom grants; it is null when unavailable and may be omitted by older servers. `credits.expiring` lists the part of the personal balance due to expire, soonest first. Each `amount` is what remains of that grant once the balance has fallen below the grants' total: credits no entry covers are spent first and do not expire. It may be omitted by older servers. Gate on `tier != "free"` for "does this caller hold a paid plan (own or org seat)" and on `subscription.price_id` for which product - the `basic`/`pro` rungs come from an internal plan ladder and do not track a plan's marketing name. An org seat (a Team plan held by the caller's organization) confers that org plan's tier and `subscription`, even when the caller pays nothing personally, so `tier != "free"` does not by itself mean the caller is billed. Responses are never cacheable. `is_admin` is sent to a JWT caller only and never to an API key. Authenticate with an API key (`b4m_live_`) carrying `me:read`, or a JWT.
      */
     get: operations['getMe'];
     put?: never;
@@ -494,14 +515,14 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Get a pending publish action
+     * Get an action awaiting confirmation
      * @description Reports whether the owner approved, denied or has yet to answer the action. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between.
      */
     get: operations['getMcpConfirmation'];
     put?: never;
     post?: never;
     /**
-     * Withdraw a pending publish action
+     * Withdraw an action awaiting confirmation
      * @description Cancels an action nobody answered yet; it never runs.
      */
     delete: operations['withdrawMcpConfirmation'];
@@ -941,6 +962,70 @@ export interface paths {
      * @description Removes a push token so the server stops notifying it. Succeeds whether or not the token was registered, so a client can call it unconditionally on sign-out. Only the token owner can remove it: a token registered by another user is left in place and the call still succeeds. Authenticate with a JWT access token only: the token is bound to the signed-in session that registers it, and API keys have no session.
      */
     delete: operations['unregisterPushToken'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List installed apps
+     * @description Lists the caller's installs in every state (active, disabled and revoked), newest first, so a desktop client can reconcile its local cache. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['listInstalledApps'];
+    put?: never;
+    /**
+     * Install an artifact as an app
+     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    post: operations['installApp'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/{appId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke an installed app
+     * @description Revokes an install. Revoking is terminal and idempotent: the record stays, in the `revoked` state, so every device can see it and remove the app. The owner can revoke their own install; an organization admin can revoke any install in the organization. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    delete: operations['revokeInstalledApp'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/{appId}/bundle': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get an installed app's bundle
+     * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; verify each file against its hash and serve it with its descriptor content type. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['getInstalledAppBundle'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1587,7 +1672,7 @@ export interface paths {
     put?: never;
     /**
      * Create a session
-     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.
+     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `session_id` to `POST /api/v1/turns` to stream a reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.
      */
     post: operations['createSession'];
     delete?: never;
@@ -1756,6 +1841,46 @@ export interface paths {
      * @description Returns one data lake by id or slug. Every caller - owner and editor included - receives the same reader projection; management settings are not part of the public shape. `file_count` and `total_size_bytes` for a built-in lake are computed live.
      */
     get: operations['getDataLake'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/data-lakes/{id}/files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List data lake files
+     * @description Lists a lake's current member files: the same files the Data Lake viewer shows for it, including uploads still awaiting moderation. Deleted and archived files are not listed. Each item is a file summary plus its `ingestion_status` (see Get a data lake file for what each status means); no download URL is included. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`.
+     */
+    get: operations['listDataLakeFiles'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/data-lakes/{id}/files/{file_id}/download': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get a data lake file download URL
+     * @description Returns a lake member file with a short-lived signed `download_url`, for any caller who can read the lake, including files another member uploaded. `download_url` and `download_url_expires_at` are `null` until the file has passed upload moderation (`moderation_status` is `clean`); poll again later for a file still being scanned. Request a fresh URL rather than storing one: it stops working at `download_url_expires_at`.
+     */
+    get: operations['getDataLakeFileDownload'];
     put?: never;
     post?: never;
     delete?: never;
@@ -3094,6 +3219,50 @@ export interface paths {
     patch: operations['updateProjectSystemPrompt'];
     trace?: never;
   };
+  '/api/v1/sessions/{id}/invites': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a session's invites and share links
+     * @description Lists the invites and share links made for a session you can share, revoked ones included (see `revoked_at`). Recipient addresses you did not type yourself are withheld, except for platform admins (see `recipients`). Links are never returned here. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`.
+     */
+    get: operations['listSessionInvites'];
+    put?: never;
+    /**
+     * Create a share link for a session
+     * @description Creates a share link for a session you can share. With no `recipients` it names nobody, and anyone holding the link can accept it; with recipients, each one that resolves is emailed the link. The response carries the link once. You cannot grant a permission you do not hold. Recipient email is sent in the background, so a mail failure does not fail the invite. Unknown body fields are rejected.
+     */
+    post: operations['createSessionInvite'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/sessions/{id}/invites/{invite_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke a session share link or invite
+     * @description Revokes an invite or share link made for a session you can share. The link can no longer be accepted; access already granted through it is kept. Revoking an invite that is already revoked keeps its original revocation time and answers 204.
+     */
+    delete: operations['revokeSessionInvite'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/agents': {
     parameters: {
       query?: never;
@@ -3217,7 +3386,7 @@ export interface paths {
     put?: never;
     /**
      * Enhance an agent personality field
-     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved: send it back with `updateAgent` to keep it. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
+     * @description Rewrites one personality field of an agent you own into a richer version that keeps the original idea. The result is returned and not saved, and `createAgent` and `updateAgent` do not accept personality fields. Unknown body fields are rejected. Requires `agents:write`: the assistants run models on the deployment, which is management of the agent.
      */
     post: operations['enhanceAgentField'];
     delete?: never;
@@ -4015,7 +4184,7 @@ export interface components {
       request_id?: string;
     };
     /**
-     * @description Outcome fields of the quest polled at `GET /api/v1/quests/{id}` after this ACK. A finished turn that failed is `status: "done"` with `type: "error"` and the failure text in `reply`, so a caller reading `reply` alone cannot tell a failure from an answer - check `type` first, and also treat a terminal `status: "stopped"` (a missing session, a user-cancelled turn) as failure even though it never sets `type`. `errorCode` is an optional refinement of `type: "error"`, present only for a classified failure; credit exhaustion arrives here as `insufficient_credits`, the same vocabulary the synchronous 422s on `/api/ai/music`, `/api/ai/sound-effects` and `/api/ai/tts` use, and a spending pause that lands after the ACK arrives as `spend_frozen`. A quest that settled before the in-chat QuestMaster plan was retired can still carry `free_quest_limit_reached`; no current turn raises it. `QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current throw site on this endpoint raises it as a quest errorCode: its only one, the embed chat route's pre-flight 422, fires outside the process try/catch that would classify it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses arrives as `content_blocked`; do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or overload - have NO `errorCode`; its absence does not mean success, only that the failure is unclassified. A recovered stuck quest that still has renderable content is not a failure at all: it keeps `type: "message"` even though it did not finish, so a caller gets the content rather than an error. `fallbackInfo` is present only when the requested model failed and another model produced the reply: `fallbackModel` answered, `primaryModel` is what was asked for, and `reason` is the error from the first failed attempt on the requested model. The poll body carries further fields not modelled here, including `images`, `files`, `toolPayloads`, `promptMeta`, and the attachment report (`attachmentNotices`/`attachmentDelivery`) - only the outcome subset is modelled here.
+     * @description Outcome fields of the quest polled at `GET /api/v1/quests/{id}` after this ACK. A finished turn that failed is `status: "done"` with `type: "error"` and the failure text in `reply`, so a caller reading `reply` alone cannot tell a failure from an answer - check `type` first, and also treat a terminal `status: "stopped"` (a missing session, a user-cancelled turn) as failure even though it never sets `type`. `errorCode` is an optional refinement of `type: "error"`, present only for a classified failure; credit exhaustion arrives here as `insufficient_credits`, the same vocabulary the synchronous 422s on `/api/ai/music`, `/api/ai/sound-effects` and `/api/ai/tts` use, and a spending pause that lands after the ACK arrives as `spend_frozen`. A quest that settled before the in-chat QuestMaster plan was retired can still carry `free_quest_limit_reached`; no current turn raises it. An API key that reaches its monthly spend cap after the ACK settles as `spend_cap_exceeded`; `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses arrives as `content_blocked`; do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or overload - have NO `errorCode`; its absence does not mean success, only that the failure is unclassified. A recovered stuck quest that still has renderable content is not a failure at all: it keeps `type: "message"` even though it did not finish, so a caller gets the content rather than an error. `fallbackInfo` is present only when the requested model failed and another model produced the reply: `fallbackModel` answered, `primaryModel` is what was asked for, and `reason` is the error from the first failed attempt on the requested model. The poll body carries further fields not modelled here, including `images`, `files`, `toolPayloads`, `promptMeta`, and the attachment report (`attachmentNotices`/`attachmentDelivery`) - only the outcome subset is modelled here.
      * @example {
      *       "id": "664f1c2b9a1e4d0012ab34cd",
      *       "status": "done",
@@ -4420,25 +4589,40 @@ export interface components {
        */
       public_lakes?: 'all' | 'followed';
     };
-    startAgentExecutionResponse202: {
-      id: string;
-      /** @enum {string} */
-      status: 'pending';
-      session_id: string;
-      model: string;
-      timestamp: string;
-      tracking_info: {
-        execution_id: string;
-        quest_id?: string;
-        poll_url: string;
-      };
-    };
+    startAgentExecutionResponse202:
+      | {
+          id: string;
+          /** @enum {string} */
+          status: 'pending';
+          session_id: string;
+          model: string;
+          timestamp: string;
+          tracking_info: {
+            execution_id: string;
+            quest_id?: string;
+            poll_url: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          status: 'needs_confirmation';
+          /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+          confirmation_id: string;
+          /** @description Where the key owner approves or denies the action, signed in. */
+          confirm_url: string;
+          /** @description When the action lapses unanswered (ISO 8601). */
+          expires_at: string;
+        };
     startAgentExecutionResponse403: {
       error: string;
       request_id?: string;
       /** @enum {string} */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed'
+        | 'account_trust_required';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -4455,6 +4639,17 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @enum {string} */
+      trustReason?: 'email_unverified' | 'not_yet_trusted' | 'paid_standing_required';
+      /** Format: date-time */
+      trustedAfter?: string;
+    };
+    startAgentExecutionResponse502: {
+      error: string;
+      request_id?: string;
+      /** @enum {boolean} */
+      dispatch_unconfirmed?: true;
+      execution_id?: string;
     };
     /**
      * @example {
@@ -4544,6 +4739,72 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+    };
+    cancelAgentExecutionResponse200: {
+      id: string;
+      /** @enum {string} */
+      status:
+        | 'pending'
+        | 'running'
+        | 'continuing'
+        | 'awaiting_permission'
+        | 'awaiting_subagent'
+        | 'awaiting_dag_children'
+        | 'paused'
+        | 'completed'
+        | 'failed'
+        | 'aborted';
+      session_id: string | null;
+      answer: string | null;
+      error: string | null;
+      steps: {
+        /** @enum {string} */
+        type: 'thought' | 'action' | 'observation' | 'final_answer';
+        content: string;
+        iteration?: number;
+        tool_name?: string;
+      }[];
+      total_iterations: number | null;
+      /** @description Progress through a known number of steps, for a determinate progress display. `completed` and `total` count the same steps, which are not ReAct iterations, so do not pair `total` with `total_iterations`. The whole object is null when the executor cannot predict a total for this run, which is the common case: show indeterminate progress then. A run that has finished its last step can still be `running` while it writes its answer, so treat `status` as the source of truth for whether it is done. */
+      step_progress: {
+        completed: number;
+        total: number;
+      } | null;
+      created_at: string;
+      updated_at: string;
+    };
+    cancelAgentExecutionResponse202: {
+      id: string;
+      /** @enum {string} */
+      status:
+        | 'pending'
+        | 'running'
+        | 'continuing'
+        | 'awaiting_permission'
+        | 'awaiting_subagent'
+        | 'awaiting_dag_children'
+        | 'paused'
+        | 'completed'
+        | 'failed'
+        | 'aborted';
+      session_id: string | null;
+      answer: string | null;
+      error: string | null;
+      steps: {
+        /** @enum {string} */
+        type: 'thought' | 'action' | 'observation' | 'final_answer';
+        content: string;
+        iteration?: number;
+        tool_name?: string;
+      }[];
+      total_iterations: number | null;
+      /** @description Progress through a known number of steps, for a determinate progress display. `completed` and `total` count the same steps, which are not ReAct iterations, so do not pair `total` with `total_iterations`. The whole object is null when the executor cannot predict a total for this run, which is the common case: show indeterminate progress then. A run that has finished its last step can still be `running` while it writes its answer, so treat `status` as the source of truth for whether it is done. */
+      step_progress: {
+        completed: number;
+        total: number;
+      } | null;
+      created_at: string;
+      updated_at: string;
     };
     getSessionResponse200: {
       id: string;
@@ -4667,6 +4928,16 @@ export interface components {
     deleteSessionResponse200: {
       /** @description The caller's most recently updated remaining session, which the product UI opens next; null when none remains. */
       newLastNotebookId: string | null;
+    };
+    deleteSessionResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     cloneSessionResponse200: {
       id: string;
@@ -5473,6 +5744,31 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          type: 'desktop_shell';
+          quest_id: string;
+          /** Format: uuid */
+          call_id: string;
+          input: {
+            command: string;
+            description: string;
+            cwd?: string;
+          };
+          expires_at: number;
+        }
+      | {
+          /** @enum {string} */
+          type: 'desktop_directory';
+          quest_id: string;
+          /** Format: uuid */
+          call_id: string;
+          input: {
+            path: string;
+            reason: string;
+          };
+          expires_at: number;
+        }
+      | {
+          /** @enum {string} */
           type: 'error';
           message: string;
           requestId?: string;
@@ -5596,6 +5892,16 @@ export interface components {
        * @enum {string}
        */
       public_lakes?: 'all' | 'followed';
+      /**
+       * @description The sending desktop can handle approved local shell calls.
+       * @enum {boolean}
+       */
+      desktop_shell?: true;
+      /**
+       * @description The sending desktop can show folder access requests.
+       * @enum {boolean}
+       */
+      desktop_directory?: true;
     };
     /**
      * @example {
@@ -6746,6 +7052,7 @@ export interface components {
         }[];
       };
       entitlements: string[];
+      is_admin?: boolean;
     };
     /**
      * @example {
@@ -7418,10 +7725,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7441,10 +7748,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7475,10 +7782,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7509,10 +7816,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -8764,6 +9071,639 @@ export interface components {
      */
     unregisterPushTokenRequest: {
       token: string;
+    };
+    installAppResponse201: {
+      app_id: string;
+      owner_id: string;
+      organization_id: string | null;
+      artifact_id: string;
+      artifact_version: number;
+      bundle_hash: string;
+      name: string;
+      description?: string;
+      grants: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+              connector_ids: string[];
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+              scope: {
+                /** @enum {string} */
+                type: 'unrestricted';
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+              roots: {
+                root_id: string;
+                label: string;
+              }[];
+            };
+        /** Format: date-time */
+        granted_at: string;
+        granted_by:
+          | {
+              /** @enum {string} */
+              kind: 'user';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'org_admin';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'system';
+            };
+        bundle_hash: string;
+      }[];
+      declined: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+            };
+        /** Format: date-time */
+        declined_at: string;
+        bundle_hash: string;
+      }[];
+      status:
+        | {
+            /** @enum {string} */
+            state: 'active';
+          }
+        | {
+            /** @enum {string} */
+            state: 'disabled';
+            /** @enum {string} */
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+            /** Format: date-time */
+            disabled_at: string;
+            disabled_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          }
+        | {
+            /** @enum {string} */
+            state: 'revoked';
+            /** @enum {string} */
+            reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+            /** Format: date-time */
+            revoked_at: string;
+            revoked_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          };
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    /**
+     * @example {
+     *       "artifact_id": "artifact_react_pomodoro-timer_1764547200000_1",
+     *       "artifact_version": 3,
+     *       "grants": []
+     *     }
+     */
+    installAppRequest: {
+      artifact_id: string;
+      artifact_version: number;
+      grants: (
+        | {
+            /** @enum {string} */
+            kind: 'notifications';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'tray';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'global_shortcuts';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'always_on_top';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'llm';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'connectors';
+            connector_ids: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'run_programs';
+            scope: {
+              /** @enum {string} */
+              type: 'unrestricted';
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'file_system';
+            /** @enum {string} */
+            access: 'read' | 'read_write';
+            roots: {
+              root_id: string;
+              label: string;
+            }[];
+          }
+      )[];
+    };
+    listInstalledAppsResponse200: {
+      data: {
+        app_id: string;
+        owner_id: string;
+        organization_id: string | null;
+        artifact_id: string;
+        artifact_version: number;
+        bundle_hash: string;
+        name: string;
+        description?: string;
+        grants: {
+          capability:
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+                connector_ids: string[];
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+                scope: {
+                  /** @enum {string} */
+                  type: 'unrestricted';
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+                roots: {
+                  root_id: string;
+                  label: string;
+                }[];
+              };
+          /** Format: date-time */
+          granted_at: string;
+          granted_by:
+            | {
+                /** @enum {string} */
+                kind: 'user';
+                user_id: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'org_admin';
+                user_id: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'system';
+              };
+          bundle_hash: string;
+        }[];
+        declined: {
+          capability:
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+              };
+          /** Format: date-time */
+          declined_at: string;
+          bundle_hash: string;
+        }[];
+        status:
+          | {
+              /** @enum {string} */
+              state: 'active';
+            }
+          | {
+              /** @enum {string} */
+              state: 'disabled';
+              /** @enum {string} */
+              reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+              /** Format: date-time */
+              disabled_at: string;
+              disabled_by:
+                | {
+                    /** @enum {string} */
+                    kind: 'user';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'org_admin';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'system';
+                  };
+            }
+          | {
+              /** @enum {string} */
+              state: 'revoked';
+              /** @enum {string} */
+              reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+              /** Format: date-time */
+              revoked_at: string;
+              revoked_by:
+                | {
+                    /** @enum {string} */
+                    kind: 'user';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'org_admin';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'system';
+                  };
+            };
+        /** Format: date-time */
+        created_at: string;
+        /** Format: date-time */
+        updated_at: string;
+      }[];
+      next_cursor: string | null;
+    };
+    revokeInstalledAppResponse200: {
+      app_id: string;
+      owner_id: string;
+      organization_id: string | null;
+      artifact_id: string;
+      artifact_version: number;
+      bundle_hash: string;
+      name: string;
+      description?: string;
+      grants: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+              connector_ids: string[];
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+              scope: {
+                /** @enum {string} */
+                type: 'unrestricted';
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+              roots: {
+                root_id: string;
+                label: string;
+              }[];
+            };
+        /** Format: date-time */
+        granted_at: string;
+        granted_by:
+          | {
+              /** @enum {string} */
+              kind: 'user';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'org_admin';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'system';
+            };
+        bundle_hash: string;
+      }[];
+      declined: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+            };
+        /** Format: date-time */
+        declined_at: string;
+        bundle_hash: string;
+      }[];
+      status:
+        | {
+            /** @enum {string} */
+            state: 'active';
+          }
+        | {
+            /** @enum {string} */
+            state: 'disabled';
+            /** @enum {string} */
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+            /** Format: date-time */
+            disabled_at: string;
+            disabled_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          }
+        | {
+            /** @enum {string} */
+            state: 'revoked';
+            /** @enum {string} */
+            reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+            /** Format: date-time */
+            revoked_at: string;
+            revoked_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          };
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    getInstalledAppBundleResponse200: {
+      bundle: {
+        /** @enum {number} */
+        format_version: 1;
+        hash: string;
+        artifact_id: string;
+        artifact_version: number;
+        manifest: {
+          /** @enum {number} */
+          manifest_version: 1;
+          api_version: number;
+          name: string;
+          description?: string;
+          icon?: string;
+          entry: string;
+          capabilities: (
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+              }
+          )[];
+        };
+        files: {
+          path: string;
+          size: number;
+          hash: string;
+          content_type: string;
+        }[];
+      };
+      downloads: {
+        path: string;
+        /** Format: uri */
+        url: string;
+      }[];
+      /** Format: date-time */
+      expires_at: string;
     };
     registerRemoteHostResponse403: {
       error: string;
@@ -11299,6 +12239,10 @@ export interface components {
       citationStyle?: 'named' | 'indexed';
       temperature?: number;
       maxToolCalls?: number;
+      /** @description Knowledge-base searches allowed per completion. Absent uses the default of 3. */
+      kbMaxSearches?: number;
+      /** @description Knowledge-base retrieves allowed per completion. Absent uses the default of 2. */
+      kbMaxRetrieves?: number;
       autoNamePlaceholder?: string;
       tags?: {
         name: string;
@@ -11909,6 +12853,31 @@ export interface components {
       /** @description Whether the caller follows this lake. Present only on deployments where following is enabled. */
       is_followed?: boolean;
     };
+    listDataLakeFilesResponse200: {
+      data: {
+        id: string;
+        file_name: string;
+        mime_type: string;
+        file_size: number;
+        /** @enum {string|null} */
+        moderation_status: 'pending' | 'scanning' | 'clean' | 'blocked' | null;
+        created_at: string;
+        /** @enum {string} */
+        ingestion_status: 'not_ingested' | 'indexing' | 'paused' | 'ready' | 'failed';
+      }[];
+      next_cursor: string | null;
+    };
+    getDataLakeFileDownloadResponse200: {
+      id: string;
+      file_name: string;
+      mime_type: string;
+      file_size: number;
+      /** @enum {string|null} */
+      moderation_status: 'pending' | 'scanning' | 'clean' | 'blocked' | null;
+      download_url: string | null;
+      download_url_expires_at: string | null;
+      created_at: string;
+    };
     getDataLakeFileResponse200: {
       lake_id: string;
       file_id: string;
@@ -12106,6 +13075,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -12195,6 +13165,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -12339,6 +13310,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -12427,6 +13399,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -12564,6 +13537,7 @@ export interface components {
             | 'lake_inactive'
             | 'spend_frozen'
             | 'schedule_paused'
+            | 'platform_budget_exhausted'
             | null;
           /** @description Set for a `review_backlog` skip. */
           pending_proposals: number | null;
@@ -13043,6 +14017,7 @@ export interface components {
                 | 'update'
                 | 'visibility'
                 | 'transfer-ownership'
+                | 'transfer-to-platform'
                 | 'archive'
                 | 'unarchive'
                 | 'delete'
@@ -13064,7 +14039,11 @@ export interface components {
                 | 'start-research-run'
                 | 'complete-research-run'
                 | 'create'
-                | 'upload-files';
+                | 'upload-files'
+                | 'platform-access'
+                | 'release'
+                | 'pull-back'
+                | 'platform-budget';
               changes: {
                 field: string;
                 /** @enum {string} */
@@ -13163,6 +14142,7 @@ export interface components {
               | 'update'
               | 'visibility'
               | 'transfer-ownership'
+              | 'transfer-to-platform'
               | 'archive'
               | 'unarchive'
               | 'delete'
@@ -13184,7 +14164,11 @@ export interface components {
               | 'start-research-run'
               | 'complete-research-run'
               | 'create'
-              | 'upload-files';
+              | 'upload-files'
+              | 'platform-access'
+              | 'release'
+              | 'pull-back'
+              | 'platform-budget';
             changes: {
               field: string;
               /** @enum {string} */
@@ -16004,6 +16988,14 @@ export interface components {
      *           "sha256": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
      *         }
      *       ],
+     *       "versions": [
+     *         {
+     *           "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f",
+     *           "published_at": "2026-10-01T12:00:00.000Z",
+     *           "size_bytes": 20480,
+     *           "file_count": 1
+     *         }
+     *       ],
      *       "source": {
      *         "kind": "bundle",
      *         "artifact_id": null,
@@ -16051,6 +17043,14 @@ export interface components {
         mime_type: string;
         /** @description Send it with the path in `keep` to carry the file over unchanged. */
         sha256: string;
+      }[];
+      /** @description Stored versions, at most the 50 most recently first published, in reverse order of first publish (a restore does not move a version up). Find the current one by matching `sha256_index`; a page published before history was kept may lack it until its next publish, and a version can appear twice. */
+      versions: {
+        /** @description Pass it as `sha` to restore this version. */
+        sha256_index: string;
+        published_at: string;
+        size_bytes: number;
+        file_count: number;
       }[];
       /** @description Where the page content came from. */
       source: {
@@ -16412,6 +17412,8 @@ export interface components {
           y?: number;
           selector?: string;
           scroll_section?: string;
+          /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+          element_text?: string;
         } | null;
         thread_root_id: string | null;
         artifact_version_sha: string | null;
@@ -16439,7 +17441,8 @@ export interface components {
      *             "public_id": "k3x9d2",
      *             "title": "Q3 report",
      *             "url": "https://example.com/p/u/<user>/q3-report",
-     *             "open_comment_count": 1
+     *             "open_comment_count": 1,
+     *             "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
      *           }
      *         }
      *       ],
@@ -16456,6 +17459,8 @@ export interface components {
           y?: number;
           selector?: string;
           scroll_section?: string;
+          /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+          element_text?: string;
         } | null;
         thread_root_id: string | null;
         artifact_version_sha: string | null;
@@ -16471,6 +17476,8 @@ export interface components {
           url: string;
           /** @description Comments on the page that are not resolved. */
           open_comment_count: number;
+          /** @description The page's current version: a comment whose `artifact_version_sha` differs (or is null) was left on a different version, not necessarily an older one. */
+          sha256_index: string | null;
         };
       }[];
       next_cursor: string | null;
@@ -16497,6 +17504,8 @@ export interface components {
         y?: number;
         selector?: string;
         scroll_section?: string;
+        /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+        element_text?: string;
       } | null;
       thread_root_id: string | null;
       artifact_version_sha: string | null;
@@ -16577,6 +17586,8 @@ export interface components {
         y?: number;
         selector?: string;
         scroll_section?: string;
+        /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+        element_text?: string;
       } | null;
       thread_root_id: string | null;
       artifact_version_sha: string | null;
@@ -16933,6 +17944,38 @@ export interface components {
       /** @description The invitation link. Named recipients can accept while uses remain. It is returned only here, never by the list. */
       link: string;
     };
+    createProjectInviteResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     /**
      * @example {
      *       "permissions": [
@@ -16993,6 +18036,123 @@ export interface components {
      */
     updateProjectSystemPromptRequest: {
       enabled: boolean;
+    };
+    listSessionInvitesResponse200: {
+      data: {
+        id: string;
+        /** @description What an invitee gets on the session. */
+        permissions: ('read' | 'update' | 'share')[];
+        recipients: {
+          /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+          pending: string[];
+          /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+          accepted: string[];
+          /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+          refused: string[];
+        };
+        /** @description Display names for the user ids listed in `recipients`. */
+        recipient_users: {
+          user_id: string;
+          name: string;
+        }[];
+        /** @description The message sent with the invite. */
+        description: string | null;
+        /** @description True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true. */
+        link_only: boolean;
+        /** @description How many more times the invite can be accepted. */
+        uses_remaining: number;
+        /** @description ISO 8601 timestamp; invites always expire. */
+        expires_at: string | null;
+        /** @description ISO 8601 timestamp of when the share link was revoked. `null` for a live invite, a named invite, and a link closed before revocation was recorded. */
+        revoked_at: string | null;
+        /** @description ISO 8601 timestamp. */
+        created_at: string | null;
+      }[];
+      next_cursor: string | null;
+    };
+    createSessionInviteResponse200: {
+      id: string;
+      /** @description What an invitee gets on the session. */
+      permissions: ('read' | 'update' | 'share')[];
+      recipients: {
+        /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+        pending: string[];
+        /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+        accepted: string[];
+        /** @description Each entry is the address itself when you typed it or it is your own, otherwise the user id of the account it reached (named in `recipient_users`), otherwise a masked address. */
+        refused: string[];
+      };
+      /** @description Display names for the user ids listed in `recipients`. */
+      recipient_users: {
+        user_id: string;
+        name: string;
+      }[];
+      /** @description The message sent with the invite. */
+      description: string | null;
+      /** @description True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true. */
+      link_only: boolean;
+      /** @description How many more times the invite can be accepted. */
+      uses_remaining: number;
+      /** @description ISO 8601 timestamp; invites always expire. */
+      expires_at: string | null;
+      /** @description ISO 8601 timestamp of when the share link was revoked. `null` for a live invite, a named invite, and a link closed before revocation was recorded. */
+      revoked_at: string | null;
+      /** @description ISO 8601 timestamp. */
+      created_at: string | null;
+      /** @description The share link. Anyone holding a link-only invite can accept it while uses remain; named recipients can accept theirs. It is returned only here, never by the list. */
+      link: string;
+    };
+    createSessionInviteResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
+    /**
+     * @example {
+     *       "permissions": [
+     *         "read"
+     *       ]
+     *     }
+     */
+    createSessionInviteRequest: {
+      /** @description What an invitee gets on the session. */
+      permissions: ('read' | 'update' | 'share')[];
+      /** @description Email addresses, usernames or user ids to invite; each resolved recipient is emailed the link. Omit it or pass `[]` for a share link that names nobody. */
+      recipients?: string[];
+      /** @description A message included in the invite email. */
+      description?: string;
+      /**
+       * Format: date-time
+       * @description ISO 8601 timestamp in the future.
+       */
+      expires_at?: string;
     };
     listAgentsResponse200: {
       data: {
@@ -17730,6 +18890,38 @@ export interface components {
         created_at: string;
       };
     };
+    publishSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     /**
      * @example {
      *       "skill_id": "664f1c2b9a1e4d0012ab34cd",
@@ -17847,6 +19039,38 @@ export interface components {
       }[];
       next_cursor: string | null;
     };
+    withdrawSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     submitSkillMarketListingVersionResponse201: {
       listing: {
         id: string;
@@ -17940,6 +19164,38 @@ export interface components {
         /** @description ISO 8601 timestamp. */
         created_at: string;
       };
+    };
+    submitSkillMarketListingVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     submitSkillMarketListingVersionResponse409: {
       error: string;
@@ -18052,6 +19308,38 @@ export interface components {
         created_at: string;
       };
     };
+    rescanSkillMarketVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     createSkillResponse201: {
       id: string;
       /** @description The skill in the Bike4Mind app. Publish it with `POST /api/v1/skills/market/listings`. */
@@ -18084,6 +19372,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    createSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -18138,6 +19458,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    updateSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -18617,7 +19969,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call, by server host: on the key owner's connection to that host or, with none, on a platform connector to it. Empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];
@@ -18669,7 +20021,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call, by server host: on the key owner's connection to that host or, with none, on a platform connector to it. Empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];
@@ -18904,7 +20256,7 @@ export interface components {
     getFunctionCallResponse200: {
       call_id: string;
       /**
-       * @description `queued` and `running` carry nothing else; poll again. `finished` carries how the call ended.
+       * @description `queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.
        * @enum {string}
        */
       status: 'queued' | 'running' | 'finished';
@@ -18969,6 +20321,16 @@ export interface components {
         path: string;
         message: string;
       }[];
+      /**
+       * Format: date-time
+       * @description When the call was created.
+       */
+      created_at?: string;
+      /**
+       * Format: date-time
+       * @description When the call record last changed.
+       */
+      updated_at?: string;
     };
     cancelFunctionCallResponse200: {
       call_id: string;
@@ -20873,6 +22235,12 @@ export interface operations {
           'X-Daily-Credits-Remaining'?: string;
           /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
           'X-Daily-Credits-Reset'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -20896,6 +22264,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -20930,6 +22304,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -20953,6 +22333,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -20989,6 +22375,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21041,6 +22433,12 @@ export interface operations {
           'X-Daily-Credits-Remaining'?: string;
           /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
           'X-Daily-Credits-Reset'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21064,6 +22462,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21087,6 +22491,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21120,7 +22530,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer. */
+      /** @description Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run. */
       202: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -21177,7 +22587,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`). */
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`), or an MCP key named `delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool, or the account does not meet the outbound-action trust requirements. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -21236,7 +22646,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The caller already has the maximum number of agent runs in flight - a per-user cap shared with runs started from the product UI. Wait for one to reach a terminal status before starting another; aborting a run is currently only possible over the WebSocket route. */
+      /** @description The caller already has the maximum number of agent runs in flight - a per-user cap shared with runs started from the product UI. Wait for one to reach a terminal status before starting another, or stop one with `POST /api/v1/agent-executions/{id}/cancel`. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -21328,7 +22738,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The executor could not be dispatched. The run did not start, so a retry is safe. */
+      /** @description The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before starting another run. */
       502: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -21348,7 +22758,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['startAgentExecutionResponse502'];
         };
       };
     };
@@ -21407,6 +22817,204 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No execution with that id is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  cancelAgentExecution: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The run is stopped: aborted by this request, or already finished and returned unchanged. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['cancelAgentExecutionResponse200'];
+        };
+      };
+      /** @description Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`). A run that was still `pending` (never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it. A run that reached a permission prompt while the cancel was in flight stays `awaiting_permission` until the permission is answered or times out. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['cancelAgentExecutionResponse202'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or the caller can read the run (through the run's session) but did not start it. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description No execution with that id is visible to the caller. */
@@ -21878,6 +23486,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['deleteSessionResponse200'];
+        };
+      };
+      /** @description An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deleteSessionResponse202'];
         };
       };
       /** @description Missing or invalid credentials. */
@@ -25651,7 +27282,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -25754,7 +27385,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -29096,6 +30727,432 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listInstalledApps: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of installs. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listInstalledAppsResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page cursor is invalid. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  installApp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['installAppRequest'];
+      };
+    };
+    responses: {
+      /** @description The new install. */
+      201: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['installAppResponse201'];
+        };
+      };
+      /** @description `grants` includes a capability the bundle's manifest does not request. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Installed apps are turned off for the scope the install would belong to (the platform, or the artifact's organization), or a requested capability needs an artifact the caller owns or that belongs to the caller's organization. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No artifact with that id and version is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The caller already has an install of this artifact that is not revoked. A disabled install counts: it comes back when its condition ends, so a second one would split the app's data. Also returned when the caller already has the maximum number of live installs. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The body is invalid, or the artifact version cannot be built into an app bundle (for example, its code does not compile). */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  revokeInstalledApp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        appId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The install, now revoked. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['revokeInstalledAppResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No install with that id is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getInstalledAppBundle: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        appId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The bundle and where to download its files. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInstalledAppBundleResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The install is revoked or disabled, or installed apps are turned off for its scope. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No install with that id is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description The path does not serve this HTTP method. */
@@ -36922,6 +38979,360 @@ export interface operations {
       };
     };
   };
+  listDataLakeFiles: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of member files, ordered by `id`. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listDataLakeFilesResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key holds none of `datalake:read`, `datalake:write` or `datalake:query`, or Data Lakes are disabled on this deployment. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No lake with that id or slug is visible to the caller. A lake that exists but is not yours to read is reported as 404 too, so lake ids cannot be probed through this endpoint. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint or lake. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getDataLakeFileDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        file_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The member file, with a download URL once it is downloadable. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getDataLakeFileDownloadResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key holds none of `datalake:read`, `datalake:write` or `datalake:query`, or Data Lakes are disabled on this deployment. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The lake is not visible to the caller, or the file does not exist, was deleted, or is not a current member of this lake. All of these are one 404, so neither lake nor file ids can be probed. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   getDataLakeFile: {
     parameters: {
       query?: never;
@@ -39648,7 +42059,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling. Nothing is started. */
+      /** @description The body is malformed, has an unknown field, a value is the wrong type, or a number is outside its documented range. Also returned, tagged `errorCode: "insufficient_credits"`, when the lake owner's credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -52352,7 +54763,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `projects:write`, or the caller's account may not send invitations right now. */
+      /** @description The API key lacks `projects:write`, or the caller's account may not send invitations right now. An invite counts against the API key exposure ceiling (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`): an invite to named recipients has audience `organization`, a share link with no recipients has audience `public`, since anyone holding it can join. Nothing is created: invite in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -52372,7 +54783,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createProjectInviteResponse403'];
         };
       };
       /** @description No project with that id is yours to share. A project you can read but not share, one that does not exist, a deleted project and a malformed id are all reported as 404, so project ids cannot be probed through this endpoint. */
@@ -52991,6 +55402,562 @@ export interface operations {
         };
       };
       /** @description Request body failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listSessionInvites: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        /** @description Only invites with at least one recipient in this state. */
+        status?: 'pending' | 'accepted';
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of invites, ordered by `id`. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listSessionInvitesResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key holds neither `notebooks:read` nor `notebooks:write`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No session with that id is yours to share. A session you can read but not share, one that does not exist, a deleted session and a malformed id are all reported as 404, so session ids cannot be probed through this endpoint. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `limit` or `status` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  createSessionInvite: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['createSessionInviteRequest'];
+      };
+    };
+    responses: {
+      /** @description The invite, with its share link. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionInviteResponse200'];
+        };
+      };
+      /** @description The body is not valid JSON, or the invite cannot be created as asked (for example, it grants a permission the caller does not hold). */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `notebooks:write`, or the caller's account may not send invitations right now. An invite counts against the API key exposure ceiling (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`): an invite to named recipients has audience `organization`, a share link with no recipients has audience `public`, since anyone holding it can join. Nothing is created: invite in the app, or with a key whose ceiling is wide enough. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionInviteResponse403'];
+        };
+      };
+      /** @description No session with that id is yours to share. A session you can read but not share, one that does not exist, a deleted session and a malformed id are all reported as 404, so session ids cannot be probed through this endpoint. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request body failed validation, or `expires_at` is not in the future. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded, or the invitation email budget is used up. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  revokeSessionInvite: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        invite_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The invite is revoked. */
+      204: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `notebooks:write`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No session with that id is yours to share. A session you can read but not share, one that does not exist, a deleted session and a malformed id are all reported as 404, so session ids cannot be probed through this endpoint. An invite that does not belong to the session is a 404 too. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -55963,7 +58930,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -55983,7 +58950,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['publishSkillMarketListingResponse403'];
         };
       };
       /** @description No skill with that id is yours. */
@@ -56337,7 +59304,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. An API key with an exposure ceiling never withdraws a listing (`errorCode: exposure_ceiling_exceeded`): withdraw it in the app. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -56357,7 +59324,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['withdrawSkillMarketListingResponse403'];
         };
       };
       /** @description No listing with that id exists. */
@@ -56717,7 +59684,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -56737,7 +59704,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse403'];
         };
       };
       /** @description The listing, or the skill it was published from, no longer exists. */
@@ -57163,7 +60130,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -57183,7 +60150,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['rescanSkillMarketVersionResponse403'];
         };
       };
       /** @description No version with that id exists. */
@@ -57386,7 +60353,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. */
+      /** @description The API key lacks `skills:write`. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -57406,7 +60373,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createSkillResponse403'];
         };
       };
       /** @description `scope.organization_id` names an organization that does not exist or that you do not own or manage, or is malformed. */
@@ -57786,7 +60753,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. */
+      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. An update counts the audience of the skill and of its live Skill Market listings. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -57806,7 +60773,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['updateSkillResponse403'];
         };
       };
       /** @description No skill with that id is visible to the caller. A skill you cannot see, a deleted skill and a malformed id are all reported as 404. */

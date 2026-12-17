@@ -417,6 +417,19 @@ export interface DataLakeConfig {
    * which has no document.
    */
   origin?: DataLakeOrigin;
+  /** Platform-owned lake marker (see IDataLake.ownerKind). Absent on personal and organization lakes. */
+  ownerKind?: 'platform';
+  /** When a platform lake was released to its readers (see IDataLake.releasedAt). */
+  releasedAt?: Date;
+}
+
+/**
+ * A platform lake that has not been released: Private to platform admins and explicit reader grants,
+ * whatever its gate or isPublic flag says. Mirrored datastore-side by `unreleasedPlatformExclusion`
+ * in DataLakeModel, which must stay in step with this.
+ */
+export function isUnreleasedPlatformLake(lake: { ownerKind?: 'platform'; releasedAt?: Date | string | null }): boolean {
+  return lake.ownerKind === 'platform' && !lake.releasedAt;
 }
 
 /**
@@ -701,9 +714,10 @@ export const DATA_LAKES: DataLakeConfig[] = [
     name: 'Optimization Knowledge Base',
     // OR-semantics: keep the legacy `Opti` tag AND add the entitlement, so
     // existing Opti-tagged users retain access while tag-less holders of
-    // `optihashi:pro` (domain-based entitlement grants, future subscribers) also match.
+    // the entitlement below (domain-based entitlement grants, future subscribers) also match.
+    // The key is product-neutral; a premium overlay grants it through an implied-entitlement row.
     requiredUserTag: 'Opti',
-    requiredEntitlement: 'optihashi:pro',
+    requiredEntitlement: 'opti-knowledge:read',
     fileTagPrefix: 'opti:',
     datalakeTag: 'datalake:opti-knowledge',
   },
@@ -904,6 +918,8 @@ export function toDataLakeConfig(dl: {
   injectPromptForReaders?: boolean;
   status?: DataLakeStatus;
   origin?: DataLakeOrigin;
+  ownerKind?: 'platform';
+  releasedAt?: Date;
 }): DataLakeConfig {
   return {
     id: dl.id,
@@ -920,6 +936,8 @@ export function toDataLakeConfig(dl: {
     injectPromptForReaders: dl.injectPromptForReaders,
     status: dl.status,
     origin: dl.origin,
+    ownerKind: dl.ownerKind,
+    releasedAt: dl.releasedAt,
   };
 }
 

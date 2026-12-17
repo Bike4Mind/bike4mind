@@ -10,8 +10,8 @@ export interface ModelResolutionInputs {
   agentModelResolved: boolean;
   /** The parent agent's effective model - the inherit target for a nested spawn. */
   parentModel?: string;
-  /** The main session's default model. */
-  sessionDefaultModel?: string;
+  /** The model the main session is running on. */
+  sessionModel?: string;
 }
 
 /**
@@ -28,8 +28,8 @@ export interface ModelResolutionInputs {
  * model. Deliberate choices (1, 2) are always honored.
  */
 export function resolveEffectiveModel(inputs: ModelResolutionInputs): string {
-  const { requestedModel, agentModel, agentModelResolved, parentModel, sessionDefaultModel } = inputs;
+  const { requestedModel, agentModel, agentModelResolved, parentModel, sessionModel } = inputs;
   if (requestedModel) return requestedModel;
   if (agentModelResolved) return agentModel;
-  return parentModel ?? sessionDefaultModel ?? agentModel;
+  return parentModel ?? sessionModel ?? agentModel;
 }

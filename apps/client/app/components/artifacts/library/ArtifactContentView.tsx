@@ -44,6 +44,8 @@ type ArtifactContentViewProps = {
   /** Only the fields a public-only reader also gets, so any read access can render. */
   artifact: ArtifactViewerView;
   content: string;
+  /** Drop the HTML and Mermaid viewers' own Preview/Code strip; React keeps its header, which holds its edit tools. */
+  chromeless?: boolean;
 };
 
 /**
@@ -52,7 +54,7 @@ type ArtifactContentViewProps = {
  * (which also fills the metadata defaults); a type with no viewer, or a document the schema
  * rejects, falls back to its source.
  */
-export const ArtifactContentView: React.FC<ArtifactContentViewProps> = ({ artifact, content }) => {
+export const ArtifactContentView: React.FC<ArtifactContentViewProps> = ({ artifact, content, chromeless }) => {
   const viewerInput = {
     id: artifact.id,
     title: artifact.title,
@@ -67,7 +69,7 @@ export const ArtifactContentView: React.FC<ArtifactContentViewProps> = ({ artifa
     switch (artifact.type) {
       case 'html': {
         const parsed = HtmlArtifactSchema.safeParse({ ...viewerInput, type: 'html' });
-        return parsed.success ? <HtmlArtifactViewer artifact={parsed.data} /> : null;
+        return parsed.success ? <HtmlArtifactViewer artifact={parsed.data} chromeless={chromeless} /> : null;
       }
       case 'svg': {
         const parsed = SvgArtifactSchema.safeParse({ ...viewerInput, type: 'svg' });
@@ -82,7 +84,7 @@ export const ArtifactContentView: React.FC<ArtifactContentViewProps> = ({ artifa
         return parsed.success ? <PythonArtifactViewer artifact={parsed.data} /> : null;
       }
       case 'mermaid':
-        return <MermaidChart chartDefinition={content} />;
+        return <MermaidChart chartDefinition={content} chromeless={chromeless} />;
       case 'recharts':
         return <RechartsRenderer config={content} title={artifact.title} forceMode="artifact" />;
       default:

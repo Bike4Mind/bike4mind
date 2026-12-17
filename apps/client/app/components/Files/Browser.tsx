@@ -6,6 +6,7 @@ import DataLakeWizardModal from '../DataLakeWizard/DataLakeWizardModal';
 import DataLakeManagerPanel from '../DataLakeWizard/DataLakeManagerPanel';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { useFileBrowser } from './fileBrowserStore';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 
 export { useFileBrowser } from './fileBrowserStore';
 
@@ -16,7 +17,13 @@ const FileBrowser: FC = () => {
 
   return (
     <>
-      <Modal open={open} onClose={() => setOpen(false)}>
+      <Modal
+        open={open}
+        onClose={(event, reason) => {
+          if (reason === 'escapeKeyDown' && isEscapeFromOpenListbox(event)) return;
+          setOpen(false);
+        }}
+      >
         <ModalDialog
           data-testid="file-browser-dialog"
           sx={{
@@ -41,7 +48,13 @@ const FileBrowser: FC = () => {
       {/* Data Lakes management surface: one persistent two-pane layout (lakes/files nav on
           the left, lake details or file content on the right). Store-driven so it's
           reachable from the Upload Files menu and the in-chat tree's Manage button. */}
-      <Modal open={isManagerOpen} onClose={closeManager}>
+      <Modal
+        open={isManagerOpen}
+        onClose={(event, reason) => {
+          if (reason === 'escapeKeyDown' && isEscapeFromOpenListbox(event)) return;
+          closeManager();
+        }}
+      >
         <ModalDialog
           data-testid="data-lake-manager-modal"
           sx={{

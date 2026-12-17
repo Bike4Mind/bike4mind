@@ -71,7 +71,7 @@ export class LoopDirectiveRepository extends BaseRepository<ILoopDirective> impl
     const result = await this.loopDirectiveModel.findOneAndUpdate(
       { _id: id, userId, state: { $in: from } },
       { $set: { state: to }, $push: { replies: reply } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }

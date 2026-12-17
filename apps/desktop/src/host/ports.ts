@@ -14,6 +14,10 @@ export type HostEnvironment = {
   homeDirectory: string;
   appName: string;
   platform: NodeJS.Platform;
+  /** A prerelease build: the default for the sandbox network preference. */
+  prerelease?: boolean;
+  /** This build's full version, canary suffix included; stamped on every approval-log entry. */
+  appVersion?: string;
 };
 
 /**
@@ -100,6 +104,7 @@ export type HostCollaborators = Pick<
   | 'capabilities'
   | 'media'
   | 'videoJobs'
+  | 'directModes'
   | 'sidebarSections'
   | 'mcp'
   | 'history'
@@ -116,7 +121,10 @@ export type HostCollaborators = Pick<
   modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };
 
-export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals' | 'loopMerge' | 'localLoopTickets'> & {
+export type HostHooks = Pick<
+  ChatServiceDeps,
+  'sessionClosed' | 'releaseSessionTerminals' | 'loopMerge' | 'localLoopTickets'
+> & {
   /** A card in a loop runner session was denied unanswered; see ApprovalGate.setUnattended. */
   loopUnattended?(sessionId: string): void;
 };

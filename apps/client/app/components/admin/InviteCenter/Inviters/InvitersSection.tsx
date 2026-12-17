@@ -142,6 +142,7 @@ const AssignForm = () => {
         value={packageId}
         onChange={setPackageId}
         testId="inviters-assign-package-select"
+        required
         helperText="Only packages with a pending cap and a daily cap can be assigned."
         filter={pkg => pkg.inviterDefaultPendingCap != null && pkg.dailyCap != null}
       />

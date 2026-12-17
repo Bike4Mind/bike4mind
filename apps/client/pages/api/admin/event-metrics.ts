@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { CounterLog, cacheRepository } from '@bike4mind/database';
 import { cacheService } from '@bike4mind/services';
 import { CacheKeys } from '@server/utils/cacheKeys';
-import { FilterQuery } from 'mongoose';
+import { QueryFilter } from 'mongoose';
 import { ApiKeyScope, ICounterLogDocument } from '@bike4mind/common';
 
 // Query schema for filters - used only for type inference via z.infer<typeof ...>
@@ -53,7 +53,7 @@ async function fetchEventMetrics(filters: EventMetricsFilters): Promise<EventMet
   const { dateFrom, dateTo, userFilter, eventFilter, eventCategoryFilter } = filters;
 
   // Build query with filters
-  const query: FilterQuery<ICounterLogDocument> = {
+  const query: QueryFilter<ICounterLogDocument> = {
     counterName: { $exists: true },
   };
 

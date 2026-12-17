@@ -1,3 +1,4 @@
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { assertMediaModelAdmission } from '../billing/assertMediaModelAdmission';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
@@ -451,6 +452,7 @@ export const getVideoJobDeps = (): VideoJobDeps => {
     recordUsage,
     now: () => new Date(),
     logger,
+    keySpend: keySpendMeterDb,
   };
   return videoJobDeps;
 };
@@ -483,6 +485,7 @@ export const getMusicJobDeps = (): MusicJobDeps => {
     recordUsage: recordMusicUsage,
     now: () => new Date(),
     logger,
+    keySpend: keySpendMeterDb,
   };
   return musicJobDeps;
 };
@@ -514,6 +517,7 @@ export const getSceneJobDeps = (): SceneJobDeps => {
     enqueue: enqueueGenerationJob,
     now: () => new Date(),
     logger,
+    keySpend: keySpendMeterDb,
   };
   return sceneJobDeps;
 };
@@ -555,6 +559,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
     discardInputFiles: (userId, fileIds) => discardJobInputFiles(userId, fileIds, logger),
     now: () => new Date(),
     logger,
+    keySpend: keySpendMeterDb,
   };
   return imageJobDeps;
 };
@@ -625,6 +630,7 @@ export const getRenderJobDeps = (): RenderJobDeps => {
     saveToGeneratedBucket,
     now: () => new Date(),
     logger,
+    keySpend: keySpendMeterDb,
   };
   return renderJobDeps;
 };

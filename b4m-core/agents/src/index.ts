@@ -179,6 +179,8 @@ export {
   noopRunAct,
   resolveToolbeltProfile,
   registerToolbelts,
+  registerToolbeltAdditions,
+  listToolbeltProfiles,
   TOOLBELT_PROFILES,
   DEFAULT_TOOLBELT_ROLE,
   // Framework prompt building blocks (render helpers + act-step prompts). The
@@ -218,6 +220,7 @@ export type {
   ReflectResult,
   GroomContext,
   ToolbeltProfile,
+  ToolbeltAddition,
   ToolMaterializer,
   ReActRunActConfig,
   LinkedAgentContext,

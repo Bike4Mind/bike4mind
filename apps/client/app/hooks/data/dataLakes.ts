@@ -69,7 +69,14 @@ import type {
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
@@ -479,6 +486,85 @@ export function useTransferLakeOwnership() {
       const refusal = serverRefusalMessage(error);
       toast.error(refusal || error.message || 'Failed to send the ownership offer');
     },
+  });
+}
+
+function invalidateLakeAfterPlatformChange(queryClient: QueryClient, id: string) {
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.access(id) });
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(id) });
+}
+
+/**
+ * Move a personal lake the caller solely owns to platform ownership (admin only). The refusal text
+ * (another person's files, a connector) is the user's next step, so callers show it inline.
+ */
+export function useTransferLakeToPlatform() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, budgetUsd }: { id: string; budgetUsd?: number }) => {
+      const response = await api.post(`/api/data-lakes/${id}/platform`, budgetUsd === undefined ? {} : { budgetUsd });
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Lake transferred to the platform');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+export interface PlatformLakeAccessBody {
+  isPublic?: boolean;
+  requiredUserTag?: string | null;
+  requiredEntitlement?: string | null;
+}
+
+/** Set who may read a platform lake once it is released (admin only). */
+export function useSetPlatformLakeAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...body }: { id: string } & PlatformLakeAccessBody) => {
+      const response = await api.post(`/api/data-lakes/${id}/platform-access`, body);
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Read access updated');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+/** Release a platform lake to its readers, or pull it back to Private (admin only). */
+export function useSetPlatformLakeRelease() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, released }: { id: string; released: boolean }) => {
+      const response = await api.post(`/api/data-lakes/${id}/release`, { released });
+      return response.data;
+    },
+    onSuccess: (_data, { id, released }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success(released ? 'Lake released' : 'Lake pulled back to Private');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+/** Set a platform lake's monthly research budget in USD; null falls back to the default (admin only). */
+export function useSetPlatformLakeBudget() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, researchBudgetMonthlyUsd }: { id: string; researchBudgetMonthlyUsd: number | null }) => {
+      const response = await api.put(`/api/data-lakes/${id}/platform-budget`, { researchBudgetMonthlyUsd });
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Research budget updated');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
   });
 }
 
@@ -1073,6 +1159,62 @@ export function useFollowDataLake() {
 
 export function useUnfollowDataLake() {
   return useLakeFollowMutation(false);
+}
+
+export interface LakeDigestSubscriptionItem {
+  dataLakeId: string;
+  /** Null when the lake is gone, no longer active or no longer readable by the caller. */
+  name: string | null;
+  subscribedAt: string;
+}
+
+export const LAKE_DIGEST_SUBSCRIPTIONS_KEY = ['lakeDigestSubscriptions'] as const;
+
+/** The caller's daily lake digest subscriptions. Pass `enabled` false while EnableLakeDigest is off. */
+export function useLakeDigestSubscriptions(enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY,
+    enabled: enabled && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<{ data: LakeDigestSubscriptionItem[] }>('/api/lake-digest/subscriptions');
+      return response.data.data;
+    },
+    refetchOnWindowFocus: false,
+  });
+}
+
+function useLakeDigestMutation(subscribe: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const response = subscribe
+        ? await api.post('/api/lake-digest/subscriptions', { dataLakeId: id })
+        : await api.delete(`/api/lake-digest/subscriptions/${encodeURIComponent(id)}`);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY });
+      const lake = name ? `"${name}"` : 'this lake';
+      toast.success(subscribe ? `You will get a daily digest for ${lake}` : `Daily digest turned off for ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) ||
+          error.message ||
+          (subscribe ? 'Failed to turn on the daily digest' : 'Failed to turn off the daily digest')
+      );
+    },
+  });
+}
+
+export function useSubscribeLakeDigest() {
+  return useLakeDigestMutation(true);
+}
+
+export function useUnsubscribeLakeDigest() {
+  return useLakeDigestMutation(false);
 }
 
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';

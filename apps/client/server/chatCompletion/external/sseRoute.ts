@@ -9,6 +9,7 @@ import { createCompletionCreditHolds } from '@server/billing/completionCreditHol
 import { assertEvaluationAuthorized, evaluationTransport } from '@server/completionRuns/evaluation';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
@@ -17,7 +18,6 @@ import {
   BadRequestError,
   HTTPError,
   REQUEST_ID_HEADER,
-  TooManyRequestsError,
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
@@ -325,6 +325,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         apiKeyInfo,
         requestedOrgId: body.organization_id,
         userId,
+        audit: req,
       });
 
       const run = body.run
@@ -388,6 +389,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           organizations: organizationRepository,
           cache: cacheRepository,
           recordLimitEvent: recordUserLimitEvent,
+          keySpend: keySpendMeterDb,
           spendFreezes: spendFreezeRepository,
         },
         apiKeyInfo: apiKeyInfoForCompletion,
@@ -499,7 +501,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       }
 
       // After the response so a slow analytics write cannot delay it.
-      if (userId && body && !(error instanceof TooManyRequestsError)) {
+      if (userId && body && !(error instanceof HTTPError && error.statusCode === 429)) {
         await logCompletionAnalytics({
           type: 'failure',
           requestId,

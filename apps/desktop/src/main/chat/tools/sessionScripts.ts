@@ -1,5 +1,5 @@
-import { stat } from 'node:fs/promises';
-import { basename, join, posix, relative, resolve } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { parseWslPath, wslLocation } from '../../wsl/wslPath';
 import { directoryOptionValues } from './bashArity';
@@ -21,7 +21,18 @@ import {
   words,
   wrapperEffects,
 } from './shellScan';
-import { repositoryRoot } from './shellWrites';
+import { ghRunsLocalGit } from './gitSessionProgram';
+import { configRunsProgram } from './shellScan';
+import {
+  findRepositoryRoot,
+  gitConfigOrigins,
+  gitDirectories,
+  gitHooksFolder,
+  gitRefusesImplicitBare,
+  isGitDirectory,
+  repositoryRoot,
+  type GitConfigOrigin,
+} from './shellWrites';
 import type { ToolContext } from './types';
 
 const MAX_FILES_PER_SESSION = 200;
@@ -35,6 +46,11 @@ interface SessionWrites {
   trees: Map<string, number>;
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
+  /**
+   * Each file's newest write that counts as this session's own: every write except git's own, made by a call of git
+   * parts that set no program (shellTools.ts). A later plain write neither clears nor outranks it.
+   */
+  counted: Map<string, number>;
   /** Some writes were forgotten, so any script run asks. */
   overflowed: boolean;
 }
@@ -44,6 +60,10 @@ export interface StoredSessionWrites {
   files: [string, number][];
   trees: [string, number][];
   hooks: [string, number][];
+  /** Absent in a record kept before it existed. */
+  counted?: [string, number][];
+  /** A record kept before `counted`: files whose latest write was git's own. */
+  plainConfig?: [string, number][];
   overflowed: boolean;
 }
 
@@ -102,8 +122,14 @@ function fromStored(value: unknown): SessionWrites | null {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
     hooks: new Map(hooks ?? []),
+    counted: new Map(entries(stored.counted ?? []) ?? []),
     overflowed: stored.overflowed === true || !files || !trees || !hooks,
   };
+  if (stored.counted === undefined) {
+    const plain = new Map(entries(stored.plainConfig ?? []) ?? []);
+    for (const [file, generation] of record.files)
+      if (plain.get(file) !== generation) record.counted.set(file, generation);
+  }
   for (const map of [record.files, record.trees, record.hooks])
     for (const value of map.values()) writes = Math.max(writes, value);
   return record;
@@ -132,7 +158,7 @@ async function sessionRecord(sessionId: string): Promise<SessionWrites | undefin
       try {
         return fromStored(await from.loadSessionWrites(sessionId));
       } catch {
-        return { files: new Map(), trees: new Map(), hooks: new Map(), overflowed: true };
+        return { files: new Map(), trees: new Map(), hooks: new Map(), counted: new Map(), overflowed: true };
       }
     }).finally(() => loading.delete(sessionId));
     loading.set(sessionId, pending);
@@ -149,12 +175,18 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       files: [...record.files],
       trees: [...record.trees],
       hooks: [...record.hooks],
+      counted: [...record.counted],
       overflowed: record.overflowed,
     })
   ).catch(() => undefined);
 }
 
-async function recordWrite(context: ToolContext, target: string, kind: 'files' | 'trees'): Promise<void> {
+async function recordWrite(
+  context: ToolContext,
+  target: string,
+  kind: 'files' | 'trees',
+  plain = false
+): Promise<void> {
   const id = context.sessionId;
   if (!id) return;
   const physical = await hostPhysicalTarget(target).catch(() => resolve(target));
@@ -164,6 +196,7 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
       files: new Map(),
       trees: new Map(),
       hooks: new Map(),
+      counted: new Map(),
       overflowed: evicted.has(id),
     }
   );
@@ -171,8 +204,14 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
   const paths = record[kind];
   paths.delete(physical);
   paths.set(physical, generation);
+  if (kind === 'files' && !plain) {
+    record.counted.delete(physical);
+    record.counted.set(physical, generation);
+  }
   if (paths.size > MAX_FILES_PER_SESSION) {
-    paths.delete(paths.keys().next().value as string);
+    const oldest = paths.keys().next().value as string;
+    paths.delete(oldest);
+    if (kind === 'files') record.counted.delete(oldest);
     record.overflowed = true;
   }
   const repository = /^(.*?)[\\/]\.(git|husky)([\\/]|$)/.exec(physical)?.[1];
@@ -186,8 +225,13 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
   await save(id, record);
 }
 
-export function recordSessionWrite(context: ToolContext, target: string): Promise<void> {
-  return recordWrite(context, target, 'files');
+/** `plain`: git itself wrote it, in a call that sets no program (see `SessionWrites.counted`). */
+export function recordSessionWrite(
+  context: ToolContext,
+  target: string,
+  options: { plain?: boolean } = {}
+): Promise<void> {
+  return recordWrite(context, target, 'files', options.plain === true);
 }
 
 /** A folder whose contents a command may have rewritten, so any file under it counts as written. */
@@ -358,8 +402,126 @@ export function gitRunsConfiguredProgram(commands: readonly { words: string }[])
   return null;
 }
 
+/** Variables naming a program git runs: an editor, pager, diff, proxy, ssh or askpass. */
+const GIT_PROGRAMS = [
+  'EDITOR',
+  'VISUAL',
+  'PAGER',
+  'SSH_ASKPASS',
+  'GIT_EDITOR',
+  'GIT_SEQUENCE_EDITOR',
+  'GIT_PAGER',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PROXY_COMMAND',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_ASKPASS',
+];
+
 /** Variables naming a folder git reads config or hooks from, a program it runs, or where it finds programs by name. */
-const GIT_READS = ['GIT_DIR', 'GIT_COMMON_DIR', 'XDG_CONFIG_HOME', 'EDITOR', 'VISUAL', 'PAGER', 'SSH_ASKPASS', 'PATH'];
+const GIT_READS = ['GIT_DIR', 'GIT_COMMON_DIR', 'XDG_CONFIG_HOME', 'PATH', 'HOME', ...GIT_PROGRAMS];
+
+/** A glob as a pattern over physical paths under `folder`: `*` and `?` stay within one path segment. */
+function globPattern(glob: string, folder: string): RegExp {
+  const source = resolve(folder, glob)
+    .split('')
+    .map(char => (char === '*' ? '[^/]*' : char === '?' ? '[^/]' : /[\\^$.|+(){}]/.test(char) ? `\\${char}` : char))
+    .join('');
+  return new RegExp(`^${source}$`);
+}
+
+/**
+ * The values each variable takes in the call, where every one is a literal: `S=./x.sh`, or `for S in a b *.sh`
+ * (a glob matched against `written`, the session's files). Null for a variable set any other way. A prefix assignment
+ * (`S=x cmd`) is not followed: bash expands the command's words before it applies.
+ */
+async function literalBindings(
+  root: Node,
+  written: Iterable<string>,
+  folder: string
+): Promise<Map<string, string[] | null>> {
+  const bindings = new Map<string, string[] | null>();
+  const merge = (name: string, values: string[] | null): void => {
+    const held = bindings.get(name);
+    bindings.set(name, held === null || values === null ? null : [...(held ?? []), ...values]);
+  };
+  const physicalFolder = await hostPhysicalTarget(folder).catch(() => folder);
+  const files = [...written];
+  const loops = new Set<number>();
+  for (const loop of root.descendantsOfType('for_statement')) {
+    if (!loop) continue;
+    loops.add(loop.startIndex);
+    const name = loop.childForFieldName('variable')?.text ?? '';
+    const words = loop.childrenForFieldName('value').filter((word): word is Node => word !== null);
+    let values: string[] | null = words.length > 0 ? [] : null;
+    for (const word of words) {
+      const value = unquote(word.text);
+      if (values === null || /[$`]/.test(value)) {
+        values = null;
+        break;
+      }
+      const glob = word.type === 'word' && /[*?[]/.test(value);
+      if (glob) {
+        const pattern = globPattern(value, physicalFolder);
+        values.push(...files.filter(file => pattern.test(file)));
+      } else values.push(value);
+    }
+    merge(name, values);
+  }
+  for (const { name, value, appends, prefixOf, startIndex } of scriptVariables(root).set) {
+    if (loops.has(startIndex) || prefixOf !== undefined) continue;
+    merge(name, typeof value === 'string' && !appends && !/[$`]/.test(value) ? [value] : null);
+  }
+  return bindings;
+}
+
+/**
+ * Where among an interpreter's leading options it is given inline code (`perl -pi -e`, `python3 -c`, `node -e`), else
+ * -1. Shells are read apart (their `-c` string is scanned as a script).
+ */
+function inlineCodeAt(name: string, args: readonly string[]): number {
+  const flag = /^python[\d.]*$/.test(name)
+    ? /^-[A-Za-z]*c$/
+    : /^(node|nodejs|bun)$/.test(name)
+      ? /^(-e|-p|-pe|--eval|--print)(=|$)/
+      : name === 'perl'
+        ? /^-[A-Za-z]*[eE]$/
+        : /^(ruby|lua|osascript)$/.test(name)
+          ? /^-[A-Za-z]*e$/
+          : name === 'php'
+            ? /^-r$/
+            : /^(pwsh|powershell)$/.test(name)
+              ? /^-(c|command)$/i
+              : null;
+  if (!flag) return -1;
+  for (let at = 0; at < args.length && args[at].startsWith('-'); at++) if (flag.test(args[at])) return at;
+  return -1;
+}
+
+/** At most this many spellings of one word, as variables with several values multiply. */
+const MAX_EXPANSIONS = 32;
+
+/** `text` with each `$NAME` or `${NAME}` replaced by the values `bindings` follows; none when any cannot be followed. */
+function expandBound(text: string, bindings: ReadonlyMap<string, string[] | null>): string[] {
+  if (text.includes('`') || text.includes('$(')) return [];
+  let spellings = [text];
+  for (;;) {
+    const reference = /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/.exec(spellings[0] ?? '');
+    if (!reference) break;
+    const values = bindings.get(reference[1] ?? reference[2] ?? '');
+    if (!values) return [];
+    spellings = spellings
+      .flatMap(spelling => values.map(value => spelling.replace(reference[0], value)))
+      .slice(0, MAX_EXPANSIONS);
+  }
+  return spellings.filter(spelling => !spelling.includes('$'));
+}
+
+/** `$PWD` or `${PWD}` leading a path: the folder the command runs in. */
+const PWD_PREFIX = /^(\$PWD|\$\{PWD\})(?=\/|$)/;
+
+/** Variables through which any program finds its programs or reads its config, by folder. */
+const REDIRECTING = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'GIT_DIR'];
 
 /**
  * Each value the script gives a GIT_READS variable anywhere, as an export reaches every git after it; null for one
@@ -386,6 +548,10 @@ export interface SessionScriptRun {
   names: string[];
   /** Repositories whose hooks or config this session wrote and the command runs git in. */
   hooks: [string, number][];
+  /** Those of `hooks` where the write landed in a hooks folder, so git there runs a hook this session wrote. */
+  hookWrites: string[];
+  /** Repositories where git reads a program-running setting from a config file this session wrote. */
+  configWrites: string[];
   /** True when some of the session's writes were forgotten, so the files may not be its own. */
   untracked: boolean;
   /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
@@ -400,18 +566,24 @@ export interface SessionScriptRun {
 export async function sessionScriptRun(
   command: string,
   startDirectory: string,
-  sessionId: string | undefined
+  sessionId: string | undefined,
+  ownWrites: readonly string[] = []
 ): Promise<SessionScriptRun | null> {
   const found: FoundRuns = new Map();
   const hooks = new Map<string, number>();
-  await scanScripts(command, startDirectory, sessionId, found, hooks);
-  if (found.size === 0 && hooks.size === 0) return null;
+  const hookWrites = new Set<string>();
+  const configWrites = new Map<string, number>();
+  const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
+  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites);
+  if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const runs = [...found.values()];
   return {
     names: [...new Set(runs.map(run => run.name))],
     hooks: [...hooks],
+    hookWrites: [...hookWrites],
+    configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
-    generation: [...runs.map(run => run.generation), ...hooks.values()].join(','),
+    generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
   };
 }
 
@@ -433,13 +605,93 @@ function operandFrom(from: string, path: string): string {
   return base && target ? posix.relative(base.linuxPath, target.linuxPath) : relative(from, path);
 }
 
-/** Adds what `command` runs to `found` and `hooks`; a nested `sh -c` string adds to the same maps. */
+/** What git reads from a folder: its repository, its config with origins, and the folders it may run hooks from. */
+interface GitPlace {
+  repository: string;
+  settings: GitConfigOrigin[] | null;
+  /** The resolved hooks folder (if any), the common dir's `hooks` read from disk, and `.husky`, as physical paths. */
+  hooksFolders: string[];
+  /** Whether git resolved the hooks folder. */
+  resolved: boolean;
+  /** The git dir and common dir, from git, else from the `.git` file and `commondir` on disk. */
+  gitDirs: string[];
+}
+
+/** The git dir and common dir of `repository` read from disk (`.git` folder or `gitdir:` file, then `commondir`). */
+async function diskGitDirs(repository: string): Promise<string[]> {
+  const dotGit = join(repository, '.git');
+  const info = await stat(dotGit).catch(() => null);
+  if (!info) return [];
+  let gitDir = dotGit;
+  if (info.isFile()) {
+    const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, 'utf8').catch(() => ''))?.[1]?.trim();
+    if (!pointer) return [];
+    gitDir = resolve(repository, pointer);
+  }
+  const common = (await readFile(join(gitDir, 'commondir'), 'utf8').catch(() => null))?.trim();
+  return [...new Set([gitDir, common ? resolve(gitDir, common) : gitDir])];
+}
+
+/**
+ * A bare git dir git finds searching up from `physical` before any folder holding `.git`; null when there is none, or
+ * when the shell's git refuses to find one by itself (commandLaunch.ts passes `safe.bareRepository=explicit`).
+ */
+async function bareGitDir(physical: string): Promise<string | null> {
+  const enclosing = await findRepositoryRoot(physical);
+  for (let current = physical; current !== enclosing; current = dirname(current)) {
+    if (await isGitDirectory(current)) return (await gitRefusesImplicitBare(current)) ? null : current;
+    if (dirname(current) === current) return null;
+  }
+  return null;
+}
+
+async function gitPlace(physical: string): Promise<GitPlace> {
+  const bare = await bareGitDir(physical);
+  if (bare !== null) {
+    const settings = await gitConfigOrigins(physical, bare);
+    // A `core.hooksPath` in a bare repository is not placed here; any write under its git dir counts instead.
+    const placed = settings !== null && !settings.some(setting => setting.key === 'core.hookspath');
+    return {
+      repository: bare,
+      settings,
+      hooksFolders: [join(bare, 'hooks')],
+      resolved: placed,
+      gitDirs: [bare],
+    };
+  }
+  const repository = await repositoryRoot(physical);
+  const settings = await gitConfigOrigins(physical);
+  const resolvedFolder = await gitHooksFolder(physical, settings);
+  const gitDirs = (await gitDirectories(physical))?.filter(Boolean) ?? [];
+  const onDisk = await diskGitDirs(repository);
+  const dirs = [...new Set([...gitDirs, ...onDisk])];
+  const common = onDisk.at(-1) ?? gitDirs.at(-1);
+  const folders = [
+    ...(resolvedFolder === null ? [] : [resolvedFolder]),
+    ...(common === undefined ? [] : [join(common, 'hooks')]),
+    join(repository, '.git', 'hooks'),
+    join(repository, '.husky'),
+  ];
+  const physicalOf = (path: string): Promise<string> => hostPhysicalTarget(path).catch(() => path);
+  return {
+    repository,
+    settings,
+    hooksFolders: [...new Set(await Promise.all(folders.map(physicalOf)))],
+    resolved: resolvedFolder !== null,
+    gitDirs: [...new Set(await Promise.all(dirs.map(physicalOf)))],
+  };
+}
+
+/** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
   startDirectory: string,
   sessionId: string | undefined,
   found: FoundRuns,
-  hooks: Map<string, number>
+  hooks: Map<string, number>,
+  ownWrites: ReadonlySet<string>,
+  hookWrites: Set<string>,
+  configWrites: Map<string, number>
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
@@ -455,6 +707,7 @@ async function scanScripts(
   const { home } = await shellHome(startDirectory);
   let cwd = startDirectory;
   const gitAssigned = gitAssignments(tree.rootNode);
+  const bindings = await literalBindings(tree.rootNode, written.keys(), startDirectory);
 
   const newestWrite = (): number | '*' => {
     let newest: number | undefined;
@@ -473,13 +726,27 @@ async function scanScripts(
   };
 
   // Also resolved from the starting folder, since a `cd` inside a subshell is not undone here.
-  const consider = async (raw: string, directory: string, exact = false): Promise<void> => {
-    const text = expandHome(unquote(raw), home);
-    if (!text || text.includes('$') || text.includes('`')) return;
+  /**
+   * `skip`: files a candidate may not be, here the files this same call writes. `program`: the word is the program a
+   * part runs or an interpreter's script, so a variable in it is followed to the literal values the call gives it.
+   */
+  const consider = async (
+    raw: string,
+    directory: string,
+    exact = false,
+    skip: ReadonlySet<string> = new Set(),
+    program = false
+  ): Promise<void> => {
+    const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
+    if (!text) return;
+    if (text.includes('$') || text.includes('`')) {
+      if (program) for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip);
+      return;
+    }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
-        if (found.has(physical)) continue;
+        if (found.has(physical) || skip.has(physical)) continue;
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
@@ -572,12 +839,109 @@ async function scanScripts(
       .map(child => child?.childForFieldName('destination')?.text ?? '');
   };
 
+  /** The newest write still recorded, for a check that counts writes the record may have forgotten. */
+  const anyWrite = (): number => {
+    const newest = newestWrite();
+    return newest === '*' ? 0 : newest;
+  };
+
+  /** What git reads from a folder, resolved once per repository for this check. */
+  const places = new Map<string, Promise<GitPlace>>();
+  const placeOf = (physical: string): Promise<GitPlace> => {
+    let place = places.get(physical);
+    if (!place) places.set(physical, (place = gitPlace(physical)));
+    return place;
+  };
+
+  /**
+   * The newest session write that may be a hook git runs from `place`: a file at or under one of its hooks folders,
+   * or a rewritten folder at, under or above one. When git could not resolve the folder, any write under the
+   * repository's git dir; when the record forgot writes, any hooks folder that holds a hook. Null for none.
+   */
+  const hooksFolderWrite = async (place: GitPlace): Promise<[string, number] | null> => {
+    const { repository, hooksFolders, resolved, gitDirs } = place;
+    if (overflowed) {
+      for (const folder of hooksFolders) {
+        const names = await readdir(folder).catch(() => []);
+        if (names.some(name => !name.endsWith('.sample'))) return [repository, anyWrite()];
+      }
+    }
+    // Outside a repository there is no git dir to fall back on.
+    const inGitDir = (path: string): boolean => gitDirs.some(dir => isWithin(dir, path));
+    let newest = 0;
+    for (const [path, generation] of written) {
+      if (hooksFolders.some(folder => isWithin(folder, path)) || (!resolved && inGitDir(path))) {
+        newest = Math.max(newest, generation);
+      }
+    }
+    for (const [tree, generation] of trees) {
+      const holds = hooksFolders.some(folder => isWithin(folder, tree) || isWithin(tree, folder));
+      if (holds || (!resolved && inGitDir(tree))) newest = Math.max(newest, generation);
+    }
+    return newest > 0 ? [repository, newest] : null;
+  };
+
+  /** The session's write of config file `file` that counts as its own (not git's plain write), else 0. */
+  const configWrite = async (file: string): Promise<number> => {
+    const physical = await hostPhysicalTarget(file).catch(() => file);
+    let newest = record?.counted.get(physical) ?? 0;
+    for (const [tree, treeGeneration] of trees) if (isWithin(tree, physical)) newest = Math.max(newest, treeGeneration);
+    return newest;
+  };
+
+  /**
+   * The newest session write of a config file a program-running setting git reads from `place` comes from. When git
+   * cannot list its config, any counted write of the repository's own config files; when the record forgot writes,
+   * any program setting from a file in the repository or its git dir.
+   */
+  const configFileWrite = async (place: GitPlace): Promise<[string, number] | null> => {
+    const { repository, settings, gitDirs } = place;
+    if (settings === null) {
+      let newest = 0;
+      for (const dir of gitDirs) {
+        for (const file of ['config', 'config.worktree']) newest = Math.max(newest, await configWrite(join(dir, file)));
+      }
+      return newest > 0 || overflowed ? [repository, newest || anyWrite()] : null;
+    }
+    const files = new Set(
+      settings.flatMap(({ key, value, file }) =>
+        file !== null && configRunsProgram(key, value ?? undefined) ? [file] : []
+      )
+    );
+    if (overflowed) {
+      for (const file of files) {
+        if (isWithin(repository, file) || gitDirs.some(dir => isWithin(dir, file))) return [repository, anyWrite()];
+      }
+    }
+    let newest = 0;
+    for (const file of files) newest = Math.max(newest, await configWrite(file));
+    return newest > 0 ? [repository, newest] : null;
+  };
+
+  /**
+   * Repositories git run from `directories` would run code in that this session may have supplied. A possible hook
+   * write (`hooksFolderWrite`) also lands in `hookWrites`, and a written config file a program setting comes from
+   * (`configFileWrite`) in `configWrites`. The wider floor, any write the session recorded under a `.git` or `.husky`
+   * folder or over a repository (`recordWrite`), includes git's own writes to its config, so it only names the
+   * repository.
+   */
   const gitHooks = async (directories: string[]): Promise<void> => {
+    const add = (target: Map<string, number>, [repository, generation]: [string, number]): void => {
+      target.set(repository, Math.max(target.get(repository) ?? 0, generation));
+    };
     for (const directory of directories) {
       const physical = await hostPhysicalTarget(directory).catch(() => directory);
       for (const [repository, generation] of record?.hooks ?? []) {
-        if (isWithin(repository, physical)) hooks.set(repository, generation);
+        if (isWithin(repository, physical)) add(hooks, [repository, generation]);
       }
+      const place = await placeOf(physical);
+      const folderWrite = await hooksFolderWrite(place);
+      if (folderWrite) {
+        add(hooks, folderWrite);
+        hookWrites.add(folderWrite[0]);
+      }
+      const fileWrite = await configFileWrite(place);
+      if (fileWrite) add(configWrites, fileWrite);
     }
   };
 
@@ -589,6 +953,13 @@ async function scanScripts(
     await gitHooks(folders);
     for (const value of leadingOptionValues(args, ['-c'])) {
       for (const path of pathsIn(value)) await consider(path, directory);
+    }
+    // `rebase -x CMD` runs CMD after each commit it replays, and `bisect run CMD...` at each step.
+    const runCommands = args.includes('rebase') ? optionValues(args, ['-x', '--exec']) : [];
+    const bisect = args.indexOf('bisect');
+    if (bisect !== -1 && args[bisect + 1] === 'run') runCommands.push(args.slice(bisect + 2).join(' '));
+    for (const runCommand of runCommands) {
+      await scanScripts(runCommand, directory, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -604,7 +975,7 @@ async function scanScripts(
       for (const config of assigned('XDG_CONFIG_HOME')) {
         await considerFolder(config === null ? '$XDG_CONFIG_HOME' : posix.join(config, 'git'), folder);
       }
-      for (const program of ['EDITOR', 'VISUAL', 'PAGER', 'SSH_ASKPASS'].flatMap(assigned)) {
+      for (const program of GIT_PROGRAMS.flatMap(assigned)) {
         for (const path of pathsIn(program ?? '')) await consider(path, folder);
       }
       for (const value of assigned('PATH')) {
@@ -618,7 +989,7 @@ async function scanScripts(
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
-    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks);
+    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // `env -C DIR` runs the command from DIR.
     const from = wrapperEffects(words(node)).folders.reduce(
@@ -631,12 +1002,14 @@ async function scanScripts(
     if (executable === undefined) return;
     const program = basename(executable);
     if (!wrapped && (program === 'cd' || program === 'pushd')) {
-      const target = expandHome(args.find(arg => !arg.startsWith('-')) ?? '', home);
-      if (target && !target.includes('$')) cwd = resolveOperand(cwd, target);
+      const spelled = expandHome(unquote(args.find(arg => !arg.startsWith('-')) ?? ''), home).replace(PWD_PREFIX, '.');
+      const [target, ...others] = spelled.includes('$') ? expandBound(spelled, bindings) : [spelled];
+      if (target && others.length === 0) cwd = resolveOperand(cwd, target);
       return;
     }
     const name = programName(executable);
     if (name === 'git') await visitGit(words(node).map(wordValue).slice(start), from);
+    if (name === 'gh' && ghRunsLocalGit(args)) await gitHooks([from]);
     if (name === 'find') {
       for (const run of findActions(words(node).slice(start + 1)).runs) {
         const command = run.map(wordValue);
@@ -644,7 +1017,8 @@ async function scanScripts(
         if (programName(command[at] ?? '') === 'git') await visitGit(command.slice(at), from);
       }
     }
-    if (executable.includes('/') || launched) await consider(executable, from);
+    if (executable.includes('/') || launched || /^["']?\$/.test(executable))
+      await consider(executable, from, false, new Set(), true);
     const module = /^python[\d.]*$/.test(name) ? leadingOptionValues(args, ['-m'])[0] : undefined;
     const runner = module ?? name;
     if (CONFIGURED_RUNNERS.has(runner) || args.some(arg => CONFIGURED_RUNNERS.has(arg))) {
@@ -657,9 +1031,22 @@ async function scanScripts(
     const runs = !TEST_RUNNERS.has(runner) && (wrapped || piped || INTERPRETER.test(name));
     // A launcher's own tool (`npx prettier src.ts`) only reads its operands; an interpreter runs them.
     const operands = wrapped ? tokens : args;
+    // A `-c` string is also scanned as a script below; the files this call writes, which it names as targets, are not runs.
+    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
+    const inlineScript = inline === -1 ? undefined : args[inline + 1];
+    // Given inline code, an interpreter reads its other operands as data; the code itself is checked as before.
+    const code = inline !== -1 ? inline : inlineCodeAt(name, args);
+    const body = code === -1 ? undefined : args[code].includes('=') ? args[code] : args[code + 1];
     if (runs) {
+      // An interpreter's script is its first operand.
+      const script = INTERPRETER.test(name) && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
-      for (const word of operands) for (const path of pathsIn(word)) await consider(path, from);
+      for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
+        // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
+        const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
+        for (const path of pathsIn(word)) await consider(path, from, false, skip);
+      }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
     if (runs || PROJECT_FILES.has(name)) {
@@ -668,10 +1055,8 @@ async function scanScripts(
         for (const path of pathsIn(child.childForFieldName('value')?.text ?? '')) await consider(path, from);
       }
     }
-    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
-    if (inline !== -1 && args[inline + 1] !== undefined) {
-      await scanScripts(args[inline + 1], cwd, sessionId, found, hooks);
-    }
+    if (inlineScript !== undefined)
+      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];
@@ -712,6 +1097,16 @@ async function scanScripts(
   };
 
   try {
+    // A variable pointed into a folder or file this session wrote hands what it holds to every program after it.
+    for (const variable of REDIRECTING) {
+      for (const value of gitAssigned.get(variable) ?? []) {
+        const entries =
+          variable !== 'PATH' || value === null
+            ? [value ?? `$${variable}`]
+            : value.split(':').filter(entry => !/^\$(PATH|\{PATH\})$/.test(entry));
+        for (const entry of entries) await considerFolder(entry || '.', startDirectory, variable === 'PATH');
+      }
+    }
     await visit(tree.rootNode, false);
   } finally {
     tree.delete();

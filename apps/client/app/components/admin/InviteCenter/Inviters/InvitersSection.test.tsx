@@ -23,9 +23,15 @@ vi.mock('../../shared/UserSelector', () => ({
   ),
 }));
 vi.mock('../shared/GrantPackageSelect', () => ({
-  default: ({ onChange, testId }: { onChange: (id: string | null) => void; testId: string }) => (
-    <button data-testid={testId} onClick={() => onChange('pk1')} />
-  ),
+  default: ({
+    onChange,
+    testId,
+    required,
+  }: {
+    onChange: (id: string | null) => void;
+    testId: string;
+    required?: boolean;
+  }) => <button data-testid={testId} data-required={required ? 'true' : undefined} onClick={() => onChange('pk1')} />,
   useSelectedGrantPackage: () => ({ inviterDefaultPendingCap: 5 }),
 }));
 
@@ -97,6 +103,7 @@ describe('InvitersSection', () => {
     render(<InvitersSection />);
     expect(screen.getByTestId('inviters-assign-btn')).toBeDisabled();
     fireEvent.click(screen.getByTestId('user-selector-autocomplete'));
+    expect(screen.getByTestId('inviters-assign-package-select')).toHaveAttribute('data-required', 'true');
     fireEvent.click(screen.getByTestId('inviters-assign-package-select'));
     fireEvent.change(screen.getByTestId('inviters-assign-cap-input'), { target: { value: '7' } });
     fireEvent.click(screen.getByTestId('inviters-assign-btn'));

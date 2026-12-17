@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { serializeListing, submitRateLimits } from '@bike4mind/server-utils/skillMarket/market';
 import { submitNewVersion } from '@server/skillMarket/author';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const bodySchema = z.object({
   tags: z.array(z.string()).optional(),
@@ -21,7 +22,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .use(...submitRateLimits())
   .post(async (req, res) => {
     const input = bodySchema.parse(req.body ?? {});
-    const { listing, version } = await submitNewVersion(req.user!, String(req.query.id), input, req.logger);
+    const { listing, version } = await submitNewVersion(req.user!, String(req.query.id), input, req.logger, {
+      exposureCeiling: requestExposureCeiling(req),
+    });
     res.status(201).json({ listing: serializeListing(listing, { privileged: true }), version });
   });
 

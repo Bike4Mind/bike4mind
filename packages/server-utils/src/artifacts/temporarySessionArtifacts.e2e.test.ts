@@ -35,8 +35,26 @@ const create = (title: string, sessionId?: string) =>
     { assertSourceRefsAccessible: async () => undefined, db }
   );
 
+// This suite is about which rows the list returns, not their live or source state.
+const rowStateStubs = {
+  liveState: { listLivePublications: async () => [], findLiveStates: async () => new Map() },
+  sources: {
+    findSessionNames: async () => new Map<string, string | null>(),
+    findProjectNames: async () => new Map<string, string | null>(),
+  },
+  library: {
+    listLibrary: async () => ({ rows: [], total: 0 }),
+    countArtifactsByType: async () => ({}),
+  },
+};
+
 const listTitles = async (params: Record<string, unknown>) =>
-  (await artifactService.list(OWNER, params as Parameters<typeof artifactService.list>[1], { db })).artifacts
+  (
+    await artifactService.list(OWNER, params as Parameters<typeof artifactService.list>[1], {
+      db,
+      ...rowStateStubs,
+    })
+  ).artifacts
     .map(a => a.title)
     .sort();
 

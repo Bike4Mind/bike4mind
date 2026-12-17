@@ -1709,6 +1709,25 @@ describe('PUT /api/users/:id/update - admin audit trail', () => {
       );
     });
 
+    it("hands the suspension's reason category to the shadow detection grading", async () => {
+      mockUserFindById.mockReturnValue(target({ isBanned: false }));
+      mockAdminUpdateUser.mockResolvedValue({
+        user: target({ isBanned: true, suspensionReasonCategory: 'multiple_accounts' }),
+        creditAdjustment: undefined,
+      });
+      const { promise } = run({
+        user: ADMIN,
+        userId: 'other-user',
+        body: { isBanned: true, statusChangeReason: STATUS_REASON, suspensionReasonCategory: 'multiple_accounts' },
+      });
+      await promise;
+
+      expect(mockGradeDetections).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ isSuspended: true, category: 'multiple_accounts' }),
+        expect.anything()
+      );
+    });
+
     it('marks a reinstatement flagged as an undo so grading removes the suspension grades', async () => {
       mockUserFindById.mockReturnValue(target({ isBanned: true }));
       mockAdminUpdateUser.mockResolvedValue({ user: target({ isBanned: false }), creditAdjustment: undefined });

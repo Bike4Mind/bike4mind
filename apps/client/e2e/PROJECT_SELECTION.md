@@ -12,6 +12,7 @@ Examples (before automatic setup dependencies):
 | `app/components/Project/Card.tsx` | notebook, projects, prompts, unauthenticated |
 | `e2e/teams-checkout.spec.ts` | notebook, prompts, teams, unauthenticated |
 | `e2e/free-tier-limits.spec.ts` | credits, notebook, prompts, unauthenticated |
+| `e2e/share.spec.ts` | notebook, prompts, share, unauthenticated |
 | shared layout, auth, API, routes, fixtures, helpers, manifests, lockfile, unknown path | full PR-eligible set |
 | `e2e:full` label | full PR-eligible set |
 

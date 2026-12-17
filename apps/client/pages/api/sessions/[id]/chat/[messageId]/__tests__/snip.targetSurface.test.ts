@@ -60,7 +60,7 @@ describe('POST /api/sessions/[id]/chat/[messageId]/snip - targetSurface', () => 
   beforeEach(() => {
     vi.clearAllMocks();
     h.snipSession.mockResolvedValue({ id: 'snip-1', name: 'Snip' });
-    h.getRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    h.getRequestEntitlements.mockResolvedValue(['acme:pro']);
   });
 
   it('inherits when the body names no target', async () => {
@@ -78,7 +78,7 @@ describe('POST /api/sessions/[id]/chat/[messageId]/snip - targetSurface', () => 
 
     const [, params, adapters] = h.snipSession.mock.calls[0];
     expect(params).toEqual({ sessionId: 'session-1', messageId: 'm1', targetSurface: null });
-    await expect(adapters.resolveSurfaceAccess()).resolves.toMatchObject({ entitlements: ['optihashi:pro'] });
+    await expect(adapters.resolveSurfaceAccess()).resolves.toMatchObject({ entitlements: ['acme:pro'] });
   });
 
   // Fork, snip and clone are the only callers of the copy-aware resolver. Without the grant table a

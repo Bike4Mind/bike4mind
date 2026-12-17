@@ -5,6 +5,7 @@ import {
   CommentPolicySchema,
   EMBED_ORIGINS_MAX,
   PublishTagsSchema,
+  ShareImageUrlSchema,
   ApiKeyScope,
 } from '@bike4mind/common';
 import {
@@ -19,7 +20,7 @@ import { publicationCredential } from '@server/publish/publicationCredential';
 /**
  * /api/publish/artifacts/[id] - manage one published artifact by its publicId.
  *   GET    -> management metadata (owner/admin) or public display fields
- *   PATCH  -> update title/description/visibility/commentPolicy (owner/admin)
+ *   PATCH  -> update title/description/shareImageUrl/visibility/commentPolicy (owner/admin)
  *   DELETE -> soft-delete / archive (owner/admin)
  */
 
@@ -52,6 +53,8 @@ const AccessGatePatchSchema = z.union([
 const PatchSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   description: z.string().max(1000).optional(),
+  // `null` clears it, falling back to the deploy default image.
+  shareImageUrl: ShareImageUrlSchema.nullable().optional(),
   // Full replace, not a merge: `[]` clears every tag. A merge semantics would leave no way to
   // REMOVE a tag through the API, which is half of the CRUD the owner needs.
   tags: PublishTagsSchema.optional(),

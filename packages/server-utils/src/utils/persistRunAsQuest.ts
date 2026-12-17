@@ -15,7 +15,7 @@
  */
 import { agentExecutionRepository, Quest } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
-import { materializePromptMetaSession, type PromptMeta } from '@bike4mind/common';
+import { materializePromptMetaSession, type PromptMeta, type UiSideEffect } from '@bike4mind/common';
 import { createAgentToolEchoMarker, persistedExecutionSteps } from './markAgentToolEchoes';
 import { persistAgentArtifacts } from './persistAgentArtifacts';
 
@@ -55,7 +55,8 @@ export async function persistRunAsQuest(
   retrieval?: PromptMeta['retrieval']
 ): Promise<void> {
   const images = generatedImages?.length ? generatedImages : undefined;
-  const sideEffects = uiSideEffects?.length ? uiSideEffects : undefined;
+  // Tools emit these as untyped sentinels; ToolBuilder trusts the same shape when it accretes them on chat quests.
+  const sideEffects = uiSideEffects?.length ? (uiSideEffects as UiSideEffect[]) : undefined;
   try {
     const execution = await agentExecutionRepository.findById(executionId);
     if (!execution) {
@@ -109,7 +110,7 @@ export async function persistRunAsQuest(
         // Quest from their own Lambdas via addImagesByAgentExecutionId - aren't clobbered.
         ...(images ? { $addToSet: { images: { $each: images } } } : {}),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     // Bound (not discarded) so the artifact write below can link rows to the Quest.
     let questDoc = updated;

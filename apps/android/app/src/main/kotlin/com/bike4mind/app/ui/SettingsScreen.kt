@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -58,43 +61,140 @@ import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.account.AccountCallError
 import com.bike4mind.kit.account.AccountDeletionController
+import com.bike4mind.kit.account.AccountProfile
+import com.bike4mind.kit.account.SettingsState
+import com.bike4mind.kit.briefs.BusyBlockBriefState
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.credits.CreditsState
 import com.bike4mind.kit.push.NotificationCategory
+import com.bike4mind.kit.voice.VoiceCatalog
+import java.math.BigDecimal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.settings(viewModelScope).also { it.load() }
     val credits = graph.credits(viewModelScope).also { it.load() }
     val busyBlocks = graph.busyBlockBrief(viewModelScope).also { it.load() }
+    val voiceCatalog = graph.voiceCatalog
+    val voices = graph.voicePicker().also { picker -> viewModelScope.launch { picker.load() } }
+
+    override fun onCleared() {
+        // viewModelScope is already cancelled, and a sample may still be playing.
+        CoroutineScope(Dispatchers.Main.immediate).launch(NonCancellable) { voices.stopSample() }
+    }
+}
+
+/**
+ * Settings wired to the app: the ViewModel, the calendar permission, the system settings pages and sign-out. The
+ * screen itself is [SettingsScreen].
+ */
+@Composable
+fun SettingsRoute(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Unit) {
+    val model = viewModel { SettingsViewModel(graph) }
+    val state by model.controller.state.collectAsStateWithLifecycle()
+    val credits by model.credits.state.collectAsStateWithLifecycle()
+    val busyBlocks by model.busyBlocks.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var systemAllows by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        model.busyBlocks.setEnabled(true, accessGranted = granted)
+    }
+
+    // Read here so the route recomposes, and offersVoices is re-read, whenever the catalog state changes.
+    val catalogState by model.voiceCatalog.state.collectAsStateWithLifecycle()
+    val voiceSelection by model.voiceCatalog.selection.collectAsStateWithLifecycle()
+    val playingSampleId by model.voices.playingSampleId.collectAsStateWithLifecycle()
+    val offersVoices = catalogState.let { model.voiceCatalog.offersVoices }
+    var pickingVoice by rememberSaveable { mutableStateOf(false) }
+    if (pickingVoice) {
+        val catalog = catalogState
+        VoicePickerDialog(
+            state = VoicePickerUiState(
+                voices = (catalog as? VoiceCatalog.State.Loaded)?.voices.orEmpty(),
+                selectedId = voiceSelection?.id,
+                playingSampleId = playingSampleId,
+                loading = catalog == VoiceCatalog.State.Idle || catalog == VoiceCatalog.State.Loading,
+                empty = catalog is VoiceCatalog.State.Failed || (catalog is VoiceCatalog.State.Loaded && catalog.voices.isEmpty()),
+            ),
+            onSelect = { voice -> scope.launch { model.voices.select(voice) } },
+            onToggleSample = { voice -> scope.launch { model.voices.toggleSample(voice) } },
+            onDismiss = {
+                pickingVoice = false
+                scope.launch { model.voices.stopSample() }
+            },
+        )
+    }
+
+    SettingsScreen(
+        state = state,
+        credits = credits,
+        busyBlocks = busyBlocks,
+        systemAllowsNotifications = systemAllows,
+        serverUrl = graph.environment.baseUrl,
+        offersVoices = offersVoices,
+        voiceName = voiceSelection?.name,
+        onBack = onBack,
+        onRetryLoad = model.controller::load,
+        onCategoryChange = model.controller::setEnabled,
+        onRetryCredits = model.credits::load,
+        onOpenSystemNotifications = {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+            )
+        },
+        onBusyBlocksChange = { on ->
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+            if (!on || granted) {
+                model.busyBlocks.setEnabled(on, accessGranted = granted)
+            } else {
+                // Read by CalendarBusyBlockReader.access(): once asked, a missing grant means denied, not undecided.
+                graph.busyBlockPermissions.markRequested()
+                calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+            }
+        },
+        onOpenAppSettings = {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        },
+        onSignOut = { scope.launch { graph.signOut() } },
+        onDeleteAccount = onDeleteAccount,
+        onPickVoice = { pickingVoice = true },
+    )
+
+    // Coming back from the system settings page re-reads whether notifications are allowed.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        systemAllows = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
 }
 
 /** The profile header, a switch per push category, sign out and the way to account deletion. Twin of apps/ios SettingsView. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Unit) {
-    val model = viewModel { SettingsViewModel(graph) }
-    val state by model.controller.state.collectAsStateWithLifecycle()
-    val credits by model.credits.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var systemAllows by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
-    val busyBlocks by model.busyBlocks.state.collectAsStateWithLifecycle()
-    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        model.busyBlocks.setEnabled(true, accessGranted = granted)
-    }
-    val toggleBusyBlocks: (Boolean) -> Unit = { on ->
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-        if (!on || granted) {
-            model.busyBlocks.setEnabled(on, accessGranted = granted)
-        } else {
-            // Read by CalendarBusyBlockReader.access(): once asked, a missing grant means denied, not undecided.
-            graph.busyBlockPermissions.markRequested()
-            calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-        }
-    }
-
+fun SettingsScreen(
+    state: SettingsState,
+    credits: CreditsState,
+    busyBlocks: BusyBlockBriefState,
+    systemAllowsNotifications: Boolean,
+    serverUrl: String,
+    offersVoices: Boolean,
+    voiceName: String?,
+    onBack: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onCategoryChange: (NotificationCategory, Boolean) -> Unit,
+    onRetryCredits: () -> Unit,
+    onOpenSystemNotifications: () -> Unit,
+    onBusyBlocksChange: (Boolean) -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteAccount: () -> Unit,
+    onPickVoice: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(stringResource(R.string.settings_title)) },
@@ -121,7 +221,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
-                    if (error != null) TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
+                    if (error != null) TextButton(onClick = onRetryLoad) { Text(stringResource(R.string.action_try_again)) }
                 }
             }
 
@@ -134,32 +234,20 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     modifier = Modifier.padding(horizontal = Spacing.m),
                 )
             }
-            if (!systemAllows) {
+            if (!systemAllowsNotifications) {
                 item {
                     SettingsActionRow(
                         headline = { Text(stringResource(R.string.settings_notifications_off)) },
                         supporting = { Text(stringResource(R.string.settings_notifications_open_system)) },
                         actionLabel = stringResource(R.string.settings_notifications_open_system_action),
                         tag = "settings-notifications-system-btn",
-                    ) {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                        )
-                    }
+                        onClick = onOpenSystemNotifications,
+                    )
                 }
             }
-            if (showsBusyBlockBrief(systemAllows, busyBlocks)) {
+            if (showsBusyBlockBrief(systemAllowsNotifications, busyBlocks)) {
                 item {
-                    BusyBlockBriefSection(
-                        state = busyBlocks,
-                        onToggle = toggleBusyBlocks,
-                        onOpenSettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                            )
-                        },
-                    )
+                    BusyBlockBriefSection(state = busyBlocks, onToggle = onBusyBlocksChange, onOpenSettings = onOpenAppSettings)
                 }
             }
             item(key = "save-error") {
@@ -179,7 +267,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     trailingContent = {
                         Switch(
                             checked = state.isEnabled(category),
-                            onCheckedChange = { model.controller.setEnabled(category, it) },
+                            onCheckedChange = { onCategoryChange(category, it) },
                             enabled = state.profile != null,
                             modifier = Modifier.testTag("settings-notification-${category.wire}-switch"),
                         )
@@ -187,15 +275,28 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                 )
             }
 
+            if (offersVoices) {
+                item(key = "voice") {
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.voice_picker_title)) },
+                        supporting = { Text(voiceName ?: stringResource(R.string.voice_picker_device)) },
+                        actionLabel = stringResource(R.string.voice_picker_change),
+                        tag = "settings-voice-btn",
+                        onClick = onPickVoice,
+                    )
+                }
+            }
+
             item { SectionHeader(stringResource(R.string.settings_account)) }
-            item { CreditsRow(credits, onRetry = model.credits::load) }
+            item { CreditsRow(credits, onRetry = onRetryCredits) }
             item {
                 SettingsActionRow(
                     headline = { Text(stringResource(R.string.settings_sign_out)) },
-                    supporting = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
+                    supporting = { Text(stringResource(R.string.settings_server, serverUrl)) },
                     actionLabel = stringResource(R.string.settings_sign_out_action),
                     tag = "settings-signout-btn",
-                ) { scope.launch { graph.signOut() } }
+                    onClick = onSignOut,
+                )
             }
             item { HorizontalDivider() }
             item {
@@ -209,11 +310,6 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             }
         }
     }
-
-    // Coming back from the system settings page re-reads whether notifications are allowed.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        systemAllows = NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
 }
 
 /** A settings row that runs an action: TalkBack reads it as a button and announces [actionLabel] as what a double tap does. */
@@ -223,12 +319,13 @@ internal fun SettingsActionRow(
     supporting: @Composable () -> Unit,
     actionLabel: String,
     tag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     ListItem(
         headlineContent = headline,
         supportingContent = supporting,
-        modifier = Modifier.clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick).testTag(tag),
+        modifier = modifier.clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick).testTag(tag),
     )
 }
 
@@ -323,3 +420,70 @@ internal fun accountErrorText(error: AccountCallError): String = stringResource(
 )
 
 private val AVATAR_SIZE = 56.dp
+
+private val PREVIEW_PROFILE = AccountProfile(
+    displayName = "Ada Lovelace",
+    email = "ada@example.com",
+    pushPreferences = mapOf(NotificationCategory.CHAT_COMPLETED to false),
+)
+
+@Composable
+private fun SettingsPreview(
+    state: SettingsState,
+    credits: CreditsState,
+    systemAllowsNotifications: Boolean = true,
+    busyBlocks: BusyBlockBriefState = BusyBlockBriefState(isLoaded = true),
+    offersVoices: Boolean = false,
+) {
+    B4MTheme {
+        SettingsScreen(
+            state = state,
+            credits = credits,
+            busyBlocks = busyBlocks,
+            systemAllowsNotifications = systemAllowsNotifications,
+            serverUrl = "https://app.example.com",
+            offersVoices = offersVoices,
+            voiceName = null,
+            onBack = {},
+            onRetryLoad = {},
+            onCategoryChange = { _, _ -> },
+            onRetryCredits = {},
+            onOpenSystemNotifications = {},
+            onBusyBlocksChange = {},
+            onOpenAppSettings = {},
+            onSignOut = {},
+            onDeleteAccount = {},
+            onPickVoice = {},
+        )
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsLoadedPreview() {
+    SettingsPreview(
+        state = SettingsState(loading = false, profile = PREVIEW_PROFILE),
+        credits = CreditsState(loading = false, balance = BigDecimal("1250.5")),
+        busyBlocks = BusyBlockBriefState(isEnabled = true, isLoaded = true),
+        offersVoices = true,
+    )
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsLoadingPreview() {
+    SettingsPreview(state = SettingsState(), credits = CreditsState(), busyBlocks = BusyBlockBriefState())
+}
+
+@Preview(name = "Errors", showBackground = true)
+@Preview(name = "Errors, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsErrorPreview() {
+    SettingsPreview(
+        state = SettingsState(loading = false, loadError = AccountCallError.OFFLINE),
+        credits = CreditsState(loading = false, error = AccountCallError.SERVER),
+        systemAllowsNotifications = false,
+    )
+}

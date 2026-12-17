@@ -75,6 +75,16 @@ describe('agentExecutor toolDeps wiring', () => {
     expect(source).toMatch(/nodeDefaults: \{[^}]*adminRoleWithheld: execution\.adminRoleWithheld,/);
   });
 
+  // A child reloads its session, so a child row without the flag would regain the user's integrations.
+  it('carries run isolation to every child row', () => {
+    const baseFieldsAt = source.indexOf('const baseFields = {');
+    expect(baseFieldsAt).toBeGreaterThan(-1);
+    expect(source.slice(baseFieldsAt, source.indexOf('};', baseFieldsAt))).toContain(
+      '...(execution.disableUserIntegrations && { disableUserIntegrations: true }),'
+    );
+    expect(source).toMatch(/nodeDefaults: \{[^}]*disableUserIntegrations: execution\.disableUserIntegrations,/);
+  });
+
   it('carries the connected app to every child row', () => {
     const baseFieldsAt = source.indexOf('const baseFields = {');
     expect(baseFieldsAt).toBeGreaterThan(-1);

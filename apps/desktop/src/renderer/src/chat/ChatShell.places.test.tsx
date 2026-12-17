@@ -58,6 +58,7 @@ let listed: ChatSessionSummary[] = SESSIONS;
 let openNotice: ((event: { sessionId: string; rootId: string }) => void) | null = null;
 let statusSnapshot: ChatSessionStatusEvent[] = [];
 let pushStatus: ((event: ChatSessionStatusEvent) => void) | null = null;
+let viewedSessions: string[] = [];
 let createSession: Mock<(request?: { mode?: string }) => Promise<{ session: ChatSessionSummary }>>;
 
 /**
@@ -86,6 +87,7 @@ beforeEach(() => {
   openNotice = null;
   statusSnapshot = [];
   pushStatus = null;
+  viewedSessions = [];
   createSession = vi.fn(async (request?: { mode?: string }) => ({
     session: summary('s-new', 'New chat', request?.mode === 'studio' ? 'studio' : 'chat', 59),
   }));
@@ -107,7 +109,15 @@ beforeEach(() => {
       chat: quietBridge({
         listSessions: async () => listed,
         createSession: (request?: { mode?: string }) => createSession(request),
-        getSession: async (id: string) => ({ ...SESSIONS.find(entry => entry.id === id), messages: [] }) as ChatSession,
+        getSession: async (id: string, viewed?: boolean) => {
+          if (viewed) {
+            viewedSessions.push(id);
+            if (statusSnapshot.some(event => event.sessionId === id && event.unreadReply)) {
+              pushStatus?.({ sessionId: id, status: 'done' });
+            }
+          }
+          return { ...listed.find(entry => entry.id === id), messages: [] } as ChatSession;
+        },
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => statusSnapshot,
         onSessionStatus: (listener: typeof pushStatus) => {
@@ -378,6 +388,35 @@ describe('places on the rail', () => {
     await act(async () => pushStatus?.({ sessionId: 'c2', status: 'done' }));
     expect(find('place-rail-agents-badge')).toBeNull();
     expect(find('agents-place-empty')).not.toBeNull();
+  });
+
+  it('marks only Finished sessions as read and stays on the Agents board', async () => {
+    listed = SESSIONS.map(session => (session.id === 'k1' ? { ...session, lastOutcome: 'failed' } : session));
+    statusSnapshot = [
+      { sessionId: 's1', status: 'needs-action', unreadReply: true },
+      { sessionId: 'c2', status: 'needs-action', unreadReply: true },
+      { sessionId: 'k1', status: 'needs-action', unreadReply: true },
+      { sessionId: 'k2', status: 'needs-action' },
+    ];
+    await mount();
+    await act(async () => el('place-rail-agents-btn').click());
+    viewedSessions = [];
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const button = el('agents-place-mark-finished-read-btn');
+      expect(el('agents-place-group-finished').contains(button)).toBe(true);
+      await act(async () => button.click());
+    } finally {
+      focused.mockRestore();
+      visible.mockRestore();
+    }
+
+    expect(viewedSessions).toEqual(['s1', 'c2']);
+    expect(find('agents-place-group-finished')).toBeNull();
+    expect(el('agents-place-group-failed').textContent).toContain('Kappa code');
+    expect(el('agents-place-group-waiting').textContent).toContain('Lambda code');
+    expect(el('place-rail-agents-badge').textContent).toBe('2');
   });
 
   it('stays on Agents after a restart rather than jumping to the restored session', async () => {

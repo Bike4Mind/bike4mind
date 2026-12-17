@@ -60,6 +60,14 @@ const handler = baseApi({
         [ApiKeyScope.WRITE_NOTEBOOKS, ApiKeyScope.ADMIN],
         'This API key is read-only for notebooks; notebooks:write is required'
       );
+      // A key with an exposure ceiling (an MCP key or connector) deletes one notebook at a time, through
+      // DELETE /api/sessions/{id}, which holds each delete for the owner's approval. bulk.ts refuses it too.
+      if (req.apiKeyInfo?.exposureCeiling) {
+        return res.status(403).send({
+          message:
+            'This API key deletes notebooks one at a time with DELETE /api/sessions/{id}, each approved by the owner',
+        });
+      }
       const userId = req.user?.id;
       if (!userId || !req.ability?.can(Permission.delete, SessionModel)) {
         return res.status(403).send({ message: 'Forbidden' });

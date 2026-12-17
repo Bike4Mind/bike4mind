@@ -17,7 +17,7 @@ import { ERRORS_TAG } from '../devlog/tags';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import { parseStreamEvent, type CompletionStreamEvent } from './streamEvents';
 import { evaluationContext } from './evaluationBudget';
-import type { JudgeRequestOptions } from './permissions/judgeConnection';
+import { evaluationAdmissionRefusal, evaluationBudgetExhaustion } from './evaluationAdmission';
 import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout, type ErrorBody } from './sseResponse';
 
 /** Same-origin default; a self-host stack overrides it with `sseCompletionsUrl` from serverConfig. */
@@ -233,8 +233,6 @@ export interface StreamOptions {
    * anyone but its run's payer (404 run_not_found), so a mid-run switch must not reach it.
    */
   billingPayer?: () => BillingPayer | Promise<BillingPayer>;
-  /** Sends this request over a caller-owned keep-alive agent that also measures it; see JudgeConnection. */
-  connection?: JudgeRequestOptions;
 }
 
 /**
@@ -327,7 +325,6 @@ async function streamOnce(
             'X-Request-ID': requestId,
             ...(request.loopRunId ? { [LOOP_RUN_HEADER]: request.loopRunId } : {}),
           },
-          ...options.connection,
         }
       );
     } catch (err) {
@@ -335,6 +332,18 @@ async function streamOnce(
       const body = await readErrorBody(err);
       if (isRunNotFound(err, body)) throw new RunNotFoundError(body?.message);
       if (isRunBudgetExhausted(err, body)) throw new RunBudgetExhaustedError(body?.message);
+      if (evaluation) {
+        const refusal = evaluationAdmissionRefusal(isAxiosError(err) ? err.response?.status : undefined, body);
+        if (refusal) {
+          evaluation.refuseAdmission(refusal);
+          throw refusal;
+        }
+        const exhausted = evaluationBudgetExhaustion(isAxiosError(err) ? err.response?.status : undefined, body);
+        if (exhausted) {
+          evaluation.refuseBudget(exhausted);
+          throw exhausted;
+        }
+      }
       const failure = toRequestError(err, body?.message);
       logError(failure, 'request', context, {
         ...(isAxiosError(err) && err.response?.status ? { status: err.response.status } : {}),

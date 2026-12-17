@@ -2,6 +2,7 @@ import { ApiKeyStatus } from '@bike4mind/common';
 import { signupClientIdMatch } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import {
+  COUNTRY_FILTER_UNKNOWN,
   RISK_BAND,
   SIGNED_UP_WINDOW_MS,
   type AdminUsersFilter,
@@ -79,6 +80,8 @@ export type AdminUsersQueryContext = {
   platformEndUserOwnerIds?: string[];
   /** Paid and Comped users (planUserIds in adminUserPlans.ts); required when the filter sets `plan`. */
   planUserIds?: { paid: string[]; comped: string[] };
+  /** Users whose last sign-in country is / is not the filter's (loginCountryUserIds); required with `country`. */
+  countryLoginUserIds?: { matching: string[]; other: string[] };
 };
 
 type ResolvedIdsKey =
@@ -90,6 +93,29 @@ function planCondition(plan: NonNullable<AdminUsersFilter['plan']>, context: Adm
   const toIds = (ids: string[]) => ids.filter(id => OBJECT_ID.test(id)).map(context.toObjectId);
   if (plan === 'free') return { _id: { $nin: toIds([...paid, ...comped]) } };
   return { _id: { $in: toIds(plan === 'paid' ? paid : comped) } };
+}
+
+/**
+ * A user's country is their last sign-in country, else their signup country (userCountry in
+ * countryRollup.ts); the signup branch must stay in step with normalizeCountry. Users with a sign-in
+ * country are decided by the resolved ids alone.
+ */
+function countryCondition(country: string, context: AdminUsersQueryContext): Condition {
+  if (!context.countryLoginUserIds) throw new Error('country needs countryLoginUserIds in the query context');
+  const toIds = (ids: string[]) => ids.filter(id => OBJECT_ID.test(id)).map(context.toObjectId);
+  const { matching, other } = context.countryLoginUserIds;
+  if (country === COUNTRY_FILTER_UNKNOWN) {
+    return {
+      _id: { $nin: toIds(other) },
+      $nor: [{ 'signupMeta.country': { $regex: '^\\s*(?!xx|zz)[a-z]{2}\\s*$', $options: 'i' } }],
+    };
+  }
+  return {
+    $or: [
+      { _id: { $in: toIds(matching) } },
+      { _id: { $nin: toIds(other) }, 'signupMeta.country': { $regex: `^\\s*${country}\\s*$`, $options: 'i' } },
+    ],
+  };
 }
 
 function resolvedIdsCondition(context: AdminUsersQueryContext, key: ResolvedIdsKey, filterKey: string): Condition {
@@ -158,6 +184,7 @@ export function buildAdminUsersMatch(filter: AdminUsersFilter, context: AdminUse
       resolvedIdsCondition(context, 'acquisitionUserIds', filter.acqSource ? 'acqSource' : 'acqUnattributed')
     );
   }
+  if (filter.country) conditions.push(countryCondition(filter.country, context));
   if (filter.adminRole) conditions.push({ adminRoleIds: context.toObjectId(filter.adminRole) });
   if (filter.signupClient) conditions.push(signupClientIdMatch(filter.signupClient));
   return conditions.length > 0 ? { $and: conditions } : {};

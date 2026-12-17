@@ -136,6 +136,15 @@ const ShareTokenSubSchema = new Schema({
   lastViewedAt: { type: Date, default: null },
 });
 
+const DailyViewSubSchema = new Schema(
+  {
+    /** `YYYY-MM-DD`, UTC. */
+    day: { type: String, required: true },
+    count: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
 /** See `agentUpdatePermission` on PublishedArtifactSchema in @bike4mind/common. */
 const AgentUpdatePermissionSubSchema = new Schema(
   {
@@ -172,6 +181,8 @@ const PublishedArtifactSchema = new Schema(
 
     title: { type: String, required: true, maxlength: 200 },
     description: { type: String, maxlength: 1000 },
+    // Link-card image; validated and normalized by parseShareImageUrl (@bike4mind/common) at every write site.
+    shareImageUrl: { type: String, maxlength: 2048 },
     // Freeform owner labels. Normalized (trimmed/collapsed/lowercased, deduped, capped) by
     // normalizePublishTags at every write site, so the stored form is canonical and the filter
     // can be a plain equality match. No `index: true` here per the repo's index guidelines - the
@@ -260,6 +271,10 @@ const PublishedArtifactSchema = new Schema(
     /** See PublishedArtifactThumbnail. Absent until the first render lands. */
     thumbnail: { type: ThumbnailSubSchema, default: undefined },
     viewCount: { type: Number, default: 0, min: 0 },
+    /** When a counted view last landed; written with `dailyViews` (recordPublishedArtifactView.ts). */
+    lastViewedAt: { type: Date, default: null },
+    /** Counted views per UTC day, oldest first, the last DAILY_VIEWS_KEPT days only. No default: one would be written back by a save of a page loaded before its first view. */
+    dailyViews: { type: [DailyViewSubSchema], default: undefined },
     /** Authenticated non-owner views for analytics. */
     externalViewCount: { type: Number, default: 0, min: 0 },
     /** Verified non-owner views recorded after page admission; used for gear rewards. */
@@ -463,7 +478,7 @@ export async function recordPublishedArtifactThumbnail(
   const before = await PublishedArtifact.findOneAndUpdate(
     { publicId, deletedAt: null, sha256Index: thumbnail.versionId },
     { $set: { thumbnail } },
-    { new: false, projection: { thumbnail: 1 } }
+    { returnDocument: 'before', projection: { thumbnail: 1 } }
   ).lean<{ thumbnail?: PublishedArtifactThumbnail | null } | null>();
   if (!before) return null;
   const replacedKey = before.thumbnail?.key;

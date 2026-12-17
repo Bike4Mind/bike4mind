@@ -29,20 +29,26 @@ vi.mock('@client/app/premium-generated/premiumWorkspaceGrantDisplays.generated',
   },
 }));
 
-import { WORKSPACE_SURFACES, type SurfaceAccessUser } from '@bike4mind/common';
+import { type SurfaceAccessUser } from '@bike4mind/common';
 import {
   presentWorkspace,
   surfaceRouteExists,
   useWorkspacePresenter,
   useWorkspaceTargets,
 } from './useWorkspaceTargets';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 // Found by shape rather than by name, so these cases follow whichever gated workspace the registry carries.
-const gated = WORKSPACE_SURFACES.find(surface => surface.id !== null && surface.requiredEntitlement !== null);
+const gated = premiumWorkspaceSurfaces.find(surface => surface.id !== null && surface.requiredEntitlement !== null);
 if (!gated?.id || !gated.requiredEntitlement) throw new Error('expected an entitlement-gated workspace');
 const GATED = gated.id;
 const OWN_KEY = gated.requiredEntitlement;
-const main = WORKSPACE_SURFACES.find(surface => surface.id === null);
+const main = premiumWorkspaceSurfaces.find(surface => surface.id === null);
 if (!main) throw new Error('expected the main notebook list');
 const GRANTED = 'partner:pro';
 

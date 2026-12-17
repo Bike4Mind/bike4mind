@@ -24,8 +24,9 @@ public enum DeepLinkRouter {
       guard let identifier else { return .sessions }
       return isValidIdentifier(identifier) ? .session(id: identifier) : .web(url)
     case "lakes":
-      // No native lake screen yet: the web keeps the lake id (and anything else in the URL).
-      return identifier == nil ? .lakes : .web(url)
+      // A `?tab=` or other query is a web-only view of the lake; the native screen ignores it.
+      guard let identifier else { return .lakes }
+      return isValidIdentifier(identifier) ? .lake(id: identifier) : .web(url)
     case "media":
       return .media
     case "briefs":

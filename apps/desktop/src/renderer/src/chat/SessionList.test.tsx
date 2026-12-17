@@ -93,7 +93,7 @@ function Harness({ activeId, mode }: { activeId: string | null; mode: ChatSessio
       onToggleArchived={session => void toggleArchived(session)}
       onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
       onRename={(session, title) => void rename(session, title)}
-      onDownload={() => {}}
+      onExport={() => {}}
       renameError={renameError}
       onDismissRenameError={clearRenameError}
       userSections={EMPTY_SIDEBAR_SECTIONS}
@@ -703,7 +703,7 @@ describe('messaging a session from the sidebar', () => {
     });
     await act(async () => el('message-session-send-btn').click());
 
-    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'b', text: 'hello' });
+    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'b', text: 'hello', typedText: 'hello' });
     expect(onSelect).not.toHaveBeenCalled();
     expect(query('message-session-dialog')).toBeNull();
   });

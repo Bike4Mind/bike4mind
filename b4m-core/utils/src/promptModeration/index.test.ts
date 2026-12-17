@@ -182,6 +182,22 @@ describe('OpenaiModerationsService', () => {
     expect((err as FlaggedContentError).categories).toEqual(['violence', 'illicit/violent']);
   });
 
+  it('carries the scores of the flagged categories only', async () => {
+    mockModerationsCreate.mockResolvedValue({
+      results: [
+        {
+          flagged: true,
+          categories: { violence: true, hate: false },
+          category_scores: { violence: 0.91, hate: 0.02 },
+        },
+      ],
+    });
+
+    const err = await new OpenaiModerationsService('key', logger).checkPrompt('bad content').catch(e => e);
+
+    expect((err as FlaggedContentError).scores).toEqual({ violence: 0.91 });
+  });
+
   it('logs a flag once at warn with the categories and model, never the prompt or the raw response', async () => {
     mockModerationsCreate.mockResolvedValue({
       model: 'omni-moderation-2024-09-26',

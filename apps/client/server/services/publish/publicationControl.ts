@@ -69,6 +69,15 @@ export async function heldPublicationsFilter(userId: string): Promise<Record<str
 }
 
 /**
+ * The owner's live pages: not deleted and still held. Shared by the Live Artifacts list
+ * (listPublishedPages, owner-scoped) and the artifact library's live state (artifactListReaders),
+ * so the two agree on what "live" means.
+ */
+export async function ownerLivePublicationsFilter(userId: string): Promise<Record<string, unknown>> {
+  return { ownerId: userId, deletedAt: null, ...(await heldPublicationsFilter(userId)) };
+}
+
+/**
  * May this actor manage (edit, revise, restore, delete, share, republish) the publication? A platform
  * admin, the owner while they hold it, or, on the organization tier, anyone the org grants
  * `manageContent`, so the org can reclaim a page whose owner has left.

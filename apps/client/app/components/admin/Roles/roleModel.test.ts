@@ -4,6 +4,7 @@ import { isSensitivePermission, SENSITIVE_ROLE_PERMISSIONS } from './roleModel';
 describe('roleModel sensitive permissions', () => {
   it('flags exactly the data and identity permissions', () => {
     expect([...SENSITIVE_ROLE_PERMISSIONS].sort()).toEqual([
+      'identity:manage',
       'logs:read_restricted',
       'orgs:manage',
       'users:delete',

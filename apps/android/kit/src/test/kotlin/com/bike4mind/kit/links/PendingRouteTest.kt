@@ -51,7 +51,7 @@ class PendingRouteTest {
 
     @Test
     fun malformedSavedStateDoesNotCreateRoutes() {
-        for (saved in listOf("", "brief:", "brief:invalid/id", "session:../other", "web:https://x", "unknown")) {
+        for (saved in listOf("", "brief:", "brief:invalid/id", "session:../other", "lake:", "lake:../x", "web:https://x", "unknown")) {
             val pending = PendingRoute()
             pending.restore(saved)
             assertNull(pending.route.value, saved)
@@ -64,6 +64,7 @@ class PendingRouteTest {
         pending.accept(first)
         pending.accept(Route.Brief("invalid/id"))
         pending.accept(Route.Session("../x"))
+        pending.accept(Route.Lake("a/b"))
         pending.accept(Route.Web("https://app.bike4mind.com/pricing"))
 
         assertEquals(first, pending.route.value)
@@ -72,6 +73,17 @@ class PendingRouteTest {
     @Test
     fun theWidgetScreensSurviveRecreation() {
         for (route in listOf(Route.LatestBrief, Route.Studio, Route.Settings)) {
+            val original = PendingRoute()
+            original.accept(route)
+            val recreated = PendingRoute()
+            recreated.restore(original.snapshot())
+            assertEquals(route, recreated.route.value)
+        }
+    }
+
+    @Test
+    fun theLakeScreensSurviveRecreation() {
+        for (route in listOf(Route.Lakes, Route.Lake("lake-1"))) {
             val original = PendingRoute()
             original.accept(route)
             val recreated = PendingRoute()

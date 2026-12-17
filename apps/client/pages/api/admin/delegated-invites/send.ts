@@ -2,6 +2,7 @@ import {
   ApiKeyScope,
   MAX_DELEGATED_ADMIN_SEND,
   assertCanActOnAdminTarget,
+  grantPackageUserTags,
   sanitizeLandingPath,
 } from '@bike4mind/common';
 import { referService } from '@bike4mind/services';
@@ -39,7 +40,7 @@ const handler = adminApi({
   asyncHandler(async (req, res) => {
     const body = parseOrBadRequest(sendSchema, req.body);
     const pkg = await referService.requireActiveGrantPackage(body.grantPackageId, grantPackageRepository);
-    await assertCanSeedAccount(req, { credits: pkg.credits, tags: pkg.tags });
+    await assertCanSeedAccount(req, { credits: pkg.credits, tags: grantPackageUserTags(pkg) });
 
     let inviter: { id: string; email?: string | null; name?: string | null; username?: string | null } = req.user;
     let sentByAdminId: string | undefined;

@@ -119,8 +119,11 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
   const media = {
     saveStream: vi.fn(async () => ({ url: 'b4m-media://productions-cache/x.mp4', mimeType: 'video/mp4' })),
     clearReusableBucket: vi.fn(async () => {}),
+    locate: vi.fn(async () => ({ path: '/cache/x.mp4', size: 10, mimeType: 'video/mp4' })),
   };
+  const reveal = vi.fn();
   const service = new ProductionsService({
+    reveal,
     connection: () =>
       options.connected === false
         ? null
@@ -134,7 +137,7 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
           },
     media: media as never,
   });
-  return { service, api, patch, files, media, account };
+  return { service, api, patch, files, media, account, reveal };
 }
 
 describe('toProductionsError', () => {
@@ -287,6 +290,14 @@ describe('ProductionsService', () => {
       { outputIds: ['o1'], organization_id: 'org-1' },
       expect.anything()
     );
+  });
+
+  it('shows a finished render in the file manager', async () => {
+    const { service, media, reveal } = setup();
+    media.saveStream.mockResolvedValue({ url: 'b4m-media://media/productions-cache/x.mp4', mimeType: 'video/mp4' });
+    expect(await service.reveal({ fileId: FILE })).toEqual({ ok: true, value: null });
+    expect(media.locate).toHaveBeenCalledWith('productions-cache', 'x.mp4');
+    expect(reveal).toHaveBeenCalledWith('/cache/x.mp4');
   });
 
   it('downloads a finished render once into its bucket', async () => {

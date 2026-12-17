@@ -224,6 +224,8 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
   CLI_ACCESS_DENIED_MESSAGE: 'The CLI and desktop app require an active paid subscription',
   SUBSCRIPTION_REQUIRED_ERROR: 'subscription_required',
   isApiKeyAccessAllowed: async () => true,
+  resolveApiKeyAccessTier: async () => 'full',
+  assertApiKeyMintAllowed: async () => undefined,
   describeApiKeyAccess: async () => ({ mode: 'all', allowed: true, basis: 'open_to_all' }),
   assertApiKeyAccessAllowed: async () => undefined,
   assertCliSessionAllowed: async () => undefined,

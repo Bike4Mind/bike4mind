@@ -165,6 +165,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.settings.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // A platform admin reading an org they do not belong to. strict, like the other staff read audits.
   'org.viewed': { category: 'org', severity: 'info', write: 'strict' },
+  // A platform admin naming an org they do not belong to as the payer of a request. strict: the entry is written before the spend.
+  'org.billing.admin_non_member': { category: 'credits', severity: 'notice', write: 'strict' },
   'org.logo.updated': { category: 'org', severity: 'info', write: 'bestEffort' },
   // strict: written inside the delete transaction, so the delete never lands without its entry.
   'org.deleted': { category: 'org', severity: 'notice', write: 'strict' },
@@ -354,6 +356,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.model_price.repriced': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.provider_invoice.recorded': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.model_lifecycle.suggestion_resolved': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.model_lifecycle.edited': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.model_discovery.triggered': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.gear_override.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_override.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
@@ -411,6 +414,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   // No credits move when a package is defined, so these are not credit-grant actions.
   'credits.grant_package.created': { category: 'credits', severity: 'notice', write: 'strict' },
   'credits.grant_package.updated': { category: 'credits', severity: 'notice', write: 'strict' },
+  'credits.grant_package.deleted': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },
@@ -467,6 +471,11 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'feedback.ai_labels_changed': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.note_added': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.deleted': { category: 'support', severity: 'notice', write: 'strict' },
+  // bestEffort: routing writes the owner on the report itself; a lost entry must not fail a report create.
+  'feedback.assigned': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.reassigned': { category: 'support', severity: 'info', write: 'strict' },
+  'feedback.escalated': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.routing_changed': { category: 'settings', severity: 'notice', write: 'strict' },
   'moderation.incident.verdict_recorded': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.incident.escalated': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.published_artifact.taken_down': { category: 'support', severity: 'notice', write: 'strict' },

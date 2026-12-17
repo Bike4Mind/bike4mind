@@ -22,6 +22,17 @@ describe('assertBlobHost', () => {
   ])('refuses %s', (_name, url) => {
     expect(() => assertBlobHost(url, BASE, [STORAGE])).toThrow(BlobHostError);
   });
+
+  it("with 'any-https' allows any https origin but still refuses plain http, credentials and other schemes", () => {
+    expect(assertBlobHost('https://elsewhere.example.org/x', BASE, 'any-https').host).toBe('elsewhere.example.org');
+    for (const url of [
+      'http://bucket.storage.example.net/x',
+      'https://user:pass@bucket.storage.example.net/x',
+      'file:///etc/passwd',
+    ]) {
+      expect(() => assertBlobHost(url, BASE, 'any-https')).toThrow(BlobHostError);
+    }
+  });
 });
 
 describe('createFetchBlobs', () => {
@@ -34,6 +45,13 @@ describe('createFetchBlobs', () => {
     const res = await blobs.get(`${STORAGE}/f`);
     expect(new TextDecoder().decode(res.bytes)).toBe('hello');
     expect((fetch.mock.calls[0] as unknown as [URL, RequestInit])[1].redirect).toBe('error');
+  });
+
+  it('sends the GET request headers it is given', async () => {
+    const fetch = ok('he');
+    const blobs = createFetchBlobs({ baseUrl: BASE, allowedOrigins: [STORAGE], fetch });
+    await blobs.get(`${STORAGE}/f`, undefined, { Range: 'bytes=0-1' });
+    expect((fetch.mock.calls[0] as unknown as [URL, RequestInit])[1].headers).toEqual({ Range: 'bytes=0-1' });
   });
 
   it('refuses a foreign host before any request', async () => {

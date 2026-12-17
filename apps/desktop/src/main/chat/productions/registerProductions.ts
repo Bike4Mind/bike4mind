@@ -22,6 +22,11 @@ import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
 import { MediaApiClient } from '../media/MediaApiClient';
+import { pickAndUploadImage } from '../media/uploadPickedImage';
+import { addContextPaths, pickContextPaths } from '../media/uploadPickedContext';
+import { getLinkedFolder, setLinkedFolder } from './linkedFolder';
+import { productionContextRequestSchema } from '@shared/productions';
+import type { ProductionContextAdded, ProductionUploadedImage, ProductionsResult } from '@shared/productions';
 import { ProductionsClient } from './ProductionsClient';
 import { ProductionsService } from './ProductionsService';
 
@@ -55,6 +60,7 @@ export function registerProductions(deps: {
   sessions: SessionStore;
   media: MediaStore;
   auth: AuthService;
+  reveal?: (path: string) => void;
 }): ProductionsService {
   const { sessions, auth, ipc } = deps;
   const service = new ProductionsService({
@@ -64,6 +70,7 @@ export function registerProductions(deps: {
       return scope && api ? { scope, productions: new ProductionsClient(api), files: new MediaApiClient(api) } : null;
     },
     media: deps.media,
+    ...(deps.reveal ? { reveal: deps.reveal } : {}),
   });
   ipc.handle(IPC_CHANNELS.productionsList, (_event, raw: unknown) =>
     service.list(productionsListRequestSchema.parse(raw))
@@ -89,6 +96,9 @@ export function registerProductions(deps: {
   ipc.handle(IPC_CHANNELS.productionsMedia, (_event, raw: unknown) =>
     service.media(productionFileRefSchema.parse(raw))
   );
+  ipc.handle(IPC_CHANNELS.productionsReveal, (_event, raw: unknown) =>
+    service.reveal(productionFileRefSchema.parse(raw))
+  );
   ipc.handle(IPC_CHANNELS.productionsUpdateBrief, (_event, raw: unknown) =>
     service.updateBrief(productionBriefUpdateSchema.parse(raw))
   );
@@ -101,6 +111,64 @@ export function registerProductions(deps: {
   ipc.handle(IPC_CHANNELS.productionsImage, (_event, raw: unknown) =>
     service.image(productionFileRefSchema.parse(raw))
   );
+  ipc.handle(
+    IPC_CHANNELS.productionsUploadImage,
+    async (): Promise<ProductionsResult<ProductionUploadedImage | null>> => {
+      const scope = sessions.scopeKey();
+      const api = auth.getSessionBoundApiClient();
+      if (!scope || !api) return { ok: false, error: { kind: 'signed-out', message: 'Sign in to upload an image.' } };
+      try {
+        const value = await pickAndUploadImage({
+          api,
+          title: 'Upload product photo to Files',
+          stillCurrent: () => scope === sessions.scopeKey(),
+        });
+        return { ok: true, value };
+      } catch (error) {
+        return {
+          ok: false,
+          error: { kind: 'failed', message: error instanceof Error ? error.message : String(error) },
+        };
+      }
+    }
+  );
+  ipc.handle(
+    IPC_CHANNELS.productionsAddContext,
+    async (_event, raw: unknown): Promise<ProductionsResult<ProductionContextAdded | null>> => {
+      const parsed = productionContextRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return { ok: false, error: { kind: 'failed', message: parsed.error.issues[0]?.message ?? 'Invalid request.' } };
+      }
+      const request = parsed.data;
+      const scope = sessions.scopeKey();
+      const api = auth.getSessionBoundApiClient();
+      if (!scope || !api) return { ok: false, error: { kind: 'signed-out', message: 'Sign in to add context.' } };
+      try {
+        const paths = request.paths ?? (await pickContextPaths('Add product context'));
+        if (!paths) return { ok: true, value: null };
+        const value = await addContextPaths({
+          api,
+          productionId: request.id,
+          paths,
+          stillCurrent: () => scope === sessions.scopeKey(),
+        });
+        return { ok: true, value };
+      } catch (error) {
+        return {
+          ok: false,
+          error: { kind: 'failed', message: error instanceof Error ? error.message : String(error) },
+        };
+      }
+    }
+  );
+  ipc.handle(IPC_CHANNELS.productionsClearLinkedFolder, (_event, raw: unknown): ProductionsResult<null> => {
+    setLinkedFolder(productionRefSchema.parse(raw).id, null);
+    return { ok: true, value: null };
+  });
+  ipc.handle(IPC_CHANNELS.productionsLinkedFolder, (_event, raw: unknown): ProductionsResult<string | null> => ({
+    ok: true,
+    value: getLinkedFolder(productionRefSchema.parse(raw).id),
+  }));
   registerProductionEditing(ipc, service);
   return service;
 }

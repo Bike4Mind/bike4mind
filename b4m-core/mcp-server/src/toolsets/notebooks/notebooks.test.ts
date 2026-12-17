@@ -35,12 +35,45 @@ describe('notebooks toolset', () => {
     expect(alias?.description).toMatch(/^Deprecated: use search_notebooks\./);
   });
 
-  it.each(['list_notebooks', 'search_knowledge_base'])('the stdio alias %s runs search_notebooks', async alias => {
+  it('list_notebooks keeps its old limit and lists recent notebooks', async () => {
     const transport = mockTransport(async () => json(200, { data: [], next_cursor: null }));
     const client = await connectClient(makeCtx({ kind: 'stdio', transport }));
-    const res = await client.callTool({ name: alias, arguments: {} });
+    const res = await client.callTool({ name: 'list_notebooks', arguments: {} });
     expect(res.isError).toBeFalsy();
-    expect(transport.call).toHaveBeenCalledWith('listSessions', { query: { limit: 20 } });
+    expect(transport.call).toHaveBeenCalledWith('listSessions', { query: { limit: 25 } });
+  });
+
+  it.each([
+    [{ search: 'plan' }, /search is no longer supported/],
+    [{ page: 2 }, /page is no longer supported/],
+  ])('list_notebooks refuses %o rather than spending credits or returning page 1', async (args, message) => {
+    const transport = mockTransport();
+    const client = await connectClient(makeCtx({ kind: 'stdio', transport }));
+    const res = await client.callTool({ name: 'list_notebooks', arguments: args });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toMatch(message);
+    expect(transport.call).not.toHaveBeenCalled();
+  });
+
+  it('search_knowledge_base maps its old arguments onto a search', async () => {
+    const transport = mockTransport(async () => json(200, { sessionIds: [], scores: [] }));
+    const client = await connectClient(makeCtx({ kind: 'stdio', transport }));
+    const res = await client.callTool({
+      name: 'search_knowledge_base',
+      arguments: { query: 'roadmap', minSimilarity: 0.5 },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(transport.call).toHaveBeenCalledWith('searchSessions', {
+      body: { query: 'roadmap', topK: 10, minSimilarity: 0.5 },
+    });
+  });
+
+  it('search_notebooks refuses min_similarity without a query, before any call', async () => {
+    const transport = mockTransport();
+    const client = await connectClient(makeCtx({ transport }));
+    const res = await client.callTool({ name: 'search_notebooks', arguments: { min_similarity: 0.5 } });
+    expect(resultText(res)).toMatch(/pass query too/);
+    expect(transport.call).not.toHaveBeenCalled();
   });
 
   it('search_notebooks with no query lists recent notebooks by cursor', async () => {
@@ -105,6 +138,16 @@ describe('notebooks toolset', () => {
     expect(transport.call).not.toHaveBeenCalled();
     const broke = await client.callTool({ name: 'search_notebooks', arguments: { query: 'x' } });
     expect(resultText(broke)).toMatch(/Not enough credits/);
+  });
+
+  it('search_notebooks shows the server reason when the key is at its monthly spend cap', async () => {
+    const error = 'API key "k" has reached its monthly spend cap of 5 credits.';
+    const transport = mockTransport(async () => json(422, { error, errorCode: 'spend_cap_exceeded' }));
+    const client = await connectClient(makeCtx({ transport }));
+    const res = await client.callTool({ name: 'search_notebooks', arguments: { query: 'x' } });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toContain(error);
+    expect(resultText(res)).not.toMatch(/Try again shortly/);
   });
 
   it('read_notebook sends order=desc, keeps upstream order and returns next_cursor unchanged', async () => {

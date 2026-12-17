@@ -42,7 +42,7 @@ const handler = adminApi({
       await AdminSettings.findOneAndUpdate(
         { settingName: RELEASE_NOTES_SETTING },
         { $set: { settingValue: merged } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       await recordAdminSettingChange(req, {
         settingName: RELEASE_NOTES_SETTING,

@@ -12,6 +12,8 @@ export interface IOAuthAuthorizationCodeDocument extends IMongoDocument {
   codeChallenge?: string;
   codeChallengeMethod?: 'S256';
   nonce?: string;
+  /** RFC 8707 resource the code was issued for; set only for an MCP connector, whose tokens are bound to it. */
+  resource?: string;
   expiresAt: Date;
   used: boolean;
   createdAt: Date;
@@ -34,6 +36,7 @@ const OAuthAuthorizationCodeSchema = new Schema<IOAuthAuthorizationCodeDocument>
     codeChallenge: { type: String },
     codeChallengeMethod: { type: String, enum: ['S256'] },
     nonce: { type: String },
+    resource: { type: String },
     expiresAt: { type: Date, required: true },
     used: { type: Boolean, default: false },
   },
@@ -71,7 +74,11 @@ class OAuthAuthorizationCodeRepository
    */
   consumeValidCode(code: string) {
     return this.model
-      .findOneAndUpdate({ code, used: false, expiresAt: { $gt: new Date() } }, { $set: { used: true } }, { new: true })
+      .findOneAndUpdate(
+        { code, used: false, expiresAt: { $gt: new Date() } },
+        { $set: { used: true } },
+        { returnDocument: 'after' }
+      )
       .exec();
   }
 }

@@ -5,6 +5,7 @@ import { OFFICE_SCENE } from '../office/officeScene';
 import { sampleSkinSummary } from '../sampleSkin';
 import { TAVERN_SCENE } from '../tavern/tavernScene';
 import { sceneDefinitionSchema } from './sceneDefinition';
+import { resolveDialogue } from './dialogueTokens';
 import { skinScene } from './sceneSkin';
 import { TEST_SCENE } from './testScene';
 
@@ -70,6 +71,34 @@ describe('skinScene', () => {
   it("takes the skin's reply anchor whole rather than mixing a left side with a right one", () => {
     const skinned = skinScene(TEST_SCENE, { map: { reply: { top: 10, left: 20 } } }, 'x');
     expect(skinned.map.reply).toEqual({ top: 10, left: 20 });
+  });
+
+  it('overrides a dialogue token and keeps the rest, over the scene own tokens', () => {
+    const skinned = skinScene(OFFICE_SCENE, { look: { dialogue: { light: { name: '#112233' }, radius: 9 } } }, 'x');
+
+    expect(resolveDialogue(skinned, 'light')).toEqual({
+      ...resolveDialogue(OFFICE_SCENE, 'light'),
+      name: '#112233',
+      radius: 9,
+    });
+    expect(resolveDialogue(skinned, 'dark')).toEqual({ ...resolveDialogue(OFFICE_SCENE, 'dark'), radius: 9 });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("overrides over the Tavern's tokens for a scene that sets none", () => {
+    const skinned = skinScene(TEST_SCENE, { look: { dialogue: { bubble: { fill: '#fafafa' } } } }, 'x');
+
+    expect(resolveDialogue(skinned, 'dark').bubble).toEqual({
+      ...resolveDialogue(TAVERN_SCENE, 'dark').bubble,
+      fill: '#fafafa',
+    });
+  });
+
+  it('drops a skin whose dialogue token is not a colour, and says why once', () => {
+    const block = { look: { dialogue: { light: { name: 'url(x)' } } } } as unknown as SceneSkin;
+    // The renderer-side schema is the backstop for a block that skipped sceneSkinSchema.
+    expect(skinScene(TEST_SCENE, block, 'broken-skin')).toBe(TEST_SCENE);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('merges once per scene and block, so a re-render gets the same object', () => {

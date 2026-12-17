@@ -7,7 +7,7 @@ import {
   FeedbackTextModel,
   withTransaction,
 } from '@bike4mind/database';
-import { BadRequestError, ConflictError, type AuditChange } from '@bike4mind/common';
+import { BadRequestError, ConflictError, FeedbackStatus, type AuditChange } from '@bike4mind/common';
 import { recordAdminActionFromRequest, userAuditTarget } from '@bike4mind/server-utils/utils/adminAudit';
 import { buildFeedbackListFilter } from '@server/utils/feedbackListFilter';
 import {
@@ -24,7 +24,7 @@ export async function feedbackBulk(req: Request): Promise<FeedbackBulkResponse> 
     const filter =
       body.selection.mode === 'explicit'
         ? { _id: { $in: body.selection.ids } }
-        : await buildFeedbackListFilter(body.selection.filters, {}, true);
+        : await buildFeedbackListFilter(body.selection.filters, {}, true, req.user?.id);
     const reports = await FeedbackModel.find(filter)
       .select('userId status type resolution resolutionDuplicateId updatedAt')
       .sort({ _id: 1 })
@@ -100,20 +100,25 @@ export async function feedbackBulk(req: Request): Promise<FeedbackBulkResponse> 
         await FeedbackAiModel.deleteMany({ feedbackId: id });
         await FeedbackTextModel.deleteOne({ _id: report._id });
       } else {
+        const handledAt = new Date();
+        const reopened = change.status === FeedbackStatus.New;
         const updated = await FeedbackModel.updateOne(
           { _id: report._id, status: report.status },
           {
             $set: {
               status: change.status,
               handledBy: req.user!.impersonatedBy ?? req.user!.id,
-              handledAt: new Date(),
+              handledAt,
               handledAuditEntryId: entry.id,
               ...(change.resolution ? { resolution: change.resolution } : {}),
               ...(change.resolutionDuplicateId ? { resolutionDuplicateId: change.resolutionDuplicateId } : {}),
+              // Reopened to New restarts the escalation ladder (same in pages/api/admin/feedback/[id]/status.ts).
+              ...(reopened ? { escalationLevel: 0, assignedAt: handledAt } : {}),
             },
             $unset: {
               ...(!change.resolution ? { resolution: '' } : {}),
               ...(!change.resolutionDuplicateId ? { resolutionDuplicateId: '' } : {}),
+              ...(reopened ? { lastEscalatedAt: '' } : {}),
             },
           }
         );

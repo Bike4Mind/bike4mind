@@ -13,6 +13,7 @@ import {
 import { BadRequestError, NotFoundError, normalizeId } from '@bike4mind/utils';
 import { canManageLake, isEffectiveOwner, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { findCollidingPrefixLakes } from './tagPrefixCollision';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -72,8 +73,11 @@ export const setLakeVisibility = async (
     throw new NotFoundError('Data lake not found');
   }
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to change the visibility of this data lake');
+  }
+  if (visibility === 'organization' && existing.ownerKind === 'platform') {
+    throw new BadRequestError('A platform lake belongs to no organization, so it cannot be shared to one.');
   }
   const exposes = visibility === 'organization' || visibility === 'public';
   // Exposing (org or public) targets the ACTOR's own scope, so only the OWNER may do it -
@@ -132,6 +136,14 @@ export const setLakeVisibility = async (
   const currentOrg = existing.organizationId || undefined;
   if (currentIsPublic === targetIsPublic && currentOrg === targetOrg) {
     return existing; // already in the requested visibility - no-op
+  }
+
+  // A Space grant on an org lake reaches only that org's members (containedGrants). Taking the lake
+  // out of its org would hand it to every member of the Space, so the shares must go first.
+  if (currentOrg && currentOrg !== targetOrg && grants.some(g => g.principalType === 'space')) {
+    throw new BadRequestError(
+      'This data lake is shared with a Space. Remove the Space shares before moving it out of its organization.'
+    );
   }
 
   // Slug uniqueness is scoped by (organizationId, slug). Only a scope MOVE (org change) can

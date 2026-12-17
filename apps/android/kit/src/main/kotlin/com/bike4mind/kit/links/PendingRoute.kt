@@ -29,6 +29,8 @@ class PendingRoute {
         Route.LatestBrief -> LATEST_BRIEF
         Route.Studio -> STUDIO
         Route.Settings -> SETTINGS
+        Route.Lakes -> LAKES
+        is Route.Lake -> LAKE + pending.lakeId
         is Route.Session -> SESSION + pending.sessionId
         is Route.Brief -> BRIEF + pending.briefId
         is Route.Compose -> COMPOSE + pending.target.name + ":" + pending.draft
@@ -39,7 +41,8 @@ class PendingRoute {
     fun consume(expected: Route): Boolean = mutableRoute.compareAndSet(expected, null)
 
     private fun isHoldable(route: Route): Boolean = when (route) {
-        Route.Sessions, Route.LatestBrief, Route.Studio, Route.Settings -> true
+        Route.Sessions, Route.LatestBrief, Route.Studio, Route.Settings, Route.Lakes -> true
+        is Route.Lake -> Route.isValidId(route.lakeId)
         is Route.Session -> Route.isValidId(route.sessionId)
         is Route.Brief -> Route.isValidId(route.briefId)
         is Route.Compose -> true
@@ -51,6 +54,8 @@ class PendingRoute {
         saved == LATEST_BRIEF -> Route.LatestBrief
         saved == STUDIO -> Route.Studio
         saved == SETTINGS -> Route.Settings
+        saved == LAKES -> Route.Lakes
+        saved.startsWith(LAKE) -> Route.Lake(saved.removePrefix(LAKE))
         saved.startsWith(SESSION) -> Route.Session(saved.removePrefix(SESSION))
         saved.startsWith(BRIEF) -> Route.Brief(saved.removePrefix(BRIEF))
         saved.startsWith(COMPOSE) -> decodeCompose(saved.removePrefix(COMPOSE))
@@ -69,6 +74,8 @@ class PendingRoute {
         const val LATEST_BRIEF = "latest-brief"
         const val STUDIO = "studio"
         const val SETTINGS = "settings"
+        const val LAKES = "lakes"
+        const val LAKE = "lake:"
         const val SESSION = "session:"
         const val BRIEF = "brief:"
         const val COMPOSE = "compose:"

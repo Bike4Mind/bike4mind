@@ -69,6 +69,7 @@ vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
 }));
 
 import { SessionsProvider, useSessions, useWorkBenchStore } from './SessionsContext';
+import useSessionLayout from '@client/app/hooks/useSessionLayout';
 
 const SESSION_ID = 'session-1';
 
@@ -104,6 +105,7 @@ describe('SessionsContext workbench hydration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkBenchStore.setState({ sessionStates: {} });
+    useSessionLayout.setState({ layoutRestoredOnLoad: false });
   });
 
   it('hydrates the workbench in knowledgeIds order, not fetch-response order', async () => {
@@ -181,6 +183,45 @@ describe('SessionsContext workbench hydration', () => {
 
     await waitFor(() => expect(consoleError).toHaveBeenCalled());
     expect(isHydrated()).toBe(false);
+    consoleError.mockRestore();
+  });
+
+  it('ends the restored-layout marker when the fetch fails, so the pane stops showing its loading state', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetFabFilesByIds.mockRejectedValue(new Error('offline'));
+    useSessionLayout.setState({ layoutRestoredOnLoad: true });
+
+    const { result } = renderHook(() => useSessions(), { wrapper: makeWrapper() });
+    await hydrate(result, ['a']);
+
+    await waitFor(() => expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false));
+    expect(isHydrated()).toBe(false);
+    consoleError.mockRestore();
+  });
+
+  it('leaves the restored-layout marker alone when a superseded fetch fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let failFirst: (e: Error) => void = () => {};
+    mockGetFabFilesByIds
+      .mockReturnValueOnce(
+        new Promise<IFabFileDocument[]>((_, reject) => {
+          failFirst = reject;
+        })
+      )
+      .mockReturnValueOnce(new Promise<IFabFileDocument[]>(() => {}));
+    useSessionLayout.setState({ layoutRestoredOnLoad: true });
+
+    const { result } = renderHook(() => useSessions(), { wrapper: makeWrapper() });
+    await hydrate(result, ['a']);
+    await hydrate(result, ['a', 'b']);
+
+    await act(async () => {
+      failFirst(new Error('offline'));
+      await Promise.resolve();
+    });
+
+    expect(consoleError).toHaveBeenCalled();
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
     consoleError.mockRestore();
   });
 

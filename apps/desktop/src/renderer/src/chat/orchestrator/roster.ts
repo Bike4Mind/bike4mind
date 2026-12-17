@@ -72,6 +72,22 @@ export interface AgentView {
    * up past the roster (its transcript, its messages) shows nothing from there instead.
    */
   redacted?: true;
+  /** What "Copy debug info" adds beyond the fields above (agentDebugInfo.ts); never shown on the stage. */
+  debug?: AgentDebugFacts;
+}
+
+export interface AgentDebugFacts {
+  status?: ChatSessionStatus;
+  effort: string;
+  approvalMode: string;
+  /** Where its tools run: the worktree once it has one. */
+  workingFolder?: string;
+  hostId?: string;
+  messageCount: number;
+  /** The session's runtime engine, when it names one. */
+  engine?: string;
+  /** The model its last reply ran on. */
+  ranModel?: string;
 }
 
 /** The orchestrating (root) session itself, as the stage sees it: no roster entry, just what it is doing. */
@@ -172,6 +188,16 @@ export function buildRoster(input: {
       pr: prSummaries.get(session.id),
       ...(review && { review }),
       branch: session.project?.workspaceBranch ?? session.project?.branch,
+      debug: {
+        status: statuses.get(session.id),
+        effort: session.reasoningEffort,
+        approvalMode: session.approvalMode,
+        workingFolder: session.project?.workingDirectory,
+        hostId: session.hostId,
+        messageCount: session.messageCount,
+        engine: session.engine,
+        ranModel: session.lastModel,
+      },
     });
   }
 

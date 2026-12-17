@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApiKeyScope, type PublishedPageDetail } from '@bike4mind/common';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { liveArtifactRefSchema, parseLiveArtifactRef } from '../../ids';
@@ -58,6 +58,9 @@ const FIXES: Record<string, string> = {
   file_source_not_ready: 'A file_id is still being scanned. Retry in a minute.',
   file_source_blocked: 'A file_id was blocked by moderation and cannot be published.',
   file_source_not_found: 'A file_id does not exist or is not readable by this key.',
+  comments_disabled: 'Comments are off on this page. Turn them on with update_live_artifact comment_policy.',
+  invalid_thread_root: 'comment_id is not a live comment on this page. List the comments again for a current id.',
+  comment_rate_limited: 'Too many comments in a short time. Wait a minute, then retry.',
 };
 
 interface ErrorBody {
@@ -179,7 +182,8 @@ export const withNote = (error: unknown, note: string): unknown =>
   error instanceof StepError ? new StepError(addNote(error.result, note)) : error;
 
 export const isConfirmation = (error: unknown): boolean =>
-  error instanceof StepError && error.result.structuredContent?.status === 'needs_confirmation';
+  error instanceof StepError &&
+  (error.result.structuredContent as { status?: unknown } | undefined)?.status === 'needs_confirmation';
 
 export async function getDetail(ctx: ToolContext, publicId: string): Promise<PublishedPageDetail> {
   const res = expectOk(

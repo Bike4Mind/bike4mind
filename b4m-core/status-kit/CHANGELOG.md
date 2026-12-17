@@ -1,5 +1,11 @@
 # @bike4mind/status-kit
 
+## 0.4.0
+
+### Minor Changes
+
+- [#9902](https://github.com/Bike4Mind/bike4mind/pull/9902) [`41a1739`](https://github.com/Bike4Mind/bike4mind/commit/41a173921cabcb2809a7611b4564d09c13137ad8) Thanks [@vinchi777](https://github.com/vinchi777)! - add status domain redirect handler and badge component
+
 ## 0.3.0
 
 ### Minor Changes

@@ -209,21 +209,18 @@ describe('a synced web chat asks before continuing as a local copy', () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('shares a folder only in the copy', async () => {
+  it('shares a folder in the synced session', async () => {
     addContextDirectory.mockResolvedValue({
       status: 'added',
       path: '/notes',
-      session: { ...summary(copy), grantedDirectories: ['/notes'] },
+      session: { ...summary(synced), grantedDirectories: ['/notes'] },
     });
     await mount();
     await act(async () => el('composer-plus-btn')?.click());
     await act(async () => el('composer-add-folder-item')?.click());
 
-    expect(addContextDirectory).not.toHaveBeenCalled();
-    expect(el('local-copy-dialog-explanation')?.textContent).toContain('Shared folders only work on this computer');
-
-    await act(async () => el('local-copy-dialog-continue-btn')?.click());
-    expect(addContextDirectory).toHaveBeenCalledWith(COPY, undefined);
+    expect(el('local-copy-dialog')).toBeNull();
+    expect(addContextDirectory).toHaveBeenCalledWith(SYNCED, undefined);
   });
 });
 

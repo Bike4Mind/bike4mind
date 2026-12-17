@@ -7,6 +7,7 @@ import { QaRun, QaTestResult } from '@bike4mind/database';
 import type { QaRunInput } from '@bike4mind/common';
 import { ingestRun } from './ingestRun';
 import {
+  getQaDayTotals,
   getQaFacets,
   getQaOverview,
   getQaRunDetail,
@@ -64,17 +65,24 @@ const storage: QaMediaStorage = {
   signedGetUrl: async key => `https://s3.example/${key}`,
 };
 
+const CREDITS = { kind: 'credits' as const, model: 'model-a', value: 12, unit: 'credits' };
+const LATENCY = { kind: 'latency' as const, model: 'model-a', value: 20, unit: 's', threshold: 60 };
+
 describe('getQaFacets', () => {
-  it('lists products, and tenants/envs/branches for the chosen product', async () => {
-    await seed({ hours: 1, tenant: 'tenant-a' });
+  it('lists products, and tenants/envs/branches/triggers/metric kinds for the chosen product', async () => {
+    await seed({ hours: 1, tenant: 'tenant-a', trigger: 'Run via Schedule' });
     await seed({ hours: 1, env: 'production', branch: 'feat-x' });
-    await seed({ hours: 1, product: 'product-b', env: 'dev' });
+    await seed({ hours: 1, product: 'product-b', env: 'dev', trigger: 'Run via Dispatch', metrics: [CREDITS] });
+    await seed({ hours: 2, metrics: [LATENCY] });
     expect(await getQaFacets('product-a')).toEqual({
       products: ['product-a', 'product-b'],
       tenants: ['tenant-a'],
       envs: ['production', 'staging'],
       branches: ['feat-x', 'main'],
+      triggers: ['Run via Deployer', 'Run via Schedule'],
+      metricKinds: ['latency'],
     });
+    expect((await getQaFacets('product-b')).metricKinds).toEqual(['credits']);
   });
 });
 
@@ -90,6 +98,16 @@ describe('getQaOverview', () => {
       ['Core', 'staging', 'failed', 2, 1],
     ]);
     expect(tiles[1].failingSince).toBe(hoursAgo(20));
+  });
+
+  it('counts the failing streak over runs with the chosen trigger only', async () => {
+    await seed({ hours: 30, trigger: 'Run via Dispatch' });
+    await seed({ hours: 20, trigger: 'Run via Schedule', failing: [TEST_B] });
+    await seed({ hours: 10, trigger: 'Run via Dispatch', failing: [TEST_B] });
+    const [all] = (await getQaOverview(FILTERS)).tiles;
+    expect([all.nonPassingRuns, all.failingSince]).toEqual([2, hoursAgo(20)]);
+    const [dispatch] = (await getQaOverview({ ...FILTERS, trigger: 'Run via Dispatch' })).tiles;
+    expect([dispatch.nonPassingRuns, dispatch.failingSince]).toEqual([1, hoursAgo(10)]);
   });
 
   it('applies tenant and env filters', async () => {
@@ -262,9 +280,53 @@ describe('listQaRuns', () => {
     const first = await listQaRuns(FILTERS, { limit: 2 });
     expect(first.runs.map(r => r.startedAt)).toEqual([hoursAgo(1), hoursAgo(2)]);
     expect(first.nextBefore).toBe(hoursAgo(2));
+    expect(first.nextBeforeId).toBeUndefined();
     const second = await listQaRuns(FILTERS, { limit: 2, before: new Date(first.nextBefore as string) });
     expect(second.runs.map(r => r.startedAt)).toEqual([hoursAgo(3)]);
     expect(second.nextBefore).toBeUndefined();
+  });
+
+  it('pages through tied timestamps and then continues to older runs without repeats', async () => {
+    const { runId: newest } = await seed({ hours: 1 });
+    const tied = [];
+    for (let i = 0; i < 4; i++) tied.push((await seed({ hours: 2 })).runId);
+    tied.sort().reverse();
+    const { runId: older } = await seed({ hours: 3 });
+    const { runId: oldest } = await seed({ hours: 4 });
+
+    const first = await listQaRuns(FILTERS, { limit: 2 });
+    expect(first.runs.map(r => r.id)).toEqual([newest, tied[0]]);
+    expect(first.dayTotals?.[0]?.runs).toBe(7);
+    expect(first.nextBefore).toBe(hoursAgo(2));
+    expect(first.nextBeforeId).toBe(tied[0]);
+
+    const second = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(2)), beforeId: first.nextBeforeId });
+    expect(second.runs.map(r => r.id)).toEqual(tied.slice(1, 3));
+    expect(second.nextBefore).toBe(hoursAgo(2));
+    expect(second.nextBeforeId).toBe(tied[2]);
+    expect(second.dayTotals).toBeUndefined();
+
+    const third = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(2)), beforeId: second.nextBeforeId });
+    expect(third.runs.map(r => r.id)).toEqual([tied[3], older]);
+    expect(third.nextBefore).toBe(hoursAgo(3));
+    expect(third.nextBeforeId).toBeUndefined();
+
+    const last = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(3)) });
+    expect(last.runs.map(r => r.id)).toEqual([oldest]);
+    expect(last.nextBefore).toBeUndefined();
+  });
+
+  it('keeps a paired cursor outside the requested range from including out-of-range runs', async () => {
+    const { runId: boundary } = await seed({ hours: 1 });
+    const { runId: within } = await seed({ hours: 2 });
+    const { runId: outside } = await seed({ hours: 3 });
+    const filters = { ...FILTERS, from: new Date(hoursAgo(2)), to: new Date(hoursAgo(1)) };
+
+    const atEnd = await listQaRuns(filters, { before: filters.to, beforeId: boundary });
+    expect(atEnd.runs.map(r => r.id)).toEqual([within]);
+    expect(atEnd.dayTotals).toBeUndefined();
+    const beforeStart = await listQaRuns(filters, { before: new Date(hoursAgo(3)), beforeId: outside });
+    expect(beforeStart.runs).toEqual([]);
   });
 
   it('lists only runs inside the date range', async () => {
@@ -273,6 +335,60 @@ describe('listQaRuns', () => {
     await seed({ hours: 2 });
     const { runs } = await listQaRuns({ ...FILTERS, from: new Date(hoursAgo(48)), to: new Date(hoursAgo(12)) });
     expect(runs.map(r => r.startedAt)).toEqual([hoursAgo(30)]);
+  });
+
+  it('lists only runs with the chosen trigger', async () => {
+    await seed({ hours: 1, trigger: 'Run via Dispatch' });
+    await seed({ hours: 2, trigger: 'Run via Schedule' });
+    const { runs } = await listQaRuns({ ...FILTERS, trigger: 'Run via Schedule' });
+    expect(runs.map(r => [r.startedAt, r.trigger])).toEqual([[hoursAgo(2), 'Run via Schedule']]);
+  });
+
+  it('carries whole-range day totals on the first page only', async () => {
+    await seed({ hours: 3, failing: [TEST_A] });
+    await seed({ hours: 2 });
+    await seed({ hours: 1 });
+    const first = await listQaRuns(FILTERS, { limit: 1, timeZone: 'UTC' });
+    expect(first.runs).toHaveLength(1);
+    expect(first.dayTotals).toEqual([
+      { day: '2026-09-28', runs: 3, failed: 1, suites: [{ suite: 'Core', runs: 3, failed: 1 }] },
+    ]);
+    const second = await listQaRuns(FILTERS, { limit: 1, before: new Date(first.nextBefore as string) });
+    expect(second.dayTotals).toBeUndefined();
+  });
+});
+
+describe('getQaDayTotals', () => {
+  it('groups by day in the given zone, per suite, under the list filters', async () => {
+    // NOW is 12:00 UTC on Sep 28, so 13h ago is 23:00 UTC on Sep 27 but 19:00 on Sep 27 in New York,
+    // and 11h ago is 01:00 UTC Sep 28 but 21:00 Sep 27 in New York.
+    await seed({ hours: 13, suite: 'Core' });
+    await seed({ hours: 11, suite: 'Core', failing: [TEST_B] });
+    await seed({ hours: 1, suite: 'Smoke' });
+    // A failed status with no failed tests still counts, as in isFailingRun.
+    const { runId } = await seed({ hours: 1, suite: 'Smoke' });
+    await QaRun.updateOne({ _id: runId }, { $set: { status: 'failed' } });
+    await seed({ hours: 1, suite: 'Smoke', trigger: 'Run via Dispatch' });
+    await seed({ hours: 1, suite: 'Smoke', env: 'production' });
+    await seed({ hours: 24 * 8, suite: 'Core' });
+
+    const filters = { ...FILTERS, env: 'staging', trigger: 'Run via Deployer' };
+    expect(await getQaDayTotals(filters, 'UTC')).toEqual([
+      {
+        day: '2026-09-28',
+        runs: 3,
+        failed: 2,
+        suites: [
+          { suite: 'Core', runs: 1, failed: 1 },
+          { suite: 'Smoke', runs: 2, failed: 1 },
+        ],
+      },
+      { day: '2026-09-27', runs: 1, failed: 0, suites: [{ suite: 'Core', runs: 1, failed: 0 }] },
+    ]);
+    expect(await getQaDayTotals(filters, 'America/New_York')).toEqual([
+      { day: '2026-09-28', runs: 2, failed: 1, suites: [{ suite: 'Smoke', runs: 2, failed: 1 }] },
+      { day: '2026-09-27', runs: 2, failed: 1, suites: [{ suite: 'Core', runs: 2, failed: 1 }] },
+    ]);
   });
 });
 

@@ -18,6 +18,7 @@ import {
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { MAIL_BODY_KEY_PATTERN } from './mailer/mailBodyStore';
+import { MailHeadersSchema } from './mailer/mailHeaders';
 
 // Self-host has no EventBridge. email.send goes straight to the mailer, which logs a failed
 // delivery itself; everything else is queued to SELF_HOST_EVENT_QUEUE for the background worker
@@ -29,7 +30,7 @@ async function publishSelfHost(eventName: string, detail: unknown, requiredAccep
 
   if (eventName === 'email.send') {
     const { default: mailer } = await import('./mailer/index');
-    const { to, subject, body, text, attachments, category, mirror, logRecipient, ref } = detail as z.infer<
+    const { to, subject, body, text, headers, attachments, category, mirror, logRecipient, ref } = detail as z.infer<
       typeof EmailEvents.Send.schema
     >;
     // queuedMailer sends self-host mail before it would offload, so a bodyRef never gets here.
@@ -40,6 +41,7 @@ async function publishSelfHost(eventName: string, detail: unknown, requiredAccep
         subject,
         html: body,
         ...(text !== undefined && { text }),
+        ...(headers && { headers }),
         attachments: attachments?.map(att => ({
           filename: att.filename,
           content: Buffer.from(att.content, 'base64'),
@@ -150,6 +152,7 @@ const EmailSendSchema = z
      * the text alternative too, so `text` is not set alongside it.
      */
     bodyRef: z.object({ key: z.string().regex(MAIL_BODY_KEY_PATTERN) }).optional(),
+    headers: MailHeadersSchema.optional(),
     category: z.literal('otc').optional(),
     /** SendEmailOptions of the mailer (./mailer/index); both default to true there. */
     mirror: z.boolean().optional(),
@@ -565,14 +568,15 @@ export const TelemetryEvents = {
 };
 
 export const ModerationEvents = {
-  // A user entering suspend_pending, or any severe-category hit. Published fire-and-forget from the
-  // chat path; apps/workers/src/events/moderationEscalationAlert.ts posts it to the abuse alarm channel.
+  // A user entering suspend_pending, any severe-category hit, or a first self-harm hit since the last
+  // review. Published fire-and-forget from the chat path;
+  // apps/workers/src/events/moderationEscalationAlert.ts posts it to the abuse alarm channel.
   // Mirrors ModerationEscalationAlert in b4m-core/services/src/userService/moderationPolicy.ts.
   Escalation: event(
     'moderation.escalation',
     z.object({
       userId: z.string(),
-      reasons: z.array(z.enum(['suspend_pending', 'severe_category'])).min(1),
+      reasons: z.array(z.enum(['suspend_pending', 'severe_category', 'welfare'])).min(1),
       categories: z.array(z.string()),
       source: z.enum(['openai', 'bedrock', 'provider']),
       hitsInWindow: z.number().int().min(0),

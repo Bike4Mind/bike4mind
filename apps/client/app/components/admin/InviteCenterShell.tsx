@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Stack, Typography } from '@mui/joy';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { isFullAdmin } from '@bike4mind/common';
+import { hasAdminPermission, isFullAdmin } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import HeldGrantActions from './InviteCenter/Pending/HeldGrantActions';
 import type { AdminSearch } from './adminTabParams';
@@ -47,6 +47,50 @@ const PackagesSection = () => (
   </Stack>
 );
 
+type DelegateSectionId = Extract<InviteCenterSectionId, 'pending' | 'partners'>;
+
+// The Waitlist tab opens to credits:adjust or identity:manage (adminTabPermissions.ts); each opens one section.
+const DELEGATE_SECTIONS: ReadonlyArray<{ id: DelegateSectionId; permission: 'credits:adjust' | 'identity:manage' }> = [
+  { id: 'pending', permission: 'credits:adjust' },
+  { id: 'partners', permission: 'identity:manage' },
+];
+
+function DelegateInviteCenter({
+  section,
+  onSelect,
+}: {
+  section: InviteCenterSectionId;
+  onSelect: (id: string) => unknown;
+}) {
+  const { currentUser } = useUser();
+  const allowed = DELEGATE_SECTIONS.filter(({ permission }) => hasAdminPermission(currentUser, permission));
+  if (allowed.length === 0) return null;
+  const active = allowed.find(({ id }) => id === section) ?? allowed[0];
+  const content =
+    active.id === 'pending' ? (
+      <div data-testid="invite-center-section-pending">
+        <HeldGrantActions />
+      </div>
+    ) : (
+      <div data-testid="invite-center-section-partners">
+        <PartnerRulesSection />
+      </div>
+    );
+  if (allowed.length === 1) return content;
+  return (
+    <Stack gap={ADMIN_REGION_GAP}>
+      <ViewTabs
+        views={allowed.map(({ id }) => ({ id, label: SECTION_LABELS[id] }))}
+        activeId={active.id}
+        onSelect={onSelect}
+        aria-label="Invite Center sections"
+        data-testid="invite-center-sections"
+      />
+      {content}
+    </Stack>
+  );
+}
+
 export function InviteCenterShell({ waitlist }: { waitlist: ReactNode }) {
   const search = useSearch({ strict: false }) as AdminSearch;
   const navigate = useNavigate();
@@ -67,11 +111,7 @@ export function InviteCenterShell({ waitlist }: { waitlist: ReactNode }) {
   };
 
   if (!isFullAdmin(currentUser)) {
-    return (
-      <div data-testid="invite-center-section-pending">
-        <HeldGrantActions />
-      </div>
-    );
+    return <DelegateInviteCenter section={section} onSelect={selectSection} />;
   }
 
   return (

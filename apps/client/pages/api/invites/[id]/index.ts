@@ -59,6 +59,9 @@ const handler = baseApi()
       if (access === 'revoked') {
         return res.status(410).json({ message: 'Invite has been revoked', revoked: true });
       }
+      if (access === 'exhausted') {
+        return res.status(410).json({ message: 'Invite has no remaining uses', exhausted: true });
+      }
       if (access !== 'allowed') {
         return res.status(404).json({ message: 'Invite Not Found' });
       }
@@ -95,7 +98,11 @@ const handler = baseApi()
       if (await isDisabledSpaceInviteKey(id)) throw new NotFoundError('Invite not found');
 
       const updatedInvite = await withTransaction(async () => {
-        const cancelled = await sharingService.cancelInviteById(
+        // Judged before the cancel: closeInvite empties `pending`, which would make a pre-flag named
+        // invite read as link-only.
+        const before = await inviteRepository.findById(id);
+        const wasLinkOnly = !!before && isLinkOnlyInvite(before);
+        let cancelled = await sharingService.cancelInviteById(
           req.user,
           { id },
           {
@@ -110,6 +117,12 @@ const handler = baseApi()
             },
           }
         );
+        // closeInvite alone leaves revokedAt unset; canViewInvite needs it to tell a share link's
+        // holder it was revoked. Same rule as cancelInvite, refuseWholeInvite and the v1 sessions revoke,
+        // and as the Space/Organization invite-links revokes, which stamp every link they close.
+        if (cancelled && wasLinkOnly) {
+          cancelled = (await inviteRepository.markRevoked(cancelled.id)) ?? cancelled;
+        }
         if (cancelled?.type === InviteType.Space) {
           await spaceAuditRepository.record({
             spaceId: cancelled.documentId,

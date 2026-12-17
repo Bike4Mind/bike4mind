@@ -14,10 +14,17 @@ type VerifyBody = {
 /**
  * Signs in through the login form and returns the verify response the app received. Handles the
  * account's second factor: a TOTP challenge once it is enrolled, or setup from the dialog when the
- * stage enforces MFA and the account has not enrolled yet.
+ * stage enforces MFA and the account has not enrolled yet. Pass `{ openLogin: false }` when the page
+ * is already on /login, e.g. bounced there with a `redirectTo` that must survive the sign-in.
  */
-export async function signInThroughForm(page: Page, loginPage: LoginPage, request: APIRequestContext, email: string) {
-  await loginPage.goto();
+export async function signInThroughForm(
+  page: Page,
+  loginPage: LoginPage,
+  request: APIRequestContext,
+  email: string,
+  { openLogin = true }: { openLogin?: boolean } = {}
+) {
+  if (openLogin) await loginPage.goto();
   await loginPage.fillEmail(email);
   const code = await apiGetOtcCode(request, email);
   await loginPage.fillOtc(code);

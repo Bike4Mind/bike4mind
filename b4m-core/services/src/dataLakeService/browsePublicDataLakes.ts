@@ -102,7 +102,8 @@ export const browsePublicDataLakes = async (
     actor.userId,
     actor.organizationIds ?? [],
     db.dataLakeAccessGrants,
-    includeReaders
+    includeReaders,
+    actor.spaceIds
   );
 
   // The catalog's creator arm lifts a lake's post-publish gate for "its owner", and

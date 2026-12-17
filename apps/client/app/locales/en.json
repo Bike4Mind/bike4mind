@@ -373,6 +373,13 @@
     "turn-dark": "Turn Dark",
     "turn-light": "Turn Light"
   },
+  "textSize": {
+    "title": "Text size",
+    "smaller": "Smaller text",
+    "larger": "Larger text",
+    "reset": "Reset to 100%",
+    "scope": "Applies to the whole app"
+  },
   "auth": {
     "usernameOrEmail": "Username or Email",
     "username": "Username",

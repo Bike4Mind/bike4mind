@@ -179,7 +179,7 @@ export const handleOrganizationSubscriptionInvoice = async (
   }
 
   if (!invoice.customer) {
-    logger.error(`Invoice without customer: ${invoice.id}`);
+    await reportEntitlementSkipped(logger, 'invoice_without_customer', `Invoice without customer: ${invoice.id}`);
     return;
   }
 
@@ -641,7 +641,7 @@ export const handleUserSubscriptionInvoice = async (
   }
 
   if (!invoice.customer) {
-    logger.error(`Invoice without customer: ${invoice.id}`);
+    await reportEntitlementSkipped(logger, 'invoice_without_customer', `Invoice without customer: ${invoice.id}`);
     return;
   }
 

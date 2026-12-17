@@ -54,12 +54,15 @@ export function CopyMessageButton({
   testId,
   label = 'Copy message',
   className = COPY_BUTTON_CLASS,
+  alwaysVisible = false,
 }: {
   text: string;
   testId: string;
   /** What the idle button says it copies. */
   label?: string;
   className?: typeof COPY_BUTTON_CLASS | typeof BLOCK_COPY_BUTTON_CLASS;
+  /** For a button outside a turn, which has no hover rule to reveal it. */
+  alwaysVisible?: boolean;
 }) {
   const [state, setState] = useState<CopyState>('idle');
 
@@ -93,7 +96,7 @@ export function CopyMessageButton({
         aria-label={name}
         title={name}
         onClick={() => void copy()}
-        className={className}
+        className={alwaysVisible ? undefined : className}
         data-state={state}
         data-testid={testId}
         sx={{ '--IconButton-size': '1.5rem' }}

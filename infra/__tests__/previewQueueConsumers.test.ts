@@ -84,8 +84,9 @@ describe('preview-skipped call sites', () => {
     expect(total).toBe(callSites.length);
   });
 
-  // The tester flows (chat and agents, file upload and ingest, image and Studio generation, data
-  // lakes, login) depend on these consumers on a preview.
+  // The tester flows (chat and agents, file upload and ingest, image and Studio generation, deep
+  // research, publishing, login) depend on these consumers on a preview, and the data-lake e2e
+  // teardown waits on the cleanup consumer to purge the lakes it made.
   it.each([
     'fabFileChunkQueue',
     'fabFileVectorizeQueue',
@@ -94,7 +95,9 @@ describe('preview-skipped call sites', () => {
     'generationCallbackQueue',
     'generationJobQueue',
     'agentContinuationQueue',
-    'dataLakeTaxonomyQueue',
+    'researchEngineQueue',
+    'publishThumbnailQueue',
+    'dataLakeCleanupQueue',
     'riskEvidenceQueue',
   ])('keeps the %s consumer on previews', queue => {
     expect(PREVIEW_SKIPPED_QUEUE_CONSUMERS).not.toContain(queue);

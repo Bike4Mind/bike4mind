@@ -55,6 +55,9 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEventSafe: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
+  revokeAppAdapters: () => ({ kind: 'revoke' }),
+}));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {

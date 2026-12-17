@@ -108,6 +108,8 @@ describe('ChatService shape allowance', () => {
 
   /** Runs the prompt, expects a card to be requested, and declines it so the call settles. */
   const expectCard = async (prompt: ApprovalPrompt) => {
+    // Ask mode: Approve for me runs these non-critical calls unasked, so only the allowance check differs.
+    await service.setApprovalMode(sessionId, 'ask');
     const outcome = decide(prompt);
     const card = await vi.waitUntil(() => cards()[0], { timeout: 5000, interval: 5 });
     approvals.resolve(card.approvalId as string, { decision: 'deny' });

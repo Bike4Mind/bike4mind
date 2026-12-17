@@ -137,6 +137,11 @@ describe('listDomainSuggestions', () => {
     expect(result).toEqual([{ spaceId: 's1', spaceName: 'One' }]);
   });
 
+  it('asks for joinable Spaces by the caller email and id', async () => {
+    await listDomainSuggestions(user(), { db, joinableSpaceIdsForEmail } as never);
+    expect(joinableSpaceIdsForEmail).toHaveBeenCalledWith(expect.any(String), 'u1');
+  });
+
   it('returns nothing for an unverified email without consulting claims', async () => {
     const result = await listDomainSuggestions(user({ emailVerified: false }), {
       db,

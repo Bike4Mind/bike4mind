@@ -14,12 +14,14 @@ export interface ModerationService {
 /**
  * Thrown by {@link ModerationService.checkPrompt} when a prompt is flagged. Carries the
  * flagged category labels so callers can record a per-user moderation hit before
- * surfacing the block to the user. The `message` stays user-facing and unchanged.
+ * surfacing the block to the user. The `message` stays user-facing. `scores` holds the
+ * backend's 0-1 confidence per flagged category, when it reports one (OpenAI does, Bedrock does not).
  */
 export class FlaggedContentError extends Error {
   constructor(
     message: string,
-    public readonly categories: string[]
+    public readonly categories: string[],
+    public readonly scores?: Record<string, number>
   ) {
     super(message);
     this.name = 'FlaggedContentError';
@@ -114,6 +116,14 @@ export class BedrockGuardrailsService implements ModerationService {
 
 const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 
+function flaggedCategoryScores(categories: string[], allScores: object | undefined): Record<string, number> {
+  const scores: Record<string, number> = {};
+  for (const [category, score] of Object.entries(allScores ?? {})) {
+    if (categories.includes(category) && typeof score === 'number') scores[category] = score;
+  }
+  return scores;
+}
+
 export class OpenaiModerationsService implements ModerationService {
   private openai: OpenAI;
 
@@ -155,7 +165,8 @@ export class OpenaiModerationsService implements ModerationService {
         `We're sorry, your prompt has been flagged for potential harmful content on the following categories: ${flaggedCategories.join(
           ', '
         )}`,
-        flaggedCategories
+        flaggedCategories,
+        flaggedCategoryScores(flaggedCategories, result.category_scores)
       );
     }
   }

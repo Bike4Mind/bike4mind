@@ -35,7 +35,8 @@ export type DataLakeAccessRole = (typeof DATA_LAKE_ACCESS_ROLES)[number];
  * targets a group yet. It is left out of the union rather than stored-and-ignored (a value nothing
  * reads is the anti-pattern this epic names); adding it later is an additive enum change.
  */
-export const DATA_LAKE_PRINCIPAL_TYPES = ['user', 'organization'] as const;
+/** A `space` principal is reader-only and reaches every live member of that Space, resolved at read time. */
+export const DATA_LAKE_PRINCIPAL_TYPES = ['user', 'organization', 'space'] as const;
 export type DataLakePrincipalType = (typeof DATA_LAKE_PRINCIPAL_TYPES)[number];
 
 export const DataLakeAccessGrant = z.object({
@@ -171,6 +172,13 @@ export interface IDataLakeAccessGrantRepository extends IBaseRepository<IDataLak
   upsertGrant(input: IDataLakeAccessGrant): Promise<IDataLakeAccessGrantDocument>;
   /** Revoke a principal's grant on a lake. Returns whether a row was actually removed. */
   removeGrant(dataLakeId: string, principalType: DataLakePrincipalType, principalId: string): Promise<boolean>;
+  /** Revoke every grant a principal holds, across all lakes (a deleted Space). Returns the removed count. */
+  removeAllForPrincipal(principalType: DataLakePrincipalType, principalId: string): Promise<number>;
+  /** Lakes holding an active reader grant for any of these Spaces, each with the lake's org (null when personal). */
+  listSpaceReaderLakes(
+    spaceIds: string[],
+    opts?: { activeAsOf?: Date }
+  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null }[]>;
   /** Stamp `recipientAcknowledgedAt` on an existing grant. Returns whether a row matched. */
   acknowledgeGrant(
     dataLakeId: string,

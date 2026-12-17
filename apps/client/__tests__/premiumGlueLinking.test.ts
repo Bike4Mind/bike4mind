@@ -90,7 +90,7 @@ function expectSharedGlueImportsOverlaySource() {
   expect(sessionSettings).toContain(
     `import { workspaceSessionSettings as settings0 } from '${OVERLAY_SRC}/session-settings';`
   );
-  expect(sessionSettings).toContain('"opti": settings0,');
+  expect(sessionSettings).toContain('"example-workspace": settings0,');
 
   const slackActions = readSharedGlue('premiumSlackInteractiveActions');
   expect(slackActions).toContain(
@@ -139,7 +139,8 @@ beforeAll(() => {
         partnerSignupHooksExport: `${PKG_NAME}/signup-hooks`,
         agentExtensionsExport: `${PKG_NAME}/agent-extensions`,
         adminSettingsExport: `${PKG_NAME}/admin-settings`,
-        workspaceSessionSettingsExport: { opti: `${PKG_NAME}/session-settings` },
+        workspaceSurfaceIds: ['example-workspace'],
+        workspaceSessionSettingsExport: { 'example-workspace': `${PKG_NAME}/session-settings` },
         slackInteractiveActionsExport: `${PKG_NAME}/slack-interactive-actions`,
         migrationsExport: `${PKG_NAME}/server/migrations`,
         apiRouteStubs: [{ generatedPath: 'pages/api/premium-fakeoverlay/ping.ts', exportFrom: `${PKG_NAME}/api/ping` }],

@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from desktop_release_version import (bump_level, note_relevant, release_notes, select_version,
-                                     shared_note_inputs, with_reservations)
+from desktop_release_version import (bump_level, current_history, note_relevant, release_notes,
+                                     select_version, shared_note_inputs, with_reservations)
 
 
 class DesktopVersionTest(unittest.TestCase):
@@ -285,7 +285,10 @@ class DesktopVersionTest(unittest.TestCase):
         self.assertIn('Version selection: minor', notes)
         self.assertIn('https://github.com/example/dist/releases/latest/download/install.sh', notes)
         self.assertIn('setup.exe for Windows (one installer for x64 and ARM64)', notes)
-        self.assertIn('feat(desktop): add feature', notes)
+        self.assertIn("## What's new", notes)
+        self.assertIn('### New\n\n- Add feature.', notes)
+        self.assertIn('<summary>Commits</summary>', notes)
+        self.assertIn('- feat(desktop): add feature ([', notes)
         self.assertNotIn('feat(web): unrelated', notes)
         self.assertIn('https://github.com/example/repo/commit/', notes)
         sha = self.git('rev-parse', 'HEAD')
@@ -301,7 +304,8 @@ class DesktopVersionTest(unittest.TestCase):
         self.commit('test(desktop): expand coverage', 'apps/desktop/src/app.test.ts')
         self.commit('fix(desktop): repair window')
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
-        self.assertIn('fix(desktop): repair window', notes)
+        self.assertIn('- Repair window.', notes)
+        self.assertIn('- fix(desktop): repair window (', notes)
         for subject in ('fix(retrieval)', 'fix(api)', 'chore(release)', 'test(desktop)'):
             self.assertNotIn(subject, notes)
 
@@ -423,6 +427,35 @@ import { client } from '@bike4mind/mcp';""",
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
         self.assertIn('fix(utils): update scanner', notes)
 
+    def test_cross_cutting_feature_touching_desktop_is_whats_new(self):
+        self.commit('feat(artifacts): visual refresh for web and Desktop', 'apps/desktop/src/artifacts.tsx')
+        notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
+        whats_new = notes.split('<details>')[0]
+        self.assertIn('- Visual refresh for web and Desktop.', whats_new)
+        self.assertNotIn('No user-facing changes in this version.', notes)
+
+    def test_shared_only_feature_is_listed_but_not_announced(self):
+        self.shared_baseline()
+        self.commit('feat(utils): shared scanner option', 'b4m-core/utils/src/value.ts')
+        notes = release_notes('0.2.0', 'desktop-v0.1.0', 'example/repo', 'example/dist')
+        self.assertIn('feat(utils): shared scanner option', notes.split('<details>')[1])
+        self.assertIn('No user-facing changes in this version.', notes.split('<details>')[0])
+
+    def test_in_app_history_announces_only_changes_to_the_app(self):
+        self.shared_baseline()
+        self.commit('feat(utils): shared option one', 'b4m-core/utils/src/value.ts')
+        self.commit('feat(artifacts): refresh one', 'apps/desktop/src/artifacts.tsx')
+        self.git('tag', 'desktop-v0.2.0')
+        self.commit('feat(utils): shared option two', 'b4m-core/utils/src/value.ts')
+        self.commit('feat(artifacts): refresh two', 'apps/desktop/src/artifacts.tsx')
+        releases = [{'tag_name': tag, 'prerelease': False,
+                     'target_commitish': self.git('rev-parse', f'{tag}^{{commit}}')}
+                    for tag in ('desktop-v0.1.1', 'desktop-v0.2.0')]
+        history = current_history('0.3.0', 'desktop-v0.2.0', releases)
+        texts = {entry['version']: [item['text'] for item in entry['entries']] for entry in history}
+        self.assertEqual(texts['0.3.0'], ['Refresh two.'])
+        self.assertEqual(texts['0.2.0'], ['Refresh one.'])
+
     def test_notes_without_previous_release_scan_head_once(self):
         self.shared_baseline()
         with patch('desktop_release_version.shared_note_inputs', wraps=shared_note_inputs) as scan:
@@ -436,13 +469,15 @@ import { client } from '@bike4mind/mcp';""",
         self.assertEqual(select_version(self.releases, '0.1.0')[0], '0.2.0')
         notes = release_notes('0.2.0', 'desktop-v0.1.1', 'example/repo', 'example/dist')
         self.assertIn('Version selection: minor.', notes)
-        self.assertIn('Build-only changes; no desktop-facing changes.', notes)
+        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertNotIn('<details>', notes)
         self.assertNotIn('server-only feature', notes)
 
     def test_notes_explain_empty_build_only_release(self):
         self.commit('test(desktop): expand coverage', 'apps/desktop/src/app.test.ts')
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
-        self.assertIn('Build-only changes; no desktop-facing changes.', notes)
+        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertNotIn('<details>', notes)
         self.assertNotIn('test(desktop): expand coverage', notes)
 
 

@@ -1,6 +1,6 @@
 import type { LoopProgressFrame } from '@bike4mind/common';
 import type { ChatStreamEvent } from '@shared/chat';
-import { redact } from '../devlog/redact';
+import { redact } from '@shared/redact';
 
 /**
  * The progress route's limits (pages/api/loops/runner/runs/[runId]/[action].ts): 4000 chars per
@@ -12,9 +12,11 @@ const CLIP_CHARS = 2_000;
 
 const REDACTED = '[redacted]';
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g;
-const PROVIDER_TOKEN = /\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b/g;
+const PROVIDER_TOKEN =
+  /\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b/g;
 /** `FOO_API_KEY=value`, `DB_PASSWORD: value`: any name containing KEY, SECRET, TOKEN or PASSWORD. */
-const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_.-]*(?:KEY|SECRET|TOKEN|PASSWORD)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi;
+const SECRET_ASSIGNMENT =
+  /\b([A-Za-z0-9_.-]*(?:KEY|SECRET|TOKEN|PASSWORD)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi;
 
 /** Tool inputs and output reach the server as-is otherwise, and a shell command or file preview can hold credentials. */
 export function scrubSecrets(text: string): string {

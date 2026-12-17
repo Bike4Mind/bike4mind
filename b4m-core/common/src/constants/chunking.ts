@@ -82,7 +82,8 @@ export const OVERSIZED_PASSAGE_TOKEN_THRESHOLD = 1500;
  *
  * Not derived from the real tokenizer on purpose: ITokenizer exposes countTokens/encodeTokens with
  * no decode, so there is no way to clip on a token boundary and reassemble the text, and tokenizing
- * every served passage would land on the hot chat path (KB search runs up to 3x per turn).
+ * every served passage would land on the hot chat path (KB search runs 3x per turn by default,
+ * up to the session limit of 10).
  */
 export const CHARS_PER_TOKEN_SERVE_BOUND = 6;
 

@@ -27,10 +27,14 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.AiOperations]: 'settings:manage',
 
   // Every route these pages call declares settings:manage: system health and its connection tests,
-  // the identity-provider, Slack app, workspace and export routes, and team-members. Creating and
-  // editing an identity provider also needs a full admin, which the tab gates.
+  // the identity-provider, Slack app, workspace and export routes, and team-members.
   [AdminTab.SystemHealth]: 'settings:manage',
-  [AdminTab.IdentityProviders]: 'settings:manage',
+  // Reads accept settings:manage or identity:manage; creating and editing a provider need identity:manage and
+  // the tab gates them. Deleting stays settings:manage.
+  [AdminTab.IdentityProviders]: ['settings:manage', 'identity:manage'],
+  // Every route the page calls accepts identity:manage; registering, editing and rotating need it and the tab
+  // gates them.
+  [AdminTab.OAuthClients]: 'identity:manage',
   [AdminTab.SlackWorkspaces]: 'settings:manage',
   [AdminTab.Team]: 'settings:manage',
 
@@ -98,9 +102,10 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
 
   // Subscriptions: writes need credits:adjust and its GET routes declare the same CREDITS_PAGE_READ.
   [AdminTab.Subscriptions]: CREDITS_PAGE_READ,
-  // A delegate sees only the held-grant actions, whose list, release and revoke routes declare credits:adjust;
-  // the rest of Invite Center is full-admin only and relies on the guard in InviteCenterShell.
-  [AdminTab.Waitlist]: 'credits:adjust',
+  // A delegate sees only the sections InviteCenterShell grants them: held-grant actions (their list, release
+  // and revoke routes declare credits:adjust) and partner signup rules (identity:manage). The rest of Invite
+  // Center is full-admin only and relies on that guard.
+  [AdminTab.Waitlist]: ['credits:adjust', 'identity:manage'],
   // Pages whose writes need users:moderate; their GET routes declare the same MODERATION_PAGE_READ.
   [AdminTab.EmailVerification]: MODERATION_PAGE_READ,
   [AdminTab.SignupDomainHolds]: MODERATION_PAGE_READ,

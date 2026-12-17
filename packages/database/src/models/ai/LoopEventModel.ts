@@ -178,7 +178,7 @@ export class LoopEventRepository extends BaseRepository<ILoopEvent> implements I
     const doc = await this.loopEventModel.findOneAndUpdate(
       { _id: id, userId, loopId, kind: 'unsure', source: 'asked', resolution: { $exists: false } },
       { $set: { resolution, foldedAt: resolution.at } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return doc ? doc.toJSON() : null;
   }

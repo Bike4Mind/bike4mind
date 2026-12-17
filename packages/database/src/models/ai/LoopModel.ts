@@ -122,7 +122,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
         ...(Object.keys(set).length > 0 && { $set: set }),
         ...(Object.keys(unset).length > 0 && { $unset: unset }),
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -149,7 +149,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
         $or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lt: now } }],
       },
       { $set: { leaseUntil: new Date(now.getTime() + leaseMs) } },
-      { new: true, sort: { nextRunAt: 1 }, runValidators: true }
+      { returnDocument: 'after', sort: { nextRunAt: 1 }, runValidators: true }
     );
     return result?.toJSON() ?? null;
   }

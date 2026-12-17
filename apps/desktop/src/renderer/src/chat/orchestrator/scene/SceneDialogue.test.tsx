@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatToolCall } from '@shared/chat';
 import type { PendingDecision } from '@shared/pendingDecisions';
 import { agentFixture, createThemedMount, el, query } from '../testUtils';
+import { OFFICE_SCENE } from '../office/officeScene';
+import { TAVERN_SCENE } from '../tavern/tavernScene';
+import { resolveDialogue } from './dialogueTokens';
 import { SceneDialogue } from './SceneDialogue';
 import { inSceneDialogue } from './dialogue';
 
@@ -34,7 +37,7 @@ const approval = (sessionId: string, id: string, extra: Partial<ChatToolCall> = 
   collectsSecrets: false,
 });
 
-const render = (frontKey?: string, focusRequest?: number) =>
+const render = (frontKey?: string, focusRequest?: number, look = resolveDialogue(TAVERN_SCENE, 'dark')) =>
   themed.render(
     <SceneDialogue
       agents={[agentFixture('a', 'needs-you'), agentFixture('b', 'needs-you')]}
@@ -44,7 +47,7 @@ const render = (frontKey?: string, focusRequest?: number) =>
       onFrontChange={onFrontChange}
       onOpenDetails={onOpenDetails}
       focusRequest={focusRequest}
-      look="wood"
+      look={look}
     />
   );
 
@@ -77,6 +80,67 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue')).toBeNull();
   });
 
+  it("draws the name in the scene's own font and colour, not the Tavern's serif", async () => {
+    const office = resolveDialogue(OFFICE_SCENE, 'dark');
+    await render(undefined, undefined, office);
+    const name = getComputedStyle(el('scene-dialogue-name'));
+    expect(name.fontFamily).toContain('system-ui');
+    expect(name.fontFamily).not.toContain('Georgia');
+    expect(name.color).toBe('rgb(232, 239, 216)');
+    expect(getComputedStyle(el('scene-dialogue')).backgroundColor).toBe('rgb(34, 45, 42)');
+  });
+
+  it('keeps the Tavern serif and wood for the Tavern', async () => {
+    await render();
+    expect(getComputedStyle(el('scene-dialogue-name')).fontFamily).toContain('Georgia');
+    expect(getComputedStyle(el('scene-dialogue-name')).color).toBe('rgb(255, 217, 138)');
+  });
+
+  describe('via line', () => {
+    const tree = [
+      agentFixture('a', 'working'),
+      agentFixture('b', 'working', { parentId: 'a', depth: 2 }),
+      agentFixture('c', 'working', { parentId: 'b', depth: 3 }),
+      agentFixture('d', 'needs-you', { parentId: 'c', depth: 4 }),
+    ];
+    const renderTree = () =>
+      themed.render(
+        <SceneDialogue
+          agents={tree}
+          nameOf={id => `Agent ${id}`}
+          portraitOf={() => ({ src: 'data:image/png;base64,' })}
+          frontKey={undefined}
+          onFrontChange={onFrontChange}
+          onOpenDetails={onOpenDetails}
+          look={resolveDialogue(TAVERN_SCENE, 'dark')}
+        />
+      );
+    const failedFor = (sessionId: string): PendingDecision => ({
+      kind: 'error',
+      sessionId,
+      decisionId: `error:r-${sessionId}`,
+      messageId: `r-${sessionId}`,
+      error: 'boom',
+    });
+
+    it('names the agents between the root and a deep asker', async () => {
+      decisions.byId = new Map([['d', [failedFor('d')]]]);
+      await renderTree();
+      expect(el('scene-dialogue-name').textContent).toBe('Agent d');
+      expect(el('scene-dialogue-via').textContent).toBe('via Agent a > Agent b > Agent c');
+    });
+
+    it('says only the spawner for a grandchild, and nothing for a direct child', async () => {
+      decisions.byId = new Map([['b', [failedFor('b')]]]);
+      await renderTree();
+      expect(el('scene-dialogue-via').textContent).toBe('via Agent a');
+
+      decisions.byId = new Map([['a', [failedFor('a')]]]);
+      await renderTree();
+      expect(query('scene-dialogue-via')).toBeNull();
+    });
+  });
+
   it('shows the front request with its full command and the queue position', async () => {
     await render();
     expect(el('scene-dialogue-name').textContent).toContain('Agent a');
@@ -84,14 +148,14 @@ describe('SceneDialogue', () => {
     expect(el('scene-dialogue-position').textContent).toBe('1 of 2');
   });
 
-  it('answers by key: A once, C for the chat, D deny', async () => {
+  it('answers by key: A for the chat and 1 for a one-time approval', async () => {
     await render();
     await press('a');
-    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p1', { decision: 'once' });
+    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p1', { decision: 'always' });
     // The answered request leaves at once and the next comes forward.
     expect(el('scene-dialogue-code').textContent).toContain('echo p2');
-    await press('c');
-    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p2', { decision: 'always' });
+    await press('1');
+    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p2', { decision: 'once' });
   });
 
   it('denies by key', async () => {
@@ -113,7 +177,7 @@ describe('SceneDialogue', () => {
     expect(button('scene-dialogue-allow-once').disabled).toBe(false);
     expect(button('scene-dialogue-allow-chat').disabled).toBe(false);
     expect(el('scene-dialogue').textContent).not.toContain('Read to the end');
-    await press('a');
+    await press('1');
     expect(chat.respondToApproval).toHaveBeenCalledWith('p1', { decision: 'once' });
   });
 
@@ -136,12 +200,23 @@ describe('SceneDialogue', () => {
     field.remove();
   });
 
+  it('says an always-ask card covers the exact command in this chat', async () => {
+    decisions.byId = new Map([
+      ['a', [approval('a', 'p1', { approvalWhy: { by: 'floor', reason: 'It force-pushes.' } })]],
+    ]);
+    await render();
+    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow this exact');
+    expect(query('scene-dialogue-scope')?.textContent).toContain('"Allow this exact');
+  });
+
   it('hides Allow in this chat for a once-only approval', async () => {
     decisions.byId = new Map([['a', [approval('a', 'p1', { approvalOnceOnly: true })]]]);
     await render();
     expect(query('scene-dialogue-allow-chat')).toBeNull();
     await press('c');
     expect(chat.respondToApproval).not.toHaveBeenCalled();
+    await press('a');
+    expect(chat.respondToApproval).toHaveBeenCalledWith('p1', { decision: 'once' });
   });
 
   it('keeps the full card for an approval it does not restyle', async () => {
@@ -162,7 +237,7 @@ describe('SceneDialogue', () => {
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    expect(document.activeElement).toBe(el('chat-tool-approve-always'));
+    expect(document.activeElement).toBe(el('chat-tool-approve-once'));
     await act(async () => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
@@ -171,8 +246,8 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue')).not.toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(chat.respondToApproval).not.toHaveBeenCalled();
-    await act(async () => button('chat-tool-approve-once').click());
-    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'once' });
+    await act(async () => button('chat-tool-approve-always').click());
+    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'always' });
   });
 
   it('opens the session and minimizes by key', async () => {

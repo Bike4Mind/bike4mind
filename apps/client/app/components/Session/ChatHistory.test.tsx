@@ -35,15 +35,22 @@ vi.mock('react-virtuoso', () => ({
     itemContent,
     firstItemIndex = 0,
     components,
+    context,
   }: {
     data: IChatHistoryItem[];
     itemContent: (index: number, item: IChatHistoryItem) => React.ReactNode;
     firstItemIndex?: number;
-    components?: { Scroller?: React.ComponentType<{ children?: React.ReactNode }> };
+    components?: {
+      Scroller?: React.ComponentType<{ children?: React.ReactNode }>;
+      Header?: React.ComponentType<{ context?: unknown }>;
+    };
+    context?: unknown;
   }) => {
     const Scroller = components?.Scroller ?? 'div';
+    const Header = components?.Header;
     return (
       <Scroller>
+        {Header && <Header context={context} />}
         {data.map((item, i) => (
           <div key={item.id ?? i}>{itemContent(i + firstItemIndex, item)}</div>
         ))}
@@ -95,7 +102,6 @@ const historyElement = (
     onDelete={vi.fn()}
     onPinToggle={vi.fn()}
     onSendMessage={vi.fn()}
-    search=""
     model="gpt-4o"
     canUseAdminTools={false}
     virtuosoRef={virtuosoRef as never}
@@ -127,6 +133,29 @@ describe('ChatHistory - transcript landmark', () => {
 
     expect(getByRole('region', { name: 'Conversation' })).toBeTruthy();
     expect(queryByRole('log')).toBeNull();
+  });
+});
+
+// The phone's Temporary chat pill hangs over the transcript top (Notebook Header).
+describe('ChatHistory - room for the Temporary chat pill', () => {
+  // jsdom applies the sm @media rule at its 1024px width, so read the xs rule from the sheet instead.
+  const rulesFor = (element: HTMLElement) => {
+    const css = [...document.querySelectorAll('style')].map(tag => tag.textContent ?? '').join('');
+    return [...element.classList]
+      .flatMap(name => [...css.matchAll(new RegExp(`\\.${name}\\{([^}]*)\\}`, 'g'))].map(match => match[1]))
+      .join(';');
+  };
+
+  it('starts a temporary chat 40px lower on a phone only, and leaves any other chat alone', async () => {
+    const { findByTestId, rerender } = render(
+      React.cloneElement(historyElement([quest('a')], null), { temporaryChat: true })
+    );
+    const header = await findByTestId('chat-history-header');
+    expect(rulesFor(header)).toContain('padding-top:40px');
+    expect(getComputedStyle(header).paddingTop).toMatch(/^0(px)?$/);
+
+    rerender(historyElement([quest('a')], null));
+    expect(rulesFor(await findByTestId('chat-history-header'))).not.toContain('padding-top:40px');
   });
 });
 

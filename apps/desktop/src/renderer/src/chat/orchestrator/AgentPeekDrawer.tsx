@@ -24,29 +24,38 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
 import { useHostSessionCapabilities } from '../../host/sessionCapabilities';
 import { hostForSession, useSessionHost } from '../../host/sessionHost';
-import { CaretDownIcon, DisclosureIcon, PaperclipIcon } from '../icons';
+import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons';
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
+import { caretInCode, caretInFencedBlock, codeRanges } from '../composerMarkdown';
+import { composerEscapeAction, composerMenuAction } from '../composerInput';
+import { insertSkill, matchSkills, skillQuery } from '../skillMenu';
+import { SkillPicker } from '../SkillPicker';
+import type { SkillsController } from '../useSkills';
 import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
+import { QueuedMessageList } from '../QueuedMessageList';
 import { HeldRelayRow } from '../HeldRelayCard';
 import { useHeldRelays } from '../useHeldRelays';
 import { TaskDecisionPanel } from './TaskDecisionPanel';
 import { markSessionViewed } from '../markSessionViewed';
 import { activityLabel } from './activity';
 import { AgentPrIndicator } from './AgentPrIndicator';
+import { agentModelLabel, useModelNameResolver } from './agentModelLabel';
 import { AgentStateChip } from './AgentStateChip';
 import type { AgentActions } from './OrchestratorStage';
 import type { AgentView } from './roster';
@@ -106,6 +115,8 @@ interface AgentPeekDrawerProps {
   visible?: boolean;
   /** Opens the in-app PR details, as the views' badges do. */
   onOpenPr?(id: string): void;
+  /** Drawn at the end of the title row: the stage's More menu (AgentDevMenu). */
+  headerAction?: ReactNode;
 }
 
 function errorText(error: unknown): string {
@@ -122,9 +133,10 @@ export function useSessionMessages(
   refreshKey: string,
   viewed = false,
   enabled = true
-): { messages: ChatMessage[]; loadError: string | null } {
+): { messages: ChatMessage[]; loadError: string | null; inFlight: boolean } {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [inFlight, setInFlight] = useState(false);
   useEffect(() => {
     if (!enabled || agentId === null) return;
     let stale = false;
@@ -143,6 +155,7 @@ export function useSessionMessages(
         if (!stale) {
           setLoadError(null);
           setMessages(session ? session.messages : []);
+          setInFlight(Boolean(session?.replyInFlight));
         }
       } catch (error: unknown) {
         if (!stale) setLoadError(errorText(error));
@@ -182,7 +195,7 @@ export function useSessionMessages(
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [agentId, viewed, messages, refreshKey]);
-  return { messages, loadError };
+  return { messages, loadError, inFlight };
 }
 
 /**
@@ -243,23 +256,39 @@ export function PendingRequests({
   );
 }
 
-function ReplyBox({
+export function ReplyBox({
   agentId,
   hostId,
   canAttach,
   actionButton,
   onSent,
+  renderHistory,
+  canSendQueuedNow = false,
+  stopTurn,
+  skills,
 }: {
   agentId: string;
   hostId: string;
   canAttach: boolean;
   actionButton: ReactNode;
   onSent(): void;
+  renderHistory?: (queuedMessages: ReactNode) => ReactNode;
+  canSendQueuedNow?: boolean;
+  /** Opts the input into Escape stopping a running turn; omitted, Escape is left alone. */
+  stopTurn?: { streaming: boolean; stop(): void };
+  /** Opts in to the `/` skill picker; without it `/` is an ordinary character. */
+  skills?: SkillsController;
 }) {
   const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const pendingCaret = useRef<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [queued, setQueued] = useState<ChatQueuedMessage | null>(null);
+  const [queue, setQueue] = useState<readonly ChatQueuedMessage[]>([]);
+  const showQueueInHistory = renderHistory !== undefined;
   const [sending, setSending] = useState(false);
   // A ref as well as state: two keystrokes can land before React re-renders with `sending` set.
   const sendingRef = useRef(false);
@@ -273,19 +302,19 @@ function ReplyBox({
   const restoreQueued = useCallback(
     (id: string, returned: NonNullable<ChatQueueEvent['returned']>) => {
       const message = returned.messages.find(entry => entry.id === id);
-      if (!message?.attachments?.length) return;
-      restore(message.attachments);
+      if (!message) return;
+      if (message.attachments?.length) restore(message.attachments);
       setText(current => [message.text, current].filter(Boolean).join('\n\n'));
       if (returned.detail) setError(returned.detail);
     },
     [restore]
   );
 
-  // Main flushes, merges or returns queued messages on its own; the note goes once ours leaves the queue.
   // Subscribed for the box's whole life, not just while a note shows: main can announce the enqueue
   // and the flush before `sendMessage` resolves, and a listener added after that would never hear it.
   useEffect(() => {
-    return hostClient.onNotification('session/queueChanged', ({ event }, from) => {
+    let active = true;
+    const unsubscribe = hostClient.onNotification('session/queueChanged', ({ event }, from) => {
       if (from !== hostId || event.sessionId !== agentId) return;
       const ids = new Set(event.queued.map(message => message.id));
       latestQueue.current = { version: latestQueue.current.version + 1, ids };
@@ -293,13 +322,37 @@ function ReplyBox({
         for (const message of event.returned.messages) earlyReturns.current.set(message.id, event.returned);
       }
       const id = queuedId.current;
-      if (id && !ids.has(id)) {
+      if (!showQueueInHistory && event.returned && !sendingRef.current) {
+        // The host hands back the whole batch, which may include drafts queued before this box
+        // mounted or a return that lands before the first queue read resolves. Reversed so the
+        // restored text keeps its original order.
+        const { returned } = event;
+        for (const message of [...returned.messages].reverse()) {
+          if (!ids.has(message.id)) restoreQueued(message.id, returned);
+        }
+        if (id && !ids.has(id)) queuedId.current = null;
+      } else if (id && !ids.has(id)) {
         queuedId.current = null;
-        setQueued(null);
         if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
       }
+      setQueue(event.queued);
     });
-  }, [agentId, hostId, restoreQueued]);
+    void hostChat.getQueuedMessages(agentId).then(
+      messages => {
+        if (!active || latestQueue.current.version !== 0 || sendingRef.current) return;
+        setQueue(messages);
+        // A box mounted over an existing queue (Direct reopened mid-turn) must still own the newest
+        // entry, or a Stop that hands it back would be dropped.
+        const newest = messages.at(-1);
+        if (!showQueueInHistory && newest && !queuedId.current) queuedId.current = newest.id;
+      },
+      () => undefined
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [agentId, hostId, restoreQueued, showQueueInHistory]);
 
   const canSend = (text.trim().length > 0 || draft.attachments.length > 0) && !draft.busy && !sending;
   const send = async () => {
@@ -314,6 +367,7 @@ function ReplyBox({
       const result = await hostChat.sendMessage({
         sessionId: agentId,
         text: text.trim(),
+        typedText: text.trim(),
         ...(draft.attachments.length > 0 && { attachments: draft.attachments }),
       });
       if (!result.ok) {
@@ -324,15 +378,33 @@ function ReplyBox({
       draft.clear();
       onSent();
       const seen = latestQueue.current;
-      const stillQueued = result.queued && (seen.version === versionBefore || seen.ids.has(result.message.id));
-      queuedId.current = stillQueued ? result.message.id : null;
-      setQueued(stillQueued ? result.message : null);
-      if (result.queued) acceptedQueueId = result.message.id;
+      if (result.queued) {
+        const { message } = result;
+        acceptedQueueId = message.id;
+        if (seen.version === versionBefore) {
+          queuedId.current = message.id;
+          latestQueue.current = { version: seen.version + 1, ids: new Set([...seen.ids, message.id]) };
+          setQueue(current => [...current.filter(item => item.id !== message.id), message]);
+        } else if (seen.ids.has(message.id)) {
+          queuedId.current = message.id;
+        }
+      }
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      const restored = new Set<string>();
+      if (!showQueueInHistory) {
+        // Direct restores the whole batch a return carried while Send was pending, once, in order.
+        for (const returned of new Set(earlyReturns.current.values())) {
+          for (const message of [...returned.messages].reverse()) {
+            if (restored.has(message.id) || latestQueue.current.ids.has(message.id)) continue;
+            restored.add(message.id);
+            restoreQueued(message.id, returned);
+          }
+        }
+      }
       for (const id of new Set([previousQueueId, acceptedQueueId])) {
-        if (!id) continue;
+        if (!id || restored.has(id)) continue;
         const returned = earlyReturns.current.get(id);
         if (returned) restoreQueued(id, returned);
       }
@@ -342,24 +414,106 @@ function ReplyBox({
     }
   };
 
-  const settleQueued = async (action: 'cancelQueuedMessage' | 'sendQueuedMessageNow') => {
-    if (!queued) return;
+  const settleQueued = async (action: 'cancelQueuedMessage' | 'sendQueuedMessageNow', id: string) => {
     try {
-      await hostChat[action](agentId, queued.id);
-      setQueued(null);
+      await hostChat[action](agentId, id);
+      const { version, ids } = latestQueue.current;
+      latestQueue.current = { version: version + 1, ids: new Set([...ids].filter(queued => queued !== id)) };
+      setQueue(current => current.filter(message => message.id !== id));
     } catch (caught) {
       setError(errorText(caught));
     }
   };
 
+  const code = useMemo(() => codeRanges(text), [text]);
+  const inCode = caretInCode(text, caret, code, caretInFencedBlock(text, caret));
+  const token = skills && !inCode ? skillQuery(text, caret) : null;
+  const query = token?.query ?? null;
+  const wholeDraft = token?.wholeDraft;
+  const matches = useMemo(
+    () => (skills && query !== null ? matchSkills(skills.skills, query, !wholeDraft) : []),
+    [skills, query, wholeDraft]
+  );
+  const pickerOpen = query !== null && dismissed !== text;
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  const justOpened = useRef(false);
+  useEffect(() => {
+    if (!pickerOpen) {
+      justOpened.current = false;
+      return;
+    }
+    if (justOpened.current) return;
+    justOpened.current = true;
+    void skills?.refresh();
+  }, [pickerOpen, skills]);
+
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    const el = textareaRef.current;
+    if (at === null || !el) return;
+    pendingCaret.current = null;
+    el.setSelectionRange(at, at);
+  }, [text]);
+
+  const pickSkill = (name: string) => {
+    if (!token) return;
+    const next = insertSkill(text, token, name);
+    pendingCaret.current = next.caret;
+    setText(next.text);
+    setCaret(next.caret);
+    setDismissed(null);
+    textareaRef.current?.focus();
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      const escape = composerEscapeAction({ pickerOpen, streaming: stopTurn?.streaming ?? false });
+      if (escape === 'dismiss-picker') {
+        event.preventDefault();
+        setDismissed(text);
+      } else if (escape === 'stop' && stopTurn) {
+        event.preventDefault();
+        stopTurn.stop();
+      }
+      return;
+    }
+    const menu = composerMenuAction(event.key, event.shiftKey, { open: pickerOpen, count: matches.length });
+    if (menu !== 'default') {
+      event.preventDefault();
+      if (menu === 'next') setActiveIndex(current => (current + 1) % matches.length);
+      else if (menu === 'previous') setActiveIndex(current => (current - 1 + matches.length) % matches.length);
+      else {
+        const skill = matches[Math.min(activeIndex, matches.length - 1)];
+        if (skill) pickSkill(skill.name);
+      }
+      return;
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void send();
   };
 
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+  const queued = showQueueInHistory ? null : queue.find(message => message.id === queuedId.current);
+  const composer = (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, position: 'relative' }}>
+      {skills && pickerOpen && (
+        <Box sx={{ position: 'absolute', bottom: '100%', insetInline: 0, zIndex: 'popup', mb: 0.5 }}>
+          <SkillPicker
+            skills={matches}
+            installedCount={skills.skills.length}
+            query={query ?? ''}
+            activeIndex={activeIndex}
+            untrustedProject={skills.untrustedProject}
+            skillsUnavailable={skills.unavailable}
+            onPick={skill => pickSkill(skill.name)}
+            onTrustProject={() => void skills.trustProject()}
+          />
+        </Box>
+      )}
       {(draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 112, overflowY: 'auto' }}>
           <AttachmentRow
@@ -392,9 +546,18 @@ function ReplyBox({
         maxRows={6}
         placeholder="Reply to this agent"
         value={text}
-        onChange={event => setText(event.target.value)}
+        onChange={event => {
+          setText(event.target.value);
+          setCaret(event.target.selectionStart);
+        }}
         onKeyDown={onKeyDown}
-        slotProps={{ textarea: { 'data-testid': 'orchestrator-peek-reply-input' } }}
+        slotProps={{
+          textarea: {
+            'data-testid': 'orchestrator-peek-reply-input',
+            ref: textareaRef,
+            onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => setCaret(event.currentTarget.selectionStart),
+          },
+        }}
       />
       {error && (
         <Typography level="body-xs" color="danger" data-testid="orchestrator-peek-error">
@@ -410,7 +573,7 @@ function ReplyBox({
               variant="outlined"
               color="neutral"
               data-testid="orchestrator-peek-queued-cancel-btn"
-              onClick={() => void settleQueued('cancelQueuedMessage')}
+              onClick={() => void settleQueued('cancelQueuedMessage', queued.id)}
             >
               Cancel
             </Button>
@@ -419,7 +582,7 @@ function ReplyBox({
               variant="outlined"
               color="neutral"
               data-testid="orchestrator-peek-queued-send-now-btn"
-              onClick={() => void settleQueued('sendQueuedMessageNow')}
+              onClick={() => void settleQueued('sendQueuedMessageNow', queued.id)}
             >
               Send now
             </Button>
@@ -452,11 +615,38 @@ function ReplyBox({
       </Box>
     </Box>
   );
+
+  if (!renderHistory) return composer;
+
+  return (
+    <>
+      {renderHistory(
+        queue.length > 0 ? (
+          <QueuedMessageList
+            messages={queue}
+            canSendNow={canSendQueuedNow}
+            onCancel={id => void settleQueued('cancelQueuedMessage', id)}
+            onSendNow={id => void settleQueued('sendQueuedMessageNow', id)}
+          />
+        ) : null
+      )}
+      {composer}
+    </>
+  );
 }
 
-export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true, onOpenPr }: AgentPeekDrawerProps) {
+export function AgentPeekDrawer({
+  agent,
+  onClose,
+  actions,
+  skin,
+  visible = true,
+  onOpenPr,
+  headerAction,
+}: AgentPeekDrawerProps) {
   const isSession = actions.isSession?.(agent.id) ?? true;
   const mode = useTheme().palette.mode;
+  const modelLabel = agentModelLabel(agent, useModelNameResolver());
   const palette = skin?.[mode];
   const [actionsOpen, setActionsOpen] = useState(false);
   const [taskControlsState, setTaskControlsState] = useState<'unopened' | 'open' | 'closed'>('unopened');
@@ -471,7 +661,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   }, [visible]);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
-  const { messages, loadError } = useSessionMessages(
+  const { messages, loadError, inFlight } = useSessionMessages(
     isSession ? agent.id : null,
     `${refreshKeyOf(agent)}\n${revision}`,
     visible
@@ -548,9 +738,18 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         data-testid="orchestrator-peek-header"
         sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}
       >
-        <Typography level="title-sm" noWrap title={agent.title} data-testid="orchestrator-peek-title">
-          {agent.title}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          <Typography
+            level="title-sm"
+            noWrap
+            title={agent.title}
+            data-testid="orchestrator-peek-title"
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            {agent.title}
+          </Typography>
+          {headerAction}
+        </Box>
         <Box
           data-testid="orchestrator-peek-status-row"
           sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }}
@@ -567,6 +766,18 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
             deciding={agent.decision !== undefined}
             backgroundJobs={agent.background?.running}
           />
+          {modelLabel && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              title={modelLabel}
+              startDecorator={<CpuIcon size={12} />}
+              data-testid="orchestrator-peek-model"
+              sx={{ minWidth: 0 }}
+            >
+              {modelLabel}
+            </Typography>
+          )}
           {agent.workerTask && capabilities.sessionActions && (
             <Button
               size="sm"
@@ -661,46 +872,6 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
           ))}
         </Box>
       )}
-      <Box
-        ref={conversationRef}
-        data-testid="orchestrator-peek-conversation"
-        sx={{
-          display: 'flex',
-          flex: '1 1 0 !important',
-          minHeight: 0,
-          overflow: 'hidden',
-          // A denser type scale for a 320px panel; the main thread keeps the theme's.
-          '--joy-fontSize-md': '0.875rem',
-          '--joy-fontSize-sm': '0.8125rem',
-          '& > *': { minWidth: 0 },
-          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
-          '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
-        }}
-      >
-        <MessageThread
-          compact
-          messages={messages}
-          sessionId={agent.id}
-          streaming={agent.state === 'working'}
-          status={
-            agent.activity ? (
-              <Typography level="body-xs" color="primary">
-                {activityLabel(agent.activity)}
-              </Typography>
-            ) : undefined
-          }
-          onRespond={(approvalId, answer) => {
-            setActionError(null);
-            void hostChat
-              .respondToApproval(agent.id, approvalId, answer)
-              .then(refresh, error => setActionError(errorText(error)));
-          }}
-          onContinue={() => rerun(id => hostChat.continueTurn(id))}
-          // Only on a failed turn: regenerating a finished worker would set its task running again.
-          {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
-        />
-      </Box>
-
       {!isSession && agent.lastSnippet && (
         <Typography level="body-sm" data-testid="orchestrator-peek-snippet">
           {agent.lastSnippet}
@@ -713,7 +884,51 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
           agentId={agent.id}
           hostId={hostId}
           canAttach={capabilities.attachments}
+          canSendQueuedNow={inFlight || agent.state === 'working'}
           onSent={refresh}
+          renderHistory={queuedMessages => (
+            <Box
+              ref={conversationRef}
+              data-testid="orchestrator-peek-conversation"
+              sx={{
+                display: 'flex',
+                flex: '1 1 0 !important',
+                minHeight: 0,
+                overflow: 'hidden',
+                // A denser type scale for a 320px panel; the main thread keeps the theme's.
+                '--joy-fontSize-md': '0.875rem',
+                '--joy-fontSize-sm': '0.8125rem',
+                '& > *': { minWidth: 0 },
+                '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
+                '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
+              }}
+            >
+              <MessageThread
+                compact
+                messages={messages}
+                queuedMessages={queuedMessages}
+                seedPrompt={agent.seedPrompt}
+                sessionId={agent.id}
+                streaming={agent.state === 'working'}
+                status={
+                  agent.activity ? (
+                    <Typography level="body-xs" color="primary">
+                      {activityLabel(agent.activity)}
+                    </Typography>
+                  ) : undefined
+                }
+                onRespond={(approvalId, answer) => {
+                  setActionError(null);
+                  void hostChat
+                    .respondToApproval(agent.id, approvalId, answer)
+                    .then(refresh, error => setActionError(errorText(error)));
+                }}
+                onContinue={() => rerun(id => hostChat.continueTurn(id))}
+                // Only on a failed turn: regenerating a finished worker would set its task running again.
+                {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
+              />
+            </Box>
+          )}
           actionButton={
             <Dropdown open={visible && actionsOpen} onOpenChange={(_event, open) => setActionsOpen(visible && open)}>
               <ButtonGroup size="sm" variant="outlined" color="neutral" data-testid="orchestrator-peek-actions">

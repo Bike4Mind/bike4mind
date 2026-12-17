@@ -4,6 +4,7 @@ import { CreditHolderType, type IUsageEventInput } from '@bike4mind/common';
 import { User } from '../models/auth/UserModel';
 import { Organization } from '../models/infra/admin/OrganizationModel';
 import { UsageEvent } from '../models/billing/UsageEventModel';
+import { OperationDeadlineError } from './operationDeadline';
 import { createBoundedZeroCreditOperationalUsageStore } from './zeroCreditOperationalUsage';
 
 const userId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -74,11 +75,11 @@ describe('bounded operational usage persistence', () => {
     expect(organization).toEqual({ id: organizationId });
     expect(findUser).toHaveBeenCalledExactlyOnceWith(
       { _id: new mongoose.Types.ObjectId(userId) },
-      { projection: { _id: 1 }, timeoutMS: 10_000 }
+      { projection: { _id: 1 }, maxTimeMS: 10_000 }
     );
     expect(findOrganization).toHaveBeenCalledExactlyOnceWith(
       { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
-      { projection: { _id: 1 }, timeoutMS: 10_000 }
+      { projection: { _id: 1 }, maxTimeMS: 10_000 }
     );
   });
 
@@ -119,7 +120,7 @@ describe('bounded operational usage persistence', () => {
     const { status: _status, inputTokens: _input, ...withoutDefaults } = event;
     const result = await store().usageEvents.record(withoutDefaults as IUsageEventInput);
     const [row, options] = insert.mock.calls[0];
-    expect(options).toEqual({ timeoutMS: 20_000 });
+    expect(options).toEqual({ maxTimeMS: 20_000 });
     expect(row).toMatchObject({ requestId: event.requestId, inputTokens: 0, status: 'ok', creditsCharged: 0, __v: 0 });
     expect(row._id).toBeInstanceOf(mongoose.Types.ObjectId);
     expect(row.createdAt).toBeInstanceOf(Date);
@@ -189,6 +190,39 @@ describe('bounded operational usage persistence', () => {
     write.reject(error);
     await expect(result).rejects.toBe(error);
     expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting for a stalled lookup at the lookup deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      findUser.mockReturnValue(new Promise(() => {}));
+      const settled = vi.fn();
+      const result = store().findUserById(userId);
+      result.catch(settled);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).rejects.toBeInstanceOf(OperationDeadlineError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting for a stalled insert at the write deadline without retrying it', async () => {
+    vi.useFakeTimers();
+    try {
+      insert.mockReturnValue(new Promise(() => {}));
+      const settled = vi.fn();
+      const result = store().usageEvents.record(event);
+      result.catch(settled);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).rejects.toBeInstanceOf(OperationDeadlineError);
+      expect(insert).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('preserves native read errors', async () => {

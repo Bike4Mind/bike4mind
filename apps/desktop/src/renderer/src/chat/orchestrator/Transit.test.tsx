@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
-import { snapshotFixture, viewAgentFixture, createThemedMount, el, query } from './testUtils';
+import { agentFixture, snapshotFixture, viewAgentFixture, createThemedMount, el, query } from './testUtils';
 import { Transit } from './Transit';
 import { transitPhase } from './transitPhase';
+import { toViewSnapshot } from './viewSnapshot';
 
 const themed = createThemedMount();
 const onAction = vi.fn();
@@ -32,8 +33,8 @@ describe('Transit', () => {
       viewAgentFixture('ask', 'needs-you'),
       viewAgentFixture('idle', 'idle'),
       viewAgentFixture('plan', 'working', { now: 'Thinking' }),
-      viewAgentFixture('work', 'working', { now: 'file_edit a.ts' }),
-      viewAgentFixture('rev', 'working', { now: 'bash_execute pnpm test' }),
+      viewAgentFixture('work', 'working', { now: 'Editing a.ts' }),
+      viewAgentFixture('rev', 'working', { now: 'Running pnpm', verifying: true }),
       viewAgentFixture('unknown', 'working', { now: 'Frobnicating' }),
       viewAgentFixture('fin', 'done'),
     ]);
@@ -95,20 +96,42 @@ describe('transitPhase', () => {
     it.each([
       ['Thinking', 'planning'],
       ['Planning the change', 'planning'],
-      ['file_edit app.ts', 'working'],
-      ['file_write app.ts', 'working'],
-      ['file_read README.md', 'working'],
-      ['bash_execute pnpm build', 'working'],
-      ['grep_search useState', 'working'],
+      ['Editing app.ts', 'working'],
+      ['Writing app.ts', 'working'],
+      ['Reading README.md', 'working'],
+      ['Running pnpm build', 'working'],
+      ['Searching for useState', 'working'],
       ['Writing a reply', 'working'],
-      ['Preparing file_edit', 'working'],
-      ['bash_execute pnpm test', 'reviewing'],
-      ['bash_execute pnpm typecheck', 'reviewing'],
-      ['file_edit check.ts', 'working'],
-      ['file_read lint.config.ts', 'working'],
-      ['file_write test.ts', 'working'],
+      ['Preparing to edit a file', 'working'],
+      ['Running pnpm test', 'working'],
+      ['Editing check.ts', 'working'],
+      ['Reading lint.config.ts', 'working'],
+      ['Writing test.ts', 'working'],
+      ['Suggesting a session', 'working'],
+      ['Running an agent: Run the tests', 'working'],
     ] as const)('reads a working agent doing "%s" as %s', (text, expected) => {
       expect(transitPhase('working', text)).toBe(expected);
+    });
+
+    it('puts a verifying agent at Reviewing whatever its shortened text says', () => {
+      expect(transitPhase('working', 'Running pnpm', true)).toBe('reviewing');
+      expect(transitPhase('needs-you', 'Running pnpm', true)).toBe('waiting');
+    });
+
+    it.each([
+      ['bash_execute', 'pnpm --filter api test', 'reviewing'],
+      ['bash_execute', 'cd /repo && pnpm exec tsc --noEmit', 'reviewing'],
+      ['bash_background', 'pnpm --filter web lint', 'reviewing'],
+      ['bash_execute', 'pnpm --filter api build', 'working'],
+      ['file_read', 'check.ts', 'working'],
+      ['file_edit', 'test.ts', 'working'],
+    ] as const)('places a %s of %j at %s from the raw call', (tool, detail, expected) => {
+      const [view] = toViewSnapshot(
+        'root',
+        [agentFixture('a', 'working', { activity: { kind: 'tool', tool, detail } })],
+        {}
+      ).agents;
+      expect(transitPhase(view.state, view.now, view.verifying)).toBe(expected);
     });
 
     it.each([undefined, '', '   ', 'Waiting on the model', 'Starting up', 'Frobnicating'])(

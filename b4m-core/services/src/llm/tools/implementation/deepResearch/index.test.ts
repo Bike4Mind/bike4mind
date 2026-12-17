@@ -65,7 +65,7 @@ function makeContext(getAbortSignal?: () => AbortSignal | undefined) {
 
 const firecrawlApp = () => ({
   search: vi.fn(async () => ({ data: [{ url: 'https://fc.example/1', title: 'FC', description: 'd' }] })),
-  scrapeUrl: vi.fn(async () => ({ markdown: 'firecrawl content', error: null })),
+  scrapeUrl: vi.fn(async () => ({ markdown: 'firecrawl content', metadata: { statusCode: 200 } })),
 });
 
 const searchProvider = () => ({
@@ -121,6 +121,20 @@ describe('performDeepResearch discovery precedence', () => {
     expect(app.search).toHaveBeenCalled();
     expect(provider.search).not.toHaveBeenCalled(); // hosted stays byte-identical: no SerpAPI/SearXNG burn
     expect(backup.search).not.toHaveBeenCalled();
+  });
+
+  it('extracts each page through Firecrawl with the v2 render wait', async () => {
+    const app = firecrawlApp();
+    createFirecrawlApp.mockReturnValue(app);
+    resolveWebSearchProviders.mockResolvedValue([searchProvider()]);
+
+    await performDeepResearch(makeContext(), { topic: 'marine biology' }, { maxDepth: 1, duration: 1 });
+
+    expect(app.scrapeUrl).toHaveBeenCalledWith('https://fc.example/1', {
+      formats: ['markdown'],
+      waitFor: 1000,
+      timeout: 60_000,
+    });
   });
 
   it('fails over to the backup provider when the lead fails and Firecrawl is absent', async () => {

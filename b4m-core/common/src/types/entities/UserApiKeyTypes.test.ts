@@ -11,6 +11,8 @@ import {
   MCP_API_KEY_SCOPES,
   MCP_FORBIDDEN_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
+  NON_SPENDING_API_KEY_SCOPES,
+  isNonSpendingApiKeyScope,
 } from './UserApiKeyTypes';
 
 /**
@@ -51,8 +53,6 @@ const EXPECTED_NOT_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
   ApiKeyScope.MARKETING_REPORTS_WRITE,
   ApiKeyScope.HEARTH_READ,
   ApiKeyScope.HEARTH_WRITE,
-  ApiKeyScope.OPTIHASHI_READ,
-  ApiKeyScope.OPTIHASHI_COMPUTE,
   ApiKeyScope.DATALAKE_READ,
   ApiKeyScope.DATALAKE_WRITE,
   ApiKeyScope.DATALAKE_SHARE,
@@ -156,8 +156,6 @@ describe('public API reference scope classification', () => {
     ApiKeyScope.QA_INGEST,
     ApiKeyScope.RELEASE_NOTES_WRITE,
     ApiKeyScope.REWARDS_GRANT,
-    ApiKeyScope.OPTIHASHI_READ,
-    ApiKeyScope.OPTIHASHI_COMPUTE,
   ]);
 
   const EXPECTED_PUBLIC: ReadonlySet<ApiKeyScope> = new Set([
@@ -226,8 +224,20 @@ describe('MCP key scopes', () => {
     expect(MCP_FORBIDDEN_API_KEY_SCOPES.filter(scope => allowed.includes(scope))).toEqual([]);
   });
 
-  it('allows the opt-in AI scopes', () => {
-    expect(MCP_OPT_IN_API_KEY_SCOPES).toEqual([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE]);
+  it('allows the opt-in AI, skill-authoring and toolset scopes', () => {
+    expect(MCP_OPT_IN_API_KEY_SCOPES).toEqual([
+      ApiKeyScope.AI_CHAT,
+      ApiKeyScope.AI_GENERATE,
+      ApiKeyScope.SKILLS_WRITE,
+      ApiKeyScope.WRITE_NOTEBOOKS,
+      ApiKeyScope.WRITE_FILES,
+      ApiKeyScope.READ_PROJECTS,
+      ApiKeyScope.WRITE_PROJECTS,
+      ApiKeyScope.DATALAKE_WRITE,
+      ApiKeyScope.READ_AGENTS,
+      ApiKeyScope.BOB_READ,
+      ApiKeyScope.BOB_RUN,
+    ]);
     expect(MCP_OPT_IN_API_KEY_SCOPES.every(scope => MCP_API_KEY_SCOPES.includes(scope))).toBe(true);
   });
 
@@ -237,9 +247,45 @@ describe('MCP key scopes', () => {
     expect(isMintableConfinedScopeSet(scopes)).toBe(false);
   });
 
+  it('lets an MCP key hold the Bob scopes', () => {
+    const scopes = [ApiKeyScope.ME_READ, ApiKeyScope.BOB_READ, ApiKeyScope.BOB_RUN];
+    expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
+  });
+
   it('lets an MCP key read and search data lakes', () => {
     expect(MCP_API_KEY_SCOPES).toEqual(expect.arrayContaining([ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY]));
     const scopes = [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY];
     expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
+  });
+});
+
+describe('NON_SPENDING_API_KEY_SCOPES', () => {
+  it('lists the read and publish scopes an account without paid standing may hold', () => {
+    expect([...NON_SPENDING_API_KEY_SCOPES].sort()).toEqual(
+      [
+        ApiKeyScope.ME_READ,
+        ApiKeyScope.READ_NOTEBOOKS,
+        ApiKeyScope.READ_FILES,
+        ApiKeyScope.READ_PROJECTS,
+        ApiKeyScope.DATALAKE_READ,
+        ApiKeyScope.ARTIFACTS_PUBLISH,
+      ].sort()
+    );
+  });
+
+  it.each([
+    ApiKeyScope.AI_CHAT,
+    ApiKeyScope.AI_GENERATE,
+    ApiKeyScope.AI_DECIDE,
+    ApiKeyScope.DATALAKE_QUERY,
+    ApiKeyScope.WRITE_AGENTS,
+    ApiKeyScope.FUNCTIONS_INVOKE,
+    ApiKeyScope.FUNCTIONS_AUTHOR,
+  ])('treats %s as spending', scope => {
+    expect(isNonSpendingApiKeyScope(scope)).toBe(false);
+  });
+
+  it('treats an unknown scope as spending', () => {
+    expect(isNonSpendingApiKeyScope('future:scope')).toBe(false);
   });
 });

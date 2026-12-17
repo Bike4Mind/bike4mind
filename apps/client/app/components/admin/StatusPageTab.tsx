@@ -556,7 +556,7 @@ export default function StatusPageTab() {
                 </Stack>
                 {(detail.data?.components.length ?? 0) > 0 && (
                   <Typography level="body-sm" sx={muted}>
-                    Affects {detail.data?.components.map(c => c.slug ?? c.componentKey).join(', ')}
+                    Affects {detail.data?.components.map(c => c.slug ?? c.name ?? c.componentKey).join(', ')}
                   </Typography>
                 )}
                 <Stack gap={1.5} data-testid="status-incident-updates">

@@ -2,9 +2,21 @@ import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vite
 import mongoose from 'mongoose';
 import yauzl from 'yauzl';
 import { randomUUID } from 'crypto';
-import { QuestMasterPlan, Quest, Session, User, FabFile, OrgFeedbackSummaryJob } from '@bike4mind/database';
-import { KnowledgeType, ChatModels } from '@bike4mind/common';
-import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
+import {
+  QuestMasterPlan,
+  Quest,
+  Session,
+  User,
+  Organization,
+  FabFile,
+  OrgFeedbackSummaryJob,
+} from '@bike4mind/database';
+import { KnowledgeType, ChatModels, ModelBackend } from '@bike4mind/common';
+import {
+  createMongoReplSet,
+  MONGO_TEST_TIMEOUT_MS,
+  settleAutoIndexBuilds,
+} from '../../../../packages/database/src/__test__/createMongoServer';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 const h = vi.hoisted(() => ({
@@ -55,10 +67,11 @@ const run = (payload: unknown) =>
     { getRemainingTimeInMillis: () => 600000 } as never,
     logger as never
   );
-let mongo: Awaited<ReturnType<typeof createMongoServer>>;
+let mongo: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
-  mongo = await createMongoServer();
+  mongo = await createMongoReplSet();
   await mongoose.connect(mongo.getUri());
+  await settleAutoIndexBuilds(mongoose);
   await OrgFeedbackSummaryJob.init();
 });
 afterAll(async () => {
@@ -230,27 +243,32 @@ it('retains storage failure for retry and rechecks plan access before artifact r
 });
 it('routes organization summary through durable completion, releases its hold and does not repay on replay', async () => {
   const summaryJobId = randomUUID();
-  const organizationId = randomUUID();
+  const owner = new mongoose.Types.ObjectId();
+  const organization = new mongoose.Types.ObjectId();
+  const organizationId = String(organization);
+  const requester = String(owner);
+  await User.collection.insertOne({ _id: owner, username: `summary-${owner}`, email: `${owner}@example.invalid` });
+  await Organization.collection.insertOne({ _id: organization, name: 'Fixture', userId: requester, personal: false });
   await OrgFeedbackSummaryJob.create({
     summaryJobId,
     organizationId,
-    requestedBy: 'requester',
+    requestedBy: requester,
     startDate: new Date('2026-01-01'),
     endDate: new Date('2026-01-02'),
     status: 'pending',
     activeKey: 'active',
   });
-  h.models.mockResolvedValue([{ id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK }]);
+  h.models.mockResolvedValue([{ id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, backend: ModelBackend.Bedrock, pricing: {} }]);
   const payload = {
     jobType: 'orgFeedbackSummary',
     summaryJobId,
     organizationId,
-    userId: 'requester',
+    userId: requester,
     startDate: '2026-01-01',
     endDate: '2026-01-02',
   };
-  h.complete.mockRejectedValueOnce(new Error('provider unavailable'));
-  await expect(run(payload)).rejects.toThrow('provider unavailable');
+  h.upload.mockRejectedValueOnce(new Error('storage unavailable'));
+  await expect(run(payload)).rejects.toThrow('storage unavailable');
   expect(await OrgFeedbackSummaryJob.findOne({ summaryJobId }).lean()).toMatchObject({
     status: 'failed',
     activeKey: summaryJobId,
@@ -262,7 +280,7 @@ it('routes organization summary through durable completion, releases its hold an
   h.progress.mockRejectedValueOnce(new Error('notification unavailable'));
   await expect(run(payload)).rejects.toThrow('notification unavailable');
   await run(payload);
-  expect(h.complete).toHaveBeenCalledTimes(2);
-  expect(h.upload).toHaveBeenCalledTimes(1);
+  expect(h.complete).toHaveBeenCalledTimes(1);
+  expect(h.upload).toHaveBeenCalledTimes(2);
   expect((await OrgFeedbackSummaryJob.findOne({ summaryJobId }))!.status).toBe('completed');
 });

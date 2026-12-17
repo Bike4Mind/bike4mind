@@ -76,6 +76,19 @@ describe('AdminDialog', () => {
     expect(onClose).toHaveBeenCalledWith('escapeKeyDown');
   });
 
+  it('renders a footer inside a sticky wrapper after the body', () => {
+    renderDialog({ footer: <button type="button">Commit</button> });
+    const wrapper = screen.getByTestId('test-dialog-footer');
+    expect(wrapper).toContainElement(screen.getByText('Commit'));
+    expect(getComputedStyle(wrapper).position).toBe('sticky');
+    expect(screen.getByText('Body').compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('renders no sticky wrapper without a footer', () => {
+    renderDialog();
+    expect(screen.queryByTestId('test-dialog-footer')).toBeNull();
+  });
+
   it('renders nothing while closed', () => {
     renderDialog({ open: false });
     expect(screen.queryByTestId('test-dialog')).toBeNull();

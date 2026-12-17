@@ -16,6 +16,12 @@ import {
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
 
+export const CHAT_ROUTE_DEPRECATION = {
+  since: '2026-12-11',
+  sunset: '2027-06-30',
+  successor: '/api/v1/turns',
+} as const;
+
 /**
  * Contract for POST /api/chat. Single source of truth: the Next.js handler
  * (apps/client/pages/api/chat.ts) derives its auth + validation from this, and
@@ -50,9 +56,9 @@ export const chatContract = defineEndpoint({
     'spending pause in force when the request arrives is refused synchronously with a 403, and one ' +
     'that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: ' +
     'it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. ' +
-    "`spend_cap_exceeded` is thrown only by the embed chat route's pre-flight, which " +
-    'fires outside the process try/catch that would classify it onto a quest, and ' +
-    '`run_budget_exhausted` only by image generation. A turn that ' +
+    '`spend_cap_exceeded`: an API key (or the connected app behind an OAuth key) at its monthly ' +
+    'spend cap is refused synchronously with a 422, and one that reaches the cap after the ACK ' +
+    'reaches the quest. `run_budget_exhausted` is raised only by image generation. A turn that ' +
     'prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` ' +
     'and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; ' +
     'do not resend it unchanged. A ' +
@@ -70,6 +76,7 @@ export const chatContract = defineEndpoint({
     'first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. ' +
     'Sending `sessionId` and `newConversation` together is a 422.',
   tags: ['AI'],
+  deprecated: CHAT_ROUTE_DEPRECATION,
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
   request: SimplifiedChatRequestSchema,
@@ -121,10 +128,8 @@ export const chatContract = defineEndpoint({
           'spending pause that lands after the ACK arrives as `spend_frozen`. ' +
           'A quest that settled before the in-chat QuestMaster plan was retired can still carry ' +
           '`free_quest_limit_reached`; no current turn raises it. ' +
-          '`QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current ' +
-          'throw site on this endpoint raises it as a quest errorCode: its only one, the embed ' +
-          "chat route's pre-flight 422, fires outside the process try/catch that would classify " +
-          'it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that ' +
+          'An API key that reaches its monthly spend cap after the ACK settles as ' +
+          '`spend_cap_exceeded`; `run_budget_exhausted` is raised only by image generation. A turn that ' +
           'prompt moderation refuses arrives as `content_blocked`; ' +
           'do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or ' +
           'overload - have NO `errorCode`; its absence does not mean success, only that the ' +

@@ -222,10 +222,15 @@ describe('ChatService hard floor', () => {
     expect(done.approval).toMatchObject({ outcome: 'allowed', decidedBy: { kind: 'mode', mode }, asked: false });
   });
 
-  // A command Desktop cannot check asks in every mode, but it is not a floor item: the user's rule covers it.
-  it('still asks for a git form Desktop does not list in Full access', async () => {
+  // A command Desktop cannot check is not a floor item: Full access runs it, and a rule can cover it too.
+  it('runs a git form Desktop does not list in Full access without asking', async () => {
     await run('full', 'git frobnicate');
-    await awaitCall('c1', 'awaiting-approval');
+    const done = await awaitCall('c1', 'done');
+    expect(done.approval).toMatchObject({
+      outcome: 'allowed',
+      decidedBy: { kind: 'mode', mode: 'full' },
+      asked: false,
+    });
   });
 
   it('lets an allow rule cover that command, which the floor does not hold', async () => {

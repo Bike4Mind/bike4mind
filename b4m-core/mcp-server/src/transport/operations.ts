@@ -8,6 +8,8 @@ export interface OperationDef {
 }
 
 const PAGE = '/api/v1/published-pages/{public_id}';
+const LAKE = '/api/v1/data-lakes/{id}';
+const BOB = '/api/premium-bob';
 
 /**
  * Every route a tool can reach. apps/client/server/__tests__/mcpOperationScopeGate.test.ts runs each entry through
@@ -115,6 +117,119 @@ export const OPERATIONS = {
   sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
   getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
   stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
+  listMySkills: { method: 'GET', path: '/api/v1/skills/mine', sdkOperationId: 'listMySkills' },
+  getSkill: { method: 'GET', path: '/api/v1/skills/{id}', sdkOperationId: 'getSkill' },
+  updateSkill: { method: 'PUT', path: '/api/v1/skills/{id}', sdkOperationId: 'updateSkill' },
+  listMySkillMarketListings: {
+    method: 'GET',
+    path: '/api/v1/skills/market/listings/mine',
+    sdkOperationId: 'listMySkillMarketListings',
+  },
+  submitSkillMarketListingVersion: {
+    method: 'POST',
+    path: '/api/v1/skills/market/listings/{id}/versions',
+    sdkOperationId: 'submitSkillMarketListingVersion',
+  },
+  // The opt-in toolsets (toolsets.ts): create, artifacts_write, notebook_admin, files, projects, functions, research.
+  synthesizeSpeech: { method: 'POST', path: '/api/ai/tts', sdkOperationId: 'synthesizeSpeech' },
+  generateSoundEffect: { method: 'POST', path: '/api/ai/sound-effects', sdkOperationId: 'generateSoundEffect' },
+  createArtifact: { method: 'POST', path: '/api/v1/artifacts', sdkOperationId: 'createArtifact' },
+  updateArtifact: { method: 'PATCH', path: '/api/v1/artifacts/{id}', sdkOperationId: 'updateArtifact' },
+  createSession: { method: 'POST', path: '/api/v1/sessions', sdkOperationId: 'createSession' },
+  updateSession: { method: 'PUT', path: '/api/sessions/{id}', sdkOperationId: 'updateSession' },
+  cloneSession: { method: 'POST', path: '/api/v1/sessions/{id}/clone', sdkOperationId: 'cloneSession' },
+  deleteSession: { method: 'DELETE', path: '/api/sessions/{id}', sdkOperationId: 'deleteSession' },
+  listFiles: { method: 'GET', path: '/api/v1/files', sdkOperationId: 'listFiles' },
+  getFile: { method: 'GET', path: '/api/v1/files/{id}', sdkOperationId: 'getFile' },
+  createFileUpload: { method: 'POST', path: '/api/v1/files', sdkOperationId: 'createFileUpload' },
+  listProjects: { method: 'GET', path: '/api/v1/projects', sdkOperationId: 'listProjects' },
+  getProject: { method: 'GET', path: '/api/v1/projects/{id}', sdkOperationId: 'getProject' },
+  createProject: { method: 'POST', path: '/api/v1/projects', sdkOperationId: 'createProject' },
+  listFunctions: { method: 'GET', path: '/api/v1/functions', sdkOperationId: 'listFunctions' },
+  getFunction: { method: 'GET', path: '/api/v1/functions/{id}', sdkOperationId: 'getFunction' },
+  // call_function and the `function_call` job kind.
+  invokeFunction: { method: 'POST', path: '/api/v1/functions/{id}/invoke', sdkOperationId: 'invokeFunction' },
+  getFunctionCall: { method: 'GET', path: '/api/v1/functions/calls/{call_id}', sdkOperationId: 'getFunctionCall' },
+  cancelFunctionCall: {
+    method: 'POST',
+    path: '/api/v1/functions/calls/{call_id}/cancel',
+    sdkOperationId: 'cancelFunctionCall',
+  },
+  // The `agents` toolset and the `agent_run` job kind.
+  listAgents: { method: 'GET', path: '/api/v1/agents', sdkOperationId: 'listAgents' },
+  startAgentExecution: { method: 'POST', path: '/api/v1/agent-executions', sdkOperationId: 'startAgentExecution' },
+  getAgentExecution: { method: 'GET', path: '/api/v1/agent-executions/{id}', sdkOperationId: 'getAgentExecution' },
+  cancelAgentExecution: {
+    method: 'POST',
+    path: '/api/v1/agent-executions/{id}/cancel',
+    sdkOperationId: 'cancelAgentExecution',
+  },
+  // The `bob` toolset and the `bob_run`/`bob_compare` job kinds. A deployment may not serve these routes; the hosted
+  // transport then answers 501. The three GETs on bob-run differ only by query (`id`, `list=recent`, `quota`).
+  startBobRun: { method: 'POST', path: `${BOB}/bob-run` },
+  getBobRun: { method: 'GET', path: `${BOB}/bob-run` },
+  listBobReports: { method: 'GET', path: `${BOB}/bob-run` },
+  getBobQuota: { method: 'GET', path: `${BOB}/bob-run` },
+  startBobComparison: { method: 'POST', path: `${BOB}/bob-compare` },
+  getBobComparison: { method: 'GET', path: `${BOB}/bob-compare` },
+  recheckBob: { method: 'POST', path: `${BOB}/bob-recheck` },
+  listDataLakeResearchConfigs: {
+    method: 'GET',
+    path: `${LAKE}/research/configs`,
+    sdkOperationId: 'listDataLakeResearchConfigs',
+  },
+  createDataLakeResearchConfig: {
+    method: 'POST',
+    path: `${LAKE}/research/configs`,
+    sdkOperationId: 'createDataLakeResearchConfig',
+  },
+  updateDataLakeResearchConfig: {
+    method: 'PATCH',
+    path: `${LAKE}/research/configs/{config_id}`,
+    sdkOperationId: 'updateDataLakeResearchConfig',
+  },
+  deleteDataLakeResearchConfig: {
+    method: 'DELETE',
+    path: `${LAKE}/research/configs/{config_id}`,
+    sdkOperationId: 'deleteDataLakeResearchConfig',
+  },
+  moveDataLakeResearchSite: {
+    method: 'POST',
+    path: `${LAKE}/research/configs/{config_id}/sites`,
+    sdkOperationId: 'moveDataLakeResearchSite',
+  },
+  // run_research and the `research_run` job kind.
+  startDataLakeResearchRun: {
+    method: 'POST',
+    path: `${LAKE}/research/runs`,
+    sdkOperationId: 'startDataLakeResearchRun',
+  },
+  listDataLakeResearchRuns: {
+    method: 'GET',
+    path: `${LAKE}/research/runs`,
+    sdkOperationId: 'listDataLakeResearchRuns',
+  },
+  getDataLakeResearchRun: {
+    method: 'GET',
+    path: `${LAKE}/research/runs/{run_id}`,
+    sdkOperationId: 'getDataLakeResearchRun',
+  },
+  listDataLakeProposals: { method: 'GET', path: `${LAKE}/proposals`, sdkOperationId: 'listDataLakeProposals' },
+  decideDataLakeProposal: {
+    method: 'POST',
+    path: `${LAKE}/proposals/{proposal_id}`,
+    sdkOperationId: 'decideDataLakeProposal',
+  },
+  getDataLakeConfigHistory: {
+    method: 'GET',
+    path: `${LAKE}/config-history`,
+    sdkOperationId: 'getDataLakeConfigHistory',
+  },
+  undoDataLakeConfigChange: {
+    method: 'POST',
+    path: `${LAKE}/config-history/{event_id}/undo`,
+    sdkOperationId: 'undoDataLakeConfigChange',
+  },
 } as const satisfies Record<string, OperationDef>;
 
 export type OperationName = keyof typeof OPERATIONS;

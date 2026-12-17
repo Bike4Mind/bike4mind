@@ -142,8 +142,9 @@ describe('assistantInstructionRepository', () => {
       await mongoose.connect(standalone.getUri(), { autoIndex: false });
       await settleAutoIndexBuilds(mongoose);
       await User.collection.insertOne({ _id: new mongoose.Types.ObjectId(userId), username: 'standalone-owner' });
+      // Driver 7 reports the standalone's code-20 rejection under its retryable-writes message.
       await expect(repo.createWithinCap({ userId, text: 'must not fall back' }, 20)).rejects.toThrow(
-        /Transaction numbers are only allowed/
+        /does not support retryable writes/
       );
       expect(await countByUser(userId)).toBe(0);
     } finally {

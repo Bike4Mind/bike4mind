@@ -199,6 +199,7 @@ describe('GET /api/status/ecosystem/<path>', () => {
       state: 'operational',
       dependsOn: ['chat'],
       sites: [],
+      checks: [],
     },
   };
 

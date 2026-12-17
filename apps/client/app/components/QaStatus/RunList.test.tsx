@@ -75,6 +75,37 @@ describe('RunList', () => {
     expect(screen.getByTestId('qa-run-env-down-chip')).toHaveTextContent('env down: 0 of 90 ran');
   });
 
+  it('shows "-" for a backfilled run with no duration, and the duration otherwise', () => {
+    renderList([run({ id: 'a', source: 'slack-backfill', durationMs: 0 }), run({ id: 'b' })]);
+    expect(screen.getAllByTestId('qa-run-duration').map(el => el.textContent)).toEqual(['-', '4m12s']);
+  });
+
+  it('shows the trigger, and skipped and not-started counts', () => {
+    renderList([
+      run({
+        trigger: 'Run via Schedule',
+        counts: { passed: 206, failed: 2, skipped: 9, notStarted: 3, ran: 208, total: 220 },
+      }),
+    ]);
+    expect(screen.getByTestId('qa-run-row-trigger')).toHaveTextContent('Schedule');
+    expect(screen.getByTestId('qa-run-counts')).toHaveTextContent('206/208');
+    expect(screen.getByTestId('qa-run-skipped-chip')).toHaveTextContent('9 skipped');
+    expect(screen.getByTestId('qa-run-not-started-chip')).toHaveTextContent('3 not started');
+  });
+
+  it('leaves out zero counts, and the not-started chip on an env-down run', () => {
+    renderList([
+      run({ id: 'a', counts: PASSED, status: 'passed' }),
+      run({
+        id: 'b',
+        status: 'infra-error',
+        counts: { passed: 0, failed: 0, skipped: 0, notStarted: 90, ran: 0, total: 90 },
+      }),
+    ]);
+    expect(screen.queryByTestId('qa-run-skipped-chip')).toBeNull();
+    expect(screen.queryByTestId('qa-run-not-started-chip')).toBeNull();
+  });
+
   it('loads more when there is a next page', () => {
     const onLoadMore = vi.fn();
     renderList([run()], { hasMore: true, onLoadMore });
@@ -222,6 +253,71 @@ describe('RunList', () => {
       expect(within(yesterday).queryByTestId('qa-suite-group')).toBeNull();
       expect(within(yesterday).getByTestId('qa-day-failed-chip')).toHaveTextContent('2 failed');
       expect(within(yesterday).getByTestId('qa-day-toggle-btn')).toHaveTextContent('3 runs');
+    });
+
+    it('shows whole-day totals on day and suite headers, not just the loaded runs', () => {
+      renderList(
+        [
+          run({ id: 'a', suite: 'Core', startedAt: at(6, 10) }),
+          run({ id: 'b', suite: 'Core', status: 'passed', counts: PASSED, startedAt: at(5, 23) }),
+        ],
+        {
+          hasMore: true,
+          dayTotals: [
+            { day: '2026-10-06', runs: 1, failed: 1, suites: [{ suite: 'Core', runs: 1, failed: 1 }] },
+            {
+              day: '2026-10-05',
+              runs: 40,
+              failed: 3,
+              suites: [
+                { suite: 'Core', runs: 25, failed: 0 },
+                { suite: 'Full', runs: 15, failed: 3 },
+              ],
+            },
+          ],
+        }
+      );
+      const [today, yesterday] = screen.getAllByTestId('qa-day-group');
+      expect(within(today).getByTestId('qa-day-run-count')).toHaveTextContent('1 run');
+      expect(within(yesterday).getByTestId('qa-day-run-count')).toHaveTextContent(/^40 runs$/);
+      expect(within(yesterday).getByTestId('qa-day-failed-chip')).toHaveTextContent(/^3 failed$/);
+      fireEvent.click(within(yesterday).getByTestId('qa-day-toggle-btn'));
+      expect(within(yesterday).getByTestId('qa-suite-run-count')).toHaveTextContent(/^25 runs$/);
+    });
+
+    it('never shows fewer runs than are loaded, and falls back per suite and per day', () => {
+      renderList(
+        [
+          run({ id: 'a', suite: 'Core', startedAt: at(6, 10) }),
+          run({ id: 'b', suite: 'Core', startedAt: at(6, 11) }),
+          run({ id: 'c', suite: 'Extra', startedAt: at(6, 12) }),
+          run({ id: 'd', suite: 'Core', startedAt: at(5, 23) }),
+        ],
+        {
+          hasMore: true,
+          dayTotals: [{ day: '2026-10-06', runs: 1, failed: 0, suites: [{ suite: 'Core', runs: 1, failed: 0 }] }],
+        }
+      );
+      const [today, yesterday] = screen.getAllByTestId('qa-day-group');
+      expect(within(today).getByTestId('qa-day-run-count')).toHaveTextContent(/^3 runs$/);
+      const [extra, core] = within(today).getAllByTestId('qa-suite-group');
+      expect(within(core).getByTestId('qa-suite-run-count')).toHaveTextContent(/^2 runs$/);
+      expect(within(extra).getByTestId('qa-suite-run-count')).toHaveTextContent(/^1 run$/);
+      // The oldest day has no totals and more pages remain, so its counts are partial.
+      fireEvent.click(within(yesterday).getByTestId('qa-day-toggle-btn'));
+      expect(within(yesterday).getByTestId('qa-suite-run-count')).toHaveTextContent(/^1\+ runs$/);
+    });
+
+    it('marks the oldest loaded day as partial when more pages remain and no totals came', () => {
+      const runs = [
+        run({ id: 'a', suite: 'Core', startedAt: at(6, 10) }),
+        run({ id: 'b', suite: 'Core', startedAt: at(5, 23) }),
+      ];
+      renderList(runs, { hasMore: true });
+      const [today, yesterday] = screen.getAllByTestId('qa-day-group');
+      expect(within(today).getByTestId('qa-day-run-count')).toHaveTextContent(/^1 run$/);
+      expect(within(yesterday).getByTestId('qa-day-run-count')).toHaveTextContent(/^1\+ runs$/);
+      expect(within(yesterday).getByTestId('qa-day-failed-chip')).toHaveTextContent(/^1\+ failed$/);
     });
 
     it('omits header chips when nothing failed', () => {
