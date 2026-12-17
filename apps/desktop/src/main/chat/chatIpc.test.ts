@@ -343,6 +343,22 @@ describe('sessionExportIpc', () => {
       ctx.revealExport('/x/20.md');
       expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/20.md');
     });
+    it('treats a path saved again as the newest', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      for (let index = 1; index < 20; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/20.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.revealExport('/x/0.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/0.md');
+      expect(() => ctx.revealExport('/x/1.md')).toThrow('Not an exported file');
+    });
   });
 
   describe('chat:session-markdown', () => {

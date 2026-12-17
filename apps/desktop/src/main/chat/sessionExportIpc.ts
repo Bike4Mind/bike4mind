@@ -55,6 +55,7 @@ export function registerSessionExportIpc(ipc: Pick<IpcMain, 'handle'>, deps: Ses
       });
       if (!path) return { saved: false };
       await deps.writeFile(path, await sessionToFormat(session, format));
+      saved.delete(path);
       saved.add(path);
       if (saved.size > REVEALABLE_LIMIT) {
         for (const oldest of saved) {
