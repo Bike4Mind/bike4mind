@@ -96,6 +96,10 @@ export const markdownSx: SxProps = {
   },
 
   '& img': { maxWidth: '100%', height: 'auto', borderRadius: 'var(--joy-radius-sm)' },
+
+  // A wide equation scrolls inside its own block rather than widening the thread.
+  '& .katex-display': { my: 1.5, overflowX: 'auto', overflowY: 'hidden', ...thinScrollbarSx },
+  '& .katex-display > .katex': { whiteSpace: 'nowrap' },
 };
 
 /**

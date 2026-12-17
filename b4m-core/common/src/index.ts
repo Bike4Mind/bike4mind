@@ -176,6 +176,7 @@ export * from './utils/emailDomain';
 export * from './utils/pythonArtifactDataOrigins';
 export * from './utils/callableFunctionsPromptNote';
 export * from './utils/canonicalEmail';
+export * from './utils/latexPromotion';
 export * from './utils/landingPath';
 export * from './utils/canonicalJson';
 export * from './utils/requireEnv';

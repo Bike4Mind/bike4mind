@@ -9,6 +9,7 @@ import { AppErrorBoundary } from './errors/AppErrorBoundary';
 import { router } from './router';
 import { desktopTheme } from './theme';
 import { WindowThemeSync } from './WindowThemeSync';
+import 'katex/dist/katex.min.css';
 import './scrollbars.css';
 import './viewport.css';
 

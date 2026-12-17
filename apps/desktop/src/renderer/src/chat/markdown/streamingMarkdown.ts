@@ -40,3 +40,26 @@ export function closeOpenFence(text: string): string {
   if (open === null) return text;
   return text.endsWith('\n') ? `${text}${open}` : `${text}\n${open}`;
 }
+
+/**
+ * The text split at a `$$` display block that has opened but not closed yet, so the caller can
+ * draw that tail as plain source instead of letting KaTeX parse half an equation. Fenced code is
+ * skipped so a `$$` inside a block does not count.
+ */
+export function splitOpenMath(text: string): { head: string; tail: string } {
+  let fence: string | null = null;
+  let openAt = -1;
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const match = FENCE_LINE.exec(line);
+    if (match) {
+      const marker = match[1] as string;
+      if (fence === null) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && (match[2] ?? '').trim() === '') fence = null;
+    } else if (fence === null && line.trim() === '$$') {
+      openAt = openAt < 0 ? offset : -1;
+    }
+    offset += line.length + 1;
+  }
+  return openAt < 0 ? { head: text, tail: '' } : { head: text.slice(0, openAt), tail: text.slice(openAt) };
+}

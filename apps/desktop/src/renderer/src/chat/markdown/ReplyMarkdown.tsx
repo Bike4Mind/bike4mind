@@ -4,9 +4,12 @@ import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import rehypeKatex from 'rehype-katex';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { promoteInlineLatexDollars } from '@bike4mind/common';
 import type { ChatImageRef } from '@shared/chat';
 import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton } from '../CopyMessageButton';
 import { ExternalLink } from '../ExternalLink';
@@ -15,7 +18,7 @@ import { useImageMenu } from '../ImageContextMenu';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
 import { fastRenderer } from './highlightElements';
 import { codeBlockSx, markdownSx } from './markdownSx';
-import { closeOpenFence } from './streamingMarkdown';
+import { closeOpenFence, splitOpenMath } from './streamingMarkdown';
 import { SYNTAX_THEMES } from './syntaxTheme';
 
 /**
@@ -33,9 +36,19 @@ import { SYNTAX_THEMES } from './syntaxTheme';
  * `language-*` class on a fence, which is what the highlighter reads the language from.
  *
  * rehypeFilePaths runs after the sanitizer, which would strip the attribute it adds.
+ *
+ * rehypeKatex runs last so neither the sanitizer nor the path walker touches its markup; single
+ * dollars are off in remark-math and promoteInlineLatexDollars opts real math back in, so
+ * prices and shell variables stay text. KaTeX's `trust` stays at its default (off).
  */
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
-const REHYPE_PLUGINS = [rehypeSanitize, rehypeFilePaths];
+const REMARK_PLUGINS = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]] as NonNullable<
+  ComponentProps<typeof ReactMarkdown>['remarkPlugins']
+>;
+const REHYPE_PLUGINS = [
+  rehypeSanitize,
+  rehypeFilePaths,
+  [rehypeKatex, { throwOnError: false, errorColor: 'var(--joy-palette-danger-plainColor)' }],
+] as NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
 
@@ -196,12 +209,25 @@ function buildComponents(mode: 'light' | 'dark'): Components {
 export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const components = useMemo(() => buildComponents(mode), [mode]);
+  const { head, tail } = useMemo(() => splitOpenMath(closeOpenFence(text)), [text]);
+  const markdown = useMemo(() => promoteInlineLatexDollars(head), [head]);
 
   return (
     <Box sx={markdownSx} data-testid="chat-markdown">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-        {closeOpenFence(text)}
+        {markdown}
       </ReactMarkdown>
+      {tail && (
+        <Typography
+          component="pre"
+          level="body-sm"
+          textColor="text.tertiary"
+          sx={{ fontFamily: 'var(--joy-fontFamily-code)', whiteSpace: 'pre-wrap', my: 1.5 }}
+          data-testid="chat-markdown-open-math"
+        >
+          {tail}
+        </Typography>
+      )}
     </Box>
   );
 });
