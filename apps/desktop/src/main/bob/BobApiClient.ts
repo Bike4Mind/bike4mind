@@ -1,0 +1,217 @@
+import { z } from 'zod';
+import { isAxiosError } from 'axios';
+import {
+  NotAuthenticatedError,
+  SessionChangedError,
+  SessionRevokedError,
+  type AuthenticatedApiClient,
+} from '@bike4mind/client-auth';
+import {
+  bobQuotaSchema,
+  bobRunSchema,
+  type BobFailure,
+  type BobFailureKind,
+  type BobQuota,
+  type BobRun,
+  type BobScreenshot,
+  type BobScreenshotView,
+} from '@shared/bob';
+
+/** Bob's routes. Bob is deployed apart from the host, so a server may not serve them. */
+export const BOB_ROUTE = '/api/premium-bob';
+
+/** The account a Bob call bills: an org id, null for personal, absent for the caller's home org. */
+export type BobOrganizationId = string | null | undefined;
+
+const bobOrganizationField = (organizationId: BobOrganizationId) =>
+  organizationId === undefined ? {} : { organizationId };
+
+/** A 2xx `{ ok: false, error }` is Bob refusing the request (the daily cap, credits), not a transport error. */
+const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
+
+const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+
+const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000 };
+
+/** A Bob call that did not succeed, already worded for the renderer. */
+export class BobApiError extends Error {
+  constructor(
+    readonly kind: BobFailureKind,
+    message: string,
+    readonly status?: number,
+    readonly retryAfterMs?: number
+  ) {
+    super(message);
+    this.name = 'BobApiError';
+  }
+
+  toFailure(): BobFailure {
+    return {
+      ok: false,
+      kind: this.kind,
+      error: this.message,
+      ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
+    };
+  }
+}
+
+/**
+ * The Bob routes this app calls, over the app's authenticated session. Shaped after the Bob
+ * section of packages/cli/src/mcp/b4mApiClient.ts; every failure leaves as a BobApiError.
+ */
+export class BobApiClient {
+  constructor(private readonly api: AuthenticatedApiClient) {}
+
+  /**
+   * Whether this server serves Bob, from a read with no side effects (`?reportCount`). Any answer
+   * Bob words itself, refusal included, means Bob is there; a bare 404 means it is not.
+   */
+  async probe(): Promise<'available' | 'unavailable'> {
+    try {
+      await this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params: { reportCount: '' }, timeout: TIMEOUT_MS.read });
+      return 'available';
+    } catch (error) {
+      const failure = toBobError(error, 'Checking for Bob');
+      if (failure.kind === 'unavailable') return 'unavailable';
+      if (failure.kind === 'failed' && failure.status !== undefined && failure.status < 500) return 'available';
+      throw failure;
+    }
+  }
+
+  /** POST bob-run: start one site read under a caller-minted run id. */
+  async startRun(args: { url: string; runId: string; organizationId?: BobOrganizationId }): Promise<void> {
+    const body = { url: args.url, runId: args.runId, ...bobOrganizationField(args.organizationId) };
+    const response = await this.call('Starting the read', () =>
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start })
+    );
+    throwBobRefusal(response);
+  }
+
+  async getRun(runId: string, signal?: AbortSignal): Promise<BobRun> {
+    const response = await this.call('Reading the run', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, {
+        params: { id: runId, view: 'agent' },
+        timeout: TIMEOUT_MS.read,
+        signal,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ run: bobRunSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the run in a shape this app does not read.');
+    }
+    return parsed.data.run;
+  }
+
+  /** GET bob-run?quota, for the account a start would bill. */
+  async getQuota(organizationId?: BobOrganizationId): Promise<BobQuota> {
+    // The route reads an empty organizationId as the personal account and an absent one as the home org.
+    const params = { quota: '', ...(organizationId === undefined ? {} : { organizationId: organizationId ?? '' }) };
+    const response = await this.call('Reading runs left', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params, timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ quota: bobQuotaSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the quota in a shape this app does not read.');
+    }
+    return parsed.data.quota;
+  }
+
+  /** GET bob-run?id=&screenshot=: one stored screenshot of a run, as bytes. */
+  async getScreenshot(runId: string, view: BobScreenshotView): Promise<BobScreenshot> {
+    const response = await this.call('Loading the screenshot', async () => {
+      try {
+        return await this.api.getAxiosInstance().get<ArrayBuffer>(`${BOB_ROUTE}/bob-run`, {
+          params: { id: runId, screenshot: view },
+          responseType: 'arraybuffer',
+          timeout: TIMEOUT_MS.screenshot,
+        });
+      } catch (error) {
+        throw decodeArrayBufferErrorBody(error);
+      }
+    });
+    const header = response.headers['content-type'];
+    const mimeType = typeof header === 'string' ? header.split(';')[0].trim().toLowerCase() : '';
+    const known = SCREENSHOT_TYPES.find(type => type === mimeType);
+    if (!known) throw new BobApiError('failed', 'The screenshot is not an image this app shows.');
+    return { bytes: new Uint8Array(response.data), mimeType: known };
+  }
+
+  private async call<T>(action: string, send: () => Promise<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (error) {
+      throw toBobError(error, action);
+    }
+  }
+}
+
+function throwBobRefusal(body: unknown): void {
+  const refusal = bobRefusalSchema.safeParse(body);
+  if (refusal.success) throw new BobApiError('refused', refusal.data.error);
+}
+
+/** The arraybuffer request leaves a JSON error body as bytes; restore it so the mapper can read it. */
+function decodeArrayBufferErrorBody(error: unknown): unknown {
+  if (!isAxiosError(error) || !error.response) return error;
+  const { data } = error.response;
+  const bytes =
+    data instanceof ArrayBuffer
+      ? Buffer.from(data)
+      : ArrayBuffer.isView(data)
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+        : undefined;
+  if (!bytes) return error;
+  try {
+    error.response.data = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    error.response.data = undefined;
+  }
+  return error;
+}
+
+const errorBodySchema = z.object({
+  error: z.string().max(2000).optional().catch(undefined),
+  message: z.string().max(2000).optional().catch(undefined),
+  retryAfterMs: z.number().nonnegative().optional().catch(undefined),
+});
+
+function retryAfterHeaderMs(value: unknown): number | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : undefined;
+}
+
+/** Turn any failure into a BobApiError, never passing an axios error (or its request config) on. */
+export function toBobError(error: unknown, action: string): BobApiError {
+  if (error instanceof BobApiError) return error;
+  if (
+    error instanceof SessionRevokedError ||
+    error instanceof NotAuthenticatedError ||
+    error instanceof SessionChangedError
+  ) {
+    return new BobApiError('signed-out', 'You are signed out. Sign in again to use Bob.', 401);
+  }
+  if (!isAxiosError(error)) {
+    return new BobApiError('failed', `${action} failed.`);
+  }
+  const status = error.response?.status;
+  const parsed = errorBodySchema.safeParse(error.response?.data);
+  const body = parsed.success ? parsed.data : {};
+  const message = body.error || body.message;
+  const retryAfterMs = body.retryAfterMs ?? retryAfterHeaderMs(error.response?.headers?.['retry-after']);
+
+  if (status === 401) return new BobApiError('signed-out', 'You are signed out. Sign in again to use Bob.', 401);
+  if (status === 404 && !message) {
+    return new BobApiError('unavailable', 'Bob is not available on this server.', 404);
+  }
+  if (!error.response) {
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      return new BobApiError('failed', `${action} timed out.`);
+    }
+    return new BobApiError('failed', `${action} failed: the server could not be reached.`);
+  }
+  if (message) return new BobApiError('failed', message, status, retryAfterMs);
+  return new BobApiError('failed', `${action} failed with HTTP ${status}.`, status, retryAfterMs);
+}
