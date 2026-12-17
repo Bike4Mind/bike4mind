@@ -941,6 +941,22 @@ describe('DataLakeAccessModal grant writes', () => {
       });
     });
 
+    it('resets a curator selection to reader when switching to a Space', async () => {
+      mockState.spacesEnabled = true;
+      mockState.spaces = [makeSpace()];
+      render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
+      await user.click(screen.getByTestId('datalake-access-grant-btn'));
+      await user.click(screen.getByTestId('datalake-grant-role-select'));
+      await user.click(screen.getByRole('option', { name: /curator/i }));
+      await user.click(screen.getByTestId('datalake-grant-principal-select'));
+      await user.click(screen.getByTestId('datalake-grant-principal-space'));
+      await user.click(screen.getByTestId('datalake-grant-space-select'));
+      await user.click(screen.getByTestId('datalake-grant-space-sp1'));
+      await user.click(screen.getByTestId('datalake-grant-confirm-btn'));
+
+      expect(grantMutate).toHaveBeenCalledWith(expect.objectContaining({ principalType: 'space', role: 'reader' }));
+    });
+
     it('does not offer curator for a Space', async () => {
       mockState.spacesEnabled = true;
       mockState.spaces = [makeSpace()];

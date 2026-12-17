@@ -680,7 +680,7 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
                 onChange={(_e, value) => {
                   if (!value) return;
                   setPrincipalType(value);
-                  // An org grant can only be a reader, so a curator selection cannot survive the
+                  // An org or Space grant can only be a reader, so a curator selection cannot survive the
                   // switch - leaving it would submit a role the server refuses.
                   if (value === 'organization' || value === 'space') setRole('reader');
                 }}

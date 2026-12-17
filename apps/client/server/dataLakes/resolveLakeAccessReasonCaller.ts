@@ -61,7 +61,7 @@ async function resolveSpaceSharedLakes(
   const spaceOnly = [...reachIds(reach)].filter(id => !direct.has(id));
   if (spaceOnly.length === 0) return {};
   const [rows, spaces] = await Promise.all([
-    dataLakeAccessGrantRepository.listSpaceReaderLakes(spaceIds),
+    dataLakeAccessGrantRepository.listSpaceReaderLakes(spaceIds, { activeAsOf: new Date() }),
     spaceRepository.listForUser(userId),
   ]);
   const nameById = new Map(spaces.map(s => [String(s.id), s.name]));

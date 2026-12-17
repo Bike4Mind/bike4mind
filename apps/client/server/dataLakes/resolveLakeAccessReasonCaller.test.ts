@@ -69,7 +69,7 @@ describe('resolveLakeAccessReasonCaller spaceSharedLakes', () => {
       viaSpace: { id: 'sp2', name: 'Ops' },
       orgViaSpace: { id: 'sp1', name: 'Research' },
     });
-    expect(mocks.listSpaceReaderLakes).toHaveBeenCalledWith(['sp1', 'sp2']);
+    expect(mocks.listSpaceReaderLakes).toHaveBeenCalledWith(['sp1', 'sp2'], { activeAsOf: expect.any(Date) });
     expect(mocks.listForUser).toHaveBeenCalledWith('u1');
   });
 
