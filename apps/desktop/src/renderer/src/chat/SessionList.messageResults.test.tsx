@@ -270,6 +270,7 @@ describe('SessionList message results', () => {
     const alert = query('local-history-error');
     expect(alert?.textContent).toContain("Couldn't search messages.");
     expect(alert?.querySelector('[aria-description]')?.getAttribute('aria-description')).toBe('Index unavailable');
+    expect(query('message-results-no-match')).toBeNull();
     click(query('local-history-retry-btn'));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(150);

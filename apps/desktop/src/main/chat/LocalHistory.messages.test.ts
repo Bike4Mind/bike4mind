@@ -161,6 +161,15 @@ describe('LocalHistory message search', () => {
     const reopened = new DatabaseSync(path);
     expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     reopened.close();
+    // The drop runs once: a later open keeps the rows written since.
+    const again = new LocalHistory(
+      path,
+      () => 'a',
+      undefined,
+      () => true
+    );
+    expect(again.searchMessages('budget', { mode: 'chat' }).map(row => row.sessionId)).toEqual(['s']);
+    again.close();
   });
 
   it('keeps pages visited before the upgrade searchable in every mode and drops the old message rows', () => {

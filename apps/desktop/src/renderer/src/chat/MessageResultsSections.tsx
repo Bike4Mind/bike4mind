@@ -131,7 +131,7 @@ export function MessageResultsSections({
   pages: readonly LocalMessageSearchResult[];
   /** Whether title matches sit above; a divider separates these sections from them. */
   titlesShown: boolean;
-  /** Whether results for `query` have arrived; until then nothing is reported as unmatched. */
+  /** Whether results for `query` arrived without error; until then nothing is reported as unmatched. */
   settled: boolean;
   /** Whether message text was searched too, so the no-match line names only what was searched. */
   messagesSearched: boolean;

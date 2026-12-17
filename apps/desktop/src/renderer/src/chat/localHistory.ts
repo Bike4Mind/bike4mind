@@ -91,8 +91,8 @@ export function useLocalHistory(query: string, mode: ChatSessionMode) {
     messages: current?.messages ?? NO_RESULTS,
     pages: current?.pages ?? NO_RESULTS,
     error: current?.error ?? null,
-    /** False while the debounce or the request for this query is still out. */
-    settled: current !== null,
+    /** False while the debounce or the request for this query is still out, and after it failed. */
+    settled: Boolean(current && !current.error),
     retry,
     indexing,
     messageSearch,
