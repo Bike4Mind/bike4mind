@@ -9,7 +9,12 @@ import type { ChatSessionExportFormat } from '@shared/chat';
 import { MoreIcon } from './icons';
 import { keepMenuOpen } from './keepMenuOpen';
 import { onMenuShortcutKeyDown } from './menuShortcuts';
-import { CopyMarkdownItem, SessionExportEntryItem, SessionExportMenuItems } from './SessionExportMenuItems';
+import {
+  CopyMarkdownItem,
+  SessionExportEntryItem,
+  SessionExportMenuItems,
+  useExportViewFocus,
+} from './SessionExportMenuItems';
 import { SessionArtifactMenuItems } from './SessionArtifactMenuItems';
 import type { SessionArtifact } from './sessionArtifacts';
 import type { SessionCopyKind } from './useSessionCopy';
@@ -33,6 +38,7 @@ export function SessionOverflowMenu({
   };
 }) {
   const [view, setView] = useState<'main' | 'export'>('main');
+  const exportFocus = useExportViewFocus(view);
   return (
     <Dropdown
       onOpenChange={(_event, open) => {
@@ -62,6 +68,8 @@ export function SessionOverflowMenu({
             ? { minWidth: 260, maxWidth: 340, maxHeight: 'min(420px, 70vh)', overflowY: 'auto' }
             : { minWidth: 180 }
         }
+        actions={exportFocus.actions}
+        onItemsChange={exportFocus.onItemsChange}
         onKeyDown={onMenuShortcutKeyDown}
         data-testid="chat-header-menu"
       >
