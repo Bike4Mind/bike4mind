@@ -25,6 +25,18 @@ const MAX_HITS = 20;
 const TITLE_LINE = /^(?:\d+\.|\[(\d+)\]) \*\*(.*)\*\*$/;
 const SOURCE_LINE = /^Source: \[[^\]\n]*\]\((\S+)\)$/;
 
+const FRAME_OPEN = /^<<<web-content [0-9a-f]+>>>$/m;
+const FRAME_CLOSE = /^<<<end web-content [0-9a-f]+>>>$/m;
+
+/** The body inside frameWebContent's fence (main/chat/tools/webTools.ts); text with no fence is returned as is. */
+export function unframeWebContent(text: string): string {
+  const open = FRAME_OPEN.exec(text);
+  if (!open) return text;
+  const rest = text.slice(open.index + open[0].length + 1);
+  const close = FRAME_CLOSE.exec(rest);
+  return close ? rest.slice(0, close.index) : rest;
+}
+
 export function isWebUrl(value: string): boolean {
   try {
     const { protocol } = new URL(value);
@@ -51,7 +63,7 @@ export function hostOf(value: string): string {
  */
 export function parseWebSearchResults(text: string): WebSearchHit[] {
   const hits: WebSearchHit[] = [];
-  for (const block of text.split(/\n{2,}/)) {
+  for (const block of unframeWebContent(text).split(/\n{2,}/)) {
     const lines = block.trim().split('\n');
     if (lines.length < 2) continue;
     const titleMatch = TITLE_LINE.exec(lines[0]);

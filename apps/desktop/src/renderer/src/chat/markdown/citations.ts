@@ -26,8 +26,9 @@ function splitMarkers(value: string): HastNode[] | null {
   let last = 0;
   for (const marker of markers) {
     if (marker.start > last) {
-      // A non-breaking space keeps the chip on the line of the word before it.
-      parts.push({ type: 'text', value: value.slice(last, marker.start).replace(/ $/, '\u00a0') });
+      // A non-breaking space keeps the chip on the line of the word before it; a soft line
+      // break before the marker is whitespace too, so it is swapped the same way.
+      parts.push({ type: 'text', value: value.slice(last, marker.start).replace(/[ \t\r\n]+$/, '\u00a0') });
     }
     parts.push({
       type: 'element',
