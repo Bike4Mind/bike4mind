@@ -252,6 +252,22 @@ describe('SessionList Export', () => {
     expect(document.activeElement).toBe(query('chat-export-docx-btn'));
   });
 
+  it('takes focus back to Word when the list moves it to the first row after the swap', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    // What Joy does in the real app a few ms after the first frame.
+    act(() => query('chat-export-back-btn')?.focus());
+    expect(document.activeElement).toBe(query('chat-export-back-btn'));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+    });
+    expect(document.activeElement).toBe(query('chat-export-docx-btn'));
+  });
+
   it('hands the session and the picked format to the action, by click or by letter', async () => {
     const onExport = vi.fn();
     const session = summary('a', 'Alpha');
