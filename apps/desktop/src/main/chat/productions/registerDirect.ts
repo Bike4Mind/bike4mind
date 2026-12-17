@@ -40,6 +40,9 @@ export interface DirectDeps {
   /** The production's saved local/cloud choice per step, kept on this computer. Absent: every step is cloud. */
   readModes?(id: string): Promise<DirectStepModes>;
   saveModes?(id: string, modes: DirectStepModes): Promise<void>;
+  /** The production's Kokoro voice for a local voiceover, kept on this computer. */
+  readVoice?(id: string): Promise<string | undefined>;
+  saveVoice?(id: string, voice: string): Promise<void>;
   /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
   probeLocal?(): Promise<DirectLocalSteps>;
   warn?(line: string): void;
@@ -73,11 +76,12 @@ export function createDirect(deps: DirectDeps) {
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing, modes, local] = await Promise.all([
+        const [composition, sessions, pricing, modes, voice, local] = await Promise.all([
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
           deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
+          deps.readVoice?.(ref.id).catch(warned('read the saved voice', undefined)),
           deps.probeLocal?.().catch(warned('check the local generators', undefined)),
         ]);
         const existing = directedSessionFor(sessions, ref.id);
@@ -89,6 +93,7 @@ export function createDirect(deps: DirectDeps) {
           steps: composition.directorSteps ?? {},
           pricing,
           ...(modes && Object.keys(modes).length > 0 ? { modes } : {}),
+          ...(voice ? { voice } : {}),
           ...(local ? { local } : {}),
         };
       }),
@@ -110,6 +115,7 @@ export function createDirect(deps: DirectDeps) {
             : normalizeDirectStepModes(request.modes);
           await deps.saveModes(composition.id, modes);
         }
+        if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
         const images = request.productFileIds ?? [];
         let kit = composition.brandKit;
         if (composition.template !== 'short_film' && images.length > 0 && deps.saveBrandKit) {

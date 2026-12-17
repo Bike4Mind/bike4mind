@@ -741,6 +741,8 @@ export function registerChat(
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
+    readVoice: id => directModes.readVoice(id),
+    saveVoice: (id, voice) => directModes.writeVoice(id, voice),
     probeLocal: () => probeLocalSteps(),
     warn: line => logger.warn(line),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),

@@ -207,6 +207,7 @@ export function useDirectLauncher({
     setBrief(result.value.brief);
     setSteps(result.value.steps);
     setModes(result.value.local ? usableDirectModes(result.value.modes, result.value.local) : {});
+    setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
     setDialog({ status: 'ready', state: result.value });
   };
 
@@ -224,7 +225,7 @@ export function useDirectLauncher({
         id: productionId,
         brief: trimmed,
         steps,
-        ...(state?.local ? { modes } : {}),
+        ...(state?.local ? { modes, voice } : {}),
         ...(isAd && contextFiles.some(file => file.image)
           ? { productFileIds: contextFiles.filter(file => file.image).map(file => file.fileId) }
           : {}),
