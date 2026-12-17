@@ -12,6 +12,10 @@ export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
 
 const SCOPE_ATTRIBUTE = 'data-find-scope';
 
+// Text under an element matching any entry is never searched: the body of a collapsed
+// <details> is not on screen, though its <summary> is. Add new exclusions as entries here.
+const FIND_REJECT_SELECTOR = ['details:not([open]) > :not(summary)'].join(', ');
+
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;
   delete(name: string): void;
@@ -34,7 +38,7 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
-      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope
+      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope && !node.parentElement.closest(FIND_REJECT_SELECTOR)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });

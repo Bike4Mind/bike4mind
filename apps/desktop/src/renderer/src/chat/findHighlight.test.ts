@@ -22,6 +22,32 @@ describe('scopeRanges', () => {
     expect(scopeRanges(round!, findPattern('needle', false)!)).toHaveLength(1);
     expect(scopeRanges(tool!, findPattern('needle', false)!)).toHaveLength(2);
   });
+
+  it('skips the body of a closed details but keeps its summary', () => {
+    const root = html(
+      '<div data-find-scope="a"><details><summary>needle</summary><pre>needle needle</pre></details></div>'
+    );
+    const ranges = scopeRanges(root.firstElementChild!, findPattern('needle', false)!);
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0]!.startContainer.parentElement?.tagName).toBe('SUMMARY');
+  });
+
+  it('searches the body of an open details', () => {
+    const root = html(
+      '<div data-find-scope="a"><details open><summary>needle</summary><pre>needle needle</pre></details></div>'
+    );
+    expect(scopeRanges(root.firstElementChild!, findPattern('needle', false)!)).toHaveLength(3);
+  });
+
+  it('skips a closed details nested inside an open one', () => {
+    const root = html(
+      '<div data-find-scope="a"><details open><summary>x</summary><p>needle</p>' +
+        '<details><summary>y</summary><pre>needle</pre></details></details></div>'
+    );
+    const ranges = scopeRanges(root.firstElementChild!, findPattern('needle', false)!);
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0]!.startContainer.parentElement?.tagName).toBe('P');
+  });
 });
 
 describe('paintMatches', () => {
