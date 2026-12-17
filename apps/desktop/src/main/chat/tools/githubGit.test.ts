@@ -194,6 +194,25 @@ describe.skipIf(process.platform === 'win32')('openGitHubGitServer', () => {
     expect(sent?.destroyed).toBe(true);
   });
 
+  it('answers 502 when github.com cannot be reached', async () => {
+    const { port, records } = await open({ send: options => http.request({ ...options, host: '127.0.0.1', port: 9 }) });
+
+    expect((await request(port, 'GET', `/${SECRET}${ADVERTISE}`)).status).toBe(502);
+    expect(records).toEqual([expect.objectContaining({ reason: 'read', attached: false, status: 502 })]);
+  });
+
+  it('sends nothing when the call ends while the login is read', async () => {
+    let release: ((login: string) => void) | undefined;
+    const { port, records, server } = await open({ login: () => new Promise(resolve => (release = resolve)) });
+    http.get({ host: '127.0.0.1', port, path: `/${SECRET}${ADVERTISE}` }).on('error', () => undefined);
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    await server.close();
+    release?.(LOGIN);
+    await vi.waitFor(() => expect(records).toEqual([expect.objectContaining({ reason: 'read', status: 503 })]));
+    expect(seen).toEqual([]);
+  });
+
   it('refuses a body over the cap before sending it', async () => {
     const { port, records } = await open();
     const answer = await request(port, 'POST', `/${SECRET}/Bike4Mind/bike4mind.git/git-upload-pack`, {

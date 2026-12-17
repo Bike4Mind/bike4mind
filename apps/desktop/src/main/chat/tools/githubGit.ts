@@ -117,6 +117,14 @@ async function handle(
   }
   const headers = forwardedHeaders(request.headers);
   if (login !== null) headers.authorization = `Basic ${Buffer.from(`x-access-token:${login}`).toString('base64')}`;
+  // Each request is recorded once, however its answer ends.
+  let recorded = false;
+  const recordOnce = (reason: GitHubRequestRecord['reason'], attached: boolean, status: number): void => {
+    if (recorded) return;
+    recorded = true;
+    record(reason, attached, status);
+  };
+  let answered: number | undefined;
   await new Promise<void>((resolve, reject) => {
     const upstream = (options.send ?? https.request)({
       host: GITHUB_GIT_HOST,
@@ -138,30 +146,32 @@ async function handle(
     upstream.setTimeout(IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('timed out')));
     upstream.on('error', error => {
       if (response.headersSent) {
+        recordOnce(decision.reason, login !== null, answered ?? 502);
         response.destroy();
         resolve();
         return;
       }
       if (tooLarge) {
-        record('too-large', false, 413);
+        recordOnce('too-large', false, 413);
         respond(response, 413, 'The request body is too large to send from inside the sandbox.');
         resolve();
         return;
       }
-      record(decision.reason, false, 502);
+      recordOnce(decision.reason, false, 502);
       reject(error);
     });
     // The app follows no redirect: it goes back to git as is.
     upstream.on('response', answer => {
       const status = answer.statusCode ?? 502;
+      answered = status;
       response.writeHead(status, answer.statusMessage, returnedHeaders(answer.headers));
       answer.pipe(response);
       answer.on('end', () => {
-        record(decision.reason, login !== null, status);
+        recordOnce(decision.reason, login !== null, status);
         resolve();
       });
       answer.on('error', () => {
-        record(decision.reason, login !== null, status);
+        recordOnce(decision.reason, login !== null, status);
         response.destroy();
         resolve();
       });

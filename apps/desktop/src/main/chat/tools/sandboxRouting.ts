@@ -540,6 +540,8 @@ function gitGrantPart(args: readonly string[]): 'fetch' | 'report' | null {
   if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
   if (readOnlyGit(['git', ...args])) return 'report';
   const sub = leadingSubcommand(args, GIT_LEADING_VALUE_OPTIONS, GIT_LEADING_FLAGS);
+  // A `src:dst` refspec can move a local branch, not only the remote's refs.
+  if (args.some(arg => arg.includes(':'))) return null;
   return sub !== undefined && GIT_GRANT_FETCHES.has(sub) ? 'fetch' : null;
 }
 

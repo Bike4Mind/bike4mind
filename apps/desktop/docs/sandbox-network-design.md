@@ -513,7 +513,7 @@ without the login in its environment. The app attaches the login to each request
   `GH_BROWSER`, `BROWSER` and `GH_REPO` set empty over the user's environment.
   A git command is a git report (`readOnlyGit`: `log`, `show`, `diff`, `status` and the like), or
   `git fetch` or `git ls-remote` (`gitGrantPart`) with no option that sets config, points git
-  elsewhere or names a program, naming a plain remote name or none, whose URLs (resolved as in
+  elsewhere or names a program, and no `src:dst` refspec, naming a plain remote name or none, whose URLs (resolved as in
   4.6, in the folder the part runs in) are all github.com repositories in scope. `clone`, `pull`,
   `push` and `submodule` keep their route unchanged. A fetch writes the repository's refs and
   objects, which the sandbox lets it; its config and hooks stay protected.
@@ -562,7 +562,8 @@ without the login in its environment. The app attaches the login to each request
   60 s is cut. Redirects go back to git unfollowed, so a renamed private repository fails and
   falls back. Nothing goes out when the call's allowlist lacks `github.com`. git applies one
   `insteadOf` rule per URL and prefers the user's own config on a tie, so a call whose repository
-  config has an `insteadOf` rule naming github.com (or whose config cannot be read) gets no grant
+  config has an `insteadOf` rule naming github.com or a `remote.<name>.proxy` (which beats the
+  call's empty proxy), or whose config cannot be read, gets no grant
   and keeps its other route. The server cuts its requests to github.com when the call ends. A gh
   read or `jq` before the fetch does not stop its remote from being resolved (4.5).
 - **Logging:** each `api.github.com` request, and each request through the git server (host

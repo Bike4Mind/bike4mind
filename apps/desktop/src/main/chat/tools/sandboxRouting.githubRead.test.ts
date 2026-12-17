@@ -272,6 +272,7 @@ describe('githubReadGrant: git', () => {
     ['a fetch with -c', 'git -c x.y=z fetch origin'],
     ['a fetch with --upload-pack', 'git fetch --upload-pack=x origin'],
     ['a fetch of every remote', 'git fetch --all'],
+    ['a fetch with a refspec that moves a branch', 'git fetch origin +main:main'],
     ['a fetch by URL', 'git fetch https://github.com/Bike4Mind/bike4mind'],
     ['an ls-remote by URL', 'git ls-remote https://example.com/x'],
     ['a git environment variable', 'GIT_DIR=x git fetch origin'],

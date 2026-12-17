@@ -164,14 +164,16 @@ export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
 };
 
 /**
- * Whether git config in `folder` holds a `url.<base>.insteadOf` rule naming github.com, or cannot be read. git applies
- * one such rule per URL and prefers the user's on a tie, so a read-grant call's own rewrite (design 4.11) may lose.
+ * Whether git config in `folder` holds a `url.<base>.insteadOf` rule naming github.com or a `remote.<name>.proxy`, or
+ * cannot be read. git applies one such rule per URL and prefers the user's on a tie, and a remote's proxy beats the
+ * empty one a read-grant call sets, so either may take the fetch away from the call's server (design 4.11).
  */
 export async function rewritesGitHubUrls(folder: string): Promise<boolean> {
   const lines = await gitLines(folder, ['config', '--list']);
   if (lines === null) return true;
   return lines.some(line => {
     const key = line.slice(0, Math.max(line.indexOf('='), 0)).toLowerCase();
+    if (key.startsWith('remote.') && key.endsWith('.proxy')) return true;
     return key.startsWith('url.') && key.endsWith('.insteadof') && line.toLowerCase().includes('github.com');
   });
 }

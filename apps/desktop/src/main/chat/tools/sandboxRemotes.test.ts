@@ -59,6 +59,7 @@ beforeAll(() => {
   git(rewritten, 'config', 'url.https://elsewhere.example/.insteadOf', 'https://github.com/');
   const toSsh = repository('tossh', { origin: 'https://github.com/o/r.git' });
   git(toSsh, 'config', 'url.git@github.com:.insteadOf', 'https://github.com/');
+  git(repository('proxied', { origin: 'https://github.com/o/r.git' }), 'config', 'remote.origin.proxy', 'http://x:1');
   const upstream = repository('upstream', { origin: 'https://github.com/o/r.git', fork: 'git@github.com:me/r.git' });
   const branch = git(upstream, 'symbolic-ref', '--short', '-q', 'HEAD').toString().trim();
   git(upstream, 'config', `branch.${branch}.remote`, 'fork');
@@ -142,6 +143,7 @@ describe('git remote names resolved for the proxy route', () => {
     };
     expect(await rewritten('git fetch origin', join(root, 'tossh'))).toBe(true);
     expect(await rewritten('git fetch origin', join(root, 'rewritten'))).toBe(true);
+    expect(await rewritten('git fetch origin', join(root, 'proxied'))).toBe(true);
     expect(await rewritten('git fetch origin && git log', app())).toBe(false);
   });
 
