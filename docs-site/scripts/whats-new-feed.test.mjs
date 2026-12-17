@@ -322,6 +322,39 @@ test('fetchDesktop reports the floor day when a short page leaves older releases
   assert.equal(result.entries.length, 1);
 });
 
+const RELEASE_NOTE_BODY = "## What's new\n\n### New\n\n- x\n";
+const dayBefore = (days) => new Date(Date.UTC(2026, 11, 16) - days * 86_400_000).toISOString();
+
+test('fetchDesktop pages back to the snapshot day so a stale snapshot leaves no missing days', async () => {
+  const requested = [];
+  // Two releases a day, newest first, and an endless supply of older ones.
+  const fetchImpl = async (url) => {
+    requested.push(url);
+    const page = Number(new URL(url).searchParams.get('page'));
+    const first = (page - 1) * 2;
+    return jsonResponse([0, 1].map((offset) => release(`v${first + offset}`, dayBefore(first + offset), RELEASE_NOTE_BODY)));
+  };
+  const result = await fetchDesktop({ fetchImpl, now: NOW, pageSize: 2, since: '2026-12-11T09:00:00Z' });
+  assert.equal(requested.length, 4);
+  assert.equal(result.floorDate, '2026-12-09');
+  const day = (date) => ({ date, headline: `snapshot-${date}`, items: [], links: [] });
+  const merged = mergeRefresh([day('2026-12-11'), day('2026-12-10'), day('2026-12-09')], result);
+  const dates = merged.map((entry) => entry.date);
+  for (let offset = 0; offset <= 6; offset++) assert.ok(dates.includes(dayBefore(offset).slice(0, 10)), `missing day ${offset} back`);
+  assert.equal(merged.find((entry) => entry.date === '2026-12-09').headline, 'snapshot-2026-12-09');
+});
+
+test('fetchDesktop makes one request when the snapshot is fresh', async () => {
+  const requested = [];
+  const fetchImpl = async (url) => {
+    requested.push(url);
+    return jsonResponse(Array.from({ length: 30 }, (_, index) => release(`v${index}`, dayBefore(index), RELEASE_NOTE_BODY)));
+  };
+  const result = await fetchDesktop({ fetchImpl, now: NOW, pageSize: 30, since: '2026-12-16T06:00:00Z' });
+  assert.equal(requested.length, 1);
+  assert.equal(result.floorDate, '2026-11-17');
+});
+
 test('fetchCli uses supplied publish times and returns the dates it used', async () => {
   const fetchImpl = async () => jsonResponse(CHANGELOG);
   const result = await fetchCli({
