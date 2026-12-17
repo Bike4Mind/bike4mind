@@ -1845,9 +1845,44 @@ export class ChatService {
    *
    * 'studio' starts the Studio place's own conversation; a Code session has createCodeSession.
    */
-  async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
+  async createSession(
+    mode: Exclude<ChatSessionMode, 'code'> = 'chat',
+    options: { temporary?: boolean } = {}
+  ): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
-    return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+    return this.deps.store.create(
+      await this.startModel(catalog.models),
+      mode === 'studio' ? { mode } : options.temporary ? { temporary: true } : {}
+    );
+  }
+
+  /** The user left a temporary chat: it waits, unlisted, for `commitTemporaryDeletion` or `restoreTemporary`. */
+  async leaveTemporarySession(sessionId: string): Promise<boolean> {
+    if (!isValidSessionId(sessionId) || !(await this.deps.store.markTemporaryForDeletion(sessionId))) return false;
+    this.stop(sessionId);
+    return true;
+  }
+
+  /** Undo: true when the chat was still there to keep. */
+  restoreTemporary(sessionId: string): boolean {
+    return this.deps.store.restoreTemporary(sessionId);
+  }
+
+  /** Deletes a left temporary chat; a no-op once Undo has cleared the mark. */
+  async commitTemporaryDeletion(sessionId: string): Promise<void> {
+    if (!this.deps.store.isPendingTemporaryDeletion(sessionId)) return;
+    this.deps.store.clearTemporaryMark(sessionId);
+    await this.deleteSession(sessionId);
+  }
+
+  /** Deletes the given temporary chats, or every one on disk when none are named. A failed one does not stop the rest. */
+  async purgeTemporarySessions(ids?: readonly string[]): Promise<void> {
+    for (const id of ids ?? (await this.deps.store.temporaryIds())) {
+      this.deps.store.clearTemporaryMark(id);
+      await this.deleteSession(id).catch(error =>
+        this.deps.logger.warn(`CHAT: could not delete a temporary chat: ${String(error)}`)
+      );
+    }
   }
 
   /** A Chat session that directs a Studio production; see ChatSession.productionId. */
