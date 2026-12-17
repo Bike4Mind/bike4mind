@@ -735,8 +735,7 @@ export function registerChat(
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
-    saveBrandKit: async (id, brandKit) =>
-      directClient().updateContent(id, { brandKit }, 'Saving the product images'),
+    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {
@@ -1143,8 +1142,10 @@ export function registerChat(
       const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
       return picked.canceled || !picked.filePath ? null : picked.filePath;
     },
-    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+    writeFile: (path, content) =>
+      typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
+    reveal: path => shell.showItemInFolder(path),
   });
 
   registerLocalDataExportIpc(ipcMain, {
