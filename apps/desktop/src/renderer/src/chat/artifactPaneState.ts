@@ -36,3 +36,8 @@ export function openAt(
   const pinned = versions.some(version => version.artifact.id === artifactId) && latest?.artifact.id !== artifactId;
   return { sessionId, key, pinnedId: pinned ? artifactId : null };
 }
+
+/** Focus goes back to what opened the pane, or to `fallback` once that has left the page. */
+export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | null): void {
+  (opener?.isConnected ? opener : fallback)?.focus();
+}

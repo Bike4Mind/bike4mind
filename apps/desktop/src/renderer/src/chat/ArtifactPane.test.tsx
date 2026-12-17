@@ -206,6 +206,56 @@ describe('ArtifactPane', () => {
     expect(find('artifact-pane-older-banner')).toBeNull();
   });
 
+  const escape = (target: HTMLElement) =>
+    act(() => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+
+  it('closes on Esc, on the latest version and on an older one', () => {
+    const onClose = vi.fn();
+    const entry = entryOf([artifact('v1'), artifact('v2')]);
+    renderPane(entry, { onClose });
+    escape(get('artifact-pane-title'));
+    renderPane(entry, { onClose, shownId: 'v1' });
+    escape(get('artifact-pane-body'));
+
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets Esc with the version menu open close only the menu', () => {
+    const onClose = vi.fn();
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { onClose });
+    act(() => get('artifact-pane-version-btn').click());
+    expect(find('artifact-pane-version-menu')).not.toBeNull();
+
+    escape(document.querySelector<HTMLElement>('[data-testid="artifact-pane-version-item"]')!);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the title on open', () => {
+    renderPane(entryOf([artifact('v1')]));
+    expect(document.activeElement?.contains(get('artifact-pane-title'))).toBe(true);
+  });
+
+  it('covers the conversation with a Back button when there is no room beside it', () => {
+    const onClose = vi.fn();
+    const column = document.createElement('div');
+    column.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
+    renderPane(entryOf([artifact('v1')]), { onClose, conversation: { current: column } });
+
+    expect(get('artifact-pane').dataset.cover).toBe('true');
+    expect(find('artifact-pane-resize-handle')).toBeNull();
+    act(() => get('artifact-pane-back-btn').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('sits beside the conversation, with no Back button, when there is room', () => {
+    renderPane(entryOf([artifact('v1')]));
+    expect(get('artifact-pane').dataset.cover).toBeUndefined();
+    expect(find('artifact-pane-back-btn')).toBeNull();
+  });
+
   it('offers Open in browser for HTML only, and closes on Close', () => {
     const onOpenInBrowser = vi.fn();
     const onClose = vi.fn();

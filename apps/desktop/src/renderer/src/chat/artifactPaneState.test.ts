@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatArtifact, ChatMessage } from '@shared/chat';
-import { openAt, resolveShown } from './artifactPaneState';
+import { openAt, resolveShown, returnFocus } from './artifactPaneState';
 import { sessionArtifacts } from './sessionArtifacts';
 
 const artifact = (id: string, identifier = 'page'): ChatArtifact => ({
@@ -50,5 +50,27 @@ describe('artifactPaneState', () => {
       'gone'
     );
     expect(resolveShown(state, [])).toBe('gone');
+  });
+});
+
+describe('returnFocus', () => {
+  const element = (isConnected: boolean) =>
+    ({ isConnected, focus: vi.fn() }) as unknown as HTMLElement & {
+      focus: ReturnType<typeof vi.fn>;
+    };
+
+  it('focuses the opener while it is still on the page', () => {
+    const opener = element(true);
+    const fallback = element(true);
+    returnFocus(opener, fallback);
+    expect(opener.focus).toHaveBeenCalled();
+    expect(fallback.focus).not.toHaveBeenCalled();
+  });
+
+  it('falls back once the opener has gone, or when there was none', () => {
+    const fallback = element(true);
+    returnFocus(element(false), fallback);
+    returnFocus(null, fallback);
+    expect(fallback.focus).toHaveBeenCalledTimes(2);
   });
 });

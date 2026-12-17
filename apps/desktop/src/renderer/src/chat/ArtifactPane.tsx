@@ -17,7 +17,16 @@ import type { ChatArtifact } from '@shared/chat';
 import { ArtifactCard, RENDERED_TYPES, SaveStatus, TYPE_LABEL } from './ArtifactCard';
 import { ArtifactPublishControl } from './ArtifactPublishControl';
 import { CodeBody } from './FilePane';
-import { CaretDownIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, GlobeIcon, WarningIcon } from './icons';
+import {
+  ArrowLeftIcon,
+  CaretDownIcon,
+  CheckIcon,
+  ClockIcon,
+  CloseIcon,
+  CopyIcon,
+  GlobeIcon,
+  WarningIcon,
+} from './icons';
 import { thinScrollbarSx } from './layout';
 import { versionTime } from './model3d/ModelVersionStrip';
 import { ResizeHandle } from './ResizeHandle';
@@ -26,6 +35,7 @@ import {
   ARTIFACT_PANE_WIDTH,
   artifactPaneMaxWidth,
   clampArtifactPaneWidth,
+  isArtifactPaneNarrow,
   readArtifactPaneWidth,
   writeArtifactPaneWidth,
 } from './artifactPaneWidth';
@@ -85,6 +95,10 @@ export function ArtifactPane({
   const [dragging, setDragging] = useState(false);
   const [limit, setLimit] = useState(() => artifactPaneMaxWidth(window.innerWidth, Number.POSITIVE_INFINITY));
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
+  // Set when the room beside the chat is under the pane's minimum: the pane then covers the
+  // conversation's own box, which stays mounted underneath so its scroll position survives.
+  const [cover, setCover] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const covering = useRef(false);
   const clamp = useCallback((next: number) => clampArtifactPaneWidth(next, limit), [limit]);
   const [preferred, setPreferred] = useState<'preview' | 'code'>('preview');
   // Keyed by id so a failure belongs to the version that had it, and switching versions clears it.
@@ -111,9 +125,16 @@ export function ArtifactPane({
   // The pane and the conversation split what the sidebar and other panes leave; see FilePane.
   useLayoutEffect(() => {
     const measure = () => {
-      const other = conversation.current?.getBoundingClientRect().width;
+      const rect = conversation.current?.getBoundingClientRect();
       const own = pane?.getBoundingClientRect().width ?? 0;
-      setLimit(artifactPaneMaxWidth(window.innerWidth, other === undefined ? Number.POSITIVE_INFINITY : own + other));
+      // Covering, the pane takes no width from the row, so the conversation alone is the room.
+      const shared = rect === undefined ? Number.POSITIVE_INFINITY : rect.width + (covering.current ? 0 : own);
+      const max = artifactPaneMaxWidth(window.innerWidth, shared);
+      covering.current = rect !== undefined && isArtifactPaneNarrow(max);
+      setLimit(max);
+      setCover(
+        covering.current && rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
+      );
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
@@ -126,6 +147,10 @@ export function ArtifactPane({
   }, [conversation, pane]);
 
   const titleRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+  }, [entry.key]);
+
   const shown = Math.min(width, limit);
   const share = !failureNote && !version.mirrored && !!artifact.save;
 
@@ -134,35 +159,58 @@ export function ArtifactPane({
       ref={setPane}
       role="complementary"
       aria-label={`Artifact: ${artifact.title}`}
-      style={{ width: shown }}
+      style={cover ? { position: 'fixed', ...cover } : { width: shown }}
       sx={{
         position: 'relative',
         flexShrink: 0,
-        borderLeft: '1px solid',
-        borderColor: 'divider',
+        ...(cover ? { zIndex: 20 } : { borderLeft: '1px solid', borderColor: 'divider' }),
         bgcolor: 'background.level1',
         height: '100%',
         minHeight: 0,
       }}
+      // Bound to the pane, so the composer's own Esc is untouched; a portalled menu's keys still
+      // bubble here through React, so an open version menu keeps its Esc to itself.
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || menuOpen) return;
+        event.preventDefault();
+        onClose();
+      }}
       data-testid="artifact-pane"
       data-artifact-id={artifact.id}
+      data-cover={cover ? 'true' : undefined}
     >
-      <ResizeHandle
-        edge="left"
-        label="Resize artifact pane"
-        testId="artifact-pane-resize-handle"
-        width={shown}
-        min={Math.min(ARTIFACT_PANE_MIN_WIDTH, limit)}
-        max={limit}
-        defaultWidth={ARTIFACT_PANE_WIDTH}
-        clamp={clamp}
-        dragging={dragging}
-        onWidth={setWidth}
-        onCommit={writeArtifactPaneWidth}
-        onDraggingChange={setDragging}
-        sx={{ left: -5 }}
-      />
+      {!cover && (
+        <ResizeHandle
+          edge="left"
+          label="Resize artifact pane"
+          testId="artifact-pane-resize-handle"
+          width={shown}
+          min={Math.min(ARTIFACT_PANE_MIN_WIDTH, limit)}
+          max={limit}
+          defaultWidth={ARTIFACT_PANE_WIDTH}
+          clamp={clamp}
+          dragging={dragging}
+          onWidth={setWidth}
+          onCommit={writeArtifactPaneWidth}
+          onDraggingChange={setDragging}
+          sx={{ left: -5 }}
+        />
+      )}
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 1.5, pt: 1.5, pb: 1 }}>
+        {cover && (
+          <Tooltip size="sm" variant="soft" placement="bottom-start" title="Back to chat (Esc)">
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              aria-label="Back to chat"
+              onClick={onClose}
+              data-testid="artifact-pane-back-btn"
+            >
+              <ArrowLeftIcon />
+            </IconButton>
+          </Tooltip>
+        )}
         <Box ref={titleRef} tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none' }}>
           <Typography level="title-sm" noWrap title={artifact.title} data-testid="artifact-pane-title">
             {artifact.title}

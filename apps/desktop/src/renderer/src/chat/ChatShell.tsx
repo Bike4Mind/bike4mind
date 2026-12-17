@@ -109,7 +109,7 @@ import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { artifactVersionIndex, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
 import { ArtifactPane } from './ArtifactPane';
-import { openAt, resolveShown, type ArtifactPaneState } from './artifactPaneState';
+import { openAt, resolveShown, returnFocus, type ArtifactPaneState } from './artifactPaneState';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
 import { onOpenProduction } from './studio/productions/productionNavigation';
@@ -875,7 +875,13 @@ export function ChatShell({
     },
     [activeId, closeFile]
   );
-  const closeArtifact = useCallback(() => setOpenArtifact(null), []);
+  const openArtifactNow = useRef(openArtifact);
+  openArtifactNow.current = openArtifact;
+  const closeArtifact = useCallback(() => {
+    const opener = openArtifactNow.current?.opener ?? null;
+    setOpenArtifact(null);
+    returnFocus(opener, conversationColumn.current);
+  }, []);
   const selectArtifactVersion = useCallback(
     (pinnedId: string | null) => setOpenArtifact(current => current && { ...current, pinnedId }),
     []
