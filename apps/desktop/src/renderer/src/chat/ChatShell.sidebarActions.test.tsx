@@ -383,6 +383,25 @@ describe('bulk deleting from the sidebar', () => {
     expect(query('chat-session-item')).toBeNull();
     expect(query('chat-session-title')).toBeNull();
   });
+
+  it('keeps a chat that failed to delete selected and counts it in one sidebar alert', async () => {
+    nestedSessions = [OTHER];
+    await openSession();
+    deleteSession.mockImplementation(async id => {
+      if (id === OTHER.id) throw new Error('host offline');
+    });
+    for (const id of [OPEN.id, OTHER.id]) {
+      await act(async () => {
+        rowOf(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
+      });
+    }
+    await act(async () => el('sidebar-selection-delete-btn').click());
+    await act(async () => el('bulk-delete-confirm-btn').click());
+    await act(async () => undefined);
+
+    expect(el('sidebar-selection-error').textContent).toBe('Could not delete 1 of 2 chats. Try again.');
+    expect(rowOf(OTHER.id).dataset.multiSelected).toBe('true');
+  });
 });
 
 describe("starting a new session from a section's header", () => {

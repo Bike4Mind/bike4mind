@@ -116,7 +116,8 @@ export interface SessionsController {
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
-  toggleArchived: (session: ChatSessionSummary) => Promise<void>;
+  /** False when the host did not apply the change. */
+  toggleArchived: (session: ChatSessionSummary) => Promise<boolean>;
   /** Rename any listed session, shown at once and rolled back (with `renameError`) if main refuses. */
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
   renameError: string | null;
@@ -655,9 +656,10 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const toggleArchived = useCallback(
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionArchived(session.id, !session.archived);
-      if (!updated) return;
+      if (!updated) return false;
       const row = stamped(updated);
       editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
+      return true;
     },
     [editHostSessions]
   );

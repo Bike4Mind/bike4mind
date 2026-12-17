@@ -57,6 +57,33 @@ describe('useSidebarSections', () => {
       expect(latest?.sections).toEqual(renamed);
     });
 
+    it('moves many sessions one at a time and reports the ones that failed', async () => {
+      await mount(() => Promise.resolve(renamed));
+      const order: string[] = [];
+      let inFlight = 0;
+      const moved: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a', s3: 'a' } };
+      const moveSession = vi.fn(async (id: string) => {
+        inFlight += 1;
+        expect(inFlight).toBe(1);
+        order.push(id);
+        await Promise.resolve();
+        inFlight -= 1;
+        if (id === 's2') throw new Error('disk full');
+        return moved;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      Object.assign((window as unknown as { b4m: { sidebar: object } }).b4m.sidebar, { moveSession });
+
+      let failed: string[] = [];
+      await act(async () => {
+        failed = (await latest?.actions.moveMany(['s1', 's2', 's3'], 'a')) ?? [];
+      });
+
+      expect(order).toEqual(['s1', 's2', 's3']);
+      expect(failed).toEqual(['s2']);
+      expect(latest?.sections).toEqual(moved);
+    });
+
     it('keeps the previous state when the call rejects', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       await mount(() => Promise.reject(new Error('disk full')));

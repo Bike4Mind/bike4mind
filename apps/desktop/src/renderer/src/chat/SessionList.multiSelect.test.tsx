@@ -50,9 +50,15 @@ let onSelect = vi.fn<(id: string) => void>();
 let onTogglePin = vi.fn<(s: ChatSessionSummary) => void>();
 let onToggleArchived = vi.fn<(s: ChatSessionSummary) => void>();
 let onDelete = vi.fn<(id: string) => void>();
-let onDeleteMany = vi.fn<(ids: string[]) => void>();
+type DeleteRequest = { id: string; removeWorktree: boolean };
+let onDeleteMany = vi.fn<(requests: DeleteRequest[]) => Promise<string[]>>();
+type ListProps = Parameters<typeof SessionList>[0];
 
-async function mount(sessions: ChatSessionSummary[] = SESSIONS, activeId: string | null = null) {
+async function mount(
+  sessions: ChatSessionSummary[] = SESSIONS,
+  activeId: string | null = null,
+  extra: Partial<ListProps> = {}
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -80,7 +86,15 @@ async function mount(sessions: ChatSessionSummary[] = SESSIONS, activeId: string
           onRename={() => {}}
           onExport={() => {}}
           userSections={EMPTY_SIDEBAR_SECTIONS}
-          sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+          sectionActions={{
+            create: () => {},
+            rename: () => {},
+            remove: () => {},
+            move: () => {},
+            moveMany: async () => [],
+            createWith: async () => [],
+          }}
+          {...extra}
         />
       </CssVarsProvider>
     );
@@ -152,7 +166,7 @@ beforeEach(() => {
   onTogglePin = vi.fn();
   onToggleArchived = vi.fn();
   onDelete = vi.fn();
-  onDeleteMany = vi.fn();
+  onDeleteMany = vi.fn(async () => []);
 });
 
 afterEach(() => {
@@ -415,8 +429,83 @@ describe('SessionList multi-select', () => {
     await settle();
     act(() => query('bulk-delete-confirm-btn')?.click());
     await settle();
-    expect(onDeleteMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2', 's4']);
+    expect(onDeleteMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2', 's4'].map(id => ({ id, removeWorktree: false })));
     expect(onDelete).not.toHaveBeenCalled();
     expect(selectedIds()).toEqual([]);
+  });
+
+  describe('selection bar', () => {
+    const bar = () => query('sidebar-selection-bar');
+
+    it('shows the count while a selection exists, hides Select all once every row is in, and Clear empties it', async () => {
+      await mount();
+      expect(bar()).toBeNull();
+      await clickRow('s1', PRIMARY);
+      await clickRow('s2', PRIMARY);
+      expect(bar()?.getAttribute('role')).toBe('toolbar');
+      expect(query('sidebar-selection-count')?.textContent).toBe('2 selected');
+      expect(query('sidebar-selection-count')?.getAttribute('aria-live')).toBe('polite');
+
+      act(() => query('sidebar-selection-select-all-btn')?.click());
+      await settle();
+      expect(selectedIds()).toEqual(['s1', 's2', 's3', 's4']);
+      expect(query('sidebar-selection-select-all-btn')).toBeNull();
+
+      act(() => query('sidebar-selection-clear-btn')?.click());
+      await settle();
+      expect(selectedIds()).toEqual([]);
+      expect(bar()).toBeNull();
+    });
+
+    it('keeps only the chats that failed to archive selected, and says how many', async () => {
+      const onArchiveMany = vi.fn<(s: ChatSessionSummary[], archive: boolean) => Promise<string[]>>(async () => ['s2']);
+      await mount(SESSIONS, null, { onArchiveMany });
+      await clickRow('s1', PRIMARY);
+      await clickRow('s2', PRIMARY);
+      act(() => query('sidebar-selection-archive-btn')?.click());
+      await settle();
+      expect(onArchiveMany.mock.calls[0]?.[1]).toBe(true);
+      expect(query('sidebar-selection-error')?.textContent).toBe('Could not archive 1 of 2 chats. Try again.');
+      expect(selectedIds()).toEqual(['s2']);
+    });
+
+    it('says remove rather than delete when a web chat failed to go', async () => {
+      const web = summary('s1', 'One', { importOrigin: { kind: 'b4m-web' } } as Partial<ChatSessionSummary>);
+      onDeleteMany = vi.fn(async () => ['s1']);
+      await mount([web, ...SESSIONS.slice(1)]);
+      await clickRow('s1', PRIMARY);
+      await clickRow('s2', PRIMARY);
+      act(() => query('sidebar-selection-delete-btn')?.click());
+      await settle();
+      act(() => query('bulk-delete-confirm-btn')?.click());
+      await settle();
+      expect(query('sidebar-selection-error')?.textContent).toBe('Could not remove 1 of 2 chats. Try again.');
+      expect(selectedIds()).toEqual(['s1']);
+    });
+
+    it('moves only the selected chats a section can take', async () => {
+      const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+      const sections = { sections: [{ id: 'w', name: 'Work' }], assignments: {} };
+      await mount([summary('s1', 'One', { pinned: true }), ...SESSIONS.slice(1)], null, {
+        userSections: sections,
+        sectionActions: {
+          create: () => {},
+          rename: () => {},
+          remove: () => {},
+          move: () => {},
+          moveMany,
+          createWith: async () => [],
+        },
+      });
+      await clickRow('s1', PRIMARY);
+      await clickRow('s2', PRIMARY);
+      await clickRow('s3', PRIMARY);
+      act(() => query('sidebar-selection-move-btn')?.click());
+      await settle();
+      act(() => query('sidebar-selection-move-to-btn')?.click());
+      await settle();
+      expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s2', 's3'], 'w');
+      expect(selectedIds()).toEqual([]);
+    });
   });
 });

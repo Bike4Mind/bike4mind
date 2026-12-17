@@ -88,7 +88,14 @@ function Harness() {
       onRename={() => {}}
       onExport={() => {}}
       userSections={EMPTY_SIDEBAR_SECTIONS}
-      sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+      sectionActions={{
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany: async () => [],
+        createWith: async () => [],
+      }}
       paging={{ hasMore, loadingMore, onLoadMore: loadMore, total }}
       searchSessions={searchSessions}
     />

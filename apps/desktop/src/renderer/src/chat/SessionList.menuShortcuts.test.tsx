@@ -82,7 +82,14 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onExport={handlers.onExport ?? (() => {})}
           onCopySession={handlers.onCopySession}
           userSections={EMPTY_SIDEBAR_SECTIONS}
-          sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+          sectionActions={{
+            create: () => {},
+            rename: () => {},
+            remove: () => {},
+            move: () => {},
+            moveMany: async () => [],
+            createWith: async () => [],
+          }}
         />
       </CssVarsProvider>
     );

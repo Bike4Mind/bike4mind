@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -107,6 +108,7 @@ import { sessionCapabilities, useHostSessionCapabilities } from '../host/session
 import { hostRegistry } from '../host/hostRegistry';
 import { isMac } from './platform';
 import { BulkDeleteDialog } from './BulkDeleteDialog';
+import { SelectionBar, type SelectionBusy } from './SelectionBar';
 import {
   clampSidebarWidth,
   readSidebarWidth,
@@ -1370,6 +1372,7 @@ export function SessionList({
   hostListings,
   onDelete,
   onDeleteMany,
+  onArchiveMany,
   onTogglePin,
   onToggleArchived,
   onSetOrchestratorLabel,
@@ -1414,8 +1417,13 @@ export function SessionList({
   /** New session that starts inside the user section with this id. */
   onCreateInSection: (sectionId: string) => void;
   onDelete: (sessionId: string) => void;
-  /** Deletes these sessions without asking again; the list has confirmed. Absent leaves Delete out of the bulk menu. */
-  onDeleteMany?: (sessionIds: string[]) => void;
+  /**
+   * Deletes these sessions without asking again; the list has confirmed. Resolves to the ids that
+   * were not deleted. Absent leaves Delete out of the batch actions.
+   */
+  onDeleteMany?: (requests: { id: string; removeWorktree: boolean }[]) => Promise<string[]>;
+  /** Archives (or unarchives) each session not already that way; resolves to the ids that did not change. */
+  onArchiveMany?: (sessions: ChatSessionSummary[], archive: boolean) => Promise<string[]>;
   onTogglePin: (session: ChatSessionSummary) => void;
   onToggleArchived: (session: ChatSessionSummary) => void;
   /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
@@ -1503,10 +1511,19 @@ export function SessionList({
     toggle: toggleSelected,
     extendTo: extendSelection,
     setAll: selectAll,
+    keepOnly: keepSelected,
     clear: clearSelection,
   } = useSidebarSelection({ mode, signedIn, knownIds });
   const sidebarRoot = useRef<HTMLDivElement>(null);
   const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
+  const selectedSessions = useMemo(() => {
+    const byId = new Map([...sessions, ...matching].map(session => [session.id, session]));
+    return [...byId.values()].filter(session => selection.has(session.id));
+  }, [sessions, matching, selection]);
+  const [allDrawnSelected, setAllDrawnSelected] = useState(false);
   const requestRename = (section: SidebarSection) =>
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
 
@@ -1601,13 +1618,77 @@ export function SessionList({
   // keystroke in the search box, which re-orders this list. The row actions read it for the
   // same reason: the shell hands down fresh callbacks on every render, and passing those to
   // the rows would redraw all of them each time.
+  // Drawn rows are only known once they are in the DOM; setting the same value again is a no-op.
+  useLayoutEffect(() => {
+    const rows = drawnRowIds(scrollRoot);
+    setAllDrawnSelected(rows.length > 0 && rows.every(id => selection.has(id)));
+  });
+
+  const selectionAllArchived = selectedSessions.length > 0 && selectedSessions.every(session => session.archived);
+  const movableIds = selectedSessions
+    .filter(session => !session.pinned && !session.archived)
+    .map(session => session.id);
+
+  /** Keeps only the failures selected, so Try again acts on just those. */
+  const runBatch = async (
+    kind: NonNullable<SelectionBusy>,
+    verb: string,
+    ids: string[],
+    run: () => Promise<string[]>
+  ) => {
+    if (ids.length === 0) return;
+    setBatchBusy(kind);
+    setBatchError(null);
+    let failed: string[];
+    try {
+      failed = await run();
+    } catch (cause: unknown) {
+      console.error(`Could not ${verb} the selected chats`, cause);
+      failed = ids;
+    }
+    keepSelected(failed);
+    setBatchBusy(null);
+    if (failed.length > 0) setBatchError(`Could not ${verb} ${failed.length} of ${ids.length} chats. Try again.`);
+    scrollRoot?.querySelector<HTMLElement>('[data-testid="chat-session-item"]')?.focus();
+  };
+
+  const archiveSelected = () => {
+    const archive = !selectionAllArchived;
+    const changing = selectedSessions.filter(session => !!session.archived !== archive);
+    void runBatch(
+      'archive',
+      archive ? 'archive' : 'unarchive',
+      changing.map(session => session.id),
+      async () => {
+        if (onArchiveMany) return onArchiveMany(changing, archive);
+        for (const session of changing) onToggleArchived(session);
+        return [];
+      }
+    );
+  };
+
+  const moveSelected = (sectionId: string) => {
+    const ids = movableIds.filter(id => sectionOf(userSections, id) !== sectionId);
+    void runBatch('move', 'move', ids, () => sectionActions.moveMany(ids, sectionId));
+  };
+
+  const deleteConfirmed = (ids: string[]) => {
+    if (!onDeleteMany) return;
+    const web = selectedSessions.some(session => ids.includes(session.id) && session.importOrigin?.kind === 'b4m-web');
+    void runBatch('delete', web ? 'remove' : 'delete', ids, () =>
+      onDeleteMany(ids.map(id => ({ id, removeWorktree: false })))
+    );
+  };
+
   const latest = {
+    archiveSelected,
     ordered,
     collapsed,
     activeId,
     sessions,
     matching,
     selection,
+    selectedSessions,
     scrollRoot,
     onSelect,
     onToggleCollapsed,
@@ -1667,11 +1748,7 @@ export function SessionList({
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
     // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
-    const selectedSessions = (): ChatSessionSummary[] => {
-      const { selection: chosen, sessions: all, matching: shown } = target.current;
-      const byId = new Map([...all, ...shown].map(session => [session.id, session]));
-      return [...byId.values()].filter(session => chosen.has(session.id));
-    };
+    const selectedSessions = (): ChatSessionSummary[] => target.current.selectedSessions;
     return {
       select: (sessionId, modifiers) => {
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
@@ -1699,12 +1776,7 @@ export function SessionList({
         }
         clearSelection();
       },
-      bulkArchive: () => {
-        const chosen = selectedSessions();
-        const archive = !chosen.every(session => session.archived);
-        for (const session of chosen) if (!!session.archived !== archive) target.current.onToggleArchived(session);
-        clearSelection();
-      },
+      bulkArchive: () => target.current.archiveSelected(),
       ...(canDeleteMany
         ? {
             bulkDelete: () => {
@@ -1984,7 +2056,10 @@ export function SessionList({
 
   const submitSectionName = (name: string) => {
     if (!nameRequest) return;
-    if (nameRequest.kind === 'create') sectionActions.create(name, nameRequest.sessionId);
+    if (nameRequest.kind === 'create' && nameRequest.sessionIds) {
+      const ids = nameRequest.sessionIds;
+      void runBatch('move', 'move', ids, () => sectionActions.createWith(name, ids));
+    } else if (nameRequest.kind === 'create') sectionActions.create(name, nameRequest.sessionId);
     else sectionActions.rename(nameRequest.sectionId, name);
   };
 
@@ -2109,6 +2184,18 @@ export function SessionList({
             data-testid="chat-rename-error"
           >
             {renameError}
+          </Alert>
+        )}
+        {batchError && (
+          <Alert
+            size="sm"
+            color="danger"
+            variant="soft"
+            sx={{ cursor: 'pointer', mx: 0.5 }}
+            onClick={() => setBatchError(null)}
+            data-testid="sidebar-selection-error"
+          >
+            {batchError}
           </Alert>
         )}
         {sectionError && (
@@ -2314,6 +2401,23 @@ export function SessionList({
         )}
       </Box>
 
+      {selecting && (
+        <SelectionBar
+          count={selection.size}
+          allSelected={allDrawnSelected}
+          allArchived={selectionAllArchived}
+          movable={movableIds.length}
+          busy={batchBusy}
+          userSections={userSections.sections}
+          onSelectAll={() => selectAll(drawnRowIds(scrollRoot))}
+          onClear={clearSelection}
+          onArchive={archiveSelected}
+          onMove={moveSelected}
+          onNewSection={() => setNameRequest({ kind: 'create', sessionIds: movableIds })}
+          onDelete={onDeleteMany ? () => setBulkDeleteIds(selectedSessions.map(session => session.id)) : undefined}
+        />
+      )}
+
       {/* Anchored to a zero-size point at the cursor, since a Joy Menu has to hang off a button. */}
       <Dropdown open={contextMenu !== null} onOpenChange={(_event, open) => !open && setContextMenu(null)}>
         <MenuButton
@@ -2369,8 +2473,7 @@ export function SessionList({
         <BulkDeleteDialog
           count={bulkDeleteIds.length}
           onConfirm={() => {
-            target.current.onDeleteMany?.(bulkDeleteIds);
-            clearSelection();
+            deleteConfirmed(bulkDeleteIds);
             setBulkDeleteIds(null);
           }}
           onClose={() => setBulkDeleteIds(null)}
