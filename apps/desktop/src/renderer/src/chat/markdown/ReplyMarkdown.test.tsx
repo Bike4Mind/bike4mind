@@ -187,7 +187,8 @@ describe('ReplyMarkdown', () => {
       const html = render(fence('flowchart TD\n  A --> B'));
       // Static markup never runs the drawing effect, so the fence is caught in its placeholder.
       expect(html).toContain('data-testid="chat-markdown-mermaid-drawing"');
-      expect(html).not.toContain('data-testid="chat-markdown-code-block"');
+      expect(html).toContain('data-testid="chat-markdown-mermaid-source"');
+      expect(html).not.toContain('data-testid="reply-codeblock-toolbar"');
     });
 
     it('leaves other fences as code blocks', () => {

@@ -39,29 +39,7 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
 
   if (streaming) return <CodeBlock code={code} language={LANGUAGE} mode={mode} />;
 
-  if (result === null) {
-    return (
-      <Box
-        sx={{
-          my: 1.5,
-          height: 96,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: 'sm',
-          bgcolor: 'background.level1',
-        }}
-        data-testid="chat-markdown-mermaid-drawing"
-        data-find-skip
-      >
-        <Typography level="body-xs" textColor="text.tertiary">
-          Drawing diagram...
-        </Typography>
-      </Box>
-    );
-  }
-
-  if (!result.ok || imageFailed) {
+  if (result !== null && (!result.ok || imageFailed)) {
     // An image that will not load is a source mermaid accepted but produced an unusable SVG from.
     const reason: MermaidFailure = result.ok ? 'image' : result.reason;
     return (
@@ -91,19 +69,38 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
         overflow: 'hidden',
         ...revealToolbarSx,
       }}
-      data-testid="chat-markdown-mermaid"
+      data-testid={result?.ok ? 'chat-markdown-mermaid' : undefined}
     >
-      <Box sx={{ bgcolor: 'background.level1' }}>
-        <SvgArtifact
-          content={result.svg}
-          title="Diagram"
-          maxHeight={640}
-          testId="chat-markdown-mermaid-svg"
-          onFailure={() => setImageFailed(true)}
-        />
-      </Box>
+      {/* The frame and footer stay mounted from drawing to drawn, so an opened Source stays open. */}
+      {result?.ok ? (
+        <Box sx={{ bgcolor: 'background.level1' }}>
+          <SvgArtifact
+            content={result.svg}
+            title="Diagram"
+            maxHeight={640}
+            testId="chat-markdown-mermaid-svg"
+            onFailure={() => setImageFailed(true)}
+          />
+        </Box>
+      ) : (
+        <Box
+          sx={{
+            height: 96,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: 'background.level1',
+          }}
+          data-testid="chat-markdown-mermaid-drawing"
+          data-find-skip
+        >
+          <Typography level="body-xs" textColor="text.tertiary">
+            Drawing diagram...
+          </Typography>
+        </Box>
+      )}
       {/* Before the footer in the DOM, so Tab reaches Copy code before Source. */}
-      <CodeBlockToolbar code={code} language={LANGUAGE} />
+      {result?.ok ? <CodeBlockToolbar code={code} language={LANGUAGE} /> : null}
       <Box
         component="details"
         open={showSource}

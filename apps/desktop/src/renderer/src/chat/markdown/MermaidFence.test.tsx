@@ -102,6 +102,29 @@ describe('MermaidFence', () => {
 
     expect(one('chat-markdown-mermaid-drawing')?.textContent).toBe('Drawing diagram...');
     expect(one('chat-markdown-mermaid')).toBeNull();
+    // The Source footer is already there, closed, and Copy code waits for the picture.
+    const details = one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(one('chat-markdown-mermaid-source-summary')?.textContent).toBe('Source');
+    expect(details.querySelector('[data-testid="chat-markdown-code-block"]')?.textContent).toContain(SOURCE);
+    expect(one('reply-codeblock-toolbar')).toBeNull();
+  });
+
+  it('keeps a Source opened while drawing open once the picture arrives', async () => {
+    let settle: (result: MermaidResult) => void = () => {};
+    renderMermaidDiagram.mockReturnValue(new Promise(resolve => (settle = resolve)));
+    await render();
+    const details = one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+
+    await act(async () => settle({ ok: true, svg: '<svg />' }));
+
+    expect(one('chat-markdown-mermaid-svg')).not.toBeNull();
+    expect(one('chat-markdown-mermaid-source')).toBe(details);
+    expect(details.open).toBe(true);
   });
 
   it('falls back to the code block with a note when mermaid cannot read the source', async () => {
@@ -236,13 +259,15 @@ describe('find over a reply holding a drawn fence', () => {
     expect(inProse.startContainer.textContent).toContain('Its Source is');
   });
 
-  it('does not count the placeholder while the diagram is still drawing', async () => {
+  it('paints the folded source but not the placeholder while the diagram is still drawing', async () => {
     renderMermaidDiagram.mockReturnValue(new Promise(() => {}));
     await renderReply();
     expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
 
-    const ranges = scopeRanges(scope(), findPattern('diagram', false)!);
-    expect(ranges).toHaveLength(2);
+    const pattern = findPattern('diagram', false)!;
+    const ranges = scopeRanges(scope(), pattern);
+    expect(ranges).toHaveLength(countOccurrences(REPLY, pattern));
+    expect(ranges.some(range => one('chat-markdown-mermaid-source')!.contains(range.startContainer))).toBe(true);
     expect(ranges.some(range => one('chat-markdown-mermaid-drawing')!.contains(range.startContainer))).toBe(false);
   });
 });

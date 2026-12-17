@@ -79,8 +79,8 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
  * Every match drawn under `root`, and the current one by its scope and occurrence. Returns the
  * current range, or null when that scope is not drawn (yet). `exact` is false when the scope draws
  * fewer matches than `counted` (default: fewer than the occurrence needs). The occurrence is clamped: a reply's
- * data can hold markdown syntax its drawing does not, and a mermaid fence shows no source while it
- * is still drawing, so a scope can draw fewer than it counts. Text in a closed <details> body is
+ * data can hold markdown syntax its drawing does not, so a scope can draw fewer than it counts.
+ * Text in a closed <details> body (a mermaid fence's Source, drawn or still drawing) is
  * walked like any other, so its matches keep their place in the count; see openToRange.
  */
 export function paintMatches(

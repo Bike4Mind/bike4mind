@@ -148,8 +148,8 @@ export function useThreadFind({
     const followUntil = Date.now() + FOLLOW_REVEAL_MS;
     let frame = 0;
     // Once per move, so a reader who folds the match away again is not overruled on the next paint.
-    // Not used up while the scope draws fewer matches than it counts (a fence still drawing hides
-    // its source), since the range found then may not be the match the bar is on.
+    // Not used up while the scope draws fewer matches than it counts (markdown syntax the data
+    // holds but the drawing drops), since the range found then may not be the match the bar is on.
     let revealed = false;
     const paint = () => {
       frame = 0;
