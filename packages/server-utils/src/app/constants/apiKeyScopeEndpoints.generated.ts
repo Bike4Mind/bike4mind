@@ -172,6 +172,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/v1/tools/web-search',
     'POST /api/v1/transcriptions',
     'POST /api/v1/transcriptions/uploads',
+    'POST /api/v1/turns',
     'GET|POST /api/v1/video-generations',
     'GET /api/v1/video-generations/:id',
     'POST /api/v1/video-generations/:id/cancel',
