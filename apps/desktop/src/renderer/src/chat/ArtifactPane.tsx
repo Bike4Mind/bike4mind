@@ -387,7 +387,11 @@ export function ArtifactPane({
             <Link
               component="button"
               level="body-xs"
-              onClick={() => onSelect(null)}
+              onClick={() => {
+                // The banner (and this link) unmounts, so keep focus in the pane for Esc.
+                titleRef.current?.focus({ preventScroll: true });
+                onSelect(null);
+              }}
               data-testid="artifact-pane-show-latest-btn"
             >
               Show latest

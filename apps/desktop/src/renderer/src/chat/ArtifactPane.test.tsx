@@ -213,6 +213,17 @@ describe('ArtifactPane', () => {
     expect(onSelect).toHaveBeenCalledWith(null);
   });
 
+  it('keeps focus in the pane after Show latest removes the banner', () => {
+    const entry = entryOf([artifact('v1'), artifact('v2')]);
+    renderPane(entry, { shownId: 'v1' });
+    const link = get('artifact-pane-show-latest-btn');
+    link.focus();
+    act(() => link.click());
+    renderPane(entry, { shownId: null });
+    expect(find('artifact-pane-older-banner')).toBeNull();
+    expect(get('artifact-pane').contains(document.activeElement)).toBe(true);
+  });
+
   it('has no version button or banner for a single version', () => {
     renderPane(entryOf([artifact('v1')]));
     expect(find('artifact-pane-version-btn')).toBeNull();
