@@ -39,6 +39,7 @@ export function ProductContextField({
   const [files, setFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [projectBusy, setProjectBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const live = useRef(true);
@@ -55,6 +56,11 @@ export function ProductContextField({
     };
   }, [readFolder, productionId]);
 
+  const working = busy || projectBusy;
+  useEffect(() => {
+    onBusyChange?.(working);
+  }, [onBusyChange, working]);
+
   if (!addContext) return null;
 
   const updateFiles = (next: ContextFile[]) => {
@@ -64,7 +70,6 @@ export function ProductContextField({
 
   const add = async (paths?: string[]) => {
     setBusy(true);
-    onBusyChange?.(true);
     setError(null);
     try {
       const result = await addContext({ id: productionId, ...(paths ? { paths } : {}) });
@@ -85,14 +90,13 @@ export function ProductContextField({
       if (live.current) setError(cause instanceof Error ? cause.message : 'Adding the files failed.');
     } finally {
       if (live.current) setBusy(false);
-      onBusyChange?.(false);
     }
   };
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     setDragging(false);
-    if (disabled || busy) return;
+    if (disabled || working) return;
     const paths = Array.from(event.dataTransfer.files)
       .map(file => window.b4m.files.pathFor(file))
       .filter(Boolean);
@@ -127,7 +131,7 @@ export function ProductContextField({
           variant="outlined"
           color="neutral"
           loading={busy}
-          disabled={disabled}
+          disabled={disabled || projectBusy}
           onClick={() => void add()}
           data-testid="studio-production-direct-context-add-btn"
         >
@@ -147,7 +151,7 @@ export function ProductContextField({
               <IconButton
                 size="sm"
                 variant="plain"
-                disabled={disabled || busy}
+                disabled={disabled || working}
                 aria-label="Remove folder"
                 onClick={() => void removeFolder()}
                 data-testid="studio-production-direct-context-folder-remove-btn"
@@ -196,7 +200,7 @@ export function ProductContextField({
           disabled={disabled || busy}
           onBrief={onProjectBrief}
           {...(onProjectImported ? { onImported: onProjectImported } : {})}
-          {...(onBusyChange ? { onBusyChange } : {})}
+          onBusyChange={setProjectBusy}
         />
       )}
       {busy && (
