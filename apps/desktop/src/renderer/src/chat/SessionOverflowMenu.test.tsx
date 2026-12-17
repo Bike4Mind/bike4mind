@@ -315,9 +315,6 @@ describe('SessionOverflowMenu Export and Copy as Markdown', () => {
     await mount(undefined, true);
     await click('chat-header-menu-btn');
     await click('chat-header-export-btn');
-    await act(async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-    });
     expect(document.activeElement).toBe(get('chat-export-docx-btn'));
 
     await act(async () => {
