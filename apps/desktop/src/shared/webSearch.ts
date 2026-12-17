@@ -25,16 +25,16 @@ const MAX_HITS = 20;
 const TITLE_LINE = /^(?:\d+\.|\[(\d+)\]) \*\*(.*)\*\*$/;
 const SOURCE_LINE = /^Source: \[[^\]\n]*\]\((\S+)\)$/;
 
-const FRAME_OPEN = /^<<<web-content [0-9a-f]+>>>$/m;
-const FRAME_CLOSE = /^<<<end web-content [0-9a-f]+>>>$/m;
+const FRAME_OPEN = /^<<<web-content ([0-9a-f]+)>>>$/m;
 
 /** The body inside frameWebContent's fence (main/chat/tools/webTools.ts); text with no fence is returned as is. */
 export function unframeWebContent(text: string): string {
   const open = FRAME_OPEN.exec(text);
   if (!open) return text;
   const rest = text.slice(open.index + open[0].length + 1);
-  const close = FRAME_CLOSE.exec(rest);
-  return close ? rest.slice(0, close.index) : rest;
+  // Matched on this fence's nonce: a third-party snippet can carry a close marker of its own.
+  const close = rest.lastIndexOf(`<<<end web-content ${open[1]}>>>`);
+  return close === -1 ? rest : rest.slice(0, close);
 }
 
 export function isWebUrl(value: string): boolean {
