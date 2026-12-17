@@ -1,0 +1,152 @@
+import { realpath } from 'node:fs/promises';
+import { basename } from 'node:path';
+import {
+  STUDIO_COMPOSITION_LIMITS,
+  type StudioBrandKit,
+  type StudioCompositionResponse,
+  type StudioOutputAspectRatio,
+} from '@bike4mind/common';
+import type { ProductionProjectImport, ProductionProjectScan } from '@shared/productions';
+import { MediaApiClient } from '../media/MediaApiClient';
+import { readRegularFile, sniffImageMime } from '../media/uploadPickedImage';
+import { getLinkedFolder } from './linkedFolder';
+import { getProjectRefs, setProjectRefs, type ProjectRefs } from './projectRefs';
+import { isInsideFolder, scanProjectFolderCached, type ProjectScan } from './projectScan';
+import type { ProductionsClient } from './ProductionsClient';
+
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+export function toScanView(scan: ProjectScan): ProductionProjectScan {
+  return {
+    ...(scan.name ? { name: scan.name } : {}),
+    ...(scan.tagline ? { tagline: scan.tagline } : {}),
+    ...(scan.summary ? { summary: scan.summary } : {}),
+    copy: scan.copy,
+    colors: [...new Set(scan.colors.map(color => color.toUpperCase()))],
+    ...(scan.fontFamily ? { fontFamily: scan.fontFamily } : {}),
+    ...(scan.logoPath ? { logoName: basename(scan.logoPath) } : {}),
+    hasPage: !!scan.pagePath,
+  };
+}
+
+/** The scan of the production's linked folder, from the scanner's cache; null when no folder is linked. */
+export async function projectScanFor(productionId: string): Promise<ProductionProjectScan | null> {
+  const folder = getLinkedFolder(productionId);
+  return folder ? toScanView(await scanProjectFolderCached(folder)) : null;
+}
+
+/**
+ * The brand kit with the project's references in front of `productFileIds`: screenshots best first, then the logo,
+ * then the user's own product images. References from an earlier import are replaced, never stacked.
+ */
+export function withProjectReferences(
+  kit: StudioBrandKit,
+  previous: ProjectRefs,
+  next: ProjectRefs,
+  theme: { colors: string[]; fontFamily?: string }
+): StudioBrandKit {
+  const own = [...next.screens, ...(next.logo ? [next.logo] : [])];
+  const stale = new Set([...previous.screens, ...(previous.logo ? [previous.logo] : []), ...own]);
+  const productFileIds = [...own, ...kit.productFileIds.filter(id => !stale.has(id))].slice(
+    0,
+    STUDIO_COMPOSITION_LIMITS.brandProductFilesMax
+  );
+  const { fontFamily: _font, logoFileId: _logo, ...base } = kit;
+  const fontFamily = theme.fontFamily ?? kit.fontFamily;
+  const logoFileId = next.logo ?? kit.logoFileId;
+  return {
+    ...base,
+    colors: theme.colors.length ? theme.colors.map(color => color.toUpperCase()) : kit.colors,
+    productFileIds,
+    ...(logoFileId ? { logoFileId } : {}),
+    ...(fontFamily ? { fontFamily } : {}),
+  };
+}
+
+/** Uploads the logo only if it still resolves inside the folder; O_NOFOLLOW refuses a symlink swapped in since. */
+export async function uploadProjectLogo(folder: string, logoPath: string, files: MediaApiClient): Promise<string> {
+  const root = await realpath(folder);
+  const path = await realpath(logoPath);
+  if (!isInsideFolder(root, path)) throw new Error('the logo is outside the linked folder.');
+  const bytes = await readRegularFile(path, MAX_IMAGE_BYTES, {
+    tooBig: 'the logo is empty or over 20 MB.',
+    changed: 'the logo changed while it was read.',
+  });
+  const mime = sniffImageMime(bytes);
+  if (!mime) throw new Error('the logo is not a PNG, JPEG or WebP image.');
+  return (await files.uploadFile(basename(path), mime, bytes)).id;
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export interface ImportDeps {
+  api: ConstructorParameters<typeof MediaApiClient>[0];
+  productions: Pick<ProductionsClient, 'get' | 'update'>;
+  capture: (options: { folder: string; pagePath: string; aspectRatio: StudioOutputAspectRatio }) => Promise<Buffer[]>;
+  stillCurrent: () => boolean;
+}
+
+/** Uploads what the reviewed import asks for and saves it into the brand kit. */
+export async function importProject(
+  request: ProductionProjectImport,
+  deps: ImportDeps
+): Promise<{ composition: StudioCompositionResponse; refs: ProjectRefs; skipped: string[] }> {
+  const folder = getLinkedFolder(request.id);
+  if (!folder) throw new Error('Link a project folder first.');
+  const scan = await scanProjectFolderCached(folder);
+  const files = new MediaApiClient(deps.api);
+  const assertCurrent = () => {
+    if (!deps.stillCurrent()) throw new Error('Account changed.');
+  };
+  const skipped: string[] = [];
+  const previous = getProjectRefs(request.id);
+
+  let screens: string[] | null = null;
+  if (request.screenshots) {
+    if (!scan.pagePath) {
+      skipped.push('Screenshots: the folder has no static page to load.');
+    } else {
+      try {
+        const composition = await deps.productions.get(request.id);
+        const aspectRatio = composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
+        const stills = await deps.capture({ folder: scan.folder, pagePath: scan.pagePath, aspectRatio });
+        const uploaded: string[] = [];
+        for (const [index, png] of stills.entries()) {
+          assertCurrent();
+          if (png.length > MAX_IMAGE_BYTES) continue;
+          uploaded.push((await files.uploadFile(`project-screen-${index + 1}.png`, 'image/png', png)).id);
+        }
+        if (uploaded.length) screens = uploaded;
+        else skipped.push('Screenshots: the page rendered nothing to capture.');
+      } catch (error) {
+        skipped.push(`Screenshots: ${message(error)}`);
+      }
+    }
+  }
+
+  let logo: string | null = null;
+  if (request.logo) {
+    if (!scan.logoPath) {
+      skipped.push('Logo: the folder has no PNG, JPEG or WebP logo.');
+    } else {
+      try {
+        assertCurrent();
+        logo = await uploadProjectLogo(scan.folder, scan.logoPath, files);
+      } catch (error) {
+        skipped.push(`Logo: ${message(error)}`);
+      }
+    }
+  }
+
+  assertCurrent();
+  const refs: ProjectRefs = { screens: screens ?? previous.screens, logo: logo ?? previous.logo };
+  // Re-read first: PATCH replaces the whole brand kit, so it must be built from the newest one.
+  const current = await deps.productions.get(request.id);
+  const brandKit = withProjectReferences(current.brandKit, previous, refs, {
+    colors: request.colors,
+    ...(request.fontFamily ? { fontFamily: request.fontFamily } : {}),
+  });
+  const composition = await deps.productions.update(request.id, { brandKit }, 'Saving the brand kit');
+  setProjectRefs(request.id, refs);
+  return { composition, refs, skipped };
+}

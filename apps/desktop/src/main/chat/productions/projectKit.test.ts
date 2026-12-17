@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setLinkedFolder } from './linkedFolder';
+import { configureProjectRefsStore, setProjectRefs } from './projectRefs';
 import { PROJECT_GROUNDING_RULE, buildProjectKit, loadProjectKit } from './projectKit';
 import { clearProjectScanCache } from './projectScan';
 
@@ -10,6 +11,7 @@ const ID = 'b'.repeat(24);
 const cleanup: string[] = [];
 afterEach(async () => {
   setLinkedFolder(ID, null);
+  configureProjectRefsStore(null);
   clearProjectScanCache();
   await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
@@ -59,6 +61,16 @@ describe('project kit', () => {
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'trailmap', description: 'Plan hikes.' }));
     setLinkedFolder(ID, root);
     expect(await loadProjectKit(ID, () => undefined)).toContain('- Name: trailmap');
+  });
+
+  it('lists the uploaded screenshots by Files id, best first', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'project-kit-')));
+    cleanup.push(root);
+    setLinkedFolder(ID, root);
+    setProjectRefs(ID, { screens: ['1'.repeat(24), '2'.repeat(24)], logo: null });
+    expect(await loadProjectKit(ID, () => undefined)).toContain(
+      `- Screenshots: file ${'1'.repeat(24)}: the project page, top of the page; file ${'2'.repeat(24)}: the project page, section 2`
+    );
   });
 
   it('warns and directs without the kit when the folder is gone', async () => {

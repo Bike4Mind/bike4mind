@@ -1,4 +1,5 @@
 import { getLinkedFolder } from './linkedFolder';
+import { getProjectRefs } from './projectRefs';
 import { scanProjectFolderCached, type ProjectScan } from './projectScan';
 
 /**
@@ -41,6 +42,13 @@ export function buildProjectKit(scan: ProjectScan, screenshots: readonly string[
   return `${head}${body.length > room ? `${body.slice(0, room - 3)}...` : body}${tail}`;
 }
 
+/** One line per uploaded project screenshot, best first, naming its Files id so Direct can put it in a shot. */
+export function screenshotLines(productionId: string): string[] {
+  return getProjectRefs(productionId).screens.map(
+    (fileId, index) => `file ${fileId}: the project page, ${index === 0 ? 'top of the page' : `section ${index + 1}`}`
+  );
+}
+
 /** The kit for a production, or undefined when no folder is linked or it cannot be read. */
 export async function loadProjectKit(
   productionId: string,
@@ -49,7 +57,7 @@ export async function loadProjectKit(
   const folder = getLinkedFolder(productionId);
   if (!folder) return undefined;
   try {
-    return buildProjectKit(await scanProjectFolderCached(folder));
+    return buildProjectKit(await scanProjectFolderCached(folder), screenshotLines(productionId));
   } catch (error) {
     warn(`DIRECT: could not read the linked project folder; directing without the project kit: ${String(error)}`);
     return undefined;
