@@ -107,7 +107,9 @@ import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
-import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
+import { artifactVersionIndex, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
+import { ArtifactPane } from './ArtifactPane';
+import { openAt, resolveShown, returnFocus, type ArtifactPaneState } from './artifactPaneState';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
 import { onOpenProduction } from './studio/productions/productionNavigation';
@@ -181,7 +183,7 @@ import { FilePane, type TextFileView } from './FilePane';
 import { toAttachmentInputs, useAttachmentDraft } from './useAttachments';
 import { useBackgroundProcesses } from './useBackgroundProcesses';
 import { useVideoJobs, VideoJobsContext } from './useVideoJobs';
-import { ArtifactBrowserContext, openArtifactInSessionBrowser } from './ArtifactCard';
+import { ArtifactBrowserContext, ArtifactPaneContext, openArtifactInSessionBrowser } from './ArtifactCard';
 import { WebLinkContext } from './WebResults';
 import { useConversation, useModelCatalog, useSessionStatusFeed, useSessions, type SessionPlacement } from './useChat';
 import { useWebChatModelCatalog } from './useWebChatModelCatalog';
@@ -737,10 +739,16 @@ export function ChatShell({
   // The file a link opened, held for the conversation it was opened in so it never follows the
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
+  // The artifact pane, bound to its conversation the same way; it and the file pane never show together.
+  const [openArtifact, setOpenArtifact] = useState<
+    (ArtifactPaneState & { opener: HTMLElement | null; focusOnOpen: boolean }) | null
+  >(null);
   const fileSelectionEpoch = useRef(0);
   const showFile = useCallback<ShowFile>(
     (requested, view) => {
-      if (activeId) setOpenFile({ sessionId: activeId, requested, view });
+      if (!activeId) return;
+      setOpenArtifact(null);
+      setOpenFile({ sessionId: activeId, requested, view });
     },
     [activeId]
   );
@@ -856,16 +864,66 @@ export function ChatShell({
       ),
     [conversation.messages]
   );
+  const artifactRows = useRef(artifactsInSession);
+  artifactRows.current = artifactsInSession;
+  const openArtifactPane = useCallback(
+    (key: string, artifactId: string, opener: HTMLElement | null) => {
+      if (!activeId) return;
+      closeFile();
+      setOpenArtifact({ ...openAt(activeId, key, artifactId, artifactRows.current), opener, focusOnOpen: true });
+    },
+    [activeId, closeFile]
+  );
+  const openArtifactNow = useRef(openArtifact);
+  openArtifactNow.current = openArtifact;
+  // Returned after the pane unmounts, once a covering pane has taken `inert` off the conversation.
+  const focusAfterClose = useRef<{ opener: HTMLElement | null } | null>(null);
+  const closeArtifact = useCallback(() => {
+    focusAfterClose.current = { opener: openArtifactNow.current?.opener ?? null };
+    setOpenArtifact(null);
+  }, []);
+  useEffect(() => {
+    if (openArtifact || !focusAfterClose.current) return;
+    returnFocus(focusAfterClose.current.opener, conversationColumn.current);
+    focusAfterClose.current = null;
+  }, [openArtifact]);
+  const artifactOpenFocused = useCallback(
+    () => setOpenArtifact(current => current && { ...current, focusOnOpen: false }),
+    []
+  );
+  const selectArtifactVersion = useCallback(
+    (pinnedId: string | null) => setOpenArtifact(current => current && { ...current, pinnedId }),
+    []
+  );
+  // The overflow menu's item unmounts as it closes, so focus goes back to the menu's own button.
   const openSessionArtifact = useCallback(
     ({ key, artifact }: SessionArtifact) =>
-      openArtifactInSessionBrowser(
-        { title: artifact.title, content: paneDocument(artifact) },
-        activeId,
-        showBrowserPane,
-        request => window.b4m.browser.openArtifact({ ...request, artifactKey: key })
-      ),
-    [activeId, showBrowserPane]
+      openArtifactPane(key, artifact.id, document.querySelector<HTMLElement>('[data-testid="chat-header-menu-btn"]')),
+    [openArtifactPane]
   );
+  // Keyed on this signature and read through artifactRows, so it is rebuilt when the set of versions
+  // changes, not per streamed token, and the memoized turns' cards do not re-render with every token.
+  const artifactSignature = artifactsInSession
+    .map(row => `${row.key}:${row.versions.map(version => version.artifact.id).join(',')}`)
+    .join('|');
+  const artifactPaneContext = useMemo(() => {
+    const index = artifactVersionIndex(artifactRows.current);
+    return {
+      open: (artifactId: string, opener: HTMLElement) => {
+        const at = index.get(artifactId);
+        if (at) openArtifactPane(at.key, artifactId, opener);
+      },
+      versionOf: (artifactId: string) => index.get(artifactId),
+    };
+  }, [artifactSignature, openArtifactPane]);
+  // Settled on its own conversation's transcript only: mid-switch the messages are another one's.
+  const shownArtifact =
+    openArtifact && openArtifact.sessionId === activeId && !opening
+      ? resolveShown(openArtifact, artifactsInSession)
+      : null;
+  useEffect(() => {
+    if (shownArtifact === 'gone') closeArtifact();
+  }, [shownArtifact, closeArtifact]);
 
   const onFilesDropped = useCallback(
     (files: File[]) => {
@@ -2787,11 +2845,7 @@ export function ChatShell({
                               )
                           : undefined
                       }
-                      artifactActions={
-                        capabilities.browser
-                          ? { artifacts: artifactsInSession, onOpen: openSessionArtifact }
-                          : undefined
-                      }
+                      artifactActions={{ artifacts: artifactsInSession, onOpen: openSessionArtifact }}
                       onCopy={kind =>
                         void sessionCopy.copy(
                           {
@@ -2911,7 +2965,7 @@ export function ChatShell({
                   onClose={closeDock}
                   scene={sceneConversation ? { skin: ORCHESTRATOR_VIEW_INFO[orchestratorView].detailsSkin } : undefined}
                 >
-                  {thread}
+                  <ArtifactPaneContext.Provider value={artifactPaneContext}>{thread}</ArtifactPaneContext.Provider>
                 </ThreadDock>
               </Box>
 
@@ -3402,6 +3456,25 @@ export function ChatShell({
           onClose={closeFile}
         />
       )}
+
+      {openArtifact &&
+        openArtifact.sessionId === activeId &&
+        shownArtifact &&
+        shownArtifact !== 'gone' &&
+        screen === 'conversation' &&
+        inSessionPlace && (
+          <ArtifactPane
+            key={openArtifact.sessionId}
+            entry={shownArtifact.entry}
+            shownId={openArtifact.pinnedId}
+            conversation={conversationColumn}
+            onSelect={selectArtifactVersion}
+            onClose={closeArtifact}
+            onOpenInBrowser={openArtifactInBrowserPane}
+            focusOnOpen={openArtifact.focusOnOpen}
+            onOpenFocused={artifactOpenFocused}
+          />
+        )}
 
       {modelOpen && modelAvailable && inSessionPlace && (
         <ModelPane

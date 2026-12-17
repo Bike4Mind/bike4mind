@@ -1068,7 +1068,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
