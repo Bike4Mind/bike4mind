@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { DictationApi } from './dictation';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -233,6 +234,9 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  dictationRequestAccess: 'dictation:request-access',
+  dictationOpenSettings: 'dictation:open-settings',
+  dictationTranscribe: 'dictation:transcribe',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -926,6 +930,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  dictation: DictationApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
