@@ -44,19 +44,36 @@ export function closeOpenFence(text: string): string {
  * The text split at a `$$` display block that has opened but not closed yet, so the caller can
  * draw that tail as plain source instead of letting KaTeX parse half an equation. Fenced code is
  * skipped so a `$$` inside a block does not count; blockquote markers are looked through, since
- * remark-math opens a block at `> $$` too.
+ * remark-math opens a block at `> $$` too. A fence or `$$` block only closes at the quote depth it
+ * opened at, and ends with its blockquote, since neither takes lazy continuation lines.
  */
 export function splitOpenMath(text: string): { head: string; tail: string } {
   let fence: string | null = null;
+  let fenceDepth = 0;
   let openAt = -1;
+  let mathDepth = 0;
   let offset = 0;
   for (const line of text.split('\n')) {
-    const body = line.replace(BLOCKQUOTE_PREFIX, '');
-    const match = FENCE_LINE.exec(body);
-    if (match) {
-      fence = nextFence(fence, match);
-    } else if (fence === null && body.trim() === '$$') {
-      openAt = openAt < 0 ? offset : -1;
+    const prefix = BLOCKQUOTE_PREFIX.exec(line)?.[0] ?? '';
+    const depth = prefix.split('>').length - 1;
+    const body = line.slice(prefix.length);
+    if (fence !== null && depth < fenceDepth) fence = null;
+    if (openAt >= 0 && depth < mathDepth) openAt = -1;
+
+    if (fence !== null) {
+      const match = depth === fenceDepth ? FENCE_LINE.exec(body) : null;
+      if (match) fence = nextFence(fence, match);
+    } else if (openAt >= 0) {
+      if (depth === mathDepth && body.trim() === '$$') openAt = -1;
+    } else {
+      const match = FENCE_LINE.exec(body);
+      if (match) {
+        fence = nextFence(null, match);
+        fenceDepth = depth;
+      } else if (body.trim() === '$$') {
+        openAt = offset;
+        mathDepth = depth;
+      }
     }
     offset += line.length + 1;
   }

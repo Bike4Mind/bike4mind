@@ -90,4 +90,19 @@ describe('splitOpenMath', () => {
     expect(splitOpenMath('> a\n> $$\n> x')).toEqual({ head: '> a\n', tail: '> $$\n> x' });
     expect(splitOpenMath('> $$\n> x\n> $$')).toEqual({ head: '> $$\n> x\n> $$', tail: '' });
   });
+
+  it('treats a quoted fence line inside an unquoted code block as code', () => {
+    const text = '```\n> ```\n$$\nx\n```';
+    expect(splitOpenMath(text)).toEqual({ head: text, tail: '' });
+  });
+
+  it('ends a quoted fence or math block when its blockquote ends', () => {
+    expect(splitOpenMath('> $$\n> x\n\nafter')).toEqual({ head: '> $$\n> x\n\nafter', tail: '' });
+    expect(splitOpenMath('> ```\n> code\nafter\n$$\nx')).toEqual({ head: '> ```\n> code\nafter\n', tail: '$$\nx' });
+  });
+
+  it('does not open a fence inside a math block', () => {
+    const text = '$$\n```\n$$\nafter';
+    expect(splitOpenMath(text)).toEqual({ head: text, tail: '' });
+  });
 });

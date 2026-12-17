@@ -20,6 +20,8 @@ export const markdownSx: SxProps = {
   wordBreak: 'break-word',
   // Keeps math with negative kerns or raised boxes from drawing over the UI around the reply.
   overflow: 'clip',
+  // Room for a focus ring (2px outline at a 2px offset) on a link or button at the reply's edge.
+  overflowClipMargin: '4px',
 
   '& > *:first-of-type': { mt: 0 },
   '& > *:last-child': { mb: 0 },
