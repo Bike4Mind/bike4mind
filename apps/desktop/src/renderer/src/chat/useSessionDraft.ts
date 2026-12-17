@@ -370,6 +370,7 @@ export function useSessionDraft(
             else onCreated(id);
           } else if (draft.temporary) {
             // The user moved on while the send was out, so nothing will open this chat or see it leave.
+            // A failed delete is only logged: the next launch or quit purges the file anyway.
             const retired = id;
             void window.b4m.chat
               .leaveTemporarySession(retired)
