@@ -34,7 +34,8 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
-      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope
+      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
+      !node.parentElement.closest('[data-citation-chip]')
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });
