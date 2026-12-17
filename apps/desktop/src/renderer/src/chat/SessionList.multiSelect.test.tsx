@@ -119,6 +119,16 @@ async function openRowMenu(id: string) {
   await settle();
 }
 
+async function search(text: string) {
+  const input = query('chat-search-input') as HTMLInputElement;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setValue?.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+}
+
 const menuItems = () =>
   Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'), node => node.dataset.testid);
 
@@ -165,24 +175,45 @@ describe('SessionList multi-select', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('a plain click clears the selection and opens the session', async () => {
+  it('a plain click opens the session and keeps the selection', async () => {
     await mount();
     await clickRow('s1', PRIMARY);
     await clickRow('s2', PRIMARY);
     await clickRow('s4');
-    expect(selectedIds()).toEqual([]);
+    expect(selectedIds()).toEqual(['s1', 's2']);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('s4');
   });
 
-  it('Escape clears the selection', async () => {
+  it('Escape inside the sidebar clears the selection', async () => {
     await mount();
     await clickRow('s1', PRIMARY);
     await clickRow('s2', PRIMARY);
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      row('s1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     await settle();
     expect(selectedIds()).toEqual([]);
+  });
+
+  it('Escape outside the sidebar leaves the selection alone', async () => {
+    await mount();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await settle();
+    expect(selectedIds()).toEqual(['s1', 's2']);
+  });
+
+  it('keeps a selected row selected while a search hides it', async () => {
+    await mount();
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    await search('Two');
+    expect(selectedIds()).toEqual(['s2']);
+    await search('');
+    expect(selectedIds()).toEqual(['s1', 's2']);
   });
 
   it('opens a bulk menu of only Pin, Archive and Delete from a right-click or the menu button', async () => {

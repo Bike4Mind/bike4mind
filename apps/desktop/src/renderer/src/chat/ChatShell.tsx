@@ -2572,6 +2572,7 @@ export function ChatShell({
             loading={loading}
             paging={sessionPaging}
             searchSessions={searchSessions}
+            signedIn={importState?.signedIn}
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}

@@ -115,6 +115,7 @@ import {
   writeSidebarWidth,
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
+import { useSidebarSelection } from './useSidebarSelection';
 
 /**
  * Shared by every session list in the sidebar so the four of them cannot drift apart.
@@ -377,8 +378,6 @@ function OrchestratorGlyph() {
 }
 
 type RowClickModifiers = Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>;
-
-const NO_SELECTION: ReadonlySet<string> = new Set();
 
 /** The rows the sidebar draws right now, in order; folded and "Show more" rows are not among them. */
 function drawnRowIds(root: HTMLElement | null): string[] {
@@ -1345,6 +1344,7 @@ export function SessionList({
   syncHints,
   paging,
   searchSessions,
+  signedIn,
 }: {
   sessions: ChatSessionSummary[];
   mode: ChatSessionMode;
@@ -1398,6 +1398,8 @@ export function SessionList({
   paging?: SessionListPaging;
   /** Title search across the whole list, for matches no page has loaded yet. */
   searchSessions?: SessionSearchFn;
+  /** Signing out clears the multi-selection. */
+  signedIn?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const reviewRecords = useReviewRecords();
@@ -1454,8 +1456,14 @@ export function SessionList({
   const dragFrame = useRef(0);
   const [nameRequest, setNameRequest] = useState<SectionNameRequest | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
-  const [selection, setSelection] = useState<ReadonlySet<string>>(NO_SELECTION);
-  const selectionAnchor = useRef<string | null>(null);
+  const knownIds = useMemo(() => new Set([...sessions, ...matching].map(session => session.id)), [sessions, matching]);
+  const {
+    selected: selection,
+    toggle: toggleSelected,
+    extendTo: extendSelection,
+    clear: clearSelection,
+  } = useSidebarSelection({ mode, signedIn, knownIds });
+  const sidebarRoot = useRef<HTMLDivElement>(null);
   const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
   const requestRename = (section: SidebarSection) =>
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
@@ -1590,20 +1598,19 @@ export function SessionList({
     return [found && pinned, found && archived];
   }, [ordered, sections.archived, selection]);
 
-  useEffect(() => setSelection(NO_SELECTION), [mode]);
-
   const selecting = selection.size > 0;
   useEffect(() => {
     if (!selecting || bulkDeleteIds) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || !sidebarRoot.current?.contains(event.target)) return;
       // Escape that shuts a menu or dialog is that surface's own; the selection outlives it.
-      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
-      setSelection(NO_SELECTION);
+      if (event.target.closest('[role="menu"], [role="dialog"]')) return;
+      clearSelection();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selecting, bulkDeleteIds]);
+  }, [selecting, bulkDeleteIds, clearSelection]);
 
   /**
    * A moved row keeps its updatedAt slot in the group it lands in, which on a long group is past
@@ -1617,41 +1624,25 @@ export function SessionList({
   const canCopy = !!onCopySession;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
-    // Only selected rows still drawn: a search or a fold since may have taken some out of view.
+    // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
     const selectedSessions = (): ChatSessionSummary[] => {
-      const { selection: chosen, scrollRoot: root, sessions: all, matching: shown } = target.current;
+      const { selection: chosen, sessions: all, matching: shown } = target.current;
       const byId = new Map([...all, ...shown].map(session => [session.id, session]));
-      return drawnRowIds(root).flatMap(id => {
-        const session = chosen.has(id) ? byId.get(id) : undefined;
-        return session ? [session] : [];
-      });
+      return [...byId.values()].filter(session => chosen.has(session.id));
     };
     return {
       select: (sessionId, modifiers) => {
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
         if (modifiers?.shiftKey) {
-          const drawn = drawnRowIds(target.current.scrollRoot);
-          const to = drawn.indexOf(sessionId);
-          if (to < 0) return;
-          const { activeId: open } = target.current;
-          let from = selectionAnchor.current ? drawn.indexOf(selectionAnchor.current) : -1;
-          if (from < 0 && open) from = drawn.indexOf(open);
-          if (from < 0) from = to;
-          selectionAnchor.current = drawn[from];
-          const range = drawn.slice(Math.min(from, to), Math.max(from, to) + 1);
-          setSelection(current => new Set(primary ? [...current, ...range] : range));
+          const { scrollRoot: root, activeId: open } = target.current;
+          extendSelection(sessionId, drawnRowIds(root), open, primary);
           return;
         }
-        selectionAnchor.current = sessionId;
         if (primary) {
-          setSelection(current => {
-            const next = new Set(current);
-            if (!next.delete(sessionId)) next.add(sessionId);
-            return next;
-          });
+          toggleSelected(sessionId);
           return;
         }
-        setSelection(NO_SELECTION);
+        // A plain click opens the chat and leaves the selection as it was.
         target.current.onSelect(sessionId);
       },
       bulkPin: () => {
@@ -1663,13 +1654,13 @@ export function SessionList({
           if (!sessionCapabilities({ hostId: summaryHostId(session) }, hosts).sessionActions) continue;
           target.current.onTogglePin(session);
         }
-        setSelection(NO_SELECTION);
+        clearSelection();
       },
       bulkArchive: () => {
         const chosen = selectedSessions();
         const archive = !chosen.every(session => session.archived);
         for (const session of chosen) if (!!session.archived !== archive) target.current.onToggleArchived(session);
-        setSelection(NO_SELECTION);
+        clearSelection();
       },
       ...(canDeleteMany
         ? {
@@ -1701,7 +1692,7 @@ export function SessionList({
         dragFrame.current = requestAnimationFrame(() => setDraggedSession(sessionId));
       },
     };
-  }, [moveSession, canCopy, canDeleteMany]);
+  }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);
@@ -1958,6 +1949,7 @@ export function SessionList({
 
   return (
     <Stack
+      ref={sidebarRoot}
       sx={{
         width,
         flexShrink: 0,
@@ -2326,7 +2318,7 @@ export function SessionList({
           count={bulkDeleteIds.length}
           onConfirm={() => {
             target.current.onDeleteMany?.(bulkDeleteIds);
-            setSelection(NO_SELECTION);
+            clearSelection();
             setBulkDeleteIds(null);
           }}
           onClose={() => setBulkDeleteIds(null)}
