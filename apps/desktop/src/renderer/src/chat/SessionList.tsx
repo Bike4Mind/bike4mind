@@ -538,7 +538,6 @@ function BulkItems({
         <Box
           sx={{ flex: 1 }}
         >{`${unarchive ? 'Unarchive' : 'Archive'} ${archivable} ${archivable === 1 ? 'chat' : 'chats'}`}</Box>
-        <MenuShortcut letter="A" />
       </MenuItem>
       <MenuItem
         onClick={onMove}
@@ -548,7 +547,6 @@ function BulkItems({
         aria-keyshortcuts="M"
       >
         <Box sx={{ flex: 1 }}>{`Move ${movable} to section`}</Box>
-        <MenuShortcut letter="M" />
         <ChevronIcon open={false} />
       </MenuItem>
       <MenuItem onClick={actions.clearSelection} data-testid="chat-bulk-clear-btn">
@@ -565,7 +563,6 @@ function BulkItems({
             aria-keyshortcuts="D"
           >
             <Box sx={{ flex: 1 }}>{`Delete ${count} chats`}</Box>
-            <MenuShortcut letter="D" />
           </MenuItem>
         </>
       )}

@@ -387,6 +387,11 @@ describe('SessionList multi-select', () => {
     expect(query('chat-bulk-move-btn')?.textContent).toContain('Move 2 to section');
     expect(query('chat-bulk-delete-btn')?.textContent).toContain('Delete 3 chats');
     expect(query('chat-bulk-clear-btn')?.getAttribute('data-shortcut')).toBeNull();
+    // The letters still run the batch items, but the menu draws no hint beside them.
+    expect(query('chat-bulk-archive-btn')?.getAttribute('data-shortcut')).toBe('A');
+    expect(query('chat-bulk-archive-btn')?.querySelector('p, [aria-hidden="true"]')).toBeNull();
+    expect(query('chat-bulk-move-btn')?.querySelector('p')).toBeNull();
+    expect(query('chat-bulk-delete-btn')?.querySelector('p')).toBeNull();
 
     act(() => query('chat-bulk-move-btn')?.click());
     await settle();
