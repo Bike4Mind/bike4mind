@@ -52,7 +52,8 @@ export const createSessionTurnContract = defineEndpoint({
     '`403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat ' +
     'completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the ' +
     'two are indistinguishable on purpose); a body that fails schema validation, or that sends both or ' +
-    'neither of `session_id` and `new_session`, `422`; too many requests, ' +
+    'neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with ' +
+    '`errorCode: "spend_cap_exceeded"`; too many requests, ' +
     'or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream ' +
     'opens and the status stays `200`: a turn the account cannot pay for (`error_code: ' +
     '"insufficient_credits"`) or a model its plan or organization does not allow is reported by its ' +
@@ -97,7 +98,9 @@ export const createSessionTurnContract = defineEndpoint({
     },
     413: { description: 'Request body over 25 MB.', schema: ApiErrorSchema },
     422: {
-      description: 'The body failed schema validation, or sent both or neither of `session_id` and `new_session`.',
+      description:
+        'The body failed schema validation, sent both or neither of `session_id` and `new_session`, or the API key ' +
+        'reached its monthly spend cap (`errorCode: "spend_cap_exceeded"`).',
       schema: CompletionsUnprocessableErrorSchema,
     },
     429: {

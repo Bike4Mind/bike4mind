@@ -595,8 +595,6 @@ async function resolveChatSessionId(
   }
 
   if (request.newConversation || isApiKeyAuth(req)) {
-    // The generated name is also the auto-name placeholder: the auto-naming worker skips a session
-    // renamed in the last 10s unless its name is a placeholder, and a fast async turn lands inside that window.
     const session = await createTurnNotebook(caller, resolveSessionOrigin(req));
     req.logger.info(
       `POST /api/chat created notebook ${session.id} for ${isApiKeyAuth(req) ? 'API key' : 'new conversation'}`
