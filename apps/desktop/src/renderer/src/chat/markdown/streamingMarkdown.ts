@@ -1,5 +1,15 @@
 /** Up to three spaces of indent, then the fence itself, then whatever the line carries after it. */
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const BLOCKQUOTE_PREFIX = /^(?: {0,3}> ?)*/;
+
+/** The fence open after a fence line, given the one open before it (null for none). */
+function nextFence(open: string | null, match: RegExpExecArray): string | null {
+  const [, marker = '', rest = ''] = match;
+  // An info string may not contain a backtick, which is what stops "```a`b" opening a block.
+  if (open === null) return marker.startsWith('`') && rest.includes('`') ? null : marker;
+  // A closing fence is the same character, at least as long, and carries nothing else.
+  return marker[0] === open[0] && marker.length >= open.length && rest.trim() === '' ? null : open;
+}
 
 /**
  * The same text with an unterminated code fence closed off.
@@ -23,20 +33,49 @@ export function closeOpenFence(text: string): string {
 
   for (const line of text.split('\n')) {
     const match = FENCE_LINE.exec(line);
-    if (!match) continue;
-    const [, marker, rest] = match;
-
-    if (open === null) {
-      // An info string may not contain a backtick, which is what stops "```a`b" opening a block.
-      if (marker.startsWith('`') && rest.includes('`')) continue;
-      open = marker;
-      continue;
-    }
-
-    // A closing fence is the same character, at least as long, and carries nothing else.
-    if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === '') open = null;
+    if (match) open = nextFence(open, match);
   }
 
   if (open === null) return text;
   return text.endsWith('\n') ? `${text}${open}` : `${text}\n${open}`;
+}
+
+/**
+ * The text split at a `$$` display block that has opened but not closed yet, so the caller can
+ * draw that tail as plain source instead of letting KaTeX parse half an equation. Fenced code is
+ * skipped so a `$$` inside a block does not count; blockquote markers are looked through, since
+ * remark-math opens a block at `> $$` too. A fence or `$$` block only closes at the quote depth it
+ * opened at, and ends with its blockquote, since neither takes lazy continuation lines.
+ */
+export function splitOpenMath(text: string): { head: string; tail: string } {
+  let fence: string | null = null;
+  let fenceDepth = 0;
+  let openAt = -1;
+  let mathDepth = 0;
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const prefix = BLOCKQUOTE_PREFIX.exec(line)?.[0] ?? '';
+    const depth = prefix.split('>').length - 1;
+    const body = line.slice(prefix.length);
+    if (fence !== null && depth < fenceDepth) fence = null;
+    if (openAt >= 0 && depth < mathDepth) openAt = -1;
+
+    if (fence !== null) {
+      const match = depth === fenceDepth ? FENCE_LINE.exec(body) : null;
+      if (match) fence = nextFence(fence, match);
+    } else if (openAt >= 0) {
+      if (depth === mathDepth && body.trim() === '$$') openAt = -1;
+    } else {
+      const match = FENCE_LINE.exec(body);
+      if (match) {
+        fence = nextFence(null, match);
+        fenceDepth = depth;
+      } else if (body.trim() === '$$') {
+        openAt = offset;
+        mathDepth = depth;
+      }
+    }
+    offset += line.length + 1;
+  }
+  return openAt < 0 ? { head: text, tail: '' } : { head: text.slice(0, openAt), tail: text.slice(openAt) };
 }

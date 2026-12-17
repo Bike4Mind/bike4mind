@@ -1,5 +1,6 @@
 import { NotFoundError, StudioCompositionIdSchema, UnprocessableEntityError, type StudioShot } from '@bike4mind/common';
 import { isTerminalToolError } from '@bike4mind/llm-adapters';
+import { isModelAccessRefusal } from '../../helpers/toolModelRefusal';
 import type { ToolContext } from '../../base/types';
 import type { ProductionComposition, ProductionToolConfig } from './config';
 
@@ -25,7 +26,7 @@ const issueList = (error: UnprocessableEntityError): string => {
 /** Maps the composition service's refusals to text for the model; terminal errors are rethrown, anything else is logged and reported. */
 export function describeProductionError(
   error: unknown,
-  logger: Pick<ToolContext['logger'], 'error'>,
+  logger: Pick<ToolContext['logger'], 'warn' | 'error'>,
   toolName: string
 ): string {
   // Terminal errors (permission, credits) still end the turn.
@@ -36,6 +37,11 @@ export function describeProductionError(
   if (error instanceof UnprocessableEntityError) {
     const issues = issueList(error);
     return `Error: the production was not saved (${error.message}${issues ? `: ${issues}` : ''}).`;
+  }
+  // A refusal of the caller's model access is their plan or access rules at work, not a fault.
+  if (isModelAccessRefusal(error)) {
+    logger.warn(`[${toolName}] model access refused; returning the refusal to the model`, { message: error.message });
+    return `Error: ${error.message}`;
   }
   // Anything else is logged and reported so the director can tell the user what failed.
   logger.error(`[${toolName}] unexpected failure`, error);

@@ -50,7 +50,7 @@ function riders(snapshot: ViewSnapshot) {
       pr: agent.pr,
       action: { kind: 'open-agent', agentId: agent.id },
     };
-    const phase = transitPhase(agent.state, agent.now);
+    const phase = transitPhase(agent.state, agent.now, agent.verifying);
     if (phase === 'off-line') offLine.push(rider);
     else atStop.get(phase)?.push(rider);
   }

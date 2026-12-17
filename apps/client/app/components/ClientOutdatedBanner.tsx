@@ -3,6 +3,7 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import { realPx } from '@client/app/utils/pxToRem';
 import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
 import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
@@ -31,10 +32,8 @@ export const ClientOutdatedBanner = () => {
 
   if (!outdated) return null;
 
-  const top = Math.max(
-    pillAnchor ? pillAnchor.bottom + PILL_GAP : 12,
-    phoneMenuOpen ? SIDENAV_HEADER_HEIGHT + PILL_GAP : 0
-  );
+  const belowTopBar = pillAnchor ? realPx(pillAnchor.bottom + PILL_GAP) : '12px';
+  const top = phoneMenuOpen ? `max(${belowTopBar}, ${SIDENAV_HEADER_HEIGHT + PILL_GAP}px)` : belowTopBar;
 
   // A Box, not Alert: spacing and glass styling are pinned to the marketing-site announcement pill.
   return (
@@ -46,7 +45,7 @@ export const ClientOutdatedBanner = () => {
       sx={theme => ({
         position: 'fixed',
         top,
-        left: pillAnchor ? pillAnchor.centerX : '50%',
+        left: pillAnchor ? realPx(pillAnchor.centerX) : '50%',
         transform: 'translateX(-50%)',
         zIndex: 10000,
         width: '100%',

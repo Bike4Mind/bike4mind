@@ -1,12 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, IconButton, List, ListItem, ListItemButton, ListItemDecorator, Tooltip } from '@mui/joy';
+import {
+  Box,
+  IconButton,
+  List,
+  ListDivider,
+  ListItem,
+  ListItemButton,
+  ListItemDecorator,
+  Tooltip,
+  Typography,
+} from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
+import FormatSizeIcon from '@mui/icons-material/FormatSizeOutlined';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import WidthWideOutlinedIcon from '@mui/icons-material/WidthWideOutlined';
 import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
+import { TextSizeStepper } from '@client/app/components/TextSize/TextSizeStepper';
 import BottomSheet from '@client/app/components/common/BottomSheet';
 import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import { MENU_TOGGLE_H, MENU_TOGGLE_W, plusMenuListSx } from './menuListSx';
@@ -27,10 +40,12 @@ const ROW_ICON_SX = { color: 'text.primary50', fontSize: '18px' } as const;
  * top bar (Notebook Header): copy as Markdown, then switches with fixed labels, whose state is the
  * switch. Rows and switches match the composer's + menu (AttachFileButton, via menuListSx), and on a
  * phone it opens as a bottom sheet like that menu. A switch leaves the menu open so its new state can
- * be read back.
+ * be read back. Text size is the one app-wide setting here, the same account preference as in the
+ * profile menu, so it sits apart and says so.
  */
 const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fullWidth, onFullWidthChange }) => {
   const theme = useTheme();
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -124,6 +139,20 @@ const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fu
         setShowPinnedOnly,
         'chat-settings-pinned-only'
       )}
+      <ListDivider />
+      <ListItem
+        data-testid="chat-settings-text-size"
+        sx={{ px: 1, flexWrap: 'wrap', rowGap: 0.5, fontSize: 'sm', color: 'text.primary' }}
+      >
+        <ListItemDecorator>
+          <FormatSizeIcon sx={ROW_ICON_SX} />
+        </ListItemDecorator>
+        <Box sx={{ flex: '1 0 auto' }}>
+          {t('textSize.title', 'Text size')}
+          <Typography level="body-xs">{t('textSize.scope', 'Applies to the whole app')}</Typography>
+        </Box>
+        <TextSizeStepper testId="chat-settings-text-size" />
+      </ListItem>
     </List>
   );
 
@@ -161,8 +190,8 @@ const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fu
               top: '100%',
               right: 0,
               mt: '8px',
-              // Fits the longest label, Show only pinned replies, on one line beside its switch.
-              width: '300px',
+              // Fits the Text size row, the widest, on one line.
+              width: '320px',
               backgroundColor: 'background.surface',
               border: '1px solid',
               borderColor: 'divider',

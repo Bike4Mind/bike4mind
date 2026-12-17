@@ -106,6 +106,7 @@ function pointsAtLink(pkgName, dir) {
 // Overlay discovery here must stay in sync with scripts/link-premium-overlays.mjs, which
 // declares the packages this finds as apps/client dependencies so pnpm links them. Returns
 // packages without b4mContributions too (contributions undefined); only the model check reads those.
+// The dedupe rule must also stay in sync with discoverPremiumPackages() in ./premium-packages.mjs.
 function discoverOverlayPackages() {
   if (!existsSync(PREMIUM_DIR)) return [];
 
@@ -2613,7 +2614,8 @@ function generateContracts(packages) {
 // --- Generate infra glue ---
 
 // For each premium package that declares `b4mContributions.infra`, emit a thin
-// glue file at infra/premium-generated/<dir>-infra.generated.ts so sst.config.ts
+// glue file at infra/premium-generated/<name>-infra.generated.ts (<name> is
+// b4mContributions.infraGlueName, else the overlay dir) so sst.config.ts
 // can import a stable path instead of the hard-coded overlay source path.
 //
 // TWO forms:
@@ -2640,25 +2642,70 @@ function getExpectedInfraOverlayDirs() {
   return [...new Set(matches.map(m => m[1]))];
 }
 
-function generateInfraGlue(packages) {
-  ensureDir(INFRA_GENERATED_DIR);
+// File-name stem of an overlay's glue: b4mContributions.infraGlueName when set, else its directory.
+// The name is interpolated into a path and an import, so it is held to a narrow charset.
+const INFRA_GLUE_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-  // Build a map of dir -> package for present overlays that declare infra.
+function infraGlueNameOf(pkg) {
+  const declared = pkg.contributions.infraGlueName;
+  if (declared === undefined) return pkg.dir;
+  if (typeof declared !== 'string' || !INFRA_GLUE_NAME_RE.test(declared)) {
+    throw new Error(
+      `[codegen] invalid infraGlueName from package "${pkg.name}": ` +
+        `${JSON.stringify(declared)} must be lowercase [a-z0-9] words joined by single hyphens`
+    );
+  }
+  return declared;
+}
+
+// Map glue name -> overlay package and check it against sst.config.ts. Runs before any
+// generator writes, so a failure leaves the previous generated tree untouched.
+function resolveInfraGlue(packages) {
   const presentByDir = new Map();
   for (const pkg of packages) {
-    if (pkg.contributions.infra) presentByDir.set(pkg.dir, pkg);
+    if (!pkg.contributions.infra) continue;
+    const glueName = infraGlueNameOf(pkg);
+    const prior = presentByDir.get(glueName);
+    if (prior) {
+      throw new Error(
+        `[codegen] infra glue name "${glueName}" is claimed by both "${prior.name}" and "${pkg.name}"`
+      );
+    }
+    presentByDir.set(glueName, pkg);
   }
+
+  // An overlay that declares infra but is not imported by sst.config.ts would have its infra
+  // skipped, and the next deploy would remove what it had created. A tree without sst.config.ts
+  // (the Docker image builds) deploys no infra, so there is nothing to check.
+  const expectedDirs = getExpectedInfraOverlayDirs();
+  const deploysInfra = existsSync(join(REPO_ROOT, 'sst.config.ts'));
+  const unclaimed = expectedDirs.filter(dir => !presentByDir.has(dir));
+  for (const [dir, pkg] of presentByDir) {
+    if (deploysInfra && !expectedDirs.includes(dir)) {
+      throw new Error(
+        `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra under glue name "${dir}" ` +
+          `but sst.config.ts has no matching import, so its infra would not be wired. Either add ` +
+          `await import('./infra/premium-generated/${dir}-infra.generated') to sst.config.ts, or set ` +
+          `b4mContributions.infraGlueName in its package.json to the name sst.config.ts imports` +
+          (unclaimed.length ? ` (unclaimed: ${unclaimed.join(', ')})` : '')
+      );
+    }
+  }
+  return { presentByDir, expectedDirs };
+}
+
+function generateInfraGlue({ presentByDir, expectedDirs }) {
+  ensureDir(INFRA_GENERATED_DIR);
 
   // Ensure every dir imported by sst.config.ts has a glue file, whether the
   // overlay is present (re-export) or absent (no-op). This is safe on a fresh
   // CI checkout where infra/premium-generated/ has never been populated.
-  const expectedDirs = getExpectedInfraOverlayDirs();
   for (const dir of expectedDirs) {
     const outPath = join(INFRA_GENERATED_DIR, `${dir}-infra.generated.ts`);
 
     if (presentByDir.has(dir)) {
       // Relative path from infra/premium-generated/ up to the overlay source.
-      const relSource = `../../packages/premium/${dir}/src/infra`;
+      const relSource = `../../packages/premium/${presentByDir.get(dir).dir}/src/infra`;
       writeFile(
         outPath,
         `${GENERATED_BANNER}
@@ -2673,25 +2720,13 @@ export type { ContributeInfraParams } from '${relSource}';
       writeFile(
         outPath,
         `${GENERATED_BANNER}
-// Open-core no-op: ${dir} overlay is absent. Provides a callable stub so
+// Open-core no-op: no overlay supplies the ${dir} infra glue. Provides a callable stub so
 // sst.config.ts can import and call contributeInfra() without the overlay present.
 // Record<string, unknown> (not the overlay's ContributeInfraParams) is intentional —
 // the stub must compile without the overlay's types when the overlay is absent.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function contributeInfra(_params: Record<string, unknown>): void {}
 `
-      );
-    }
-  }
-
-  // Warn for any overlay that declares infra contributions but whose dir is not
-  // imported in sst.config.ts - its infra would be silently skipped otherwise.
-  for (const [dir] of presentByDir) {
-    if (!expectedDirs.includes(dir)) {
-      console.warn(
-        `[codegen] WARNING: packages/premium/${dir} declares b4mContributions.infra ` +
-          `but sst.config.ts has no matching import — infra contributions will not be wired. ` +
-          `Add: await import('./infra/premium-generated/${dir}-infra.generated')`
       );
     }
   }
@@ -3015,6 +3050,8 @@ if (modelsOutsideRegistry.length > 0 && process.env.CI === 'true') {
   process.exit(1);
 }
 
+const infraGlue = resolveInfraGlue(packages);
+
 ensureDir(GENERATED_DIR);
 ensureDir(SERVER_UTILS_GENERATED_DIR);
 // These used to be generated under apps/client; drop a stale copy so nothing resolves to it.
@@ -3050,7 +3087,7 @@ generateWorkspaceSessionSettings(linkedPackages);
 generateCoreMigrations();
 generateMigrations(packages);
 generateContracts(packages);
-generateInfraGlue(packages);
+generateInfraGlue(infraGlue);
 // No-import glue: pure data copied out of package.json, so it imports the overlay
 // not at all and is link-independent for an even simpler reason than the group above.
 generateLocalStorageKeyPrefixes(packages);

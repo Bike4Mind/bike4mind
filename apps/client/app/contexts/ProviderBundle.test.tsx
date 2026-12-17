@@ -30,6 +30,7 @@ vi.mock('./LLMContext', () => ({ LLMProvider: () => <div data-testid="llm-provid
 vi.mock('./OrganizationContext', () => ({ OrganizationProvider: passthrough }));
 vi.mock('./SessionsContext', () => ({ SessionsProvider: passthrough }));
 vi.mock('./UserSettingsContext', () => ({ UserSettingsProvider: passthrough }));
+vi.mock('@client/app/components/TextSize/TextSizeSync', () => ({ TextSizeSync: () => null }));
 vi.mock('./AdminSettingsContext', () => ({ AdminSettingsProvider: passthrough }));
 vi.mock('@client/app/components/Project/ProjectAddToModal', () => ({ ProjectAddToModalProvider: passthrough }));
 vi.mock('./SnackbarContext', () => ({ SnackbarProvider: passthrough }));

@@ -24,6 +24,9 @@ export async function assertMediaModelAdmission(
   await admission.assert(modelId, { orgModelBackend });
 }
 
+/** Who a media model listing is for: the org the work bills, and whether the admin role is withheld. */
+export type MediaModelCaller = { organizationId?: string | null; adminRoleWithheld?: boolean };
+
 /** assertMediaModelAdmission's rule as a yes/no, for a caller that skips a model rather than refusing the request. */
 export async function isMediaModelAdmitted(
   userId: string,

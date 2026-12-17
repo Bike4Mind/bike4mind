@@ -8,16 +8,24 @@ import {
   productReferenceFileIds,
   shotCharacters,
   type StudioShot,
+  type VideoModelId,
 } from '@bike4mind/common';
 import { IMAGE_JOB_BATCH_MAX } from '../../../../imageJobs/types';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
-import { isProductionToolConfig, type ProductionJobView, type ProductionToolConfig } from './config';
+import {
+  isProductionToolConfig,
+  type ProductionComposition,
+  type ProductionJobView,
+  type ProductionToolConfig,
+} from './config';
 import {
   buildShotImagePrompt,
   jobOutcome,
   pickVideoModel,
+  findStartedShotClip,
   submitShotClip,
+  type Submitted,
   submitShotImages,
   videoDurationFor,
   waitForJobs,
@@ -237,6 +245,36 @@ async function makeTakes(
   };
 }
 
+const shotClipPrompt = (shot: StudioShot) =>
+  `${shot.prompt ?? shot.title}. Subtle, smooth camera motion; keep the product exactly as it is.`;
+
+const shotClipDuration = (shot: StudioShot) => (model: VideoModelId) =>
+  videoDurationFor(VIDEO_MODEL_CATALOG[model], shot.durationMs ?? DEFAULT_SHOT_DURATION_MS);
+
+/** The clip this run already started for a shot, which stays reachable when video model access has since changed. */
+const startedClipFor = (context: Context, config: ProductionToolConfig, shot: StudioShot, aspectRatio: string) =>
+  findStartedShotClip(context, config, {
+    prompt: shotClipPrompt(shot),
+    stillFileId: shot.chosenFileId as string,
+    aspectRatio,
+    durationFor: shotClipDuration(shot),
+  });
+
+/** Whether a reanimate has anything to do: an admitted video model, or a clip this run already started. */
+async function canAnimate(
+  context: Context,
+  config: ProductionToolConfig,
+  composition: ProductionComposition,
+  shots: readonly StudioShot[]
+): Promise<boolean> {
+  if (config.video && pickVideoModel(config.video.usableModels)) return true;
+  const aspectRatio = primaryAspectRatio(composition);
+  for (const shot of shots.filter(candidate => candidate.chosenFileId)) {
+    if (await startedClipFor(context, config, shot, aspectRatio)) return true;
+  }
+  return false;
+}
+
 /** Animates every chosen take that has no clip yet, waits, and records the clips. */
 async function makeClips(
   context: Context,
@@ -247,26 +285,31 @@ async function makeClips(
   reanimate = false
 ): Promise<string | undefined> {
   const model = config.video && pickVideoModel(config.video.usableModels);
-  if (!model) return 'Video is not available, so the chosen stills stand in for clips.';
   const composition = await config.compositions.get(compositionId);
   const aspectRatio = primaryAspectRatio(composition);
   const started = new Map<string, string>();
   for (const shot of shots.filter(candidate => candidate.chosenFileId && (reanimate || !candidate.clipFileId))) {
-    const shotMs = shot.durationMs ?? DEFAULT_SHOT_DURATION_MS;
-    const submitted = await submitShotClip(context, config, {
-      model,
-      prompt: `${shot.prompt ?? shot.title}. Subtle, smooth camera motion; keep the product exactly as it is.`,
-      stillFileId: shot.chosenFileId as string,
-      durationSeconds: videoDurationFor(VIDEO_MODEL_CATALOG[model], shotMs),
-      aspectRatio,
-    });
+    const durationFor = shotClipDuration(shot);
+    const startedClip = await startedClipFor(context, config, shot, aspectRatio);
+    const submitted: Submitted | undefined = startedClip
+      ? { ok: true, jobIds: [startedClip.id] }
+      : model
+        ? await submitShotClip(context, config, {
+            model,
+            prompt: shotClipPrompt(shot),
+            stillFileId: shot.chosenFileId as string,
+            durationSeconds: durationFor(model),
+            aspectRatio,
+          })
+        : undefined;
+    if (!submitted) continue;
     const report = { ...reports.get(shot.id), id: shot.id };
     if (submitted.ok) started.set(shot.id, submitted.jobIds[0] as string);
     else if (submitted.notReady)
       reports.set(shot.id, { ...report, pending: [...(report.pending ?? []), `clip: ${submitted.message}`] });
     else reports.set(shot.id, { ...report, problem: `clip not started: ${submitted.message}` });
   }
-  if (started.size === 0) return undefined;
+  if (started.size === 0) return model ? undefined : 'Video is not available, so the chosen stills stand in for clips.';
 
   const jobs = await waitForJobs(config, [...started.values()], context.getAbortSignal?.());
   await updateShots(config, compositionId, current =>
@@ -311,7 +354,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           const composition = await config.compositions.get(args.compositionId);
           const selected = selectShots(composition.shots, args.shotIds);
           if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
-          if (args.reanimate && !(config.video && pickVideoModel(config.video.usableModels))) {
+          if (args.reanimate && !(await canAnimate(context, config, composition, selected))) {
             throw new ProductionToolError('video generation is not available, so the shot cannot be animated again.');
           }
           let shots = selected;

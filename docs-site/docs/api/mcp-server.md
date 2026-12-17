@@ -103,7 +103,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
 | `get_skill`                       | `skills`         | `skills:write`      | Returns one of your skills as the text of its SKILL.md, ready to edit.                                   |
-| `get_usage`                       | `account`        | `me:read`           | Totals the credits you spent over the last days, by day and by source (web, CLI, MCP, API and more). |
+| `get_usage`                       | `account`        | `me:read`           | Totals the credits you spent over the last days, by day and by source (web, CLI, MCP, API and more), as recorded on each ledger row. Chat turns sent with `send_message` are recorded as web. |
 | `list_artifacts`                  | `notebooks`      | `notebooks:read`    | Lists the artifacts you own, newest first, or searches them by text.                            |
 | `list_lakes`                      | `lakes`          | `datalake:read`     | Lists the data lakes your key can reach.                                                        |
 | `list_live_artifact_comments` | `live_artifacts` | `artifacts:publish` | Lists the comments on one page, or your inbox of comments across all your pages, paginated. |

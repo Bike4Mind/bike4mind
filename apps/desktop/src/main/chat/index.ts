@@ -12,6 +12,8 @@ import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
+import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -89,6 +91,7 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
 import { BrowserManager, NO_PAGE } from './browser/BrowserManager';
@@ -401,6 +404,7 @@ export function registerChat(
   onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
+  const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'), line => logger.warn(line));
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -635,6 +639,7 @@ export function registerChat(
       spareWorktrees,
       media,
       videoJobs,
+      directModes,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
@@ -680,6 +685,7 @@ export function registerChat(
     logger,
   });
   const { service, store, access, approvals, approvalLog, background } = runtime;
+  store.onTemporaryLeftover = ids => void service.purgeTemporarySessions(ids);
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),
@@ -735,8 +741,11 @@ export function registerChat(
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
-    saveBrandKit: async (id, brandKit) =>
-      directClient().updateContent(id, { brandKit }, 'Saving the product images'),
+    readModes: id => directModes.read(id),
+    saveModes: (id, modes) => directModes.write(id, modes),
+    probeLocal: () => probeLocalSteps(),
+    warn: line => logger.warn(line),
+    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(
         {
@@ -977,8 +986,9 @@ export function registerChat(
   });
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
+  registerTemporarySessionIpc(ipcMain, service);
   registerSessionCreateIpc(ipcMain, {
-    createSession: mode => runtime.createSession(mode),
+    createSession: (mode, options) => runtime.createSession(mode, options),
     createWebSession: async request => {
       try {
         return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
@@ -1143,8 +1153,10 @@ export function registerChat(
       const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
       return picked.canceled || !picked.filePath ? null : picked.filePath;
     },
-    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+    writeFile: (path, content) =>
+      typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
+    reveal: path => shell.showItemInFolder(path),
   });
 
   registerLocalDataExportIpc(ipcMain, {

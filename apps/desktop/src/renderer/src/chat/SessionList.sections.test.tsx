@@ -116,7 +116,7 @@ function Harness({
       onToggleArchived={() => {}}
       onSetOrchestratorLabel={() => {}}
       onRename={() => {}}
-      onDownload={() => {}}
+      onExport={() => {}}
       userSections={sections}
       sectionActions={actions}
       sectionError={sectionError}

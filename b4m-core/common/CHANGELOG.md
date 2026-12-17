@@ -1,5 +1,45 @@
 # @bike4mind/common
 
+## 35.10.0
+
+### Minor Changes
+
+- [#10429](https://github.com/Bike4Mind/bike4mind/pull/10429) [`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992) Thanks [@maconard](https://github.com/maconard)! - let callable functions use a platform connector for read-only tools
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+- [#10453](https://github.com/Bike4Mind/bike4mind/pull/10453) [`4024522`](https://github.com/Bike4Mind/bike4mind/commit/4024522842401ae073c771c9956689fe6b66d464) Thanks [@julsanchez](https://github.com/julsanchez)! - page context and signed-in sessions for the chat widget
+
+- [#10458](https://github.com/Bike4Mind/bike4mind/pull/10458) [`1f64c74`](https://github.com/Bike4Mind/bike4mind/commit/1f64c74a219d5b0812f522a0d8242ed0116d4ca2) Thanks [@onoya](https://github.com/onoya)! - cap MCP connector grant spend and make spending scopes opt-in at consent
+
+- [#10497](https://github.com/Bike4Mind/bike4mind/pull/10497) [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97) Thanks [@jjmarfa](https://github.com/jjmarfa)! - agents toolset with list_agents and run_agent
+
+- [#10506](https://github.com/Bike4Mind/bike4mind/pull/10506) [`1348083`](https://github.com/Bike4Mind/bike4mind/commit/1348083958dc52be3a8b0e0382f8830875d014b7) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let admins create platform-owned lakes
+
+- [#10509](https://github.com/Bike4Mind/bike4mind/pull/10509) [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - admin endpoints for platform lake access, release and budget
+
+- [#10512](https://github.com/Bike4Mind/bike4mind/pull/10512) [`53930d5`](https://github.com/Bike4Mind/bike4mind/commit/53930d5c6c3b84ce659d806aa3db708b15dee83f) Thanks [@ken-b4m](https://github.com/ken-b4m)! - fence lake-memory writes and re-home memory to the platform principal
+
+- [#10516](https://github.com/Bike4Mind/bike4mind/pull/10516) [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4) Thanks [@ken-b4m](https://github.com/ken-b4m)! - transfer a personal lake to platform ownership
+
+- [#10560](https://github.com/Bike4Mind/bike4mind/pull/10560) [`6cba8a8`](https://github.com/Bike4Mind/bike4mind/commit/6cba8a8248320aab126647afc7425f8ea0fb21ad) Thanks [@julsanchez](https://github.com/julsanchez)! - chat asks before a blog post goes live or changes
+
+- [#10561](https://github.com/Bike4Mind/bike4mind/pull/10561) [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde) Thanks [@julsanchez](https://github.com/julsanchez)! - meter and cap research runs started with an API key
+
+- [#10611](https://github.com/Bike4Mind/bike4mind/pull/10611) [`37ebe79`](https://github.com/Bike4Mind/bike4mind/commit/37ebe79daed19e908203905299d5409414b30a6d) Thanks [@onoya](https://github.com/onoya)! - send slim tool steps in streaming reply frames
+
+- [#10619](https://github.com/Bike4Mind/bike4mind/pull/10619) [`b8fbb11`](https://github.com/Bike4Mind/bike4mind/commit/b8fbb118a2a565723d712c92e5706334aac9b478) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in bob toolset
+
+### Patch Changes
+
+- [#10505](https://github.com/Bike4Mind/bike4mind/pull/10505) [`49dc379`](https://github.com/Bike4Mind/bike4mind/commit/49dc379cab1739202e636a4ffa6683adc2e81a8c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - sort Title A-Z case-insensitively in the library list
+
+- [#10515](https://github.com/Bike4Mind/bike4mind/pull/10515) [`5b46f27`](https://github.com/Bike4Mind/bike4mind/commit/5b46f27f5bade7c990022856576cee053842139c) Thanks [@onoya](https://github.com/onoya)! - make the Rapid Reply toggle take effect and state when seat changes are billed
+
+- [#10546](https://github.com/Bike4Mind/bike4mind/pull/10546) [`f88229b`](https://github.com/Bike4Mind/bike4mind/commit/f88229b306a893ec710b9d5c102e6de34f3c9f2b) Thanks [@jebie](https://github.com/jebie)! - run hosted MCP sendChatMessage on the turn core instead of the /api/chat route
+
+- [#10571](https://github.com/Bike4Mind/bike4mind/pull/10571) [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb) Thanks [@maconard](https://github.com/maconard)! - upgrade mongoose to 9.13 and the mongodb driver to 7.9
+
 ## 35.9.0
 
 ### Minor Changes

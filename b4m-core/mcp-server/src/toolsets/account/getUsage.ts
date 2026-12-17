@@ -21,7 +21,8 @@ export const getUsage = defineTool({
   title: 'Get credit usage',
   description:
     'Credits spent over the last days (default 30), by UTC day and by source: web, cli, desktop, mcp, api, agent, ' +
-    'system, or unknown for rows that record none. Covers the personal ledger only, not organization pools. ' +
+    'system, or unknown for rows that record none. Spend is grouped by the source stored on each ledger row; chat turns ' +
+    'sent with send_message are recorded as web. Covers the personal ledger only, not organization pools. ' +
     `Reads up to ${USAGE_MAX_PAGES * 100} transactions. truncated is true when the totals miss some: there were ` +
     'more, or the read stopped early, and then note says which.',
   toolset: 'account',

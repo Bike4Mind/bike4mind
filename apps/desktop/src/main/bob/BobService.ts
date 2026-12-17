@@ -1,0 +1,128 @@
+import { randomUUID } from 'node:crypto';
+import type { BillingPayer } from '@shared/account';
+import {
+  bobRunIdSchema,
+  bobScreenshotRequestSchema,
+  bobStartRequestSchema,
+  type BobAvailability,
+  type BobFailure,
+  type BobQuota,
+  type BobResult,
+  type BobRun,
+  type BobScreenshot,
+} from '@shared/bob';
+import { toBobError, type BobApiClient } from './BobApiClient';
+import type { BobRunPoller } from './BobRunPoller';
+
+export interface BobServiceDeps {
+  /** A client bound to the current session, or null when signed out. */
+  client: () => BobApiClient | null;
+  /** The signed-in account and server, or null when signed out. Availability is cached per key. */
+  scopeKey: () => string | null;
+  payer: () => Promise<BillingPayer>;
+  poller: BobRunPoller;
+}
+
+const SIGNED_OUT: BobFailure = {
+  ok: false,
+  kind: 'signed-out',
+  error: 'You are signed out. Sign in again to use Bob.',
+};
+const INVALID: BobFailure = { ok: false, kind: 'failed', error: 'That request is not one Bob takes.' };
+
+function failureOf(error: unknown, action: string): BobFailure {
+  return toBobError(error, action).toFailure();
+}
+
+/** What the `bob:*` IPC handlers answer. Every payload is parsed here; nothing here throws. */
+export class BobService {
+  private availabilityCache: { scope: string; value: BobAvailability } | null = null;
+
+  constructor(private readonly deps: BobServiceDeps) {}
+
+  async availability(): Promise<BobAvailability> {
+    const scope = this.deps.scopeKey();
+    const client = this.deps.client();
+    if (!scope || !client) return 'signed-out';
+    if (this.availabilityCache?.scope === scope) return this.availabilityCache.value;
+    try {
+      const value = await client.probe();
+      if (this.deps.scopeKey() === scope) this.availabilityCache = { scope, value };
+      return value;
+    } catch (error) {
+      const failure = toBobError(error, 'Checking for Bob');
+      return failure.kind === 'signed-out' ? 'signed-out' : 'unavailable';
+    }
+  }
+
+  async start(raw: unknown): Promise<BobResult<{ runId: string }>> {
+    const request = bobStartRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    const runId = randomUUID();
+    try {
+      const { organization_id } = await this.deps.payer();
+      await client.startRun({ url: request.data.url, runId, organizationId: organization_id });
+    } catch (error) {
+      return failureOf(error, 'Starting the read');
+    }
+    void this.deps.poller.watch(runId, client);
+    return { ok: true, runId };
+  }
+
+  async read(raw: unknown): Promise<BobResult<{ run: BobRun }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, run: await client.getRun(runId.data) };
+    } catch (error) {
+      return failureOf(error, 'Reading the run');
+    }
+  }
+
+  async quota(): Promise<BobResult<{ quota: BobQuota }>> {
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, quota: await client.getQuota(organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Reading runs left');
+    }
+  }
+
+  async screenshot(raw: unknown): Promise<BobResult<{ screenshot: BobScreenshot }>> {
+    const request = bobScreenshotRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, screenshot: await client.getScreenshot(request.data.runId, request.data.view) };
+    } catch (error) {
+      return failureOf(error, 'Loading the screenshot');
+    }
+  }
+
+  async watch(raw: unknown): Promise<BobResult<object>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    void this.deps.poller.watch(runId.data, client);
+    return { ok: true };
+  }
+
+  unwatch(raw: unknown): void {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (runId.success) this.deps.poller.unwatch(runId.data);
+  }
+
+  /** Sign-out or an account switch: stop every poll and forget the probe. */
+  scopeChanged(reason: 'signed-out' | 'account-switched'): void {
+    this.availabilityCache = null;
+    this.deps.poller.stopAll(reason);
+  }
+}
