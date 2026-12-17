@@ -1,4 +1,4 @@
-import { memo, useMemo, type ComponentProps } from 'react';
+import { memo, useEffect, useMemo, useRef, type ComponentProps } from 'react';
 import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
@@ -50,6 +50,25 @@ const REHYPE_PLUGINS = [
   // maxSize (em) caps \rule and sized boxes; markdownSx clips anything else drawn past the reply.
   [rehypeKatex, { throwOnError: false, errorColor: 'var(--joy-palette-danger-plainColor)', maxSize: 10 }],
 ] as NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
+
+/**
+ * Makes each display equation that is wider than the reply a Tab stop, so arrow keys can scroll
+ * it, and keeps that in step as the column resizes. One that fits stays out of the tab order.
+ */
+function focusOverflowingMath(root: HTMLElement | null): (() => void) | undefined {
+  if (!root) return undefined;
+  const sync = () => {
+    for (const block of root.querySelectorAll<HTMLElement>('.katex-display')) {
+      if (block.scrollWidth > block.clientWidth) block.tabIndex = 0;
+      else block.removeAttribute('tabindex');
+    }
+  };
+  sync();
+  if (typeof ResizeObserver === 'undefined') return undefined;
+  const observer = new ResizeObserver(sync);
+  observer.observe(root);
+  return () => observer.disconnect();
+}
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
 
@@ -222,9 +241,11 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
     return streaming ? splitOpenMath(closed) : { head: closed, tail: '' };
   }, [text, streaming]);
   const markdown = useMemo(() => promoteInlineLatexDollars(head), [head]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => focusOverflowingMath(rootRef.current), [markdown]);
 
   return (
-    <Box sx={markdownSx} data-testid="chat-markdown">
+    <Box ref={rootRef} sx={markdownSx} data-testid="chat-markdown">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
         {markdown}
       </ReactMarkdown>

@@ -103,6 +103,10 @@ export const markdownSx: SxProps = {
 
   // A wide equation scrolls inside its own block rather than widening the thread.
   '& .katex-display': { my: 1.5, overflowX: 'auto', overflowY: 'hidden', ...thinScrollbarSx },
+  '& .katex-display:focus-visible': {
+    outline: 'var(--joy-focus-thickness, 2px) solid var(--joy-palette-focusVisible)',
+    outlineOffset: 'var(--joy-focus-thickness, 2px)',
+  },
   '& .katex-display > .katex': { whiteSpace: 'nowrap' },
   // KaTeX's hidden MathML copy would otherwise land in a selection, and so in a quote or copy.
   '& .katex-mathml': { userSelect: 'none' },

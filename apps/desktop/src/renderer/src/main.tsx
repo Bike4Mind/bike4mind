@@ -10,6 +10,8 @@ import { router } from './router';
 import { desktopTheme } from './theme';
 import { WindowThemeSync } from './WindowThemeSync';
 import 'katex/dist/katex.min.css';
+// Copying a selection of rendered math puts its TeX source on the clipboard.
+import 'katex/contrib/copy-tex';
 import './scrollbars.css';
 import './viewport.css';
 

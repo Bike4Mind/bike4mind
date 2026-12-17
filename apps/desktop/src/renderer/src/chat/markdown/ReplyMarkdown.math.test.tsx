@@ -34,6 +34,13 @@ describe('ReplyMarkdown math', () => {
     expect(html).toContain('\\notacommand{');
   });
 
+  it("shows invalid TeX in the danger colour with KaTeX's message as the tooltip", () => {
+    const html = render('The limit is $$\\frac{1}{x$$ as x grows.');
+    const error = html.match(/<span class="katex-error"[^>]*>/)?.[0] ?? '';
+    expect(error).toMatch(/title="[^"]*KaTeX parse error[^"]*"/);
+    expect(error).toContain('color:var(--joy-palette-danger-plainColor)');
+  });
+
   it('does not turn path-like inline math into a file link', () => {
     const code = (className: string[]) => ({
       type: 'element',
