@@ -28,6 +28,20 @@ describe('directed session', () => {
     expect(message.content).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}\n\nProject kit: x`);
   });
 
+  it('points the linked-folder line at the kit when one is carried', () => {
+    const withKit = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], '/tmp/app', 'Project kit: x').content
+    );
+    expect(withKit).toContain('/tmp/app. You have no file access to it');
+    expect(withKit).toContain('the project kit below holds what was read from it');
+    expect(withKit.endsWith('\n\nProject kit: x')).toBe(true);
+    const without = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], '/tmp/app').content
+    );
+    expect(without).toContain('You have no file access to it, so do not try to read it.');
+    expect(without).not.toContain('project kit');
+  });
+
   it('carries no project kit for an undirected session', () => {
     const message = { role: 'system' as const, content: 'base' };
     expect(withDirectorContext(message, undefined, undefined, [], '/tmp/app', 'Project kit: x')).toBe(message);

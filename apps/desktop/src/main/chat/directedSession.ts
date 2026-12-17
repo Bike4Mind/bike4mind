@@ -53,7 +53,10 @@ export function withDirectorContext(
   if (!compositionId || typeof message.content !== 'string') return message;
   const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
   const folderLine = linkedFolder
-    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You cannot open it yet, so do not try to read it.`
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You have no file ` +
+      (projectKit
+        ? 'access to it, so do not try to read it; the project kit below holds what was read from it for you.'
+        : 'access to it, so do not try to read it.')
     : '';
   const kit = projectKit ? `\n\n${projectKit}` : '';
   return {
