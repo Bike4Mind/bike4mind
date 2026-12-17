@@ -86,7 +86,7 @@ function Harness() {
       onToggleArchived={() => {}}
       onSetOrchestratorLabel={() => {}}
       onRename={() => {}}
-      onDownload={() => {}}
+      onExport={() => {}}
       userSections={EMPTY_SIDEBAR_SECTIONS}
       sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
       paging={{ hasMore, loadingMore, onLoadMore: loadMore, total }}
