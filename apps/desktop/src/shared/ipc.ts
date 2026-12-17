@@ -331,6 +331,9 @@ export const IPC_CHANNELS = {
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatTemporaryLeave: 'chat:temporary-leave',
+  chatTemporaryUndo: 'chat:temporary-undo',
+  chatTemporaryCommit: 'chat:temporary-commit',
   chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
@@ -869,6 +872,8 @@ export interface CreateSessionRequest {
    * web sync is on and the send can be a web turn, and starts a local chat otherwise.
    */
   web?: NewWebChatRequest;
+  /** A Chat session that is deleted once the user leaves it; main never starts a web chat for one. */
+  temporary?: boolean;
 }
 
 /**
@@ -1158,6 +1163,12 @@ export interface DesktopApi {
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /** The user left a temporary chat: it is hidden and waits to be deleted. False when it is not a temporary chat. */
+    leaveTemporarySession(sessionId: string): Promise<boolean>;
+    /** Undo a leave; true when the chat was still there to keep. */
+    undoTemporaryLeave(sessionId: string): Promise<boolean>;
+    /** The Undo window closed: delete the chat. A no-op once it was undone. */
+    commitTemporaryDeletion(sessionId: string): Promise<void>;
     /**
      * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
      * `attachmentIds`: the refused send's files, copied into the new conversation.

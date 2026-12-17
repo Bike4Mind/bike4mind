@@ -395,6 +395,9 @@ const api: DesktopApi = {
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.chatListSessions),
     createSession: (request?: CreateSessionRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatCreateSession, request),
+    leaveTemporarySession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryLeave, sessionId),
+    undoTemporaryLeave: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryUndo, sessionId),
+    commitTemporaryDeletion: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryCommit, sessionId),
     continueAsLocalCopy: (sessionId: string, attachmentIds?: readonly string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatContinueAsLocalCopy, sessionId, attachmentIds),
     updateProject: (request: UpdateProjectRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatUpdateProject, request),
