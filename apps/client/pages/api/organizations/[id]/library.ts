@@ -115,9 +115,11 @@ const handler = baseApi({ auth: 'jwtOnly' })
         const existing = await OrganizationLibrary.findOne(filter).select('-definition');
         if (!existing) throw new NotFoundError('Library item not found');
         if (existing.pinned === pinned) return existing;
-        const updated = await OrganizationLibrary.findOneAndUpdate(filter, { $set: { pinned } }, { new: true }).select(
-          '-definition'
-        );
+        const updated = await OrganizationLibrary.findOneAndUpdate(
+          filter,
+          { $set: { pinned } },
+          { returnDocument: 'after' }
+        ).select('-definition');
         if (!updated) throw new NotFoundError('Library item not found');
         await recordOrganizationAuditEvent({
           organizationId: organization.id,

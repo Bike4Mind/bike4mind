@@ -2,6 +2,8 @@ import { IBaseRepository } from './BaseTypes';
 
 /** Client page the digest's unsubscribe links open; the token rides in the URL fragment. */
 export const LAKE_DIGEST_UNSUBSCRIBE_PATH = '/email/lake-digest/unsubscribe';
+/** RFC 8058 one-click target named in the digest's List-Unsubscribe header; the token rides in the query. */
+export const LAKE_DIGEST_ONE_CLICK_UNSUBSCRIBE_API_PATH = '/api/email/lake-digest/one-click';
 
 export const LAKE_DIGEST_CADENCES = ['daily'] as const;
 export type LakeDigestCadence = (typeof LAKE_DIGEST_CADENCES)[number];

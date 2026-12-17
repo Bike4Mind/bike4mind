@@ -135,6 +135,8 @@ describe('ChatService linked web turns', () => {
       expect.objectContaining({ responseType: 'stream' })
     );
 
+    expect(await service.setSessionModel(SESSION_ID, 'gpt-5')).toMatchObject({ model: 'gpt-5' });
+
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hel' }));
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'lo' }));
     streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
@@ -145,14 +147,20 @@ describe('ChatService linked web turns', () => {
       'Hel',
       'lo',
     ]);
-    expect(events.find(event => event.type === 'done')).toMatchObject({ messageId: 'bw-q1-r', content: 'Hello' });
+    expect(events.find(event => event.type === 'done')).toMatchObject({
+      messageId: 'bw-q1-r',
+      content: 'Hello',
+      model: 'claude-sonnet',
+    });
     const stored = await store.get(SESSION_ID);
+    expect(stored?.model).toBe('gpt-5');
     expect(stored?.messages.map(message => [message.id, message.content])).toEqual([
       ['bw-q0-p', 'earlier'],
       ['bw-q0-r', 'answer'],
       ['bw-q1-p', 'new question'],
       ['bw-q1-r', 'Hello'],
     ]);
+    expect(stored?.messages.at(-1)?.model).toBe('claude-sonnet');
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
   });
 

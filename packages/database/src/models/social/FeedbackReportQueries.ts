@@ -183,8 +183,8 @@ export async function orgFeedbackReport(params: {
  * the drill-down cannot be used to probe which feedback ids exist.
  */
 const drilldownScope = (organizationId: string, memberUserIds: string[]) => ({
-  // The stamp is an ObjectId on the schema; a raw string here matches zero rows silently.
-  organizationId: new mongoose.Types.ObjectId(organizationId),
+  // The stamp is an ObjectId on the schema: find casts this string, but an aggregate $match would not.
+  organizationId,
   userId: { $in: memberUserIds },
 });
 

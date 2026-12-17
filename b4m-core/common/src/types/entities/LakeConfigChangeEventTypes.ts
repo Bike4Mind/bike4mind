@@ -59,6 +59,8 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
   'update',
   'visibility',
   'transfer-ownership',
+  /** A personal lake moved to platform ownership: owner grant, demotions, `ownerKind` and budget. */
+  'transfer-to-platform',
   'archive',
   'unarchive',
   'delete',
@@ -175,6 +177,14 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
    * delete cascade (the archive/delete row covers those).
    */
   'upload-files',
+  /** A platform admin changed who may read a platform lake (isPublic, required tag, required entitlement). */
+  'platform-access',
+  /** A platform admin released a platform lake, making its access settings take effect. */
+  'release',
+  /** A platform admin pulled a released platform lake back to Private. */
+  'pull-back',
+  /** A platform admin set or cleared a platform lake's monthly research budget. */
+  'platform-budget',
 ] as const;
 export type LakeConfigChangeAction = (typeof LAKE_CONFIG_CHANGE_ACTIONS)[number];
 
@@ -241,8 +251,13 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   inconsistencyComputedAt: 'excluded',
   // Run bookkeeping, not an operator choice - the same class as lakeMemoryExtractionAt above.
   modelInconsistencyRunAt: 'excluded',
+  lakeMemoryRehomeAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
+  // Platform-owner bookkeeping and admin levers; ownerKind, the release switch and the budget are operator choices.
+  ownerKind: 'audited',
+  releasedAt: 'audited',
+  researchBudgetMonthlyUsd: 'audited',
 } as const satisfies Record<keyof IDataLake, 'audited' | 'excluded'>;
 
 /** The audited keys as a precise literal union, derived from the map so the two cannot drift. */

@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
+const IMAGE_JOB_DATES = {
+  created_at: '2026-12-10T01:00:00.000Z',
+  updated_at: '2026-12-10T01:02:00.000Z',
+};
+
 const {
   mockValidate,
   mockExpiredKey,
@@ -77,6 +82,11 @@ vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async orig => ({
 
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
   apiKeyAnomalyDetection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+// Fire-and-forget write: with no connection here it would warn in the middle of an unrelated assertion.
+vi.mock('@server/users/recordUserActivity', async orig => ({
+  ...(await orig<typeof import('@server/users/recordUserActivity')>()),
+  recordUserActivity: vi.fn(),
 }));
 vi.mock('@server/middlewares/clientUsage', () => ({
   clientUsageMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -215,12 +225,23 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       }),
     };
   };
+  // tasks/get on an image job dispatches getImageJob: the stub reports it still running.
+  const getImageJob = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['ai:generate'] as never }).get(async (req, res) => {
+        await innerRoute(req);
+        res.status(200).json({ id: '65a0000000000000000000aa', state: 'running', ...IMAGE_JOB_DATES });
+      }),
+    };
+  };
   return {
     ...actual,
     OPERATION_HANDLERS: {
       ...actual.OPERATION_HANDLERS,
       listWhatsNew,
       createImageJob,
+      getImageJob,
       listSessions: notebook,
       getSessionById: notebook,
       listSessionQuests: notebook,
@@ -240,8 +261,7 @@ vi.mock('@bike4mind/database', async orig => {
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
 import route, { config, MCP_KEYLESS_REQUESTS_PER_MINUTE, MCP_ROUTE_SCOPES } from '../index';
 
@@ -704,7 +724,7 @@ describe('keyless', () => {
 });
 
 describe('protocol', () => {
-  it.each(['2025-06-18', '2025-11-25'])(
+  it.each(['2025-03-26', '2025-06-18', '2025-11-25'])(
     'initializes at %s and answers tools/list',
     async version => {
       const init = await post(initialize(version));
@@ -754,6 +774,165 @@ describe('protocol', () => {
     });
     await route(req as never, res as never);
     expect(res._getStatusCode()).toBe(405);
+  }, 60_000);
+});
+
+describe('protocol 2026-07-28', () => {
+  const MODERN = '2026-07-28';
+  const TASKS_EXT = 'io.modelcontextprotocol/tasks';
+  /** A per-request-envelope message and the headers the SDK requires to match it. */
+  const modern = (
+    method: string,
+    params: Record<string, unknown> = {},
+    {
+      version = MODERN,
+      tasks = true,
+      name,
+      headers = {},
+    }: { version?: string; tasks?: boolean; name?: string; headers?: Record<string, string | undefined> } = {}
+  ) =>
+    post(
+      rpc(method, {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': version,
+          'io.modelcontextprotocol/clientInfo': { name: 'test', version: '0' },
+          'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { [TASKS_EXT]: {} } } : {},
+        },
+      }),
+      {
+        headers: {
+          'mcp-protocol-version': version,
+          'mcp-method': method,
+          ...(name === undefined ? {} : { 'mcp-name': name }),
+          ...headers,
+        },
+      }
+    );
+  const toolNames = (r: Awaited<ReturnType<typeof post>>) =>
+    (r.json.result.tools as { name: string }[]).map(t => t.name).sort();
+  const IMAGE_JOB = 'image_job:65a0000000000000000000aa';
+  const listCapabilities = {
+    tools: { listChanged: false },
+    prompts: { listChanged: false },
+    resources: { listChanged: false, subscribe: false },
+  };
+
+  it('answers server/discover with server info and the Tasks extension, uncharged', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const res = await modern('server/discover');
+    // The SDK's json-mode notice goes to the request logger's filter, not console, on every request.
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result).toMatchObject({
+      supportedVersions: [MODERN],
+      capabilities: { ...listCapabilities, extensions: { [TASKS_EXT]: {} } },
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'bike4mind' } },
+    });
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+    expect(mockHandshakeWindow).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('answers server/discover without a key', async () => {
+    const res = await modern('server/discover', {}, { headers: { authorization: undefined } });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result.supportedVersions).toEqual([MODERN]);
+    expect(res.json.result.capabilities).toMatchObject({ tools: listCapabilities.tools });
+    expect(res.json.result.capabilities).not.toHaveProperty('prompts');
+    expect(res.json.result.capabilities).not.toHaveProperty('resources');
+    expect(mockValidate).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(['2025-06-18', '2025-03-26'])(
+    'lists the same tools as a client initialized at %s',
+    async version => {
+      const init = await post(initialize(version));
+      expect(init.json).toMatchObject({ result: { protocolVersion: version, capabilities: listCapabilities } });
+      const legacy = await post(rpc('tools/list'), { headers: { 'mcp-protocol-version': version } });
+      const current = await modern('tools/list');
+      expect(current.status).toBe(200);
+      expect(toolNames(current)).toContain('about_bike4mind');
+      expect(toolNames(current)).toEqual(toolNames(legacy));
+    },
+    60_000
+  );
+
+  it('refuses a protocol version it does not serve', async () => {
+    const res = await modern('tools/list', {}, { version: '2099-01-01' });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBeDefined();
+  }, 60_000);
+
+  it('returns a task for a job-starting tool call when the client declares Tasks, and the envelope otherwise', async () => {
+    const args = { name: 'generate_image', arguments: { prompt: 'a bicycle', model: 'gpt-image-1', wait_seconds: 0 } };
+    const task = await modern('tools/call', args, { name: 'generate_image' });
+    expect(task.status, JSON.stringify(task.json)).toBe(200);
+    expect(task.json.result).toMatchObject({
+      resultType: 'task',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
+
+    const plain = await modern('tools/call', args, { name: 'generate_image', tasks: false });
+    expect(plain.json.result).toMatchObject({ structuredContent: { status: 'pending', job: IMAGE_JOB } });
+    expect(innerRoute.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'POST']);
+  }, 60_000);
+
+  it('refuses a keyless tasks/get with the Bearer challenge', async () => {
+    const res = await modern(
+      'tasks/get',
+      { taskId: IMAGE_JOB },
+      { name: IMAGE_JOB, headers: { authorization: undefined } }
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(mockAcquire).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(['tasks/get', 'tasks/cancel'])(
+    'holds an in-flight slot for %s and labels its usage row',
+    async method => {
+      const res = await modern(method, { taskId: 'nope:1' }, { name: 'nope:1' });
+      expect(res.json.error).toMatchObject({ code: -32602 });
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+      expect(mockRelease).toHaveBeenCalledWith('mcp-inflight:k1', mockAcquire.mock.calls[0][1]);
+      expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: method }));
+    },
+    60_000
+  );
+
+  it("polls a task under the caller's key and holds the slot until the dispatch ends", async () => {
+    const order: string[] = [];
+    innerRoute.mockImplementationOnce(async () => {
+      order.push('dispatch start');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      order.push('dispatch end');
+    });
+    mockRelease.mockImplementationOnce(async () => {
+      order.push('release');
+    });
+    const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result).toMatchObject({
+      resultType: 'complete',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    expect(innerRoute.mock.calls[0][0].headers.authorization).toBe(KEY);
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['dispatch start', 'dispatch end', 'release']);
+  }, 60_000);
+
+  it('refuses tasks/get when the key has every slot busy', async () => {
+    mockAcquire.mockResolvedValue(false);
+    const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
+    expect(res.json.error).toMatchObject({ code: -32000, message: expect.stringContaining('calls running') });
   }, 60_000);
 });
 

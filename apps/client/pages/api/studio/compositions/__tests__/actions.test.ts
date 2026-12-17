@@ -136,6 +136,7 @@ describe('/api/studio/compositions/[id]/actions', () => {
     expect(mocks.buildConfig).toHaveBeenCalledWith({
       userId: USER.id,
       runId: RUN,
+      organizationId: ORG,
       needs: { image: false, video: true, music: false, audio: false },
     });
     const [[tool, context, config]] = mocks.implementation.mock.calls;

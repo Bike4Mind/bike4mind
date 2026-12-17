@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/auth",
-  "version": "1.5.23",
+  "version": "1.5.27",
   "publishConfig": {
     "access": "restricted"
   },

@@ -30,6 +30,16 @@ export const TOOLSETS = {
       'Data lake research: read configs, runs, proposals and history (datalake:read, :write or :query); ' +
       'configure and run research, decide proposals and undo changes (datalake:write). Runs spend credits.',
   },
+  agents: {
+    description:
+      'List your agents (agents:read) and run them (ai:chat or ai:generate). Runs spend credits; outbound tools need the owner to ' +
+      'approve each run.',
+  },
+  bob: {
+    description:
+      'Bob site reads: read your reports and runs left (bob:read); read a site, compare two and re-check a finding ' +
+      '(bob:run). A read spends credits and publishes its report as you. Not every deployment serves Bob.',
+  },
 } as const;
 
 export type ToolsetId = keyof typeof TOOLSETS;

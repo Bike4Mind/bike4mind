@@ -2,9 +2,10 @@
  * Tests for AgentStore model alias resolution (MODEL_ALIASES and resolveModelAlias).
  */
 
-import { readdirSync, readFileSync } from 'fs';
+import { promises as fs, readdirSync, readFileSync } from 'fs';
+import { tmpdir } from 'os';
 import path from 'path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ChatModels, type ModelInfo } from '@bike4mind/common';
 import {
   AnthropicBackend,
@@ -20,6 +21,7 @@ import {
   XAIBackend,
 } from '@bike4mind/llm-adapters';
 import {
+  AgentStore,
   MODEL_ALIASES,
   RETIRED_MODEL_ALIASES,
   SUNSETTING_MODEL_ALIASES,
@@ -397,5 +399,43 @@ describe('getAvailableModelAliases', () => {
     for (const key of keys) {
       expect(aliases).toContain(key);
     }
+  });
+});
+
+describe('AgentStore model declaration', () => {
+  let base: string;
+
+  beforeEach(async () => {
+    base = await fs.mkdtemp(path.join(tmpdir(), 'b4m-agentstore-model-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(base, { recursive: true, force: true });
+  });
+
+  async function load(modelLine: string) {
+    await fs.writeFile(
+      path.join(base, 'model-probe.md'),
+      `---\ndescription: probe\n${modelLine}---\nYou are a probe.\n`
+    );
+    const store = new AgentStore(base, path.join(base, 'project'));
+    await store.loadAgents();
+    return store.getAgent('model-probe');
+  }
+
+  it('leaves an agent with no model unresolved, without a warning, so it inherits at spawn', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await load(''))?.modelResolved).toBe(false);
+      // The developer's own global agents load too and may warn, so look only for this one.
+      expect(warn.mock.calls.flat().join('\n')).not.toContain('model-probe');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps a declared model resolved, even when it is the default agent model', async () => {
+    const agent = await load(`model: ${DEFAULT_AGENT_MODEL}\n`);
+    expect(agent).toMatchObject({ model: DEFAULT_AGENT_MODEL, modelResolved: true });
   });
 });

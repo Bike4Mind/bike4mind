@@ -245,12 +245,24 @@ function AgentAnswer({
               component="button"
               type="button"
               disabled={sending}
-              onClick={() => respond(plan.approvalId, { decision: 'once' })}
+              onClick={() => respond(plan.approvalId, { decision: plan.chatLabel ? 'always' : 'once' })}
               data-testid={`${testId}-approve`}
               sx={primarySx}
             >
-              Approve
+              {plan.chatLabel ?? 'Allow once'}
             </Box>
+            {plan.chatLabel && (
+              <Box
+                component="button"
+                type="button"
+                disabled={sending}
+                onClick={() => respond(plan.approvalId, { decision: 'once' })}
+                data-testid={`${testId}-approve-once`}
+                sx={buttonSx}
+              >
+                Allow once
+              </Box>
+            )}
             <Box
               component="button"
               type="button"

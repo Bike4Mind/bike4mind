@@ -65,15 +65,14 @@ const migration: MigrationFile = {
 
   down: async () => {
     const sessions = Session.collection.find({ 'chatHistory._id': { $exists: true } });
-    // Remove all the quests we created
-    await Quest.deleteMany({ sessionId: { $id: sessions.map(s => s._id) } });
-
-    // Remove the _id from all the chatHistory items
     for await (const session of sessions) {
-      for (const item of session.chatHistory) {
-        delete item._id;
-      }
-      await session.save();
+      const history: Array<Record<string, unknown> & { _id?: Types.ObjectId }> = session.chatHistory;
+      // Delete first: the _ids left in chatHistory are what lets an interrupted run be repeated. Raw
+      // collection, because a soft-deleted quest would keep its _id and collide with a later up().
+      await Quest.collection.deleteMany({ _id: { $in: history.flatMap(item => item._id ?? []) } });
+      const chatHistory = history.map(({ _id, ...item }) => item);
+      // update-validators-off: native driver on the raw collection has no schema
+      await Session.collection.updateOne({ _id: session._id }, { $set: { chatHistory } });
     }
   },
 };

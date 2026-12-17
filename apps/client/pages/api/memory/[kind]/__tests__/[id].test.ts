@@ -69,6 +69,7 @@ vi.mock('@bike4mind/services', () => ({
     assertLakeAccessWithGrants: h.assertLakeAccessWithGrants,
     assertLakeAccessWithGrantsById: h.assertLakeAccessWithGrantsById,
     canShredLakeMemory: h.canShredLakeMemory,
+    lakeMemoryOwnerId: (lake: { createdByUserId: string }) => lake.createdByUserId,
     lakeMembershipSignals: (lake: { datalakeTag: string }, file: { tags: string[] }) => ({
       inLake: file.tags.includes(lake.datalakeTag),
     }),

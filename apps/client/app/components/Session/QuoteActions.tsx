@@ -1,6 +1,7 @@
 import Close from '@mui/icons-material/Close';
 import { Button, Box } from '@mui/joy';
 import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
+import { realPx, scaledPx } from '@client/app/utils/pxToRem';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 
 // These could be moved to a constants file or settings later
@@ -163,8 +164,8 @@ const FloatingButtons = React.forwardRef<HTMLDivElement, FloatingButtonsProps>(
         onMouseDown={e => e.stopPropagation()}
         sx={{
           position: 'fixed',
-          left: position.x,
-          top: position.y - 45,
+          left: realPx(position.x),
+          top: realPx(position.y - scaledPx(45)),
           display: 'flex',
           gap: 1,
           backgroundColor: 'background.surface',

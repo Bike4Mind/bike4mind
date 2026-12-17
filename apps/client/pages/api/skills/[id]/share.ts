@@ -84,7 +84,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
         ...(effectiveGlobalRead !== undefined && { isGlobalRead: effectiveGlobalRead }),
         ...(isGlobalWrite !== undefined && { isGlobalWrite }),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json(updated ?? (await skillRepository.findById(id)));

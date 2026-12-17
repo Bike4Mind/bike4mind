@@ -108,7 +108,13 @@ describe('proxyLaunch', () => {
       cleanup: async () => undefined,
     });
     expect(child[SANDBOX_NETWORK_ENV]).toBeUndefined();
-    expect(Object.values(child).some(value => value?.includes('call-'))).toBe(false);
+    // Compare against what the process already had: scanning for 'call-' would trip on any inherited value
+    // (a branch name in GITHUB_HEAD_REF, a checkout path in PWD).
+    const { env: proxyEnv } = proxyLaunch(URL, GITHUB);
+    for (const name of Object.keys(proxyEnv)) {
+      expect(child[name]).toBe(process.env[name]);
+    }
+    expect(Object.values(child).some(value => value?.includes(URL))).toBe(false);
   });
 });
 
@@ -140,6 +146,20 @@ describe('proxiedRunFallback', () => {
   it('keeps a success, and a watch the run stopped', () => {
     expect(proxiedRunFallback(evidence({ exitCode: 0 }, { connections: [] }))).toBeNull();
     expect(proxiedRunFallback(evidence({ exitCode: null, watchStopped: true }, { connections: [] }))).toBeNull();
+  });
+
+  it('falls back after a failed request sent without the login, and not after a 304 or an attached failure', () => {
+    const request = (attached: boolean, status: number) => ({
+      host: 'api.github.com',
+      method: 'GET',
+      shape: '/repos/{owner}/{repo}',
+      reason: attached ? ('read' as const) : ('out-of-scope' as const),
+      attached,
+      status,
+    });
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(false, 404)] }))).toBe('login-withheld');
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(false, 304)] }))).toBeNull();
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { github: [request(true, 404)] }))).toBeNull();
   });
 
   it('keeps a failure where every connection was allowed and nothing points at the route', () => {

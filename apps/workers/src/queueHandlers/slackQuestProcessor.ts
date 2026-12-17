@@ -45,6 +45,7 @@ import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/bil
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { NotFoundError, registerLambdaErrorHandlers } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { Logger } from '@bike4mind/observability';
@@ -136,6 +137,7 @@ export const getStaticOptions = () => {
       fabfilechunks: fabFileChunkRepository,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       mementos: mementoRepository,
       projects: projectRepository,

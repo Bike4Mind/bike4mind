@@ -6,7 +6,7 @@ import {
   type LakeFindingTerminalStatus,
 } from '@bike4mind/common';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { apiKeyService } from '@bike4mind/services';
+import { apiKeyService, dataLakeService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
 import type { Logger } from '@bike4mind/observability';
 import { createLedgerAppendSession } from '@bike4mind/server-utils/memory/mementoLedgerMirror';
@@ -195,7 +195,8 @@ export async function recordFindingResolutionBelief(
 
   // Same prerequisite `extractLakeMemory` checks: without both there is no principal to write under
   // and no key owner to encrypt to.
-  if (!lake.createdByUserId || !lake.datalakeTag) {
+  const ownerUserId = dataLakeService.lakeMemoryOwnerId(lake);
+  if (!ownerUserId || !lake.datalakeTag) {
     logger.warn('[lakeMemory] lake missing owner or tag; not recording the curator resolution as a belief', {
       dataLakeId: lake.id,
       findingId: finding.id,
@@ -203,7 +204,6 @@ export async function recordFindingResolutionBelief(
     return { recorded: false, reason: 'lake-has-no-memory-principal' };
   }
 
-  const ownerUserId = lake.createdByUserId;
   const fact = composeFindingResolutionFact(finding, status, resolution);
 
   // PROVENANCE, and both halves earn their place. The finding's documents keep the belief citable:

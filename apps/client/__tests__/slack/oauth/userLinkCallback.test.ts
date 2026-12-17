@@ -88,7 +88,7 @@ describe('GET /api/slack/oauth/user-link/callback', () => {
           'slackSettings.slackUserToken': 'encrypted:xoxp-token',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     expect(res._getRedirectUrl()).toBe('/profile?tab=integrations&slack_linked=true');
   });

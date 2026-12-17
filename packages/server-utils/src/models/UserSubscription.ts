@@ -70,7 +70,7 @@ class UserSubscriptionRepository extends BaseRepository<IUserSubscription> imple
         subscriptionId,
       },
       data,
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     return subscription ?? null;

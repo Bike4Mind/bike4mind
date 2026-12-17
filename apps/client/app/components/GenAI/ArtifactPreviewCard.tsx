@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, Card, Typography, Chip, Stack, IconButton, Tooltip } from '@mui/joy';
+import { scaledPx } from '@client/app/utils/pxToRem';
 import ShowMoreButton, { showMoreLinesLabel } from '@client/app/components/common/ShowMoreButton';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import ExpandIcon from '@mui/icons-material/OpenInFullOutlined';
@@ -178,7 +179,8 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
       setHiddenLineCount(0);
       return;
     }
-    const overflows = el.scrollHeight > SOURCE_COLLAPSED_MAX_HEIGHT + 4;
+    const collapsedHeight = scaledPx(SOURCE_COLLAPSED_MAX_HEIGHT);
+    const overflows = el.scrollHeight > collapsedHeight + 4;
     setSourceOverflows(overflows);
 
     if (!overflows || !source) {
@@ -187,9 +189,9 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
     }
     const totalLines = source.split('\n').length;
     const perLine = el.scrollHeight / totalLines;
-    const visibleLines = Math.max(1, Math.floor(SOURCE_COLLAPSED_MAX_HEIGHT / perLine));
+    const visibleLines = Math.max(1, Math.floor(collapsedHeight / perLine));
     setHiddenLineCount(Math.max(0, totalLines - visibleLines));
-  }, [source, settings.autoCollapseContent]);
+  }, [source, settings.autoCollapseContent, settings.textSize]);
   const sourceIsBounded = sourceOverflows && !showFullSource;
 
   const handleOpenInViewer = (e?: React.MouseEvent) => {

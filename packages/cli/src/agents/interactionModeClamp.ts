@@ -8,7 +8,7 @@ import type { InteractionMode } from '../bootstrap/types.js';
  * Ordering (least -> most permissive):
  *   plan        - read-only; mutating tools are blocked entirely.
  *   normal      - mutating tools require an explicit permission prompt.
- *   auto-accept - permission prompts are skipped.
+ *   auto-accept - prompts are skipped for file edits and prompt_default tools.
  */
 export const INTERACTION_MODE_RANK: Record<InteractionMode, number> = {
   plan: 0,

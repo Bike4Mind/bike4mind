@@ -17,7 +17,12 @@ export function useWizardLakeSlug(): string {
   const config = useDataLakeWizardStore(s => s.config);
   const targetLake = useDataLakeWizardStore(s => s.targetLake);
   const recoverableLake = useDataLakeWizardStore(s => s.recoverableLake);
-  const reusedLake = canReuseRecoverableLake(recoverableLake, submittedTagPrefix(config.tagPrefix), activeOrgId())
+  const reusedLake = canReuseRecoverableLake(
+    recoverableLake,
+    submittedTagPrefix(config.tagPrefix),
+    activeOrgId(),
+    !!config.platformLake
+  )
     ? recoverableLake
     : null;
   // The topic flow creates the lake itself; once it has, its slug is fixed and a preview would collide with it.

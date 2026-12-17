@@ -15,6 +15,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_ABOVE_SELECTOR, COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { realPx } from '@client/app/utils/pxToRem';
 import { CLOSED_MODAL_ROOT, FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
@@ -714,8 +715,8 @@ function StepPill({ label, side, viewport, avoided, onShow }: StepPillProps) {
       data-testid="tutorial-coach-pill"
       sx={{
         position: 'fixed',
-        [side]: DOCK,
-        bottom: dockCard({ side, card: size, viewport, obstacles: avoided }),
+        [side]: realPx(DOCK),
+        bottom: realPx(dockCard({ side, card: size, viewport, obstacles: avoided })),
         borderRadius: 'xl',
         boxShadow: 'md',
         zIndex: LAYER,
@@ -1031,7 +1032,7 @@ export function CoachMark({
         p: { xs: 2, sm: 3 },
       }
     : {
-        ...position,
+        ...Object.fromEntries(Object.entries(position).map(([side, offset]) => [side, realPx(offset)])),
         width: edge ? `calc(100vw - ${EDGE * 2}px)` : `min(${cardWidth}px, calc(100vw - ${EDGE * 2}px))`,
         // At most half a phone screen, so the other half always shows the page.
         ...(phone ? { maxHeight: `calc(50dvh - ${EDGE}px)`, overflowY: 'auto' as const } : {}),
@@ -1056,10 +1057,10 @@ export function CoachMark({
           {...a11y({ ariaHidden: true })}
           sx={{
             position: 'fixed',
-            top: rect.top - RING_PAD,
-            left: rect.left - RING_PAD,
-            width: rect.right - rect.left + RING_PAD * 2,
-            height: rect.bottom - rect.top + RING_PAD * 2,
+            top: realPx(rect.top - RING_PAD),
+            left: realPx(rect.left - RING_PAD),
+            width: realPx(rect.right - rect.left + RING_PAD * 2),
+            height: realPx(rect.bottom - rect.top + RING_PAD * 2),
             border: '2px solid',
             borderColor: 'primary.solidBg',
             borderRadius: 'md',

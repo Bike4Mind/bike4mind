@@ -1,5 +1,6 @@
 import type { ChatToolCall, ChatToolStatus } from '@shared/chat';
 import { CHECKING_BACKGROUND_OUTPUT } from '@shared/agentActivity';
+import { isWebToolCallId } from '@shared/claudeImport';
 import { own } from '@shared/ownKeys';
 import { grantedRowLabel, parseDirectoryOutcome, REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { MODEL_REQUEST_REFUSED } from '@shared/orchestration';
@@ -410,6 +411,67 @@ function phrasesFor(name: string): ToolPhrases {
 }
 
 /**
+ * Server tools, as a web chat synced into this app names them. Keyed by the server's tool names,
+ * which overlap this app's own (`web_search`, `file_read`) but read differently: a web step is a
+ * finished record, so its row is a sentence about what happened there.
+ */
+const WEB_PHRASES: Record<string, ToolPhrases> = {
+  web_search: {
+    didAlone: 'Searched the web',
+    toAlone: 'search the web',
+    many: n => `Searched the web ${n} times`,
+    active: 'Searching the web...',
+  },
+  image_generation: {
+    didAlone: 'Generated an image',
+    toAlone: 'generate an image',
+    many: n => `Generated ${n} images`,
+    active: 'Generating an image...',
+  },
+  file_read: {
+    did: 'Read',
+    didAlone: 'Read a file',
+    toAlone: 'read a file',
+    many: n => `Read ${n} files`,
+    active: 'Reading files...',
+  },
+};
+
+/** `deep_research` -> `Deep research`. */
+function webToolName(name: string): string {
+  const spaced = name.replace(/_/g, ' ').trim().toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function webPhrasesFor(name: string): ToolPhrases {
+  const known = own(WEB_PHRASES, name);
+  if (known) return known;
+  const spoken = webToolName(name);
+  return {
+    didAlone: `Used ${spoken}`,
+    toAlone: `use ${spoken}`,
+    many: n => `Used ${spoken} ${n} times`,
+    active: `Using ${spoken}...`,
+  };
+}
+
+/** A web step's row: its own phrase table, `Could not ...` on a failure, the query quoted. */
+function webToolRowLabel(call: ChatToolCall): string {
+  const phrases = webPhrasesFor(call.name);
+  if (call.status === 'running') return phrases.active;
+  if (call.status !== 'done') return `Could not ${phrases.toAlone}`;
+  const query = call.input.query;
+  if (call.name === 'web_search' && typeof query === 'string' && query.trim()) {
+    return `Searched the web for "${shortenArgument(query)}"`;
+  }
+  const path = call.input.path;
+  if (call.name === 'file_read' && typeof path === 'string' && path.trim()) {
+    return `Read ${shortenArgument(path.split(/[\\/]/).filter(Boolean).at(-1) ?? path)}`;
+  }
+  return phrases.didAlone;
+}
+
+/**
  * Which argument a search tool is really about.
  *
  * Both take a path AND a pattern, and the generic order below would name the folder - so every
@@ -500,6 +562,7 @@ export function shortenArgument(text: string): string {
  * is worse than no row.
  */
 export function toolRowLabel(call: ChatToolCall): string {
+  if (isWebToolCallId(call.id)) return webToolRowLabel(call);
   const phrases = phrasesFor(call.name);
   const argument = shortenArgument(summarizeInput(call));
 
@@ -525,6 +588,7 @@ export function toolRowLabel(call: ChatToolCall): string {
       return argument ? grantedRowLabel(argument, outcome.linked) : 'Added a folder';
     }
     if (outcome?.status === 'already') return argument ? `Already shared ${argument}` : 'Folder already shared';
+    if (outcome?.status === 'readable') return argument ? `Already readable ${argument}` : 'Folder already readable';
   }
 
   // The first question and, for a single one, what the user said: the row is the record.
@@ -656,7 +720,8 @@ function segmentLabel(segment: ToolSegment): string {
       ? `${toolRowLabel(segment.calls[0])} (${segment.calls.length} requests)`
       : `Not started: ${segment.calls.length} model requests were not allowed`;
   }
-  return phrasesFor(segment.name).many(segment.calls.length);
+  const phrases = isWebToolCallId(segment.calls[0].id) ? webPhrasesFor(segment.name) : phrasesFor(segment.name);
+  return phrases.many(segment.calls.length);
 }
 
 /**

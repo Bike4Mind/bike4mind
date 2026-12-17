@@ -3,6 +3,7 @@ import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, type ChatQuestion, parseQuestions, RECOMMENDED_SUFFIX } from '@shared/questions';
 import { describeToolInput } from '@shared/toolDetail';
+import { chatAllowLabel, defaultsToChatApproval } from '../../approvalModes';
 
 /** Longest option face the bubble draws as a button; a longer one needs the full card to read. */
 export const BUBBLE_OPTION_MAX = 24;
@@ -21,7 +22,7 @@ export type BubbleOption = { label: string; face: string; recommended: boolean }
  * or free-text question) is `open`: the bubble sends the user to the full card instead.
  */
 export type BubblePlan =
-  | { kind: 'approve'; approvalId: string; summary: string }
+  | { kind: 'approve'; approvalId: string; summary: string; chatLabel?: string }
   | { kind: 'choose'; prompt: string; options: BubbleOption[]; target: BubbleTarget }
   | { kind: 'open'; prompt?: string };
 
@@ -66,5 +67,12 @@ export function planForCall(call: ChatToolCall | undefined): BubblePlan {
     isMcpConfigToolName(call.name) ||
     call.approvalChoice !== undefined ||
     call.approvalIrreversible === true;
-  return needsCard ? { kind: 'open', prompt: summary } : { kind: 'approve', approvalId, summary };
+  return needsCard
+    ? { kind: 'open', prompt: summary }
+    : {
+        kind: 'approve',
+        approvalId,
+        summary,
+        ...(defaultsToChatApproval(call) ? { chatLabel: chatAllowLabel(call) } : {}),
+      };
 }

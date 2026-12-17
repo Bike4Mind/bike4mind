@@ -26,7 +26,7 @@ async function remindAccessReview(now: Date, slackWebhookUrl: string): Promise<s
 /**
  * Daily housekeeping: retires an expired JWT previous key (read by the token grace window in
  * jwtSecretOrKeyProvider.ts, verifyWsAccessToken.ts and auth/refreshToken.ts) and posts the
- * quarterly access review reminder (docs/security/quarterly-access-review.md).
+ * quarterly access review reminder.
  */
 export async function handler() {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));

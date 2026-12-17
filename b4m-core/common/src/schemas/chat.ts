@@ -179,8 +179,8 @@ export type SimplifiedChatRequest = z.infer<typeof SimplifiedChatRequestSchema>;
  * `type`/`errorCode` pair below is the same classifier the `wait: true` body and
  * the polled quest (`GET /api/v1/quests/{id}`) carry, so it is modelled once here.
  * The rest of the `wait: true` body is ChatWaitResponseSchema below. The
- * handler assembles the ack body inline (apps/client/pages/api/chat.ts), so
- * this schema MUST stay in sync with that `res.json({...})` shape.
+ * handler assembles the ack body inline (apps/client/server/chatCompletion/turns/chatTurnRoute.ts),
+ * so this schema MUST stay in sync with that `res.json({...})` shape.
  */
 export const ChatAckSchema = z.object({
   id: z.string(),
@@ -216,7 +216,8 @@ export const ChatAckSchema = z.object({
   // both the async ACK and the `wait: true` body, and modelled here so the spec and the typed
   // client carry it - the request field's description points callers at `unrecognizedTools` as the
   // only way to discover a mistyped tool id, and a documented discovery mechanism has to be in the
-  // contract rather than in prose. Built by `buildToolMeta` in apps/client/pages/api/chat.ts.
+  // contract rather than in prose. Built by `buildToolMeta` in
+  // apps/client/server/chatCompletion/turns/chatTurnRoute.ts.
   tools: z
     .object({
       // Absent when the caller named tools without sending a mode.
@@ -258,8 +259,8 @@ const SystemPromptTextDisclosureSchema = z.object({
 
 /**
  * The completed-turn body POST /api/chat returns with `wait: true`. Like the ACK it is
- * assembled inline in apps/client/pages/api/chat.ts and MUST stay in sync with that
- * `res.json({...})` shape.
+ * assembled inline in apps/client/server/chatCompletion/turns/chatTurnRoute.ts and MUST
+ * stay in sync with that `res.json({...})` shape.
  */
 export const ChatWaitResponseSchema = ChatAckSchema.extend({
   type: z.enum(CHAT_HISTORY_ITEM_TYPES),

@@ -68,7 +68,9 @@ function makeDeps(
           findById: vi.fn(async (id: string) =>
             id === theLake.id ? theLake : ((over.otherLakes as Record<string, unknown> | undefined)?.[id] ?? null)
           ),
-          findIdsCreatedBy: vi.fn(async () => Object.keys(over.otherLakes ?? {})),
+          findIdsCreatedBy: vi.fn(async () =>
+            Object.keys(over.otherLakes ?? {}).map(id => ({ id, ownerKind: undefined }))
+          ),
         },
         dataLakeAccessGrants: { listByLake: vi.fn(async () => []) },
         fabFiles: {

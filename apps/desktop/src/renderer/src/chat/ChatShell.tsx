@@ -48,15 +48,14 @@ import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
-import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
+import { closingText, lastRanModelOf, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
 import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
-import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
-import { useArtifactCounts } from './rail/useArtifactsFeed';
+import { ArtifactsMain } from './rail/ArtifactsPlace';
 import { MissionControl } from './missionControl/MissionControl';
 import { useMissionControlActions } from './missionControl/useMissionControlActions';
 import { BlankChat, BlankChatGreeting } from './BlankChat';
@@ -78,7 +77,7 @@ import {
 } from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
-import { useLoop } from './LoopBar';
+import { LoopHeaderControls, useLoop } from './LoopBar';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
 import { AgentsPlace } from './rail/AgentsPlace';
 import { agentsBoard } from './rail/agentsBoard';
@@ -615,8 +614,7 @@ export function ChatShell({
   const inLibrary = place === 'library';
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
   const inArtifacts = place === 'artifacts';
-  const [artifactsFilter, setArtifactsFilter] = useState<ArtifactsFilter>({ origin: 'all', type: null });
-  // Bumped by the place's refresh button: the grid and the sidebar counts re-read together.
+  // Bumped by the place's refresh button: the list and the filter counts re-read together.
   const [artifactsReload, setArtifactsReload] = useState(0);
   const [studioRegion, studioWidth] = useElementWidth();
   const studioContainer = useRef<HTMLDivElement | null>(null);
@@ -628,12 +626,6 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
-  const artifactCounts = useArtifactCounts(
-    studioAccountKey,
-    artifactsReload,
-    inArtifacts && auth?.status === 'signed-in',
-    window.b4m.chat
-  );
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -2113,7 +2105,10 @@ export function ChatShell({
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
       const reportFailure = (message: string) =>
-        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+        setDeleteFailures(current => [
+          ...current,
+          { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
+        ]);
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
         return;
@@ -2139,7 +2134,14 @@ export function ChatShell({
           setDeletingIds(new Set(pending));
         });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
+  );
+
+  const onDeleteMany = useCallback(
+    (sessionIds: readonly string[]) => {
+      for (const id of sessionIds) if (!pendingDeletions.current.has(id)) onDelete(id, false);
+    },
+    [onDelete]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2396,6 +2398,7 @@ export function ChatShell({
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
           defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
           onDelete={onDelete}
           onClose={() => setDeleteRequest(null)}
         />
@@ -2496,21 +2499,8 @@ export function ChatShell({
           })}
         />
 
-        {/* Studio, like web's, carries its own areas and medium rail in the main pane: it has no sidebar. */}
-        {inStudio ? null : inArtifacts ? (
-          !collapsed && (
-            <ArtifactsSidebar
-              width={readSidebarWidth()}
-              filter={artifactsFilter}
-              counts={artifactCounts}
-              onChange={filter => {
-                setScreen('conversation');
-                setArtifactsFilter(filter);
-              }}
-              onToggleCollapsed={() => setCollapsed(current => !current)}
-            />
-          )
-        ) : inLibrary ? (
+        {/* Studio and Artifacts, like web's, carry their own header and filters in the main pane: no sidebar. */}
+        {inStudio || inArtifacts ? null : inLibrary ? (
           !collapsed && (
             <LibrarySidebar
               width={readSidebarWidth()}
@@ -2544,6 +2534,7 @@ export function ChatShell({
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
             onDelete={openDeleteDialog}
+            onDeleteMany={onDeleteMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2637,7 +2628,6 @@ export function ChatShell({
       ) : inArtifacts ? (
         <ArtifactsMain
           auth={auth}
-          filter={artifactsFilter}
           accountKey={studioAccountKey}
           reload={artifactsReload}
           onRefresh={() => setArtifactsReload(current => current + 1)}
@@ -2728,34 +2718,13 @@ export function ChatShell({
                   }}
                 >
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
-                    <Box
-                      role="status"
-                      data-testid="loop-header-status"
-                      sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
-                    >
-                      <Button
-                        size="sm"
-                        variant="soft"
-                        color={loop.phase === 'paused' ? 'warning' : 'neutral'}
-                        onClick={() => {
-                          if (!panelShown) togglePanel();
-                          if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
-                        }}
-                        data-testid="loop-header-open-btn"
-                      >
-                        Loop {loop.phase}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="plain"
-                        color="neutral"
-                        aria-label="Stop loop"
-                        data-testid="loop-header-stop-btn"
-                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
-                      >
-                        Stop
-                      </Button>
-                    </Box>
+                    <LoopHeaderControls
+                      state={loop}
+                      onOpen={() => {
+                        if (!panelShown) togglePanel();
+                        if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
+                      }}
+                    />
                   )}
                   {panelAvailable && (
                     <Tooltip
@@ -2822,7 +2791,15 @@ export function ChatShell({
                           : undefined
                       }
                       onCopy={kind =>
-                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                        void sessionCopy.copy(
+                          {
+                            id: persistedId,
+                            model: conversation.session?.model ?? '',
+                            engine: conversation.session?.engine,
+                            lastModel: lastRanModelOf(conversation.messages),
+                          },
+                          kind
+                        )
                       }
                     />
                   )}

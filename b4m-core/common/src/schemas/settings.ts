@@ -54,7 +54,10 @@ import {
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
 import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
-import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '../types/entities/DataLakeResearchTypes';
+import {
+  PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+  RESEARCH_RELEVANCE_MODEL_DEFAULT,
+} from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
   BedrockEmbeddingModel,
@@ -327,6 +330,7 @@ export const SettingKeySchema = z.enum([
   'DefaultAPIModel',
   'recommendedModelIds',
   'ResearchJudgeDefaultModel',
+  'platformLakeResearchBudgetMonthlyUsdDefault',
   'AutoNameNotebook',
   'FormatPromptTemplate',
   'ArtifactEmissionPrompt',
@@ -3297,6 +3301,17 @@ export const settingsMap = {
     // publicSafe: the research form names the default judge; a model id is not sensitive.
     publicSafe: true,
   }),
+  platformLakeResearchBudgetMonthlyUsdDefault: makeNumberSetting({
+    key: 'platformLakeResearchBudgetMonthlyUsdDefault',
+    name: 'Data Lakes: Platform lake research budget (USD per month)',
+    defaultValue: PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+    min: 0,
+    description:
+      'Monthly research spend, in USD, that bounds each platform-owned data lake with no budget of its own. Research on a platform lake is paid by the platform and debits no account. A run is refused once this UTC month spend plus the run cost ceiling would pass the budget; scheduled runs skip and retry. 0 blocks all research on those lakes.',
+    category: 'AI',
+    order: 6,
+    dependsOn: 'EnableDataLakes',
+  }),
   recommendedModelIds: makeObjectSetting<string[]>({
     key: 'recommendedModelIds',
     name: 'Recommended Model IDs',
@@ -3987,7 +4002,7 @@ export const settingsMap = {
   EnableRapidReplyDefault: makeBooleanSetting({
     key: 'EnableRapidReplyDefault',
     name: 'Rapid Reply: On by default for users',
-    defaultValue: false,
+    defaultValue: true,
     description: 'When enabled, Rapid Reply is active for users who have never explicitly toggled it.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
@@ -8354,8 +8369,8 @@ export const settingsMap = {
     defaultValue: false,
     description:
       'When on, creating a data lake and connecting Google Drive or GitHub to one need paid standing: an active ' +
-      'paid subscription (an org seat included) or a credit purchase, or an organization on a paid plan for an ' +
-      'org lake. Admins and developers are exempt. Off by default.',
+      'paid subscription (an org seat included), a credit purchase, or a subscriber entitlement granted without ' +
+      'a subscription, or an organization on a paid plan for an org lake. Admins and developers are exempt. Off by default.',
     category: 'AI',
     group: API_SERVICE_GROUPS.DATA_LAKE_LIMITS.id,
     order: 2,

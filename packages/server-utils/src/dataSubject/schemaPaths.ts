@@ -4,7 +4,7 @@ type SchemaTypeWithSubschema = SchemaType & {
   schema?: Schema;
   options: { ref?: unknown; select?: unknown };
   /** The element type of a primitive array (`[{ type: String, ref: 'User' }]`). */
-  caster?: { options?: { ref?: unknown } };
+  embeddedSchemaType?: { options?: { ref?: unknown } };
 };
 
 /**
@@ -28,7 +28,7 @@ export function listSchemaLeaves(schema: Schema, prefix = ''): SchemaLeaf[] {
       leaves.push(...listSchemaLeaves(schemaType.schema, `${fullPath}.`));
       return;
     }
-    const ref = schemaType.options.ref ?? schemaType.caster?.options?.ref;
+    const ref = schemaType.options.ref ?? schemaType.embeddedSchemaType?.options?.ref;
     leaves.push({
       path: fullPath,
       refsUser: ref === 'User',

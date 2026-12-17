@@ -17,6 +17,8 @@ export function sessionArtifacts(messages: readonly ChatMessage[]): SessionArtif
   let order = 0;
   for (const message of messages) {
     for (const artifact of message.artifacts ?? []) {
+      // A synced web reply's artifact still being written has no body yet; the last finished one stays.
+      if (artifact.writing) continue;
       const key = artifact.identifier || artifact.id;
       latest.delete(key);
       latest.set(key, { key, artifact, updatedAt: message.createdAt, order: order++ });

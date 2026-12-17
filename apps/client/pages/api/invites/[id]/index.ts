@@ -59,6 +59,9 @@ const handler = baseApi()
       if (access === 'revoked') {
         return res.status(410).json({ message: 'Invite has been revoked', revoked: true });
       }
+      if (access === 'exhausted') {
+        return res.status(410).json({ message: 'Invite has no remaining uses', exhausted: true });
+      }
       if (access !== 'allowed') {
         return res.status(404).json({ message: 'Invite Not Found' });
       }

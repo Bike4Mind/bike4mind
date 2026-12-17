@@ -6,7 +6,12 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { buildArtifactPublishWiring, unpublishArtifactSource } from '@client/app/utils/publishApi';
+import {
+  buildArtifactPublishWiring,
+  deletePublishedArtifact,
+  unpublishArtifactSource,
+  type ManagedArtifact,
+} from '@client/app/utils/publishApi';
 import { ArtifactDeleteDialog } from './ArtifactDeleteDialog';
 import { ArtifactRenameDialog } from './ArtifactRenameDialog';
 import { ArtifactUnpublishDialog } from './ArtifactUnpublishDialog';
@@ -14,6 +19,7 @@ import {
   ArtifactManageAccessModal,
   apiErrorMessage,
   useInvalidateArtifactLiveState,
+  type ArtifactPageModalTarget,
 } from './ArtifactManageAccessModal';
 import { downloadArtifactFile } from './artifactLibraryFormat';
 import { openInNewTab } from '@client/app/utils/externalLinks';
@@ -33,6 +39,7 @@ export type ArtifactActionTarget = {
 type PendingDialog =
   | { kind: 'delete'; target: ArtifactActionTarget }
   | { kind: 'unpublish'; target: ArtifactActionTarget }
+  | { kind: 'unpublishPage'; page: ManagedArtifact }
   | { kind: 'rename'; target: ArtifactActionTarget }
   | null;
 
@@ -54,8 +61,9 @@ export type UseArtifactActionsOptions = {
 
 /**
  * Every action on a library artifact, shared by the /artifacts list and the /artifacts/$id page:
- * publish (the existing PublishShareModal), manage access, copy and open the live link, unpublish,
- * rename, download and delete. Render `dialogs` once; the handlers open them.
+ * publish (the existing PublishShareModal), manage access, page settings, copy and open the live
+ * link, unpublish, rename, download and delete, plus the page-row variants for live pages that have
+ * no artifact (published replies, files and orphaned pages). Render `dialogs` once; the handlers open them.
  */
 export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}) {
   const queryClient = useQueryClient();
@@ -67,7 +75,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
   const { publishAndShare, modal: publishShareModal } = usePublishShare();
   const [dialog, setDialog] = useState<PendingDialog>(null);
-  const [manageAccessId, setManageAccessId] = useState<string | null>(null);
+  const [pageModal, setPageModal] = useState<ArtifactPageModalTarget | null>(null);
   const publishingRef = useRef(false);
 
   const refreshArtifact = useCallback(
@@ -156,6 +164,17 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
     onSettled: (_data, _err, target) => void refreshArtifact(target.id),
   });
 
+  // A page row has no artifact behind it, so only that one page goes down.
+  const unpublishPageMutation = useMutation({
+    mutationFn: (page: ManagedArtifact) => deletePublishedArtifact(page.publicId),
+    onSuccess: () => {
+      toast.success('Unpublished. The live link no longer works.');
+      setDialog(null);
+    },
+    onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not unpublish')),
+    onSettled: () => void invalidateLiveState(null),
+  });
+
   const deleteMutation = useMutation({
     mutationFn: ({ target, unpublish }: { target: ArtifactActionTarget; unpublish: boolean }) =>
       api.delete(`/api/artifacts/${encodeURIComponent(target.id)}`, { data: { unpublish } }),
@@ -191,35 +210,63 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
     onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not rename this artifact')),
   });
 
+  // isPending reaches the confirm button a render late, so a double-click would send the request twice;
+  // the second one then fails (404 on delete and unpublish) and toasts an error for an action that worked.
+  const confirmingRef = useRef(false);
+  const confirmOnce = (run: () => Promise<unknown>) => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    // Each mutation's onError already toasts the failure.
+    run()
+      .catch(() => undefined)
+      .finally(() => {
+        confirmingRef.current = false;
+      });
+  };
+
   const closeDialog = () => setDialog(null);
+  const deleteTarget = dialog?.kind === 'delete' ? dialog.target : null;
+  const renameTarget = dialog?.kind === 'rename' ? dialog.target : null;
 
   const dialogs = (
     <>
       {publishShareModal}
-      <ArtifactManageAccessModal artifactId={manageAccessId} onClose={() => setManageAccessId(null)} />
+      <ArtifactManageAccessModal target={pageModal} onClose={() => setPageModal(null)} />
       <ArtifactDeleteDialog
         open={dialog?.kind === 'delete'}
-        title={displayTitle(dialog?.target.title)}
-        versionCount={dialog?.target.versionCount ?? 1}
-        liveViewCount={dialog?.target.live ? dialog.target.live.viewCount : null}
-        liveCount={dialog?.target.live?.liveCount}
+        title={displayTitle(deleteTarget?.title)}
+        versionCount={deleteTarget?.versionCount ?? 1}
+        liveViewCount={deleteTarget?.live ? deleteTarget.live.viewCount : null}
+        liveCount={deleteTarget?.live?.liveCount}
         pending={deleteMutation.isPending}
         onCancel={closeDialog}
-        onConfirm={({ unpublish }) => dialog && deleteMutation.mutate({ target: dialog.target, unpublish })}
+        onConfirm={({ unpublish }) =>
+          deleteTarget && confirmOnce(() => deleteMutation.mutateAsync({ target: deleteTarget, unpublish }))
+        }
       />
       <ArtifactUnpublishDialog
-        open={dialog?.kind === 'unpublish'}
-        title={displayTitle(dialog?.target.title)}
-        pending={unpublishMutation.isPending}
+        open={dialog?.kind === 'unpublish' || dialog?.kind === 'unpublishPage'}
+        title={displayTitle(dialog?.kind === 'unpublishPage' ? dialog.page.title : dialog?.target.title)}
+        hasArtifact={dialog?.kind !== 'unpublishPage'}
+        pending={unpublishMutation.isPending || unpublishPageMutation.isPending}
         onCancel={closeDialog}
-        onConfirm={() => dialog && unpublishMutation.mutate(dialog.target)}
+        onConfirm={() => {
+          if (dialog?.kind === 'unpublish') {
+            const { target } = dialog;
+            confirmOnce(() => unpublishMutation.mutateAsync(target));
+          }
+          if (dialog?.kind === 'unpublishPage') {
+            const { page } = dialog;
+            confirmOnce(() => unpublishPageMutation.mutateAsync(page));
+          }
+        }}
       />
       <ArtifactRenameDialog
         open={dialog?.kind === 'rename'}
-        currentTitle={dialog?.target.title ?? ''}
+        currentTitle={renameTarget?.title ?? ''}
         pending={renameMutation.isPending}
         onCancel={closeDialog}
-        onSave={title => dialog && renameMutation.mutate({ target: dialog.target, title })}
+        onSave={title => renameTarget && confirmOnce(() => renameMutation.mutateAsync({ target: renameTarget, title }))}
       />
     </>
   );
@@ -229,7 +276,13 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
     copyLiveLink,
     openLivePage,
     download,
-    manageAccess: (target: ArtifactActionTarget) => setManageAccessId(target.id),
+    manageAccess: (target: ArtifactActionTarget) =>
+      setPageModal({ kind: 'artifact', artifactId: target.id, mode: 'access' }),
+    pageSettings: (target: ArtifactActionTarget) =>
+      setPageModal({ kind: 'artifact', artifactId: target.id, mode: 'settings' }),
+    managePageAccess: (page: ManagedArtifact) => setPageModal({ kind: 'page', page, mode: 'access' }),
+    openPageSettings: (page: ManagedArtifact) => setPageModal({ kind: 'page', page, mode: 'settings' }),
+    requestUnpublishPage: (page: ManagedArtifact) => setDialog({ kind: 'unpublishPage', page }),
     requestUnpublish: (target: ArtifactActionTarget) => setDialog({ kind: 'unpublish', target }),
     requestDelete: (target: ArtifactActionTarget) => setDialog({ kind: 'delete', target }),
     requestRename: (target: ArtifactActionTarget) => setDialog({ kind: 'rename', target }),

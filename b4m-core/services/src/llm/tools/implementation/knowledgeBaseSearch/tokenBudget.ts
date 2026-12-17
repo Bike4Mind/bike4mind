@@ -101,8 +101,9 @@ export async function boundPassagesByTokenBudget(
   if (opts.tokenBudget <= 0 || results.length === 0) return boundTo(opts.maxPassages);
 
   // Price only what could ever be served (up to maxPassages) - the walk below never looks past
-  // that ceiling either, so pricing the rest is pure waste: up to 3 searches/turn, each capable of
-  // 10 candidates when a budget widens topK, but a model-supplied max_results narrows the ceiling.
+  // that ceiling either, so pricing the rest is pure waste: 3 searches/turn by default (up to the
+  // session limit of 10), each capable of 10 candidates when a budget widens topK, but a
+  // model-supplied max_results narrows the ceiling.
   const candidates = results.slice(0, Math.max(opts.maxPassages, 0));
 
   let costs: number[];

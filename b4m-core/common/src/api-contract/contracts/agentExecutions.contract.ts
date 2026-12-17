@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
@@ -8,7 +9,23 @@ import {
 } from '../../schemas/agentExecution';
 import { BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION } from '../../schemas/billingOrganization';
 import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema } from '../../schemas/chat';
-import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, ORG_TOOL_NOT_ALLOWED_ERROR_CODE } from '../../apiErrorCodes';
+import { NeedsConfirmationResponseSchema } from '../../schemas/mcpConfirmations';
+import {
+  ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+  BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
+  ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+} from '../../apiErrorCodes';
+
+const AgentExecutionStartForbiddenErrorSchema = BillingOrganizationForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([
+      ...BillingOrganizationForbiddenErrorSchema.shape.errorCode.unwrap().options,
+      ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+    ])
+    .optional(),
+  trustReason: z.enum(['email_unverified', 'not_yet_trusted', 'paid_standing_required']).optional(),
+  trustedAfter: z.iso.datetime().optional(),
+});
 
 /**
  * Contracts for the agent-executor (ReAct) pipeline over REST.
@@ -40,7 +57,9 @@ export const startAgentExecutionContract = defineEndpoint({
     'reply is also written to the session as a normal chat message, so it appears in history. ' +
     'Naming a tool in `tools` also PRE-APPROVES it for the run: there is no interactive client to ' +
     'answer a permission prompt, so a run that calls an approval-gated tool you did not name fails ' +
-    'with that tool named in `error` rather than hanging. Authenticate with an API key ' +
+    'with that tool named in `error` rather than hanging. An MCP key never gets outbound tools on its own: they ' +
+    'are denied (a call fails the run, naming the tool) unless named in `tools` and approved by the key owner, ' +
+    'and its run gets no user MCP servers, connectors or agent delegation. Authenticate with an API key ' +
     '(`b4m_live_`) or a JWT.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
@@ -52,8 +71,12 @@ export const startAgentExecutionContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     202: {
-      description: 'Run accepted and dispatched. Poll `tracking_info.poll_url` for status and the answer.',
-      schema: AgentExecutionAckSchema,
+      description:
+        'Run accepted and dispatched: poll `tracking_info.poll_url` for status and the answer. Or, for an MCP key ' +
+        'that named outbound `tools` (`web_search`, `web_fetch`, `deep_research`, `blog_*`), `status: ' +
+        'needs_confirmation`: nothing started yet. The run starts with those tools only once the key owner approves ' +
+        'it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}`, whose `result.execution_id` names the run.',
+      schema: AgentExecutionAckSchema.or(NeedsConfirmationResponseSchema),
     },
     400: {
       description: `No usable default chat model is configured and none was supplied. ${BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION}`,
@@ -65,8 +88,10 @@ export const startAgentExecutionContract = defineEndpoint({
         '`session_file_ids` without the `files:read` scope, or an organization-billed API key ' +
         `names any organization but its own (\`errorCode: ${BILLING_ORGANIZATION_MISMATCH_ERROR_CODE}\`), ` +
         'or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed ' +
-        `organization does not allow (\`errorCode: ${ORG_TOOL_NOT_ALLOWED_ERROR_CODE}\`).`,
-      schema: BillingOrganizationForbiddenErrorSchema,
+        `organization does not allow (\`errorCode: ${ORG_TOOL_NOT_ALLOWED_ERROR_CODE}\`), or an MCP key named ` +
+        '`delegate_to_agent`, or a media tool without `ai:generate`, or a connector named an outbound tool, ' +
+        'or the account does not meet the outbound-action trust requirements.',
+      schema: AgentExecutionStartForbiddenErrorSchema,
     },
     404: {
       description:
@@ -84,8 +109,13 @@ export const startAgentExecutionContract = defineEndpoint({
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
     502: {
-      description: 'The executor could not be dispatched. The run did not start, so a retry is safe.',
-      schema: ApiErrorSchema,
+      description:
+        'The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before ' +
+        'starting another run.',
+      schema: ApiErrorSchema.extend({
+        dispatch_unconfirmed: z.literal(true).optional(),
+        execution_id: z.string().optional(),
+      }),
     },
   },
   codeSample: {

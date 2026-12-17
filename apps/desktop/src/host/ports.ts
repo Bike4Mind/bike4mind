@@ -104,6 +104,7 @@ export type HostCollaborators = Pick<
   | 'capabilities'
   | 'media'
   | 'videoJobs'
+  | 'directModes'
   | 'sidebarSections'
   | 'mcp'
   | 'history'

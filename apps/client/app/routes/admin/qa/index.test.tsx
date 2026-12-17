@@ -106,6 +106,32 @@ describe('QaStatusPage', () => {
     expect(failingDots()).toHaveLength(4);
   });
 
+  const listed = (id: string, hour: number) => ({
+    id,
+    product: 'product-a',
+    suite: 'Core',
+    env: 'staging',
+    branch: 'main',
+    trigger: 'Run via Deployer',
+    source: 'ci',
+    status: 'failed' as const,
+    startedAt: local(28, hour),
+    durationMs: 60_000,
+    counts: { passed: 1, failed: 1, skipped: 0, notStarted: 0, ran: 2, total: 2 },
+  });
+
+  it('takes day totals from the first loaded page only', () => {
+    const dayTotals = [{ day: '2026-09-28', runs: 40, failed: 0, suites: [{ suite: 'Core', runs: 40, failed: 0 }] }];
+    useQaRuns.mockReturnValue({
+      data: { pages: [{ runs: [listed('r1', 9)], dayTotals }, { runs: [listed('r2', 8)] }] },
+      isError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+    });
+    render(<QaStatusPage />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-day-run-count')).toHaveTextContent(/^40 runs$/);
+  });
+
   it('opens a run with the current filters so Back to status can restore them', () => {
     search = { product: 'product-a', env: 'staging', from: '2026-12-10', to: '2026-12-13' };
     const tile = {

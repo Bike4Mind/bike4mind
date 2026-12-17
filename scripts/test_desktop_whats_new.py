@@ -30,10 +30,11 @@ class UserEntryTest(unittest.TestCase):
                          {'category': 'new', 'text': 'Add dark mode.'})
         self.assertEqual(user_entry('fix(desktop): Repair window.')['text'], 'Repair window.')
 
-    def test_drops_other_scopes_and_missing_scope(self):
-        for subject in ('feat(billing): invoices', 'fix(web): thing', 'feat: shared change'):
+    def test_keeps_other_scopes_and_missing_scope(self):
+        for subject, category in (('feat(artifacts): modern visual refresh (#10459)', 'new'),
+                                  ('fix(web): thing', 'fixed'), ('feat: shared change', 'new')):
             with self.subTest(subject=subject):
-                self.assertIsNone(user_entry(subject))
+                self.assertEqual(user_entry(subject)['category'], category)
 
     def test_drops_non_user_types(self):
         for kind in ('refactor', 'test', 'ci', 'chore', 'docs', 'style', 'build', 'revert'):

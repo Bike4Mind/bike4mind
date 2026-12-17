@@ -49,7 +49,8 @@
 # --- Optional: expose the low-level completions API / CLI publicly -----------
 # By default the chatcompletion service (/api/ai/v1/completions, and the
 # session turns endpoint /api/v1/turns that B4M Desktop sends synced web chat
-# turns to) is NOT reachable from the internet - only the web app is. If you want the CLI or a
+# turns to) is not published directly - only the web app is. The web app forwards /api/v1/turns to the
+# service for the browser chat composer, and the service authenticates every request. If you want the CLI or a
 # third-party API client to reach your stack from outside, paste the block below
 # INSIDE the {$B4M_DOMAIN} site block above, before the catch-all
 # "handle { reverse_proxy app:3000 }", and change CHAT_COMPLETION_PUBLIC_URL to

@@ -1,6 +1,8 @@
 import { BrowserWindow, dialog, type IpcMain, type WebContents } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { ClaudeImportService, type ClaudeImportServiceDeps } from './ClaudeImportService';
+import { WebPartsResolver, type WebPartsDeps } from './webParts';
+import { isGeneratedKey } from './webReplyParts';
 
 type PickerDeps = Omit<ClaudeImportServiceDeps, 'pickPath'>;
 
@@ -63,4 +65,36 @@ export function registerClaudeImport(ipcMain: Pick<IpcMain, 'handle'>, deps: Pic
     service.watchWebChat(typeof sessionId === 'string' && sessionId ? sessionId : null)
   );
   return service;
+}
+
+/** Session and message ids: the store's own id alphabet plus the imported-id prefixes. */
+const WEB_PART_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
+
+function webPartArg(value: unknown): string | null {
+  return typeof value === 'string' && WEB_PART_ID.test(value) ? value : null;
+}
+
+/** The thread's channels for the files and media of mirrored web chats; see webParts.ts. */
+export function registerWebParts(ipcMain: Pick<IpcMain, 'handle'>, deps: WebPartsDeps): WebPartsResolver {
+  const resolver = new WebPartsResolver(deps);
+  ipcMain.handle(
+    IPC_CHANNELS.claudeImportResolveWebParts,
+    (_event, sessionId: unknown, messageId: unknown, retry: unknown) => {
+      const session = webPartArg(sessionId);
+      const message = webPartArg(messageId);
+      if (!session || !message) return { web: null, failed: [], offline: false };
+      return resolver.resolve(session, message, { retry: retry === true });
+    }
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.claudeImportOpenWebPart,
+    (_event, sessionId: unknown, messageId: unknown, ref: unknown) => {
+      const session = webPartArg(sessionId);
+      const message = webPartArg(messageId);
+      // A file id or a generated key; every file id is also a valid key.
+      const part = isGeneratedKey(ref) ? ref : null;
+      return session && message && part ? resolver.open(session, message, part) : false;
+    }
+  );
+  return resolver;
 }

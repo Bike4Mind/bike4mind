@@ -1,10 +1,12 @@
 import {
   DEFAULT_PROMPT_CACHE_TTL,
+  DEFAULT_TEXT_SIZE,
   IAdminSettings,
   IUserPreferences,
   redactSettingSecretsForBroadcast,
   type AdminSettingDoc,
   type PromptCacheTtl,
+  type TextSize,
 } from '@bike4mind/common';
 import { useShallow } from 'zustand/react/shallow';
 import { useQueryClient } from '@tanstack/react-query';
@@ -66,6 +68,8 @@ export interface UserSettings {
   desktopPromoDismissed: boolean;
   /** Prompt-cache lifetime for chats that have not picked their own. */
   promptCacheTtl: PromptCacheTtl;
+  /** Whole-UI text size percentage; applied by TextSizeSync. */
+  textSize: TextSize;
 }
 
 /** What a preference save reports back beyond the stored preferences. */
@@ -133,6 +137,7 @@ const defaultSettings: UserSettings = {
   showSplashCards: false,
   desktopPromoDismissed: false,
   promptCacheTtl: DEFAULT_PROMPT_CACHE_TTL,
+  textSize: DEFAULT_TEXT_SIZE,
 };
 
 // One id for every settings-write failure - preferences AND language - so a burst of failures
@@ -237,6 +242,7 @@ const SCALAR_PREF_KEYS = [
   'showSplashCards',
   'desktopPromoDismissed',
   'promptCacheTtl',
+  'textSize',
 ] as const;
 
 /** Apply server preferences on top of defaults. Non-null server values win. */

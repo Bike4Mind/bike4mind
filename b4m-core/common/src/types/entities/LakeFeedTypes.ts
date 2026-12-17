@@ -31,7 +31,7 @@ export interface LakeFeedRunFinishedItem {
   id: string;
   at: string;
   addedCount: number;
-  run?: IDataLakeResearchRunDocument;
+  run?: Omit<IDataLakeResearchRunDocument, 'apiKeyId'>;
 }
 
 export type LakeFeedItem = LakeFeedFileAddedItem | LakeFeedRunFinishedItem;

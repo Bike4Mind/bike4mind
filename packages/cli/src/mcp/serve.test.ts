@@ -1,9 +1,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, type McpServer } from '@modelcontextprotocol/server';
 import type { ConfigStore } from '../storage/ConfigStore';
 import { ApiEndpointUnconfiguredError } from '../utils/apiUrl';
 import { B4mApiClient } from './b4mApiClient';
@@ -14,6 +13,7 @@ import {
   createHttpHandler,
   handleMcpServeCommand,
   isAuthorized,
+  MAX_BODY_BYTES,
   resolveHttpSurface,
   resolveHttpToken,
 } from './serve';
@@ -47,7 +47,6 @@ describe('buildServeStdioServer', () => {
       stderr.push(String(chunk));
       return true;
     });
-    vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('offline'));
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockRejectedValue(new Error('offline'));
     stubCaller({ isAdmin: false });
   });
@@ -250,5 +249,71 @@ describe('HTTP handler', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { result?: { serverInfo?: unknown } };
     expect(body.result?.serverInfo).toBeDefined();
+  });
+
+  it.each(['GET', 'DELETE'])('answers an authorized %s with 405 instead of opening a stream', async method => {
+    // A v1 client opens this GET after every initialize; an endless SSE stream would hang it and leak the server.
+    const res = await fetch(await start(), {
+      method,
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${TOKEN}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST');
+    await res.text();
+  });
+
+  it('answers a body over the cap with 413', async () => {
+    const res = await post(await start(), `Bearer ${TOKEN}`, { ...initialize, pad: 'x'.repeat(MAX_BODY_BYTES) });
+    expect(res.status).toBe(413);
+    // The transport also 413s at this size (with -32000), so pin the bridge's own envelope.
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32600, message: 'Request body too large' },
+      id: null,
+    });
+  });
+
+  it('refuses a cross-origin browser post', async () => {
+    const url = await start();
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${TOKEN}`,
+        Origin: 'http://evil.example',
+      },
+      body: JSON.stringify(initialize),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('refuses a Host header that is not the loopback origin', async () => {
+    const url = new URL(await start());
+    // fetch cannot override Host, so send this one raw.
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(
+        {
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname,
+          method: 'POST',
+          headers: {
+            Host: 'evil.example',
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            Authorization: `Bearer ${TOKEN}`,
+          },
+        },
+        res => {
+          res.resume();
+          resolve(res.statusCode);
+        }
+      );
+      req.on('error', reject);
+      req.end(JSON.stringify(initialize));
+    });
+    expect(status).toBe(403);
   });
 });

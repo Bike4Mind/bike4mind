@@ -171,6 +171,14 @@ describe('OrganizationBillingSection - seat editor', () => {
     return { user, input };
   };
 
+  // update-seats invoices increases immediately and gives no refund on decreases.
+  it('says when a seat change is billed', async () => {
+    await openSeatEditor();
+
+    expect(screen.getByText(/added seats are charged right away/i)).toBeTruthy();
+    expect(screen.getByText(/no refund for the current period/i)).toBeTruthy();
+  });
+
   it('accepts a typed seat count and prices it', async () => {
     const { user, input } = await openSeatEditor();
     await user.clear(input);

@@ -3,7 +3,7 @@ import { dlqAlarmTopic } from './dlqAlarms';
 import { messageFilterPattern } from './logMessageFilterPattern';
 import { fabFileVectorizeQueueSubscription } from './queues';
 
-if (isMonitoredStage($app.stage, ['dev', 'production'], process.env.ENABLE_MONITORING)) {
+if (isMonitoredStage($app.stage, ['production'], process.env.ENABLE_MONITORING)) {
   if (!dlqAlarmTopic) throw new Error('embedding billing check alarm requires dlqAlarmTopic');
 
   const logGroupName = fabFileVectorizeQueueSubscription.nodes.function

@@ -721,6 +721,7 @@ describe('scanShell', () => {
           always: 'git status *',
           coverable: true,
           words: 'git -C sub status -s',
+          gitFolder: '/Users/tester/proj/sub',
           readOnly: true,
         },
       ]);

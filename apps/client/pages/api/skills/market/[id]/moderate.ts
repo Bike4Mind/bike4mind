@@ -58,7 +58,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
         },
         $unset: { activeSlot: 1 },
       },
-      { new: false }
+      { returnDocument: 'before' }
     );
     if (!res1) throw new ConflictError('This listing is already delisted or withdrawn');
     await SkillListingVersion.updateMany(

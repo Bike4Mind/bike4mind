@@ -6,6 +6,7 @@ import { IOrganizationDocument } from './OrganizationTypes';
 import { ICounters } from './CounterTypes';
 import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
+import type { TextSize } from '../../textSize';
 import { IMementoDocument } from './MementoTypes';
 import {
   ICreditHolder,
@@ -270,6 +271,8 @@ export interface IUserPreferences {
   desktopPromoDismissed?: boolean;
   /** Prompt-cache lifetime for web chats that haven't picked their own, on models that support both. Default: '5m'. */
   promptCacheTtl?: '5m' | '1h';
+  /** Whole-UI text size percentage, one of TEXT_SIZES (textSize.ts). Default: 100. */
+  textSize?: TextSize;
   /** Per-category push opt-outs for first-party native clients; a missing key means on (see isPushCategoryEnabled). */
   pushNotifications?: PushNotificationPreferences;
   /**
@@ -1197,6 +1200,18 @@ export interface IAuthProviders {
 
 export interface IUserDocument extends IUser, IMongoDocument {}
 
+/** The fields findPendingRiskReviews projects. */
+export type PendingRiskReviewUser = Pick<
+  IUserDocument,
+  'id' | 'email' | 'username' | 'createdAt' | 'riskScore' | 'signupGrant' | 'signupGrantAssessment'
+>;
+
+/** The fields findRiskAutoApprovals projects. */
+export type RiskAutoApprovalUser = Pick<
+  IUserDocument,
+  'id' | 'email' | 'username' | 'riskScore' | 'riskReviewAutoApproval'
+>;
+
 export const SIGNUP_INVITE_SOURCES = ['referral', 'organization'] as const;
 export type SignupInviteSource = (typeof SIGNUP_INVITE_SOURCES)[number];
 
@@ -1338,6 +1353,8 @@ export interface IUserRepository
   >;
   /** Active (non-soft-deleted), emailed users among `ids` - for a notification addressee resolver. */
   findActiveEmailsByIds: (ids: string[]) => Promise<Array<{ id: string; email: string }>>;
+  /** Platform admins with a deliverable address, system users excluded. */
+  findActiveAdminEmails?: (limit: number) => Promise<Array<{ id: string; email: string }>>;
   /**
    * Users among `ids` a digest email may go to: not soft-deleted, no pending account deletion, a
    * verified address. Carries the fields the entitlement and lake-access reads need, so the caller
@@ -1436,7 +1453,7 @@ export interface IUserRepository
    */
   countSignupsOnEmailHost: (host: string, from: Date, to: Date) => Promise<{ total: number; banned: number }>;
   /** Unbanned users whose risk review is pending, highest score first, at most `limit`. */
-  findPendingRiskReviews: (limit: number) => Promise<IUserDocument[]>;
+  findPendingRiskReviews: (limit: number) => Promise<PendingRiskReviewUser[]>;
   /** Count of the users findPendingRiskReviews would return; `options.limit` stops counting there. */
   countPendingRiskReviews: (options?: { limit?: number }) => Promise<number>;
   /**
@@ -1466,7 +1483,7 @@ export interface IUserRepository
    */
   reopenRiskAutoApproval: (userId: string, policy: SignupRiskAutoApprovalPolicy) => Promise<boolean>;
   /** Users still approved by an automatic approval decided at or after `since`, newest first. */
-  findRiskAutoApprovals: (options: { since: Date; limit: number }) => Promise<IUserDocument[]>;
+  findRiskAutoApprovals: (options: { since: Date; limit: number }) => Promise<RiskAutoApprovalUser[]>;
   /**
    * Mark an evidence refresh queued, only if none is pending or the pending one is older than
    * `staleBefore` (its message was lost). True when this call claimed it and should enqueue.

@@ -9,9 +9,10 @@ import OrgDomainsTab from './OrgDomainsTab';
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
-const api = vi.hoisted(() => ({ fetchClaims: vi.fn(), update: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchClaims: vi.fn(), fetchInherited: vi.fn(), update: vi.fn() }));
 vi.mock('@client/app/utils/spaceDomainAPICalls', () => ({
   fetchSpaceDomainClaims: api.fetchClaims,
+  fetchSpaceDomainInheritedFrom: api.fetchInherited,
   addSpaceDomainClaim: vi.fn(),
   verifySpaceDomainClaim: vi.fn(),
   updateSpaceDomainClaimPolicy: api.update,
@@ -49,6 +50,7 @@ const renderTab = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   api.fetchClaims.mockResolvedValue([VERIFIED]);
+  api.fetchInherited.mockResolvedValue(null);
 });
 
 describe('OrgDomainsTab as a Space domain tab', () => {
@@ -57,6 +59,20 @@ describe('OrgDomainsTab as a Space domain tab', () => {
     expect(await screen.findByTestId('space-domains-row')).toHaveTextContent('b.com');
     expect(api.fetchClaims).toHaveBeenCalledWith('sp1');
     expect(screen.queryByTestId('org-domains-row')).not.toBeInTheDocument();
+  });
+
+  it('notes that domain join also comes from the parent organization, without naming domains', async () => {
+    api.fetchInherited.mockResolvedValue({ organizationName: 'Acme Org' });
+    renderTab();
+    expect(await screen.findByTestId('space-domains-inherited-note')).toHaveTextContent(
+      'Domain join also comes from Acme Org.'
+    );
+  });
+
+  it('shows no inherited note when nothing is inherited', async () => {
+    renderTab();
+    await screen.findByTestId('space-domains-row');
+    expect(screen.queryByTestId('space-domains-inherited-note')).not.toBeInTheDocument();
   });
 
   it('never offers auto-join, only off and suggest', async () => {

@@ -484,7 +484,7 @@ describe('GET /api/invites/[id] - Space preview', () => {
   it.each([
     ['revoked', { ...spaceLink, revokedAt: new Date().toISOString(), remaining: 0 }, 410],
     ['expired', { ...spaceLink, expiresAt: new Date(Date.now() - 60_000).toISOString() }, 410],
-    ['exhausted', { ...spaceLink, remaining: 0 }, 404],
+    ['exhausted', { ...spaceLink, remaining: 0 }, 410],
     ['unknown', null, 404],
   ])('reveals no Space details for a %s link', async (_label, invite, status) => {
     resolveRedeemableInvite.mockResolvedValue(invite);
@@ -494,6 +494,14 @@ describe('GET /api/invites/[id] - Space preview', () => {
     expect(getSpaceInvitePreview).not.toHaveBeenCalled();
     expect(getInviteDetails).not.toHaveBeenCalled();
     expect(res._getData()).not.toContain('Guild');
+  });
+
+  it('marks a used-up link as exhausted so the client can show the used-up screen', async () => {
+    resolveRedeemableInvite.mockResolvedValue({ ...spaceLink, remaining: 0 });
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(410);
+    expect(res._getJSONData()).toMatchObject({ exhausted: true });
   });
 
   it('adds the preview for a named invite the caller has not yet answered', async () => {

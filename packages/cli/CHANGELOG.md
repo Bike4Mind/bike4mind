@@ -1,5 +1,33 @@
 # @bike4mind/cli
 
+## 5.9.0
+
+### Minor Changes
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+### Patch Changes
+
+- [#10564](https://github.com/Bike4Mind/bike4mind/pull/10564) [`a483340`](https://github.com/Bike4Mind/bike4mind/commit/a48334065f14db7ae20208bda5484e944f823c09) Thanks [@onoya](https://github.com/onoya)! - refuse commands when no sandbox runtime exists and unsandboxed commands are off
+
+- [#10568](https://github.com/Bike4Mind/bike4mind/pull/10568) [`1dc753d`](https://github.com/Bike4Mind/bike4mind/commit/1dc753d695effcfa5ceb623072f190bcbc2a02ed) Thanks [@onoya](https://github.com/onoya)! - limit auto-accept to file edits and refuse disabled tools in every mode
+
+- [#10569](https://github.com/Bike4Mind/bike4mind/pull/10569) [`85b521f`](https://github.com/Bike4Mind/bike4mind/commit/85b521ff8bfe33fa93726c41f2827143c5adbba5) Thanks [@juicewaa](https://github.com/juicewaa)! - let a subagent with no model inherit the session's model
+
+- [#10571](https://github.com/Bike4Mind/bike4mind/pull/10571) [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb) Thanks [@maconard](https://github.com/maconard)! - upgrade mongoose to 9.13 and the mongodb driver to 7.9
+
+## 5.8.2
+
+### Patch Changes
+
+- [#10443](https://github.com/Bike4Mind/bike4mind/pull/10443) [`276a806`](https://github.com/Bike4Mind/bike4mind/commit/276a8064ab137d8c9477fab1abe0f90de5e5a210) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - route-specific tools now come from the server tool manifest
+
+## 5.8.1
+
+### Patch Changes
+
+- [#10412](https://github.com/Bike4Mind/bike4mind/pull/10412) [`558c5b6`](https://github.com/Bike4Mind/bike4mind/commit/558c5b657db9ec75d7a01f3b49c3b292f43a4b81) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - move Firecrawl to its v2 API and fix error attribution
+
 ## 5.8.0
 
 ### Minor Changes

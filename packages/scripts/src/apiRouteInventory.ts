@@ -451,6 +451,11 @@ export function analyzeRouteSource(
       } else if (callee.text === 'nextRouteForContract') {
         usesRouter = true;
         contracted = true;
+      } else if (callee.text === 'createChatTurnRoute') {
+        // Wraps nextRouteForContract(chatContract).post(...) in server/chatCompletion/turns/chatTurnRoute.ts.
+        usesRouter = true;
+        contracted = true;
+        methods.add('POST');
       } else if (callee.text === 'dispatchByMethod') {
         dispatchedMethods(node).forEach(method => methods.add(method));
       }

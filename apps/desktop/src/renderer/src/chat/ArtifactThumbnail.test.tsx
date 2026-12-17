@@ -52,4 +52,26 @@ describe('ArtifactThumbnail', () => {
       act(() => root.unmount());
     }
   });
+
+  it('shows the given fallback, never source text, for a diagram that cannot render and a type it cannot draw', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const fallback = <span data-testid="thumb-fallback">A</span>;
+    renderMermaidDiagram.mockResolvedValueOnce({ ok: false, reason: 'invalid' });
+
+    try {
+      await act(async () =>
+        root.render(<ArtifactThumbnail artifact={diagram('not a diagram')} mode="light" fallback={fallback} />)
+      );
+      expect(host.querySelector('[data-testid="thumb-fallback"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="artifact-library-thumb-source"]')).toBeNull();
+
+      const code = { id: 'c', type: 'react', title: 'C', content: '<html><body style="margin:0"></body></html>' };
+      await act(async () => root.render(<ArtifactThumbnail artifact={code} mode="light" fallback={fallback} />));
+      expect(host.querySelector('[data-testid="thumb-fallback"]')).not.toBeNull();
+      expect(host.textContent).not.toContain('<html>');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });

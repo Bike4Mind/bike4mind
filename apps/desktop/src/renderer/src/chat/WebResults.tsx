@@ -3,6 +3,7 @@ import Link from '@mui/joy/Link';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { ChatToolCall } from '@shared/chat';
+import { isWebToolCallId } from '@shared/claudeImport';
 import { WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME, isWebUrl, parseWebSearchResults } from '@shared/webSearch';
 import { SYSTEM_BROWSER_HINT, routePrLink, type BuiltInBrowserOpener } from './prLinks';
 
@@ -45,7 +46,9 @@ export function WebResultCount({ call }: { call: ChatToolCall }) {
   // A label with no results is how the tool says no search happened ("not configured", budget
   // spent); a count would contradict it. A reused search is labelled too, and does have results.
   if (call.name !== WEB_SEARCH_TOOL_NAME || call.status !== 'done' || !call.preview) return null;
-  if (call.label && hits.length === 0) return null;
+  // A web chat's search step carries the server's own result text, which may not list its hits in
+  // the shape this app's parser reads; no count beats a wrong "0 results".
+  if ((call.label || isWebToolCallId(call.id)) && hits.length === 0) return null;
   return (
     <Typography level="body-sm" textColor="text.tertiary" sx={{ flex: '0 0 auto' }} data-testid="chat-tool-row-count">
       {hits.length === 1 ? '1 result' : `${hits.length} results`}

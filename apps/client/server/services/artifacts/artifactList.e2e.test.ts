@@ -8,12 +8,14 @@ import {
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { Artifact, artifactRepository, Project, PublishedArtifact, Session } from '@bike4mind/database';
 import { artifactService } from '@bike4mind/services';
+import { utcDayKey, type ArtifactListPageRow } from '@bike4mind/common';
 
 vi.mock('../publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: vi.fn(async (publicId: string) => `https://thumbs.test/${publicId}`),
 }));
 
 import { artifactLiveStateReader, artifactSourceReader } from './artifactListReaders';
+import { artifactLibraryQuery } from './artifactLibraryQuery';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -41,6 +43,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all([
     Artifact.deleteMany({}),
     PublishedArtifact.deleteMany({}),
@@ -91,6 +94,7 @@ const list = (params: Record<string, unknown> = {}, userId = OWNER) =>
       db: { artifacts: artifactRepository as unknown as Parameters<typeof artifactService.list>[2]['db']['artifacts'] },
       liveState: artifactLiveStateReader,
       sources: artifactSourceReader,
+      library: artifactLibraryQuery,
     }
   );
 
@@ -128,6 +132,35 @@ describe('artifact list - database sort and paging', () => {
     ]);
 
     expect(ids(await list({ sortBy, sortOrder }))).toEqual(expected);
+  });
+
+  it.each([
+    ['asc', ['add', 'counter', 'gear', 'user']],
+    ['desc', ['user', 'gear', 'counter', 'add']],
+  ])('sorts titles case-insensitively %s and pages through them', async (sortOrder, expected) => {
+    await seedArtifacts([
+      seedArtifact('user', { title: 'User Login' }),
+      seedArtifact('add', { title: 'add' }),
+      seedArtifact('counter', { title: 'Counter Component' }),
+      seedArtifact('gear', { title: 'gear_ratio' }),
+    ]);
+
+    expect(ids(await list({ sortBy: 'title', sortOrder }))).toEqual(expected);
+
+    const paged = [...ids(await list({ sortBy: 'title', sortOrder, limit: 2 }))];
+    paged.push(...ids(await list({ sortBy: 'title', sortOrder, limit: 2, offset: 2 })));
+    expect(paged).toEqual(expected);
+  });
+
+  it('sorts a text search by title case-insensitively', async () => {
+    await seedArtifacts([
+      seedArtifact('s', { title: 'Sales chart' }),
+      seedArtifact('w', { title: 'weather chart' }),
+      seedArtifact('a', { title: 'Alpha chart' }),
+      seedArtifact('n', { title: 'Meeting notes' }),
+    ]);
+
+    expect(ids(await list({ search: 'chart', sortBy: 'title', sortOrder: 'asc' }))).toEqual(['a', 's', 'w']);
   });
 
   it('returns an empty page past the end', async () => {
@@ -190,6 +223,46 @@ describe('artifact list - live state', () => {
     });
     expect(JSON.stringify(result)).not.toContain('secret-hash');
     expect(JSON.stringify(result)).not.toContain('passphraseHash');
+  });
+
+  it('carries the 7-day view trend and last view of the newest live page, on artifact and page rows', async () => {
+    // Pin to midday UTC so a run that crosses midnight cannot move the expected day keys.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`));
+    const daysAgo = (n: number) => utcDayKey(new Date(Date.now() - n * 86_400_000));
+    const lastViewedAt = new Date(Date.now() - 3_600_000);
+    const dailyViews = [
+      { day: daysAgo(9), count: 50 },
+      { day: daysAgo(6), count: 2 },
+      { day: daysAgo(1), count: 4 },
+      { day: daysAgo(0), count: 1 },
+    ];
+    await seedArtifacts([seedArtifact('published'), seedArtifact('draft')]);
+    await publish('published', { dailyViews, lastViewedAt });
+    await publish('', { title: 'reply', source: { kind: 'reply', sessionId: 's1', messageId: 'm1' }, dailyViews });
+
+    for (const params of [{}, { includePages: true }, { includePages: true, liveStatus: 'live' }]) {
+      const result = await list(params);
+      const byTitle = Object.fromEntries(result.artifacts.map(row => [row.title, row]));
+
+      expect(byTitle.published.live).toMatchObject({
+        viewsLast7Days: [2, 0, 0, 0, 0, 4, 1],
+        lastViewedAt: lastViewedAt.toISOString(),
+      });
+      if (params.includePages) {
+        expect(byTitle.reply.live).toMatchObject({ viewsLast7Days: [2, 0, 0, 0, 0, 4, 1], lastViewedAt: null });
+      }
+      expect(JSON.stringify(result)).not.toContain('dailyViews');
+    }
+  });
+
+  it('zero-fills the trend of a page with no recorded views', async () => {
+    await seedArtifacts([seedArtifact('quiet')]);
+    await publish('quiet');
+
+    const result = await list();
+
+    expect(result.artifacts[0].live).toMatchObject({ viewsLast7Days: [0, 0, 0, 0, 0, 0, 0], lastViewedAt: null });
   });
 
   it('does not treat a deleted page, a page another user owns, or a page in an org the owner left as live', async () => {
@@ -277,6 +350,7 @@ describe('artifact list - live and access filters with facets', () => {
       live: 3,
       notPublished: 2,
       byAccess: { public: 1, organization: 0, project: 0, private: 1, passphrase: 1, domain: 1 },
+      byType: { html: 4, react: 1 },
     });
   });
 
@@ -359,5 +433,192 @@ describe('artifact list - source liveness', () => {
       'member-project': [true, 'shared'],
       'shared-notebook': [true, 'shared notes'],
     });
+  });
+});
+
+describe('artifact list - merged live pages (includePages)', () => {
+  const merged = (params: Record<string, unknown> = {}) => list({ includePages: true, ...params });
+
+  const publishReply = (title: string, over: Record<string, unknown> = {}) =>
+    publish('', { title, source: { kind: 'reply', sessionId: 'no-session', messageId: 'm1' }, ...over });
+
+  it('orders live rows first across a page boundary, page rows included', async () => {
+    // Not-published rows are the newest, so only the live-first key puts the live ones ahead.
+    await seedArtifacts([
+      ...Array.from({ length: 20 }, (_, i) => seedArtifact(`live-${i}`, { updatedAt: day(1) })),
+      ...Array.from({ length: 25 }, (_, i) => seedArtifact(`draft-${i}`, { updatedAt: day(20) })),
+    ]);
+    for (let i = 0; i < 20; i += 1) await publish(`live-${i}`);
+    for (let i = 0; i < 5; i += 1) await publishReply(`Reply ${i}`, { updatedAt: day(2) });
+
+    const first = await merged({ limit: 20 });
+    const second = await merged({ limit: 20, offset: 20 });
+    const third = await merged({ limit: 20, offset: 40 });
+
+    expect(first.pagination).toMatchObject({ total: 50, hasMore: true });
+    expect(first.artifacts.every(row => row.live !== null)).toBe(true);
+    // The reply pages are the newest live rows.
+    expect(first.artifacts.slice(0, 5).every(row => row.rowKind === 'page')).toBe(true);
+    expect(second.artifacts.slice(0, 5).every(row => row.live !== null)).toBe(true);
+    expect(second.artifacts.slice(5).every(row => row.live === null)).toBe(true);
+    expect(third.artifacts).toHaveLength(10);
+    expect(new Set([first, second, third].flatMap(ids)).size).toBe(50);
+  });
+
+  describe('which pages become rows', () => {
+    let notebookId: string;
+
+    beforeEach(async () => {
+      notebookId = String(new mongoose.Types.ObjectId());
+      await Session.collection.insertOne({
+        _id: new mongoose.Types.ObjectId(notebookId),
+        userId: OWNER,
+        name: 'Tide notes',
+        deletedAt: null,
+      });
+      await seedArtifacts([
+        seedArtifact('live-art', { updatedAt: day(3) }),
+        seedArtifact('draft', { type: 'react', updatedAt: day(2) }),
+        seedArtifact('gone', { deletedAt: day(2) }),
+      ]);
+      await publish('live-art', { slug: 'live-art-page' });
+      await publishReply('Recap: *Tides*', {
+        slug: 'reply',
+        renderedBody: 'Recap: *Tides*\n\nThe tide turned.',
+        source: { kind: 'reply', sessionId: notebookId, messageId: 'm1' },
+        accessGate: { kind: 'passphrase', passphraseHash: 'secret-hash' },
+      });
+      await publish('', { slug: 'file', title: 'report.pdf', source: { kind: 'fabfile', fabFileId: 'f1' } });
+      await publish('gone', {
+        slug: 'orphan',
+        title: 'Orphan',
+        source: { kind: 'bundle', artifactId: 'gone', artifactType: 'react' },
+      });
+      await publish('', { slug: 'upload', title: 'Upload', source: { kind: 'bundle' } });
+      await publishReply('Deleted reply', { slug: 'deleted', deletedAt: day(4) });
+      await publish('live-art', {
+        slug: 'not-held',
+        tier: 'organization',
+        scopeId: String(new mongoose.Types.ObjectId()),
+      });
+    });
+
+    const pageRows = (result: Awaited<ReturnType<typeof list>>) =>
+      result.artifacts.filter((row): row is ArtifactListPageRow => row.rowKind === 'page');
+
+    it('returns replies, files and orphaned bundles as page rows, and never a live artifact page twice', async () => {
+      const result = await merged({ facets: true });
+
+      expect(result.artifacts.filter(row => row.rowKind === 'artifact').map(row => row.id)).toEqual([
+        'live-art',
+        'draft',
+      ]);
+      const pages = Object.fromEntries(pageRows(result).map(row => [row.page.slug, row]));
+      expect(Object.keys(pages).sort()).toEqual(['file', 'orphan', 'reply', 'upload']);
+      expect(pages.reply).toMatchObject({
+        type: 'reply',
+        title: 'Recap: Tides',
+        orphanReason: null,
+        sourceExists: true,
+        sourceName: 'Tide notes',
+        live: { access: 'passphrase', gateKind: 'passphrase', liveCount: 1 },
+        page: { title: 'Recap: Tides', gateKind: 'passphrase', source: { kind: 'reply' } },
+      });
+      expect(pages.file).toMatchObject({ type: 'file', orphanReason: null, sourceExists: null });
+      expect(pages.orphan).toMatchObject({ type: 'react', orphanReason: 'deletedArtifact' });
+      expect(pages.upload).toMatchObject({ type: 'html', orphanReason: 'uploadedDirectly' });
+      expect(pages.reply.id).toBe(pages.reply.page.publicId);
+      expect(JSON.stringify(result)).not.toContain('secret-hash');
+      expect(JSON.stringify(result)).not.toContain('passphraseHash');
+      expect(JSON.stringify(result)).not.toContain('renderedBody');
+
+      expect(result.facets).toEqual({
+        all: 6,
+        live: 5,
+        notPublished: 1,
+        byAccess: { public: 4, organization: 0, project: 0, private: 0, passphrase: 1, domain: 0 },
+        byType: { html: 2, react: 2, reply: 1, file: 1 },
+      });
+    });
+
+    it.each([
+      [{ liveStatus: 'notPublished' }, ['draft']],
+      [{ type: 'reply' }, ['reply']],
+      [{ type: 'file' }, ['file']],
+      [{ type: ['reply', 'file'] }, ['reply', 'file']],
+      [{ access: 'passphrase' }, ['reply']],
+      [{ search: 'tides' }, ['reply']],
+      [{ tags: ['x'] }, []],
+    ])('narrows page rows by %j', async (filters, expectedSlugs) => {
+      const result = await merged(filters);
+
+      expect(
+        pageRows(result)
+          .map(row => row.page.slug)
+          .sort()
+      ).toEqual([...expectedSlugs].sort().filter(slug => slug !== 'draft'));
+      if (filters.liveStatus === 'notPublished') expect(ids(result)).toEqual(['draft']);
+      expect(result.pagination.total).toBe(result.artifacts.length);
+    });
+
+    it('keeps the facet counts in step with the rows each chip returns', async () => {
+      const result = await merged({ facets: true, liveStatus: 'live', type: 'reply' });
+
+      expect(result.facets).toMatchObject({ all: 1, live: 1, notPublished: 0 });
+      expect((await merged({ type: 'reply', liveStatus: 'live' })).pagination.total).toBe(1);
+      expect((await merged({ type: 'reply', liveStatus: 'notPublished' })).pagination.total).toBe(0);
+      const all = await merged({ facets: true });
+      expect((await merged({ liveStatus: 'live' })).pagination.total).toBe(all.facets?.live);
+      expect((await merged({ type: 'react' })).pagination.total).toBe(all.facets?.byType.react);
+    });
+
+    it('sorts by title case-insensitively across artifacts and pages', async () => {
+      const result = await merged({ sortBy: 'title', sortOrder: 'asc', liveStatus: 'live' });
+
+      expect(result.artifacts.map(row => row.title)).toEqual([
+        'live-art',
+        'Orphan',
+        'Recap: Tides',
+        'report.pdf',
+        'Upload',
+      ]);
+    });
+
+    it('leaves GET /api/publish/artifacts?mine=true untouched', async () => {
+      const { listPublishedPages } = await import('../publish/listPublishedPages');
+
+      const result = await listPublishedPages({ user: { id: OWNER } as never, mine: true });
+
+      expect(result.items.map(row => row.slug).sort()).toEqual(['file', 'live-art-page', 'orphan', 'reply', 'upload']);
+    });
+  });
+});
+
+describe('artifact list - merged library query plan', () => {
+  it('serves the artifact match and the published-page lookups from indexes', async () => {
+    await seedArtifacts(Array.from({ length: 30 }, (_, i) => seedArtifact(`a${i}`, { userId: i % 2 ? OWNER : OTHER })));
+    for (let i = 0; i < 10; i += 1) await publish(`a${i}`);
+    await publish('reply', { source: { kind: 'reply', sessionId: 's', messageId: 'm' } });
+    await PublishedArtifact.createIndexes();
+    const { buildLibraryPipeline } = await import('./artifactLibraryQuery');
+
+    const pipeline = await buildLibraryPipeline({
+      ownerId: OWNER,
+      artifactFilter: { userId: OWNER, deletedAt: null },
+      includePageRows: true,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+      limit: 20,
+      offset: 0,
+      facets: true,
+    });
+    const explain = await Artifact.aggregate(pipeline).explain('executionStats');
+    const plan = JSON.stringify(explain);
+
+    // Outer match, live-page $lookup, $unionWith match and its artifact $lookup all report IXSCAN or indexesUsed.
+    expect(plan).toContain('IXSCAN');
+    expect(plan).toContain('source.artifactId_1_ownerId_1_deletedAt_1');
+    expect(plan).not.toContain('COLLSCAN');
+    expect(plan).not.toMatch(/"collectionScans":[1-9]/);
   });
 });

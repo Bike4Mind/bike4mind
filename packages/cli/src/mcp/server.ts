@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import {
   ALL_TOOLS,
   ALWAYS_ON_TOOLSETS,
@@ -19,7 +19,6 @@ import {
 import { B4mApiClient } from './b4mApiClient.js';
 import { registerTools, restrictToolsToKeyScopes, TOOL_NAMES } from './tools.js';
 import { discoverManifestTools, registerManifestEntries } from './manifestTools.js';
-import { registerSolverTools } from './solverTools.js';
 import { localModelToolsDeps, registerModelTools, type ModelToolsDeps } from './modelTools.js';
 import { registerResources } from './resources.js';
 import { briefcasePrompts } from './prompts.js';
@@ -43,7 +42,7 @@ export interface Surface {
   ctx: ToolContext;
   readOnly: boolean;
   /**
-   * The CLI's own tools (backend, solver, manifest and local model tools), which belong to no package toolset yet.
+   * The CLI's own tools (backend, manifest and local model tools), which belong to no package toolset yet.
    * Served only when `--toolsets` covers the default set, so naming specific toolsets narrows the whole list.
    */
   cliTools: boolean;
@@ -163,7 +162,7 @@ export async function buildStdioMcpServer(
     registerModelTools(server, modelTools);
     return server;
   }
-  const [, manifestEntries] = await Promise.all([registerSolverTools(server, client), discoverManifestTools(client)]);
+  const manifestEntries = await discoverManifestTools(client);
   registerModelTools(server, modelTools);
   // Last: a manifest entry named like any tool above is skipped.
   registerManifestEntries(server, client, manifestEntries);

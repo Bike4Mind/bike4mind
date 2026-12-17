@@ -291,8 +291,8 @@ async function loadUsage(owner: Owner, from: Date, to: Date) {
   };
   const lastOkMatch =
     owner.type === 'user'
-      ? { userId: owner.id, status: 'ok' }
-      : { ownerId: owner.id, ownerType: CreditHolderType.Organization, status: 'ok' };
+      ? { userId: owner.id, status: 'ok' as const }
+      : { ownerId: owner.id, ownerType: CreditHolderType.Organization, status: 'ok' as const };
 
   const [groups, days, lastOk] = await Promise.all([
     UsageEvent.aggregate<UsageGroup>([

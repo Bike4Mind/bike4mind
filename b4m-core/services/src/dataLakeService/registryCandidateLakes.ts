@@ -23,6 +23,7 @@ export const registryCandidateLakes = (): MembershipLake[] =>
     // Empty, not a real id: there is no creator, and `resolveLakeMembershipScope` branches on the
     // lake being a registry one rather than on this field.
     createdByUserId: '',
+    ownerKind: undefined,
     organizationId: undefined,
     requiredPassageTokenTarget: undefined,
   }));

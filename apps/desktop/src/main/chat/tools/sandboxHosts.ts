@@ -2,7 +2,8 @@ import { domainToASCII, domainToUnicode } from 'node:url';
 import { execFile } from 'node:child_process';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation } from '../../fleet/repository';
-import type { AllowedHost } from './sandboxProxy';
+import { findAllowedHost, type AllowedHost } from './sandboxProxy';
+import { repoKey } from './githubGrant';
 
 /**
  * The hosts a sandboxed command may reach before the user adds any (docs/sandbox-network-design.md 4.3).
@@ -101,4 +102,79 @@ const readRemoteUrls: RemoteUrlReader = async project => {
 /** The hosts of the project's git remotes, read by the main process from its git config. Empty when none. */
 export async function discoverRemoteHosts(project: string, read: RemoteUrlReader = readRemoteUrls): Promise<string[]> {
   return remoteHostsFromUrls(await read(project));
+}
+
+/** The scope entry for a remote URL on github.com, or null for any other host or shape. */
+export function githubRepoOf(remote: string): string | null {
+  const location = parseRemoteLocation(remote);
+  if (!location || location.host.toLowerCase() !== 'github.com') return null;
+  const segments = location.path.split('/').filter(Boolean);
+  if (segments.length !== 2) return null;
+  return repoKey(segments[0] as string, segments[1] as string);
+}
+
+/**
+ * The URLs git itself uses for a remote of the repository at `folder`, with `insteadOf` rewrites applied and no
+ * network use: `git remote get-url --all <name>`, or for the remote a bare fetch or pull implies (the branch's upstream
+ * remote, else origin) `git ls-remote --get-url`. Null when git cannot say: not a repository, no such remote, git
+ * missing, a timeout.
+ */
+export type GitRemoteUrlReader = (folder: string, name: string | null) => Promise<string[] | null>;
+
+/** Runs git in `folder` with the host's git arguments; stdout lines on success, null on any failure or timeout. */
+async function gitLines(folder: string, gitArgs: string[]): Promise<string[] | null> {
+  const env = await gitCommandEnv(folder);
+  const command = await gitCommand(folder, hostGitArgs(['-C', gitArgumentPath(folder, folder), ...gitArgs], folder));
+  if (!command) return null;
+  return new Promise(resolve => {
+    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) =>
+      resolve(
+        error
+          ? null
+          : stdout
+              .split('\n')
+              .map(line => line.trim())
+              .filter(Boolean)
+      )
+    );
+  });
+}
+
+/** Whether `remotes.<name>` is set: `git fetch <name>` then fetches a group of remotes, not the one remote. */
+async function namesRemoteGroup(folder: string, name: string): Promise<boolean> {
+  return (await gitLines(folder, ['config', '--get', '--', `remotes.${name}`])) !== null;
+}
+
+export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
+  let remote = name;
+  if (remote === null) {
+    // `fetch.all` makes a bare fetch contact every remote, not only the one resolved below.
+    if ((await gitLines(folder, ['config', '--type=bool', '--get', 'fetch.all']))?.[0] === 'true') return null;
+    // The remote a bare fetch or pull uses: the branch's upstream remote, else origin.
+    const branch = (await gitLines(folder, ['symbolic-ref', '--short', '-q', 'HEAD']))?.[0];
+    const upstream = branch ? await gitLines(folder, ['config', '--get', '--', `branch.${branch}.remote`]) : null;
+    remote = upstream?.[0] ?? 'origin';
+  }
+  if (await namesRemoteGroup(folder, remote)) return null;
+  const urls = await gitLines(
+    folder,
+    name === null ? ['ls-remote', '--get-url'] : ['remote', 'get-url', '--all', name]
+  );
+  return urls && urls.length > 0 ? urls : null;
+};
+
+/** Whether the proxy would let a call reach the host of a remote URL. */
+export function urlOnAllowlist(allowlist: readonly AllowedHost[], url: string): boolean {
+  const host = parseRemoteLocation(url)?.host;
+  const checked = host ? validateHostInput(host) : null;
+  return checked?.ok === true && findAllowedHost(allowlist, checked.host) !== undefined;
+}
+
+/**
+ * The project's GitHub repositories (`owner/name`, lower case), from its git remotes as the main process reads them
+ * (`githubRepoOf`). The read grant's scope; empty when there are none.
+ */
+export async function discoverGitHubRepos(project: string, read: RemoteUrlReader = readRemoteUrls): Promise<string[]> {
+  const repos = (await read(project)).map(githubRepoOf).filter(repo => repo !== null);
+  return [...new Set(repos)];
 }

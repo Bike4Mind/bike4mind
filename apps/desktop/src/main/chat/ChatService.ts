@@ -2,6 +2,7 @@ import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
 import type { SandboxRunReport } from './tools/sandboxRunNote';
+import type { GitHubGrant } from './tools/githubGrant';
 import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
@@ -122,7 +123,12 @@ import type {
   ContinueAsLocalCopyResult,
   WebUploadProgress,
 } from '@shared/chat';
-import type { RememberedLaunch } from '@shared/permissions';
+import {
+  OUTBOUND_WRITE_RULE,
+  SANDBOX_ESCAPE_RULE,
+  isDesktopWideShellRule,
+  type RememberedLaunch,
+} from '@shared/permissions';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
 import {
@@ -146,6 +152,7 @@ import {
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
+  sessionEngineOf,
 } from '@shared/chat';
 import {
   AUTO_COMPACT_PERCENT,
@@ -261,7 +268,12 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
+import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { localProductionContext } from './productions/localGeneration/localContext';
+import { usableLocalModes } from './productions/localGeneration/registry';
+import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -419,7 +431,7 @@ import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
 import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
 import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
-import { type CallDecision, decideCall } from './permissions/decideCall';
+import { type CallDecision, decideCall, isOutsideSandboxShell, isShellOutboundWrite } from './permissions/decideCall';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -817,6 +829,8 @@ export interface ChatServiceDeps {
    * not exercise video; generate_video then refuses rather than start a job nothing follows.
    */
   videoJobs?: VideoJobScheduler;
+  /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
+  directModes?: Pick<DirectModeStore, 'read'>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -1333,6 +1347,13 @@ export class ChatService {
   private readonly attendedChildTurns = new Map<string, string>();
 
   /**
+   * Agent children archived with a turn in flight that reports to the parent when it ends. Decided
+   * when the archive starts, before its abort can settle the turn, so whichever of the two finishes
+   * first, exactly one of the archive's report and the turn's report counts toward the parent's wake.
+   */
+  private readonly archivedTurns = new Set<string>();
+
+  /**
    * Spawns that have passed the cap check but whose session does not exist yet.
    *
    * Counted separately and incremented SYNCHRONOUSLY, because the model can ask for several
@@ -1637,6 +1658,9 @@ export class ChatService {
     // Read before the cleanup below clears the live state it is read from.
     const before = archived ? await this.deps.store.get(sessionId) : null;
     const lastState = before ? this.childArchiveStatus(before) : 'finished';
+    const turnWillReport = archived && this.parentAwaitsTurnOf(sessionId) && this.turnPending(sessionId);
+    if (turnWillReport) this.archivedTurns.add(sessionId);
+    else if (!archived) this.archivedTurns.delete(sessionId);
     if (archived) this.archiveCleanup(sessionId);
     // Read inside the serialized mutation, so of two concurrent archives only one saw it live.
     let wasLive = false;
@@ -1650,17 +1674,21 @@ export class ChatService {
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
       // Only a session that was live: archiving one already archived tells its parent nothing new.
-      if (wasLive) await this.tellParentArchived(sessionId, lastState);
+      if (wasLive) await this.tellParentArchived(sessionId, lastState, turnWillReport);
     }
     // Restores the decision card archiving put away; see archiveCleanup.
     if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
     return this.liveSummary(updated);
   }
 
-  private async tellParentArchived(sessionId: string, lastState: ArchivedChild['lastState']): Promise<void> {
+  private async tellParentArchived(
+    sessionId: string,
+    lastState: ArchivedChild['lastState'],
+    turnWillReport: boolean
+  ): Promise<void> {
     try {
       const child = await this.deps.store.get(sessionId);
-      if (child) await this.reportArchivedAgent(child, lastState);
+      if (child) await this.reportArchivedAgent(child, lastState, turnWillReport);
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not tell the parent of ${sessionId} it was archived: ${String(error)}`);
     }
@@ -1699,7 +1727,7 @@ export class ChatService {
       await this.announceSuggestions(id);
       this.emitSummary(updated);
       // Checked 'finished' above, so none of these was waiting on the user.
-      await this.tellParentArchived(id, 'finished');
+      await this.tellParentArchived(id, 'finished', false);
     }
   }
 
@@ -4095,6 +4123,7 @@ export class ChatService {
     // running spawned session does not leak one for the rest of the run.
     this.spawnWatch.delete(sessionId);
     this.attendedChildTurns.delete(sessionId);
+    this.archivedTurns.delete(sessionId);
     this.childReports.delete(sessionId);
     this.waitNoticed.delete(sessionId);
     this.agentWakes.forget(sessionId);
@@ -4581,6 +4610,7 @@ export class ChatService {
         sessionId,
         messageId,
         content: slots.text,
+        model: session.model,
         ...(localResults.length ? { toolCalls: localResults } : {}),
         ...(stopReason ? { stopReason } : {}),
       });
@@ -4891,6 +4921,9 @@ export class ChatService {
       : { session: claimed };
     if ('error' in settled) return { ok: false, error: settled.error };
     const existing = settled.session;
+    // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
+    // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
+    if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -5923,6 +5956,15 @@ export class ChatService {
       await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
+      const engine = sessionEngineOf(session.model);
+      // Bookkeeping for debug info: a failed write must not fail the reply.
+      if (session.engine !== engine) {
+        await this.deps.store.setEngine(sessionId, engine).catch((error: unknown) => {
+          this.deps.logger.warn(
+            `CHAT: session engine not recorded: ${error instanceof Error ? error.message : String(error)}`
+          );
+        });
+      }
       // A local turn posts nowhere, so it needs no completions endpoint.
       const serverConfig = api && !localTurn ? await this.resolveServerConfig(api) : { endpoint: '' };
       // Once per turn: a worker's attempt cannot change mid-turn. Cleared when the server refuses it.
@@ -5953,8 +5995,25 @@ export class ChatService {
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
+      const directModes =
+        api && productionId && this.deps.directModes
+          ? await this.deps.directModes
+              .read(productionId)
+              .then(modes => usableLocalModes(modes))
+              .catch((error: unknown) => {
+                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+                return {};
+              })
+          : {};
+      const localSteps = localDirectSteps(directModes);
       const production: ProductionToolContext | undefined =
-        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+        api && productionId
+          ? {
+              compositionId: productionId,
+              client: new ProductionsClient(api),
+              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+            }
+          : undefined;
       if (productionId && !production) {
         this.deps.logger.warn(
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
@@ -6284,14 +6343,18 @@ export class ChatService {
             offersMore
           ),
           production && toolsSupported ? production.compositionId : undefined,
-          directorBriefing
+          directorBriefing,
+          localSteps,
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
         );
       wire.unshift(
         deferred
           ? withDirectorContext(
               buildDeferredSystemMessage(session.project, projectContext, skillsSection),
               production ? production.compositionId : undefined,
-              directorBriefing
+              directorBriefing,
+              localSteps,
+              production ? getLinkedFolder(production.compositionId) : null
             )
           : systemMessage()
       );
@@ -6380,6 +6443,7 @@ export class ChatService {
           sessionId,
           messageId: replyId,
           content: finalContent,
+          model: message.model,
           stopReason,
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
@@ -7739,6 +7803,7 @@ export class ChatService {
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
             proxyDeferred: gated.proxyDeferred,
+            githubGrant: gated.githubGrant,
             ...(gated.sandboxRoute === 'proxy' || gated.sandboxed ? { callId: call.id } : {}),
             // Ignored only when the call ran in the sandbox with no escape card; otherwise the flag was honored.
             ...(gated.input.unsandboxed === true
@@ -9498,6 +9563,7 @@ export class ChatService {
   private async settleChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const watch = this.spawnWatch.get(sessionId);
     if (!watch) return this.settleAttendedChildTurn(sessionId, localOnly);
+    const archived = this.archivedTurns.delete(sessionId);
     const parentId = watch.parentSessionId;
     this.spawnWatch.delete(sessionId);
     const settling = Symbol();
@@ -9525,7 +9591,9 @@ export class ChatService {
       }
       this.emitSummary(summarizeSession(child));
       // Waiting on the user is not settled: the parent hears once they answer and the task resumes, or skip.
-      if (!pendingDecisionOf(child.workerTask)) await this.reportSettledAgent(parentId, child, localOnly);
+      // An archived child's decision waits on no one, and its archive left this report to tell the parent.
+      if (archived || !pendingDecisionOf(child.workerTask))
+        await this.reportSettledAgent(parentId, child, localOnly, { archived });
     } finally {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
@@ -9542,15 +9610,17 @@ export class ChatService {
    */
   private async settleAttendedChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const parentId = this.attendedChildTurns.get(sessionId);
+    const archived = this.archivedTurns.delete(sessionId);
     if (!parentId) return;
     this.attendedChildTurns.delete(sessionId);
     const settling = Symbol();
     this.agentsSettling.set(sessionId, { parentId, settling });
     try {
       const child = await this.deps.store.get(sessionId);
-      if (!child || !this.childIdle(child)) return;
+      // An archived child runs nothing more, and its archive left this report to tell the parent.
+      if (!child || (!archived && !this.childIdle(child))) return;
       this.emitSummary(summarizeSession(child));
-      await this.reportSettledAgent(parentId, child, localOnly, ATTENDED_CHILD_TURN_NOTE);
+      await this.reportSettledAgent(parentId, child, localOnly, { lead: ATTENDED_CHILD_TURN_NOTE, archived });
     } finally {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
@@ -9560,6 +9630,11 @@ export class ChatService {
   /** True while a parent will hear how `sessionId`'s current turn ended (see settleChildTurn). */
   private parentAwaitsTurnOf(sessionId: string): boolean {
     return this.spawnWatch.has(sessionId) || this.attendedChildTurns.has(sessionId);
+  }
+
+  /** A turn running or launching, whose end has not been settled yet. */
+  private turnPending(sessionId: string): boolean {
+    return this.hasTurnInFlight(sessionId) || this.launching.has(sessionId);
   }
 
   /** Mark a turn the user started by hand in an agent child, so its end is reported to the parent. */
@@ -9585,7 +9660,11 @@ export class ChatService {
    * archived mid-turn still reports that turn when it ends (settleChildTurn), so it is not
    * counted toward the wake here.
    */
-  private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
+  private async reportArchivedAgent(
+    child: ChatSession,
+    lastState: ArchivedChild['lastState'],
+    turnWillReport: boolean
+  ): Promise<void> {
     const parentId = child.origin?.parentSessionId;
     if (!parentId || !isAgentSession(child)) return;
     const parent = await this.deps.store.get(parentId);
@@ -9614,11 +9693,9 @@ export class ChatService {
       withheld,
     });
     await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
-    // A turn still in flight reports when it ends (settleChildTurn), and a report of its last turn
-    // still waiting to wake the parent says more than "archived" does. A child 'running' only
-    // background processes or a held queue has no such report coming, so it counts here.
-    const turnWillReport =
-      this.parentAwaitsTurnOf(child.id) && (this.hasTurnInFlight(child.id) || this.launching.has(child.id));
+    // A turn in flight at the archive reports when it ends (see archivedTurns), and a report of its
+    // last turn still waiting to wake the parent says more than "archived" does. A child 'running'
+    // only background processes or a held queue has no such report coming, so it counts here.
     if (turnWillReport || this.agentWakes.hasPendingFor(parentId, child.id)) return;
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
@@ -9686,7 +9763,7 @@ export class ChatService {
     parentId: string,
     child: ChatSession,
     localOnly: boolean,
-    lead?: string
+    { lead, archived = false }: { lead?: string; archived?: boolean } = {}
   ): Promise<void> {
     const details = await childReportDetails(child);
     const replyBlock = childReplyBlock(child, details);
@@ -9721,7 +9798,7 @@ export class ChatService {
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
-      ...(child.archived ? { archived: true as const } : {}),
+      ...(child.archived || archived ? { archived: true as const } : {}),
     });
   }
 
@@ -10013,6 +10090,7 @@ export class ChatService {
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
       proxyDeferred?: ProxyDeferral;
+      githubGrant?: GitHubGrant;
       /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
       callId?: string;
       unsandboxedFlag?: 'honored' | 'ignored';
@@ -10049,6 +10127,7 @@ export class ChatService {
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
+        ...(details.githubGrant ? { githubGrant: details.githubGrant } : {}),
         ...(details.callId ? { callId: details.callId } : {}),
         ...(details.unsandboxedFlag ? { unsandboxedFlag: details.unsandboxedFlag } : {}),
         approval,
@@ -10071,6 +10150,7 @@ export class ChatService {
         networkHosts: report.networkHosts,
         ...(report.fallback ? { proxyFallback: report.fallback } : {}),
         ...(report.install ? { proxyWrites: report.install.proxyWrites, sessionCode: report.install.sessionCode } : {}),
+        ...(report.github ? { github: report.github } : {}),
       })
       .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
@@ -10263,6 +10343,7 @@ export class ChatService {
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
     const proxyDeferred = prompt.proxyDeferred;
+    const githubGrant = prompt.githubGrant;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -10288,6 +10369,7 @@ export class ChatService {
           sandboxed,
           sandboxRoute,
           proxyDeferred,
+          githubGrant,
         };
       }
     }
@@ -10361,7 +10443,16 @@ export class ChatService {
     // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
-    const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, prompt, asked.prompt, askedReasons.length);
+    let approvalDetail = asked.prompt.detail;
+    const visibleToolReasons = (asked.prompt.reasons ?? []).filter((reason, index) => {
+      const code = asked.prompt.reasonCodes?.[index];
+      if (mode !== 'auto' || (code !== 'outbound' && code !== 'outbound-write' && code !== 'unfollowable')) return true;
+      const paragraph = `\n\n${reason}`;
+      const at = approvalDetail.lastIndexOf(paragraph);
+      if (at >= 0) approvalDetail = approvalDetail.slice(0, at) + approvalDetail.slice(at + paragraph.length);
+      return false;
+    });
+    const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, visibleToolReasons, askedReasons.length);
     const askedFor = askedForOf(
       decision,
       mode,
@@ -10375,8 +10466,7 @@ export class ChatService {
         ...(modeStop ? [modeStop] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
-    // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
-    const approvalReasons = [...(asked.prompt.reasons ?? []), ...askedReasons];
+    const approvalReasons = [...visibleToolReasons, ...askedReasons];
     let requestedAt: string | undefined;
     // What answered this card when another card's "always" or a newly saved rule covered it.
     let coveredBy: ChatApprovalDecidedBy | undefined;
@@ -10388,10 +10478,22 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
+    const canSaveSandboxEscape =
+      !decided.sandboxEscapeRule && !floorHeld && !prompt.irreversible && isOutsideSandboxShell(call.name, prompt);
+    const canSaveOutboundWrite =
+      !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
+    const desktopWideRules = [
+      ...(canSaveSandboxEscape ? [SANDBOX_ESCAPE_RULE] : []),
+      ...(canSaveOutboundWrite ? [OUTBOUND_WRITE_RULE] : []),
+    ];
     const everywhere =
-      this.deps.permissions && !askedByRule && !linkedShell ? everySessionRules(asked.subject, asked.prompt) : [];
+      this.deps.permissions && !askedByRule && !linkedShell
+        ? desktopWideRules.length > 0
+          ? desktopWideRules
+          : everySessionRules(asked.subject, asked.prompt)
+        : [];
     const projectRoot =
-      permissionScope.project && everywhere.length > 0
+      desktopWideRules.length === 0 && permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
     const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
@@ -10409,9 +10511,7 @@ export class ChatService {
             ...call,
             status: 'awaiting-approval',
             approvalId,
-            approvalDetail: [asked.prompt.detail, ...unshownStops, ...(outsideReason ? [outsideReason] : [])].join(
-              '\n\n'
-            ),
+            approvalDetail: [approvalDetail, ...unshownStops, ...(outsideReason ? [outsideReason] : [])].join('\n\n'),
             ...(prompt.summary ? { approvalDescription: prompt.summary } : {}),
             ...(approvalReasons.length > 0 ? { approvalReasons } : {}),
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
@@ -10441,6 +10541,7 @@ export class ChatService {
       {
         tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
+        saveEverywhere: everywhere.some(isDesktopWideShellRule),
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
           try {
@@ -10454,7 +10555,12 @@ export class ChatService {
               coveredBy = ruleDecider(again.verdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || again.decision.verdict !== 'allow')
+            if (
+              prompt.irreversible ||
+              (intrinsicAllowOnce && !again.sandboxEscapeRule && !again.outboundWriteRule) ||
+              askedByRule ||
+              again.decision.verdict !== 'allow'
+            )
               return null;
             const allowed = allowedBy(again, prompt, mode);
             // Only a rule or a chat answer that appeared while the card waited settles it.
@@ -10485,15 +10591,22 @@ export class ChatService {
     // Whether "always" actually reached every session; a failed save leaves it this chat's only.
     let savedEverywhere = false;
     let savedForProject = false;
+    const desktopWideAnswer = answer.everywhere === true && everywhere.some(isDesktopWideShellRule);
+    const rulesToSave =
+      desktopWideAnswer && (everywhere.length > 1 || answer.everywhereRule !== undefined)
+        ? everywhere.filter(rule => rule === answer.everywhereRule)
+        : everywhere;
     // The rules saved are the ones main derived and showed; the renderer only says yes to them.
-    if (answer.decision === 'always' && answer.everywhere && everywhere.length > 0) {
-      const saved = await this.deps.permissions?.rememberAllows(everywhere).then(
+    if (answer.decision === 'always' && answer.everywhere && rulesToSave.length > 0) {
+      const saved = await this.deps.permissions?.rememberAllows(rulesToSave).then(
         () => true,
         error => {
-          this.deps.logger.warn(`PERMISSIONS: could not save ${everywhere.join(', ')}: ${String(error)}`);
+          this.deps.logger.warn(`PERMISSIONS: could not save ${rulesToSave.join(', ')}: ${String(error)}`);
           context.report?.notice({
             kind: 'permissions-save-failed',
-            text: `The rule could not be saved for every session: ${String(error)}. This conversation's approval still applies. Retry in Settings > Permissions.`,
+            text: desktopWideAnswer
+              ? `The permission rule could not be saved: ${String(error)}. This command can still run once.`
+              : `The rule could not be saved for every session: ${String(error)}. This conversation's approval still applies. Retry in Settings > Permissions.`,
           });
           return false;
         }
@@ -10519,17 +10632,19 @@ export class ChatService {
     }
 
     if (answer.decision === 'always' && this.deps.capabilities) {
-      await this.deps.capabilities
-        .grant({
-          subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
-          capability: capabilityFor(call.name, allowanceKey),
-          scope: capabilityScope(call.name, allowanceKey),
-          approvalKey: allowanceKey,
-          source: 'approval',
-        })
-        .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit grant: ${String(error)}`));
+      if (!prompt.allowOnce && !desktopWideAnswer) {
+        await this.deps.capabilities
+          .grant({
+            subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
+            capability: capabilityFor(call.name, allowanceKey),
+            scope: capabilityScope(call.name, allowanceKey),
+            approvalKey: allowanceKey,
+            source: 'approval',
+          })
+          .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit grant: ${String(error)}`));
+      }
       if (savedEverywhere) {
-        for (const rule of everywhere) {
+        for (const rule of rulesToSave) {
           await this.deps.capabilities
             .grant({
               subject: { kind: 'desktop-user' },
@@ -10571,7 +10686,14 @@ export class ChatService {
     const askedForCard = card ? askedFor : undefined;
     const answeredBy = cardDecider(
       answer.settledBy,
-      { ...answer, everywhere: savedEverywhere, project: savedForProject === true },
+      {
+        ...answer,
+        ...((prompt.allowOnce || desktopWideAnswer) && answer.decision === 'always' && !savedEverywhere
+          ? { decision: 'once' }
+          : {}),
+        everywhere: savedEverywhere,
+        project: savedForProject === true,
+      },
       picked,
       coveredBy
     );
@@ -10607,6 +10729,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10633,6 +10756,7 @@ export class ChatService {
         sandboxed,
         sandboxRoute,
         proxyDeferred,
+        githubGrant,
       };
     }
 
@@ -10647,6 +10771,7 @@ export class ChatService {
       sandboxed,
       sandboxRoute,
       proxyDeferred,
+      githubGrant,
     };
   }
 
@@ -10661,7 +10786,10 @@ export class ChatService {
    */
   private async awaitDirectory(
     call: ChatToolCall,
-    context: Pick<ToolContext, 'roots' | 'workingDirectory' | 'protectedPaths' | 'shareableUnderProtected'>,
+    context: Pick<
+      ToolContext,
+      'roots' | 'workingDirectory' | 'protectedPaths' | 'shareableUnderProtected' | 'readOnlyRoots'
+    >,
     sessionId: string,
     messageId: string,
     signal: AbortSignal,
@@ -10681,6 +10809,7 @@ export class ChatService {
       ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
       ...(context.protectedPaths ? { protectedPaths: context.protectedPaths } : {}),
       ...(context.shareableUnderProtected ? { shareableUnderProtected: context.shareableUnderProtected } : {}),
+      ...(context.readOnlyRoots ? { readOnlyRoots: context.readOnlyRoots } : {}),
       declined: turn.declined,
     });
     if (inspection.kind === 'refused') {
@@ -10689,6 +10818,7 @@ export class ChatService {
     }
     const withOutcome = (outcome: DirectoryRequestOutcome) => ({ ...rest, path: inspection.path, outcome });
     if (inspection.kind === 'inside') return { input: withOutcome({ status: 'already' }) };
+    if (inspection.kind === 'readable') return { input: withOutcome({ status: 'readable' }) };
 
     const gate = this.deps.approvals;
     if (!gate) return { input: rest };
@@ -12387,6 +12517,8 @@ interface ApprovalOutcome {
   sandboxRoute?: SandboxRoute;
   /** A proxyable call kept on the `network` route for now. For the approval log. */
   proxyDeferred?: ProxyDeferral;
+  /** A `proxy` route given the GitHub read grant. For the approval log. */
+  githubGrant?: GitHubGrant;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
@@ -12423,15 +12555,12 @@ const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which as
 function modeAskReason(
   mode: ChatApprovalMode,
   toolStopped: boolean,
-  prompt: ApprovalPrompt,
-  shown: ApprovalPrompt,
+  reasons: readonly string[],
   gateReasons: number
 ): string | null {
   if (mode === 'full') return null;
   if (mode === 'ask') return gateReasons > 0 ? null : ASK_MODE_REASON;
   if (!toolStopped && gateReasons > 0) return null;
-  const source = shown.reasons?.length ? shown : prompt;
-  const reasons = source.reasons ?? [];
   if (reasons.length > 0) return `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`;
   return toolStopped
     ? `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`
@@ -12550,6 +12679,8 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };
+  if (decided.outboundWriteRule) return { decidedBy: ruleDecider(decided.outboundWriteRule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };
   // A part reports the first of its allowed effects, so the waiver is read from the effects it carries,
   // under the condition decideCall gave the kernel (the signed-in site is the call's one reason to ask).

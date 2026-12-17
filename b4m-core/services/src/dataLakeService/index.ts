@@ -8,6 +8,9 @@ export {
 export * from './utils';
 export * from './ports';
 export * from './assertLakeAccess';
+export * from './lakeMemoryOwnerId';
+export * from './lakeMemoryFence';
+export * from './rehomeLakeMemoryToPrincipal';
 export * from './classifyLakeAccess';
 export * from './resolveLakeReadAccess';
 export * from './assembleLakeAccessView';
@@ -28,6 +31,7 @@ export * from './authorizeLakeManage';
 // with the SAME rule the read path re-derives it with, instead of open-coding a second gate.
 export * from './filterStillManagedLakes';
 export * from './transferLakeOwnership';
+export * from './transferLakeToPlatform';
 export * from './lakeOwnershipOffer';
 export * from './lakeGrantWriteRule';
 export * from './manageLakeGrant';
@@ -60,6 +64,9 @@ export * from './browsePublicDataLakes';
 export * from './archiveDataLake';
 export * from './unarchiveDataLake';
 export * from './promoteDataLake';
+export * from './setPlatformLakeAccess';
+export * from './setPlatformLakeRelease';
+export * from './setPlatformLakeBudget';
 export * from './demoteDataLake';
 export * from './restoreDeletedDataLake';
 export * from './deleteDataLake';

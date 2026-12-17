@@ -111,6 +111,8 @@ describe('POST /api/oauth/code for an MCP connector', () => {
       granted_scopes: [],
       exposure_ceiling: 'private',
       ceiling_options: ['private', 'organization', 'public'],
+      spending_scopes: [],
+      monthly_spend_cap: null,
       iss: APP_URL,
     });
     expect(h.generateAuthCode).not.toHaveBeenCalled();
@@ -147,6 +149,23 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ exposureCeiling: 'public' }));
   });
 
+  it('passes the ticked spending scopes and the cap through to the grant', async () => {
+    await call(
+      request({ scope: 'me:read ai:chat', consent: true, spending_scopes: ['ai:chat'], monthly_spend_cap: 400 })
+    );
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ['me:read', 'ai:chat'], monthlySpendCap: 400 })
+    );
+  });
+
+  it.each([0, -5, 1.5])('refuses a monthly spend cap of %s', async monthly_spend_cap => {
+    const res = await call(
+      request({ scope: 'me:read ai:chat', consent: true, spending_scopes: ['ai:chat'], monthly_spend_cap })
+    );
+    expect(res.statusCode).toBe(400);
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+  });
+
   it('refuses an exposure ceiling outside the enum', async () => {
     const res = await call(request({ consent: true, exposure_ceiling: 'everyone' }));
     expect(res.statusCode).toBe(400);
@@ -181,9 +200,9 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     expect(res.body?.scopes).toEqual(['me:read']);
   });
 
-  it('refuses a grant that holds no MCP scope, since it could never reach /mcp', async () => {
-    const res = await call(request({ scope: 'agents:read' }));
-    expect(res.body?.error).toBe('invalid_scope');
+  it('admits a grant holding only a Bob scope, which the MCP route names', async () => {
+    const res = await call(request({ scope: 'bob:read' }));
+    expect(res.body?.error).not.toBe('invalid_scope');
   });
 
   it('refuses a missing or mismatched resource', async () => {
@@ -214,6 +233,21 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     });
     const res = await call(request({ client_id: 'client-1', scope: 'openid' }));
     expect(res.body?.error).toBe('invalid_target');
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('refuses a spend opt-in from a client that is not a connector', async () => {
+    (h.validateClient as Mock).mockResolvedValue({
+      clientId: 'client-1',
+      clientType: 'relying-party',
+      tokenEndpointAuthMethod: 'none',
+      allowedScopes: ['openid', 'email', 'profile'],
+    });
+    const res = await call(
+      request({ client_id: 'client-1', scope: 'openid', resource: undefined, monthly_spend_cap: 100 })
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.body?.error).toBe('invalid_request');
     expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 

@@ -544,6 +544,16 @@ describe('ALARM_CATALOG', () => {
     expect(buttonsFor('image-moderation-incident-unreviewed').map(b => b.label)).toContain('Open in CloudWatch');
   });
 
+  it('files the signup limit fail-open alarm with the other signup alarms', () => {
+    const entry = alarmCatalogEntry(
+      { ...sample, AlarmName: 'bike4mind-production-signup-limit-fail-open' },
+      'production'
+    );
+    expect(entry?.category).toBe('abuse');
+    expect(entry?.level).toBe('warn');
+    expect(entry?.action).toContain('signup-limit-failed-open');
+  });
+
   it('only names admin links that exist', () => {
     for (const entry of Object.values(ALARM_CATALOG)) {
       for (const key of entry.links ?? []) expect(ADMIN_LINKS[key]).toBeDefined();

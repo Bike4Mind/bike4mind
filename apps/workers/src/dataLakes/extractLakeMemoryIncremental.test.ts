@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
-  userRepository: { findById: async () => ({ id: 'owner' }) },
+  userRepository: { findById: async (id: string) => ({ id }) },
   dataLakeRepository: {
     findById: async () => h.lake,
     claimLakeMemoryExtraction: async (_id: string, at: Date) => {
@@ -36,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
       return true;
     },
     releaseLakeMemoryExtraction: async () => undefined,
+    getLakeMemoryRehomeAt: async () => h.lake.lakeMemoryRehomeAt ?? null,
     getLakeMemoryFence: async () => ({ exists: true, purgedAt: h.lake.lakeMemoryPurgedAt ?? null }),
     setLakeMemoryProgressIfOwned: async (
       _id: string,
@@ -109,7 +110,13 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: (...args: unknown[]) => h.keys(...args) },
-  dataLakeService: { lakeMembershipScope: () => ({}), lakeMembershipSignals: () => ({ inLake: true }) },
+  dataLakeService: {
+    lakeMembershipScope: () => ({}),
+    lakeMembershipSignals: () => ({ inLake: true }),
+    lakeMemoryOwnerId: (lake: { createdByUserId: string; ownerKind?: string }) =>
+      lake.ownerKind === 'platform' ? 'platform-principal' : lake.createdByUserId,
+    isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform',
+  },
 }));
 vi.mock('@bike4mind/services/llm', () => import('../../../../b4m-core/services/src/llm/LakeMemoryExtractionService'));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
@@ -187,6 +194,38 @@ beforeEach(() => {
 });
 
 describe('incremental lake memory coverage', () => {
+  it('extracts a platform lake on platform keys with a record-only meter, never the creator', async () => {
+    h.lake = { ...h.lake, ownerKind: 'platform' } as IDataLakeDocument;
+    add(1);
+
+    await run();
+
+    expect(h.keys).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
+    expect(h.factory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'platform-principal' }),
+      expect.anything(),
+      'data lake memory extraction',
+      expect.objectContaining({ recordOnly: { dataLakeId: 'lake' } })
+    );
+  });
+
+  it('keeps a person-owned lake on its creator keys and a held credit', async () => {
+    add(1);
+
+    await run();
+
+    expect(h.keys).toHaveBeenCalledWith('owner', expect.anything(), expect.anything());
+    expect(h.factory.mock.calls[0][3]).not.toHaveProperty('recordOnly');
+  });
+
+  it('refuses retryably, claiming nothing, while the lake memory write fence is held', async () => {
+    h.lake = { ...h.lake, lakeMemoryRehomeAt: new Date() } as IDataLakeDocument;
+    add(1);
+
+    await expect(run()).rejects.toMatchObject({ name: 'LakeMemoryFencedError', statusCode: 409 });
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.rows.size).toBe(0);
+  });
   it('walks again without creating a meter, reservation or provider work for identical input', async () => {
     add(1);
     await run();

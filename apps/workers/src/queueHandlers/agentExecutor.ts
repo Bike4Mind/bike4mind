@@ -91,6 +91,7 @@ import { Logger } from '@bike4mind/observability';
 import { Permission } from '@bike4mind/common';
 import { accessibleBy } from '@casl/mongoose';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
@@ -842,6 +843,17 @@ async function loadMcpToolsSafe(userId: string, logger: Logger): Promise<AgentMc
 }
 
 /**
+ * The session as this run sees it: a run started with `disableUserIntegrations` (an MCP-key run, see
+ * startAgentExecution) is isolated even in a notebook that is not, so every session-keyed guard below holds.
+ */
+function withRunIsolation<TSession extends { disableUserIntegrations?: boolean | null }>(
+  session: TSession,
+  execution: { disableUserIntegrations?: boolean | null }
+): TSession {
+  return execution.disableUserIntegrations ? { ...session, disableUserIntegrations: true } : session;
+}
+
+/**
  * `loadMcpToolsSafe` gated on the session's integration-isolation contract.
  *
  * A session with `disableUserIntegrations` promises "no user MCP servers, no agent delegation";
@@ -1301,10 +1313,9 @@ async function runExecution(
       await sendWs('failed', { executionId, reason: 'workspace_answers_turns' });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      execution
     );
 
     // Load organization if applicable
@@ -1915,6 +1926,7 @@ async function runExecution(
           linkedQuestId: execution.linkedQuestId,
           ...executionTurnAuth(execution),
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
+          ...(execution.disableUserIntegrations && { disableUserIntegrations: true }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
           ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
@@ -2202,6 +2214,7 @@ async function runExecution(
         linkedQuestId: execution.linkedQuestId,
         ...executionTurnAuth(execution),
         scopeDeniedTools: execution.scopeDeniedTools,
+        disableUserIntegrations: execution.disableUserIntegrations,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
         publicLakeScope: execution.publicLakeScope,
@@ -2284,6 +2297,8 @@ async function runExecution(
       // deliberate no-lake session asked for. See sessionGroundsOnNoLake.
       sessionLakeScopeExplicit: session.lakeScopeExplicit,
       sessionIncludeLibraryFiles: libraryFlagForScope(session),
+      sessionKbMaxSearches: session.kbMaxSearches,
+      sessionKbMaxRetrieves: session.kbMaxRetrieves,
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
@@ -2316,6 +2331,7 @@ async function runExecution(
         projects: projectRepository,
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
+        spaceMembership: lakeSpaceMembership,
         fallbackLakeSettings: fallbackLakeSettingsRepository,
         // Lattice tools persist models to Mongo and reload them by ObjectId on
         // subsequent calls (add_entity / set_value / query). Without this
@@ -4735,10 +4751,9 @@ async function processSubagentDispatch(
       });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      child
     );
     const organization = child.organizationId ? await organizationRepository.findById(child.organizationId) : null;
     const orgModelPolicy = readOrgModelPolicy(organization?.modelPolicy);
@@ -5052,6 +5067,8 @@ async function processSubagentDispatch(
       // deliberate no-lake session asked for. See sessionGroundsOnNoLake.
       sessionLakeScopeExplicit: session.lakeScopeExplicit,
       sessionIncludeLibraryFiles: libraryFlagForScope(session),
+      sessionKbMaxSearches: session.kbMaxSearches,
+      sessionKbMaxRetrieves: session.kbMaxRetrieves,
       // Without it a library-off session's delegated agent cannot open the files attached to it.
       attachedFileIds: attachedFileIdsForRun(
         parentRun ?? undefined,
@@ -5080,6 +5097,7 @@ async function processSubagentDispatch(
         projects: projectRepository,
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
+        spaceMembership: lakeSpaceMembership,
         fallbackLakeSettings: fallbackLakeSettingsRepository,
         // Required for the Lattice opt-in pool below to actually work: the
         // Lattice tools persist models to Mongo and reload them by ObjectId on

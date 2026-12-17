@@ -1,365 +1,111 @@
 ---
 title: Authentication
-description: Complete guide to API authentication and security for the B4M Completions API
+description: Authenticate to the Completions API with an API key, and see which scopes, subscription and errors apply.
 sidebar_position: 2
+last_reviewed: 2026-12-16
 ---
 
 # Authentication
 
-Complete guide to authenticating with the B4M Completions API and securing your integration.
+The Completions API accepts an API key, or the access token of a signed-in session. Use an API key for your own integrations.
 
-## Authentication Methods
+## Send your credential
 
-The API supports **two authentication methods**, which are tried in this order:
+Send an API key in any of these headers:
 
-### 1. API Key
-
-Use an API key for production integrations and server-to-server communication. API keys provide fine-grained access control through scopes and rate limiting.
-
-**Header formats:**
-
-```bash
-# Canonical
-Authorization: Bearer b4m_live_xxxxxxxxxxxx
-
-# Legacy, still accepted
-X-API-Key: b4m_live_xxxxxxxxxxxx
+```text
+Authorization: Bearer b4m_live_<key>
+X-API-Key: b4m_live_<key>
+Authorization: ApiKey b4m_live_<key>
 ```
 
-`Authorization: ApiKey b4m_live_xxxxxxxxxxxx` is also accepted. A `Bearer` token that starts with `b4m_` is treated as an API key; anything else is treated as a JWT.
+`Authorization: Bearer` is the canonical form and `X-API-Key` is the legacy one. If a request carries more than one, `X-API-Key` is read first. A `Bearer` value that starts with `b4m_` is treated as an API key. Any other `Bearer` value is checked as a session access token (a JWT).
 
-**Example request:**
+The server tries the API key first. If the request has no valid API key, it checks the `Authorization: Bearer` value as a JWT. A JWT from a relying-party OAuth app is not accepted on this endpoint. Rate limits differ: an API key has its own per-minute and per-day limits (see [Rate limits and size](./reference.md#rate-limits-and-size)), and a JWT caller has a per-user limit.
 
-```bash
-curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer b4m_live_xxxxxxxxxxxx" \
-  -H "Content-Type: application/json" \
-  -d '{"model": "claude-sonnet-5", "messages": [...]}'
-```
+## Order of checks
 
-### 2. JWT Token (Fallback)
+1. The request body is read and validated. A malformed body returns 400 or 422 even without credentials, and a body over 25 MB returns 413.
+2. The credential is checked: 401 for a missing or invalid one, 403 for a key without a required scope.
+3. The per-key rate limit and any account-level limits are applied: 429.
+4. Model, credit and run checks follow. See [Error Handling](./errors.md).
 
-Use JWT tokens for user-context requests where you need to authenticate on behalf of a specific user.
+## Create an API key
 
-**Header format:**
+Open the profile menu in the web app, then select **More > API Keys** and **Create API Key**. [Call the API from a script](../../tutorials/call-the-api-from-a-script.md#1-create-an-api-key) walks through the form. The app shows the key once, so copy it when you create it. You can also rotate or revoke a key from that page.
 
-```bash
-Authorization: Bearer <jwt-token>
-```
+A key starts with `b4m_live_`. You cannot change the scopes of an existing key. To add a scope, create a new key and revoke the old one.
 
-**Example request:**
+Under **Advanced settings**, **Requests per minute** and **Requests per day** set the key's rate limits. A key created without explicit limits gets 60 requests per minute and 1000 per day.
 
-```bash
-curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." \
-  -H "Content-Type: application/json" \
-  -d '{"model": "claude-sonnet-5", "messages": [...]}'
-```
+## Scopes
 
----
+The endpoint needs `ai:chat` or `ai:generate`. Either one is enough. An **MCP** key is refused here with 403, whatever scopes it holds. In the create form they are **Chat** and **Generate** under **AI**.
+
+| Scope | Use |
+| --- | --- |
+| `ai:chat` | Call `POST /api/ai/v1/completions`. |
+| `ai:generate` | Call `POST /api/ai/v1/completions`. |
+| `ai:end-user-id` | Send `end_user_id`. An administrator grants it, and the key also needs `ai:chat` or `ai:generate`. See [End users of your product](./reference.md#end-users-of-your-product). |
+
+The same two scopes open `POST /api/v1/completion-runs` and its run endpoints. For every other endpoint's scopes, see the [generated reference](https://app.bike4mind.com/api/v1/docs).
 
 ## Subscription access
 
-Hosted API keys and CLI/desktop cloud access require an active paid subscription by default.
-Paid standalone plans and organization seats qualify. An organization-billed key also qualifies
-when its billing organization has a paid subscription. Administrators, developer-tagged users
-and keys provisioned by an administrator are exempt from this access switch.
+Hosted API keys and CLI/desktop cloud access require paid standing by default. An active paid subscription, an organization seat on a paid plan, or a credit purchase qualifies. An organization-billed key also qualifies when its billing organization has a paid subscription. Administrators, developer-tagged users and keys provisioned by an administrator are exempt from this access switch.
 
-An administrator can change **Admin Settings > Security > API Rate Limiting > API Key Access**:
-`all` opens access, `paid` requires a subscription, and `disabled` permits only the exemptions.
-Self-hosted installations default to `all`. Changes apply within 30 seconds and also affect
-existing keys and CLI/desktop sessions.
+An administrator changes it in the admin area under **Settings > General**, on the **Security** tab, in the **API Rate Limiting** group, as **API Key Access**: `all` opens access, `paid` requires paid standing, and `disabled` permits only the exemptions. Self-hosted installations default to `all`. Changes apply within 30 seconds and also affect existing keys and CLI/desktop sessions.
 
-Under `paid`, an account without a subscription may still hold an MCP key whose scopes are all
-non-spending: `me:read`, `notebooks:read`, `files:read`, `datalake:read` and `artifacts:publish`.
-Its exposure ceiling stays `private`. Any other scope is refused with HTTP 403, listing the refused
-scopes in `paid_scopes` and an `upgrade_url`. If a paid account downgrades, its MCP keys keep their
-non-spending scopes and lose the rest on the next request. A route those scopes reach that still
-spends credits, such as notebook semantic search, answers **"This endpoint spends credits and
-requires an active paid subscription"** with an `upgrade_url`.
+Under `paid`, an account without paid standing may still hold an MCP key whose scopes are all non-spending: `me:read`, `notebooks:read`, `files:read`, `projects:read`, `datalake:read` and `artifacts:publish`. Its exposure ceiling stays `private`. Creating an MCP key with any other scope is refused with HTTP 403, listing the refused scopes in `paid_scopes` and an `upgrade_url`. Any other kind of key is refused with 403 and an `upgrade_url`. If a paid account downgrades, its MCP keys keep their non-spending scopes and lose the rest on the next request. A route those scopes reach that still spends credits, such as `POST /api/v1/sessions/semantic-search`, answers "This endpoint spends credits and requires an active paid subscription" with an `upgrade_url`.
 
-Federated apps using the AI-token exchange follow the same policy. A refused exchange returns
-HTTP 403 with `error: "subscription_required"`, so your app can direct users to upgrade.
+Under `paid`, keys from the AI-token exchange also work for accounts without paid standing, unless that is turned off for the app's OAuth client. `disabled` refuses them. A refused exchange returns HTTP 403 with `error: "subscription_required"`, so your app can direct users to upgrade.
 
 ### Troubleshooting subscription access
 
-If a valid key receives **"API keys require an active paid subscription"**, check your active
-subscription and the administrator's access setting. Replacing the key does not change eligibility.
-An organization-billed key must name the subscribed organization. A 5xx response means the server
-could not complete verification; retry with backoff instead of discarding the credential.
+If a valid key receives "API keys require an active paid subscription", check the subscription and the administrator's access setting. Replacing the key does not change eligibility. An organization-billed key qualifies through its billing organization's plan, not through your own. A 5xx response means the server could not complete verification; retry with backoff instead of discarding the credential.
 
-## Obtaining an API Key
+## Keep your key safe
 
-Follow these steps to create an API key:
+Keep the key on your server and out of version control. Read it from an environment variable such as `B4M_API_KEY`.
 
-### Step 1: Open API Keys
-
-1. Log in to your B4M account
-2. Open the **Profile** menu, then choose **More** -> **API Keys**
-3. Click **Create API Key**
-
-### Step 2: Configure API Key
-
-**Name your key:**
-- Give it a descriptive name (e.g., "Production API", "Development Server")
-- This helps you identify keys later
-
-**Select required scopes:**
-
-The API requires **at least one** of these scopes:
-
-| Scope | Description |
-|-------|-------------|
-| `ai:generate` | Full AI generation capabilities (recommended) |
-| `ai:chat` | Chat-specific operations |
-
-**Configure rate limits:**
-
-Set appropriate rate limits for your use case:
-- **Requests per minute** - Limit short-term burst traffic
-- **Requests per day** - Control daily usage
-
-### Step 3: Save and Secure Your Key
-
-1. Click **Create**
-2. **Copy your API key immediately** - it's only shown once
-3. Store it securely (see [Security Best Practices](#security-best-practices) below)
-
-:::warning Important
-API keys are shown **only once** during creation. If you lose your key, you'll need to create a new one.
-:::
-
----
-
-## Required Scopes
-
-Your API key must have at least one of these scopes:
-
-### `ai:generate`
-
-Full AI generation capabilities. **Recommended** for most use cases.
-
-**Grants access to:**
-- AI completions
-- All model types
-- Tool calling
-- Extended thinking
-
-### `ai:chat`
-
-Chat-specific operations.
-
-**Grants access to:**
-- Chat-based completions
-- Conversational AI features
-
----
-
-## Authentication Flow
-
-The API checks authentication in this order:
-
-```
-1. Check for API key in headers
-   |- Authorization: Bearer b4m_*
-   |- X-API-Key (legacy)
-   \- Authorization: ApiKey
-
-2. If API key found:
-   |- Validate key
-   |- Check required scopes (ai:generate or ai:chat)
-   |- Apply rate limiting
-   \- Proceed to request
-
-3. If no API key found:
-   |- Check for JWT token
-   |- Validate JWT
-   \- Proceed to request
-
-4. If neither found:
-   \- Return 401 Unauthorized
-```
-
----
-
-## Security Best Practices
-
-### Never Commit API Keys to Version Control
-
-**❌ Bad:**
+To serve browser users, proxy the request through your backend so the key never reaches the browser. This Express handler forwards the body and streams the reply back:
 
 ```javascript
-// config.js
-export const API_KEY = 'b4m_live_xxxxxxxxxxxx'; // DON'T DO THIS
-```
-
-**✅ Good:**
-
-```javascript
-// config.js
-export const API_KEY = process.env.B4M_API_KEY;
-```
-
-Add API keys to `.gitignore`:
-
-```
-# .gitignore
-.env
-.env.local
-.env.production
-```
-
-### Use Environment Variables
-
-Store API keys in environment variables, never in code.
-
-**Node.js:**
-
-```javascript
-const apiKey = process.env.B4M_API_KEY;
-```
-
-**Python:**
-
-```python
-import os
-api_key = os.environ.get("B4M_API_KEY")
-```
-
-**Docker:**
-
-```bash
-docker run -e B4M_API_KEY=b4m_live_xxx myapp
-```
-
-**Example .env file:**
-
-```bash
-# .env
-B4M_API_KEY=b4m_live_xxxxxxxxxxxx
-```
-
-### Rotate Keys Regularly
-
-1. Generate a new API key
-2. Update your application to use the new key
-3. Test thoroughly
-4. Revoke the old key
-
-**Recommended rotation schedule:**
-- Production: Every 90 days
-- Development: Every 180 days
-- Immediately after: suspected compromise, team member departure
-
-### Monitor Usage for Anomalies
-
-Regularly check your API usage for unexpected patterns:
-
-- **Unusual request volume** - Spike in requests
-- **Failed authentication attempts** - Possible key compromise
-- **Requests from unexpected IPs** - Unauthorized usage
-- **Rate limit violations** - Potential abuse
-
-### Use Minimal Required Scopes
-
-Grant only the scopes your application needs:
-
-**❌ Bad:** Granting all scopes "just in case"
-
-**✅ Good:** Only granting `ai:generate` if that's all you need
-
-This principle of least privilege limits damage if a key is compromised.
-
-### Implement Server-Side Proxy
-
-**Never expose API keys in client-side code.** Instead, proxy requests through your backend.
-
-**❌ Bad: Client-side code with API key**
-
-```javascript
-// Frontend code (NEVER DO THIS)
-const apiKey = 'b4m_live_xxxxxxxxxxxx'; // Exposed to users!
-
-fetch('https://app.bike4mind.com/api/ai/v1/completions', {
-  headers: { 'Authorization': `Bearer ${apiKey}` }
-});
-```
-
-**✅ Good: Proxy through your backend**
-
-```javascript
-// Frontend code
-fetch('/api/my-completion-proxy', {
-  headers: { 'Authorization': `Bearer ${userJWT}` }
-});
-
-// Backend code (Node.js/Express)
 import { Readable } from 'node:stream';
 
 app.post('/api/my-completion-proxy', authenticateUser, async (req, res) => {
-  // Validate user has permission
-  if (!req.user.canUseAI) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-
-  // Forward to B4M API with YOUR API key (server-side)
   const response = await fetch('https://app.bike4mind.com/api/ai/v1/completions', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${process.env.B4M_API_KEY}`, // Safe on server
+      Authorization: `Bearer ${process.env.B4M_API_KEY}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(req.body)
+    body: JSON.stringify(req.body),
   });
 
-  // Stream response back to client
   res.status(response.status);
   res.setHeader('Content-Type', response.headers.get('content-type') ?? 'text/event-stream');
   Readable.fromWeb(response.body).pipe(res);
 });
 ```
 
-### Restrict API Key Usage by IP
+`authenticateUser` is your own middleware. Validate and limit `req.body` there too: this handler forwards whatever it receives under your key.
 
-If your application runs on a fixed set of servers, restrict API key usage to those IPs (feature availability may vary - contact support for details).
-
-### Use Separate Keys for Environments
-
-Use different API keys for each environment:
-
-Create a separate key for production, staging and development, and name each one for its environment. All keys start with `b4m_live_`.
-
-This way, if a development key is compromised, your production environment remains secure.
-
----
-
-## Common Authentication Errors
+## Authentication errors
 
 ### 401 Unauthorized
 
-**Response body:**
+The credential is missing, malformed, expired or revoked. The body is:
 
 ```json
 { "error": "Authentication failed. Provide a valid API key or JWT token.", "request_id": "..." }
 ```
 
-For some invalid keys the `error` text is more specific, for example `Invalid API key: <reason>`. Branch on the status, not the text.
-
-**Causes:**
-- Missing authentication header
-- Invalid API key format
-- Expired JWT token
-- API key revoked
-
-**Solutions:**
-1. Verify API key is correctly set in environment variables
-2. Check API key format (it should start with `b4m_live_`)
-3. Ensure header format is correct (`Authorization: Bearer <key>`)
-4. Regenerate API key if expired or revoked
+Branch on the status, not the text. Check that the key starts with `b4m_live_`, that it is sent as `Authorization: Bearer <key>`, and that it is still listed as **Active** on the **API Keys** page. Otherwise create a new key.
 
 ### 403 Forbidden
 
-**Response body:**
+When the key lacks a required scope, the body names them:
 
 ```json
 {
@@ -369,110 +115,10 @@ For some invalid keys the `error` text is more specific, for example `Invalid AP
 }
 ```
 
-**Causes:**
-- API key missing required scopes (`ai:generate` or `ai:chat`); the body includes `required_scopes`
-- If the body has no `required_scopes`, the account may be suspended or under a dispute; contact support. JWT requests can also be blocked by required MFA enrollment: complete enrollment in the web app. Changing key scopes does not resolve these account restrictions
+Create a new key with **Chat** or **Generate** selected. A 403 without `required_scopes` has another cause: an MCP key, a subscription gate (see above), a suspended account or dispute, a model your plan or organization policy does not allow, or a spend freeze. JWT requests can also be blocked until MFA enrollment is complete in the web app. [Error Handling](./errors.md) lists the `errorCode` values.
 
-**Solutions:**
-1. Open the Profile menu -> More -> API Keys
-2. Edit your API key
-3. Add `ai:generate` or `ai:chat` scope
-4. Save changes
+## Next steps
 
----
-
-## Authentication Testing
-
-### Testing with curl
-
-```bash
-# Test authentication
-curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
-  -H "Authorization: Bearer $B4M_API_KEY" \
-  -H "Content-Type: application/json" \
-  --no-buffer \
-  -d '{
-    "model": "claude-sonnet-5",
-    "messages": [{"role": "user", "content": "test"}]
-  }'
-```
-
-**Expected success:** SSE stream with content events
-
-**Expected failure (invalid key):**
-```
-HTTP/1.1 401 Unauthorized
-{"error":"Authentication failed. Provide a valid API key or JWT token.","request_id":"..."}
-```
-
-### Testing Programmatically
-
-**JavaScript:**
-
-```javascript
-async function testAuth(apiKey) {
-  try {
-    const response = await fetch('https://app.bike4mind.com/api/ai/v1/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-5',
-        messages: [{ role: 'user', content: 'test' }]
-      })
-    });
-
-    if (response.ok) {
-      console.log('✓ Authentication successful');
-    } else {
-      console.error(`✗ Authentication failed: ${response.status}`);
-    }
-  } catch (err) {
-    console.error('✗ Request failed:', err);
-  }
-}
-
-testAuth(process.env.B4M_API_KEY);
-```
-
-**Python:**
-
-```python
-import os
-import requests
-
-def test_auth(api_key):
-    try:
-        response = requests.post(
-            'https://app.bike4mind.com/api/ai/v1/completions',
-            headers={
-                'Authorization': f"Bearer {api_key}",
-                'Content-Type': 'application/json',
-            },
-            json={
-                'model': 'claude-sonnet-5',
-                'messages': [{'role': 'user', 'content': 'test'}]
-            },
-            stream=True
-        )
-
-        if response.ok:
-            print('✓ Authentication successful')
-        else:
-            print(f'✗ Authentication failed: {response.status_code}')
-    except Exception as e:
-        print(f'✗ Request failed: {e}')
-
-test_auth(os.environ.get('B4M_API_KEY'))
-```
-
----
-
-## Next Steps
-
-- **[API Reference](./reference.md)** - Complete technical specification
-- **[SSE Streaming Guide](./streaming.md)** - Implement streaming
-- **[Error Handling](./errors.md)** - Troubleshoot authentication issues
-- **[Best Practices](./best-practices.md)** - Production security guidance
+- [API Reference](./reference.md) - endpoint behavior, credits and limits.
+- [SSE Streaming Guide](./streaming.md) - parse the stream.
+- [Error Handling](./errors.md) - troubleshoot errors.

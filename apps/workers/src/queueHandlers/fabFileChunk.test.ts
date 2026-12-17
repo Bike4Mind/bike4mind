@@ -1464,7 +1464,7 @@ describe('fabFileChunk handler - a failed vectorize enqueue must not strand the 
       expect(h.supersedeFailureError).toHaveBeenCalledWith('ff1', expect.stringContaining('Reprocess'));
     });
 
-    // supersedeFailureError's `{ new: false }` read-back is the only record of why the file was
+    // supersedeFailureError's `{ returnDocument: 'before' }` read-back is the only record of why the file was
     // already failing, and this warn is its only consumer - so the flag's contract is only actually
     // observable here. Drop the `if (replaced)` and the second case below starts reporting a
     // destroyed error that never existed.

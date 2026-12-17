@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, ModalDialog, Typography, Tooltip, Textarea, Chip, Stack, Button, Box } from '@mui/joy';
+import { Modal, ModalDialog, DialogTitle, Typography, Tooltip, Textarea, Chip, Stack, Button, Box } from '@mui/joy';
 import {
   FEEDBACK_BUG_REASONS,
   FEEDBACK_BUG_REASON_LABELS,
@@ -65,7 +65,6 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   };
 
   const getIconStyle = (type: FeedbackType) => ({
-    size: 'lg',
     color: feedbackType === type ? 'white' : 'inherit',
     bgcolor:
       feedbackType === type
@@ -79,9 +78,11 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
         : 'transparent',
     borderRadius: '100%',
     cursor: 'pointer',
-    width: '40px',
-    height: '40px',
-    padding: '5px',
+    // The glyph stays 20px; phones get a larger padded tap target.
+    fontSize: '20px',
+    width: { xs: '40px', sm: '36px' },
+    height: { xs: '40px', sm: '36px' },
+    padding: { xs: '10px', sm: '8px' },
     transition: 'all 0.3s ease',
     '&:hover': {
       bgcolor:
@@ -157,10 +158,8 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   return (
     <Modal open={open} onClose={handleDismiss}>
       <ModalDialog>
-        <Stack direction="row" justifyContent="space-between">
-          <Typography level="h1">Submit Bug & Feedback Report</Typography>
-        </Stack>
-        <Typography level="h4">Bad AI output?, broken feature, UI issue, or maybe good feedback?</Typography>
+        <DialogTitle>Submit Bug & Feedback Report</DialogTitle>
+        <Typography level="body-md">Bad AI output?, broken feature, UI issue, or maybe good feedback?</Typography>
         {/* The dialog is capped to the viewport, so on a short screen only this region scrolls and the
             title above and the actions below stay put (min-height: 0 lets a flex child shrink). */}
         <Box
@@ -177,7 +176,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
             mx: -0.5,
           }}
         >
-          <Stack direction="row" justifyContent="start" spacing={5}>
+          <Stack direction="row" justifyContent="start" spacing={1.5}>
             <Tooltip title="Good AI output">
               <ThumbUpIcon
                 data-testid="bug-report-modal-thumbs-up"
@@ -234,7 +233,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
             </Stack>
           )}
           <Box sx={{ mt: 2 }}>
-            <Typography level="h3">
+            <Typography level="body-md">
               Please give us as much information as possible to improve your experience.
             </Typography>
             <Textarea
@@ -242,10 +241,16 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
               minRows={10}
               value={bugReport || ''}
               onChange={e => setBugReport(e.target.value)}
-              sx={{ width: '100%', mt: 2, backgroundColor: 'grey' }}
+              sx={{ width: '100%', mt: 1 }}
             />
           </Box>
-          <Chip color="success">
+          <Chip
+            color="success"
+            data-testid="bug-report-modal-attached-chip"
+            // The scroll region is a height-capped flex column; without this the chip shrinks to its min-height and the wrapped label spills out.
+            sx={{ maxWidth: '100%', flexShrink: 0, py: 0.5, whiteSpace: 'normal' }}
+            slotProps={{ label: { sx: { whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } } }}
+          >
             <Typography level="body-md">
               Notebook, ai model, prompt, message and all other relevant information attached:
             </Typography>

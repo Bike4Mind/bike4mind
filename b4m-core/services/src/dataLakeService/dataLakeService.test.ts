@@ -2332,6 +2332,16 @@ describe('listDataLakes / listAllDataLakes - canRebuild flag for fallback (built
   });
 });
 
+describe('updateDataLake - the platform research budget is not editable here', () => {
+  it('refuses a research budget write before touching the lake', async () => {
+    const db = { dataLakes: { findById: vi.fn(), update: vi.fn() } };
+    await expect(
+      updateDataLake({ userId: 'owner', isAdmin: true }, 'lake1', { researchBudgetMonthlyUsd: 500 } as never, { db })
+    ).rejects.toThrow(/research budget/i);
+    expect(db.dataLakes.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('updateDataLake - now delegates the manage gate to canManageLake (#1153)', () => {
   it('denies a blank-identity lake rather than granting on the both-unset match', async () => {
     const blank = lake({ createdByUserId: '' });

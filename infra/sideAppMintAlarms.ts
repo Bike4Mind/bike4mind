@@ -11,7 +11,7 @@ import { messageFilterPattern } from './logMessageFilterPattern';
 import { SIDE_APP_MINT_OUR_FAULT_EVENT } from '../packages/server-utils/src/auth/sideAppMintEvent';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 // One failed mint is noise; a handful per 5 minutes for 15 minutes running is an outage.

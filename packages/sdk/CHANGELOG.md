@@ -1,5 +1,33 @@
 # @bike4mind/sdk
 
+## 7.10.0
+
+### Minor Changes
+
+- [#10429](https://github.com/Bike4Mind/bike4mind/pull/10429) [`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992) Thanks [@maconard](https://github.com/maconard)! - let callable functions use a platform connector for read-only tools
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+- [#10497](https://github.com/Bike4Mind/bike4mind/pull/10497) [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97) Thanks [@jjmarfa](https://github.com/jjmarfa)! - agents toolset with list_agents and run_agent
+
+- [#10509](https://github.com/Bike4Mind/bike4mind/pull/10509) [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - admin endpoints for platform lake access, release and budget
+
+- [#10516](https://github.com/Bike4Mind/bike4mind/pull/10516) [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4) Thanks [@ken-b4m](https://github.com/ken-b4m)! - transfer a personal lake to platform ownership
+
+- [#10561](https://github.com/Bike4Mind/bike4mind/pull/10561) [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde) Thanks [@julsanchez](https://github.com/julsanchez)! - meter and cap research runs started with an API key
+
+## 7.9.0
+
+### Minor Changes
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+### Patch Changes
+
+- [#10465](https://github.com/Bike4Mind/bike4mind/pull/10465) [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b) Thanks [@onoya](https://github.com/onoya)! - deprecate chat() and correct the API guides against the code
+
 ## 7.8.0
 
 ### Minor Changes

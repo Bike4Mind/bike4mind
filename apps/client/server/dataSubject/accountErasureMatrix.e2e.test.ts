@@ -129,7 +129,7 @@ function schemaPathFor(model: string, segments: readonly string[]) {
 
 type SchemaType = NonNullable<ReturnType<typeof schemaPathFor>>['type'] & {
   schema?: mongoose.Schema;
-  caster?: { instance?: string };
+  embeddedSchemaType?: { instance?: string };
 };
 
 const castLeaf = (instance: string | undefined, value: string) =>
@@ -153,7 +153,7 @@ function build(model: string, schema: mongoose.Schema, segments: readonly string
   let inner: unknown;
   if (type.schema) inner = build(model, type.schema, rest, leaf);
   else if (rest.length > 0) inner = rest.reduceRight<unknown>((value, key) => ({ [key]: value }), leaf);
-  else inner = castLeaf(isArray ? type.caster?.instance : type.instance, leaf);
+  else inner = castLeaf(isArray ? type.embeddedSchemaType?.instance : type.instance, leaf);
   const out: Doc = {};
   setPath(out, segments.slice(0, split).join('.'), isArray ? [inner] : inner);
   return out;

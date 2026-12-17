@@ -4,13 +4,13 @@ In-repo engineering-standards document referenced by [CONTRIBUTING.md](./CONTRIB
 
 ## This is a public repository
 
-Everything committed here is public and permanent. Before you commit, ask: *"Would I be fine seeing this on the front page of Hacker News?"*
+Everything committed here is public and permanent. Before you commit, ask: _"Would I be fine seeing this on the front page of Hacker News?"_
 
 - **Never commit secrets** (API keys, tokens, connection strings, `.env`). The gitleaks pre-commit hook and the blocking `secret-scan` CI job (it scans the commits a change adds, on every PR) are a backstop, not the guard. If you leak one: **rotate first, delete second** — history is permanent.
 - No customer/partner names, cloud identifiers (AWS account IDs, ARNs, bucket names: resolve at runtime), internal-tracker issue numbers, or teammate names in code, comments, commits, branch names, PR text, or review comments.
-- **Security controls: describe the change, never the weakness.** A PR, commit or comment about a rate limit, WAF rule, challenge or alarm says what the code now does, not what it closes, what reached it or what is still open; that detail goes on the private tracker. Thank reviewers in the PR conversation, never by name in a commit message. Details in [CONTRIBUTING.md](./CONTRIBUTING.md#pr-description--follow-the-template).
+- **Security controls: describe the change, never the weakness.** A PR, commit or comment about a rate limit, WAF rule, challenge or alarm says what the code now does, not what it closes, what reached it or what is still open; that detail goes on the private tracker. Committed docs and code comments follow the same rule; operations runbooks, incident notes and rollout status lists belong in the private repo. Thank reviewers in the PR conversation, never by name in a commit message. Details in [CONTRIBUTING.md](./CONTRIBUTING.md#pr-description--follow-the-template).
 - **ASCII only** in code and comments - no curly quotes, em-dashes, or other smart punctuation. Two guards enforce this in both the pre-commit hook and CI: `scripts/check-no-control-bytes.sh` rejects raw control bytes anywhere in a changed `.ts`/`.tsx` file, and `scripts/check-no-smart-punctuation.sh` rejects U+2013, U+2014, U+2018, U+2019, U+201C and U+201D in `.ts`/`.tsx`/`.mts`/`.cts` **on added lines only**. So pre-existing prose in a file you touch is not your problem, but every line you add must be ASCII. There is no exemption for user-facing strings: when a typographic character is genuinely wanted, write it as an escape (`'\u2014'`) so it stays visible in review and greppable. Docs (`.md`) are not gated by a script, but the same rule applies by convention.
-- **CRITICAL — never describe premium overlay change details in this public repo.** The premium overlay repos are private, and their change details (features, integrations, fixes, internal codenames) may be sensitive. Commit messages, PR titles, PR bodies, and issues in this repo must never describe *what* changed in an overlay, only that a mechanical, overlay-related change occurred. Put the real "why" (what changed and how it was verified) in the **private** overlay repo's own PR, not here.
+- **CRITICAL — never describe premium overlay change details in this public repo.** The premium overlay repos are private, and their change details (features, integrations, fixes, internal codenames) may be sensitive. Commit messages, PR titles, PR bodies, and issues in this repo must never describe _what_ changed in an overlay, only that a mechanical, overlay-related change occurred. Put the real "why" (what changed and how it was verified) in the **private** overlay repo's own PR, not here.
 
 ## Commit identity
 
@@ -24,16 +24,16 @@ GitHub only links a commit to your account when the email is verified there, and
 
 ## Key commands
 
-| Task | Command (cached) | Uncached fallback |
-|------|------------------|-------------------|
-| **Verify a branch (default)** | `pnpm verify` | see below |
-| Repo guards (CI's Repo Guards job, minus actionlint) | `bash scripts/repo-guards.sh` | - |
-| Type check all (what CI gates: TypeScript 7 as `tsgo`) | `pnpm turbo:typecheck` | `pnpm -w typecheck && pnpm -r typecheck` |
-| Type check all, pure tsc (nightly baseline) | `pnpm turbo:typecheck:tsc` | `pnpm -w typecheck:tsc && pnpm -r typecheck:tsc` |
-| Test all | `pnpm turbo:test` | `pnpm -r test` |
-| Lint (CI parity) | `pnpm lint:check` | — |
-| Build core packages | `pnpm turbo:core:build` | `pnpm core:build` |
-| Test one package | `pnpm --filter <pkg> test` | e.g. `pnpm --filter @bike4mind/agents test` |
+| Task                                                   | Command (cached)              | Uncached fallback                                |
+| ------------------------------------------------------ | ----------------------------- | ------------------------------------------------ |
+| **Verify a branch (default)**                          | `pnpm verify`                 | see below                                        |
+| Repo guards (CI's Repo Guards job, minus actionlint)   | `bash scripts/repo-guards.sh` | -                                                |
+| Type check all (what CI gates: TypeScript 7 as `tsgo`) | `pnpm turbo:typecheck`        | `pnpm -w typecheck && pnpm -r typecheck`         |
+| Type check all, pure tsc (nightly baseline)            | `pnpm turbo:typecheck:tsc`    | `pnpm -w typecheck:tsc && pnpm -r typecheck:tsc` |
+| Test all                                               | `pnpm turbo:test`             | `pnpm -r test`                                   |
+| Lint (CI parity)                                       | `pnpm lint:check`             | —                                                |
+| Build core packages                                    | `pnpm turbo:core:build`       | `pnpm core:build`                                |
+| Test one package                                       | `pnpm --filter <pkg> test`    | e.g. `pnpm --filter @bike4mind/agents test`      |
 
 Verify before pushing: `pnpm verify`. It first runs `scripts/repo-guards.sh`, the checks of CI's Repo Guards job except actionlint, then runs `typecheck` and `test` only for the packages your branch changed against `origin/main` (`TURBO_SCM_BASE` overrides), their dependents, and any package whose turbo.json inputs read a changed file (e.g. `workers` for an `apps/client` change), then the whole-repo `test:repo` lane that package selection cannot scope (after a cached `turbo:core:build`, since those tests import built core packages), then lints only the changed files. Root config and lockfile changes widen it to the full graph; root `package.json`, lockfile and lint config changes also run the full lint. The pre-push hook runs the guards and the affected typecheck only, and skips both when a passing `pnpm verify` already checked the same working tree (a per-worktree stamp; commit after verifying and the push is near-instant). Extra flags go to turbo: `pnpm verify --concurrency=4` on a busy machine; `--no-lint`, `--no-guards`, `--tasks typecheck` narrow it (`test:repo` runs only when `test` is a task). CI still runs everything; reach for the full-repo commands above only when a change is cross-cutting.
 
@@ -70,7 +70,7 @@ Turbo gives cached, topologically-ordered builds; the `pnpm` commands still work
 
 ## Comment hygiene
 
-Code describes *what* it does and comments explain the *why* that the code can't.
+Code describes _what_ it does and comments explain the _why_ that the code can't.
 
 - **Clear code gets zero comments.** Add concise comments only for a real reason like a non-obvious constraint, a gotcha, unique context, a unit (e.g. ms).
 - **Never restate the code.** No multi-line preamble on a simple statement; no long essay on a simple function. If the comment just re-says the code, delete it.
@@ -82,16 +82,17 @@ Code describes *what* it does and comments explain the *why* that the code can't
 ## Testing guidelines
 
 **File placement:**
+
 - **Co-locate** tests next to the source (`Foo.tsx` + `Foo.test.tsx`).
 - **Exception:** files under `pages/` use a `__tests__/` subdirectory (Next.js treats every file in `pages/` as a route).
 - Pure utilities with no single owner may use a `__tests__/` subdirectory.
 
 **Test environment in `apps/client`** — the package runs two vitest projects (`apps/client/vitest.config.mts`), because a DOM is expensive and most of this package doesn't need one:
 
-| project | covers | environment |
-|---|---|---|
-| `node` | `server/**`, `pages/**` (route/queue/cron handlers, server libs) | `node` |
-| `jsdom` | everything else (`app/**` components and hooks) | `jsdom` |
+| project | covers                                                           | environment |
+| ------- | ---------------------------------------------------------------- | ----------- |
+| `node`  | `server/**`, `pages/**` (route/queue/cron handlers, server libs) | `node`      |
+| `jsdom` | everything else (`app/**` components and hooks)                  | `jsdom`     |
 
 - A file that needs the other environment says so **per file**, as the first line: `// @vitest-environment jsdom` (or `node`). Prefer that over widening a project's globs.
 - A `server/`/`pages/` test that touches `document`/`window`/`render` fails immediately with `ReferenceError: document is not defined` — that's the signal to add the docblock, not to change the config.
@@ -134,10 +135,10 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 ```ts
 const userSchema = new Schema({
   email: { type: String, required: true, unique: true }, // unique: data constraint ✅
-  organizationId: { type: Schema.Types.ObjectId },        // no index: true ✅
+  organizationId: { type: Schema.Types.ObjectId }, // no index: true ✅
 });
 
-userSchema.index({ organizationId: 1, createdAt: -1 });   // performance indexes together ✅
+userSchema.index({ organizationId: 1, createdAt: -1 }); // performance indexes together ✅
 ```
 
 ## Styling guidelines
@@ -145,6 +146,7 @@ userSchema.index({ organizationId: 1, createdAt: -1 });   // performance indexes
 - **MUI Joy** (`@mui/joy`) is the primary UI library; use `@mui/system` utilities (`styled`, `keyframes`) for advanced styling.
 - **Do not install or use `@emotion`.**
 - Styled components: `styled('div')(...)` with proper TypeScript types.
+- **Size in rem, not px.** Font sizes come from Joy's type levels (`level="body-sm"`) or `fontSize` tokens (`'sm'`, `theme.vars.fontSize.sm`); padding, margins, gaps and fixed heights use Joy spacing units (`p: 2`) or rem. Keep px for borders, hairlines, outlines and shadows. The in-app Text size setting and the browser's own font-size setting both work through the root font size, so only rem follows them. Emotion styles (`sx`, `styled`, GlobalStyles) have their remaining px lengths converted to rem automatically (`apps/client/app/utils/pxToRem.ts`); inline `style`, CSS files, SVG attributes and px numbers passed as props are not, so write rem there. A measured or pointer length in `sx` (`getBoundingClientRect`, `clientX`) must be wrapped in `realPx()`, and a design size compared with a measurement in `scaledPx()`. The admin skin is the exception: [`DESIGN_GUIDE.md`](./apps/client/app/components/admin/DESIGN_GUIDE.md) specifies its own type and space scale.
 - **Admin UI** (`apps/client/app/components/admin/**`) follows [`DESIGN_GUIDE.md`](./apps/client/app/components/admin/DESIGN_GUIDE.md): page anatomy, the action/save model, shared components and copy rules.
 
 ## Theme mode guidelines
@@ -176,7 +178,7 @@ Guardrails for new serverless resources in `infra/`:
 2. One queue per (consumer, retry-policy) pair - merge duplicates with a discriminator field.
 3. EventBridge for fan-out and cross-domain notifications; SQS for work queues.
 4. Every async target gets a DLQ (Lambda async, SQS, EventBridge rules).
-5. Cron is a smell for *triggering*; acceptable for *cleanup/reconciliation*.
+5. Cron is a smell for _triggering_; acceptable for _cleanup/reconciliation_.
 6. Per-dev stages bill 24/7 - design for teardown.
 7. Memory tuning beats consolidation for cost - use Lambda Power Tuning on hot paths.
 

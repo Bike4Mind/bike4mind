@@ -8,6 +8,7 @@ export * from './parseFeed';
 export * from './recordResearchRunOutcome';
 export * from './RelevanceJudgeService';
 export * from './ItemRuleService';
+export * from './researchBudget';
 export * from './researchConfigs';
 export * from './researchLevers';
 export * from './researchSchedule';

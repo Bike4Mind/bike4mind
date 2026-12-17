@@ -1,31 +1,26 @@
 ---
 title: Artifacts
-description: Create and manage interactive content like React components, diagrams, and code with version control
+description: Create and manage interactive content like React components, diagrams, and code with version history
 sidebar_position: 9
-tags: [artifacts, code, components, creative, experimental]
+last_reviewed: 2026-12-16
+tags: [artifacts, code, components, creative, beta]
 ---
 
 # Artifacts
 
-*(Experimental Feature — enable in [Profile > Settings > Experimental Features](./profile-settings.md#experimental-features))*
+*(Beta feature - turn it on in [Profile > Settings > General > Beta Features](./profile-settings.md#beta-features))*
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
+> **Availability:** An administrator can turn this feature off. If the toggle is disabled with the note "Disabled by administrator", ask your administrator to enable it.
 
-Artifacts are interactive pieces of content that AI can generate during your conversations. They go beyond simple code blocks to provide live previews, version history, and collaboration features.
+Artifacts are interactive pieces of content that AI can generate during your conversations. They go beyond simple code blocks to provide live previews, version history, and publishing as a live link.
 
 ## How to Enable
 
-1. Click your **avatar** in the sidebar footer to open your Profile
+1. Click your profile card at the bottom of the sidebar and choose **Profile**
 2. Go to the **Settings** tab
-3. Scroll to **Experimental Features** and toggle **Artifacts** on
+3. In **General**, under **Beta Features**, turn **Artifacts** on
 
-Once enabled, artifacts render inline in your notebook conversations whenever the AI generates interactive content. No additional navigation is needed — just ask the AI to create a React component, diagram, or HTML page and the artifact will appear in the conversation.
-
-**What makes Artifacts special:**
-- **Interactive**: React components, diagrams, and HTML render live in your browser
-- **Versioned**: Full history with the ability to roll back changes
-- **Shareable**: Control who can view and edit your artifacts
-- **Persistent**: Save artifacts to reuse across sessions
+Once enabled, artifacts render inline in your notebook conversations whenever the AI generates interactive content. Ask the AI to create a React component, diagram, or HTML page and the artifact appears in the conversation.
 
 ---
 
@@ -33,18 +28,11 @@ Once enabled, artifacts render inline in your notebook conversations whenever th
 
 ### React Components
 
-Live, interactive React components that run in your browser:
-- Buttons, forms, and interactive widgets
-- Data visualizations and charts
-- Mini-applications and tools
-- Styled with CSS or component libraries
+Live, interactive React components. The live preview needs the React viewer to be enabled by an administrator. If it is not, you see "React Viewer Disabled" and can still read the source in the **Code** tab.
 
 ### HTML Pages
 
-Complete HTML documents with:
-- Styling and layout
-- Embedded JavaScript
-- Responsive design preview
+Complete HTML documents, including embedded JavaScript.
 
 HTML previews load images and media only from the app and its configured file CDN.
 Use embedded data URLs for other assets. Stylesheets and fonts use an explicit CDN
@@ -56,47 +44,38 @@ you click the button.
 
 ### SVG Graphics
 
-Vector graphics with:
-- Zoom and pan controls
-- Interactive elements
-- Export to PNG or PDF
+Vector graphics shown directly in the conversation. Use the save button on the card to download the markup as an SVG file.
 
 ### Mermaid Diagrams
 
-Create visual diagrams using simple text:
-- Flowcharts and process diagrams
-- Sequence diagrams
-- Entity relationship diagrams
-- Gantt charts for project timelines
+Diagrams written as Mermaid text, such as flowcharts, sequence diagrams, entity relationship diagrams and Gantt charts. Use the card's copy and save buttons to get the Mermaid source.
+
+### Charts
+
+Interactive charts built with the Recharts library.
 
 ### Code Snippets
 
-Syntax-highlighted code in any language:
-- Python, JavaScript, TypeScript
-- SQL, JSON, YAML
-- And many more
+Syntax-highlighted code in the language the AI specifies, or TypeScript when it specifies none.
+
+### Python
+
+Python artifacts have their own viewer.
+
+### Other types
+
+Some tools produce their own artifact types, such as **Financial Model** artifacts from [Lattice](./lattice.md) and **Blog Draft** artifacts.
 
 ---
 
 ## Creating Artifacts
 
-### During Conversations
-
-AI can create artifacts automatically when you ask for:
+AI creates artifacts when you ask for them in a conversation:
 - "Create a React component that..."
 - "Draw a flowchart showing..."
 - "Build an HTML page with..."
-- "Write a diagram of..."
 
-The artifact appears in a panel alongside your conversation.
-
-### Manual Creation
-
-1. Click **Create Artifact** in the artifacts gallery
-2. Choose the artifact type
-3. Enter a title and description
-4. Write or paste your content
-5. Click **Save**
+The artifact appears as a card in the conversation. The card has a copy button, a save button, **Open in full viewer** and **Share**. Which buttons you see depends on the artifact type.
 
 ---
 
@@ -104,111 +83,77 @@ The artifact appears in a panel alongside your conversation.
 
 ### Viewing Artifacts
 
-- **Preview panel**: See the rendered output
-- **Code view**: View and edit the source
-- **Full screen**: Expand for larger previews
-- **Split view**: See code and preview side by side
+Open an artifact in the full viewer from its card. For React, HTML and Mermaid artifacts, the viewer has **Preview** and **Code** tabs for the rendered output and the source.
 
 ### Editing Artifacts
 
-1. Click **Edit** on any artifact
-2. Modify the content in the code editor
-3. See live preview updates
-4. Click **Save** to create a new version
+React and Python artifacts can be edited in the viewer:
+
+1. Click **Enable Edit Mode** and confirm the warning
+2. Change the code
+3. Click **Save** (**Save to Database** for an artifact that is not saved yet) to save the change as a new version
+
+While in edit mode, **Lock** leaves edit mode and **Revert** discards your unsaved changes.
 
 ### Version History
 
-Every change creates a new version:
-- View all previous versions in the dropdown
-- Compare versions to see changes
-- Restore any previous version
-- Track who made each change
+Each save creates a new version. In the React and Python viewers, and on an artifact's own page opened from the Artifacts library, the **Version** dropdown lists the versions, newest first, and marks the latest one **Latest**. Pick a version to view it.
 
 ---
 
-## Artifact Gallery
+## Artifacts Library
 
-Browse and manage your artifacts:
+Click **Artifacts** in the sidebar to open the library. It lists the artifacts you saved from notebooks, projects and the API, whether or not they are published. The sidebar also has a separate **Live Artifacts** item for published pages.
 
 ### Finding Artifacts
 
-- **Search**: Find by title or content
-- **Filter by type**: Show only React, HTML, etc.
-- **Sort**: By date, name, or type
-- **View modes**: Grid, list, or card view
-
-### Organizing Artifacts
-
-- **Tags**: Add custom tags for categorization
-- **Projects**: Associate with specific projects
-- **Status**: Draft, Published, or Archived
+- **Search**: Search titles and descriptions
+- **Status**: **All**, **Live** or **Not published**
+- **Access**: When you have live artifacts, narrow by **Passphrase**, **Public**, **Team** or **Private**
+- **Type**: **HTML**, **React**, **Diagram**, **Chart** or **Code**
+- **Sort**: **Last updated**, **Newest**, **Title A-Z** or **Type**
+- **View**: List or grid
 
 ---
 
 ## Sharing Artifacts
 
-### Visibility Options
+Publish an artifact as a live link with **Publish...** in the library, or **Share** on an artifact card.
 
-| Level | Who Can Access |
+### Access Levels
+
+| Level | Who can open the live page |
 |-------|----------------|
-| **Private** | Only you |
-| **Project** | Project team members |
-| **Organization** | All organization members |
 | **Public** | Anyone with the link |
+| **Passphrase** | Anyone with the link and the passphrase |
+| **Domain** | Anyone who signs in with a verified email from an allowed domain |
+| **Team** | Members of your team, and anyone you send a private link to |
+| **Project** | Members of the project, and anyone you send a private link to |
+| **Private** | Only you, and anyone you send a private link to |
 
-### Sharing Actions
+### Library Actions
 
-- **Copy link**: Share a direct link
-- **Embed**: Get embed code for websites
-- **Export**: Download as file
+Each artifact has a **More actions** menu with:
 
----
-
-## Tips & Best Practices
-
-### Getting Good Results
-
-1. **Be specific**: Describe exactly what you want
-2. **Iterate**: Ask AI to modify and improve
-3. **Reference examples**: Mention styles or patterns you like
-4. **Test interactivity**: Try buttons and inputs
-
-### Organizing Your Work
-
-1. **Use clear titles**: Make artifacts easy to find
-2. **Add descriptions**: Document what each artifact does
-3. **Tag consistently**: Use standard tags across your team
-4. **Archive old versions**: Keep your gallery clean
-
-### For Teams
-
-1. **Share templates**: Create reusable starting points
-2. **Set standards**: Agree on naming conventions
-3. **Review before publishing**: Use draft status for work in progress
+- **Open** and **Open in new tab**
+- **Copy live link**, **Manage access...** and **Unpublish** for a live artifact, or **Publish...** for one that is not
+- **Rename**
+- **Download**
+- **Open source notebook** or **Open source project**, when the artifact came from one
+- **Delete...**, which can also take down the artifact's live page
 
 ---
 
 ## Troubleshooting
 
-### Artifact Not Rendering
+### React Preview Is Disabled
 
-- Check for syntax errors in the code
-- Verify all dependencies are available
-- Try refreshing the preview
-- Check browser console for errors
-
-### React Component Errors
-
-- Ensure proper default export
-- Check for missing imports
-- Verify JSX syntax is correct
-- Look for undefined variables
+If you see "React Viewer Disabled", an administrator has to enable the React viewer. The **Code** tab still shows the source.
 
 ### Diagram Not Displaying
 
 - Verify Mermaid syntax is correct
-- Check for unsupported diagram types
-- Try simpler diagrams first
+- Try a simpler diagram first
 
 ---
 
@@ -216,4 +161,4 @@ Browse and manage your artifacts:
 
 - [Notebooks](./notebooks.md) - Where artifacts are created
 - [Projects](./projects.md) - Organize artifacts in projects
-- [Quest Master](./quest-master.md) - Artifacts in task workflows
+- [Quest Master](./quest-master.md) - Task workflows

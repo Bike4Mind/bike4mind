@@ -525,3 +525,14 @@ describe('createFabFileByUrl MaxFileSize', () => {
     expect(storageUpload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('createFabFileByUrl storageExempt', () => {
+  it('stamps the row exempt when the caller asks, and not otherwise', async () => {
+    await createFabFileByUrl('user-1', { url: URL_UNDER_TEST }, { ...adapters(), storageExempt: true });
+    expect(fabFilesCreate.mock.calls[0][0].storageExempt).toBe(true);
+
+    fabFilesCreate.mockClear();
+    await createFabFileByUrl('user-1', { url: URL_UNDER_TEST }, adapters());
+    expect(fabFilesCreate.mock.calls[0][0].storageExempt).toBeUndefined();
+  });
+});

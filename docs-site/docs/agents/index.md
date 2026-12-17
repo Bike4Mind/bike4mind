@@ -1,166 +1,49 @@
 ---
 title: AI Agents Documentation
-description: Comprehensive guide to Bike4Mind's AI agent system
+description: What Bike4Mind agents are, how you turn them on, and how they join a chat.
+last_reviewed: 2026-12-16
 ---
 
 # AI Agents Documentation
 
-Welcome to the comprehensive documentation for Bike4Mind's AI agent system. This section covers everything from basic concepts to advanced implementation details for building, deploying, and managing AI agents.
+This section covers Bike4Mind agents: personas you create once and bring into a chat with an @mention or the **Agents** menu.
 
-## What are Bike4Mind Agents?
+## What an agent is
 
-Bike4Mind agents are AI-powered assistants that can:
-- **Engage in Conversations**: Respond with unique personalities and characteristics
-- **Execute Tasks**: Perform complex workflows with human-in-the-loop approval
-- **Use Tools**: Access external APIs, databases, and services through function calling
-- **Collaborate**: Work together with other agents on complex problems
-- **Learn**: Adapt and improve based on interactions and feedback
+An agent is a saved persona that shapes how the assistant answers. When you create one, you set:
 
-## Documentation Structure
+- **Agent Name** and **Description**.
+- **Trigger Words**: the @handles that summon the agent in chat. At least one is required.
+- **Core Personality**: **Major Motivation**, **Minor Motivation**, **Quirk** and **Flaw**, plus further personality fields.
+- **Capabilities**: a **Response Style** and a list of **Special Behaviors**.
+- A system prompt and model settings, such as a preferred model, temperature and maximum tokens.
 
-### [Architecture](./architecture/)
-Technical foundation and system design:
-- **[System Overview](./architecture/overview.md)** - High-level architecture and components
-- **Data Models** - Agent, Quest, and Session models
-- **Memory Systems** - How agents store and retrieve information
-- **Real-time Communication** - WebSocket integration and notifications
+When an agent joins a chat, its persona is added to the request as a system prompt. When two or more agents take part, they answer together in one collaborative response.
 
-### [Development](./development/)
-Building and customizing agents:
-- **Agent Creation** - How to build new agents
-- **Personality System** - Creating unique agent personalities
-- **Testing & Deployment** - Best practices for agent development
+## Turning agents on
 
-### [Tools](./tools/)
-Function calling and external integrations:
-- **[Function Calling](./tools/function-calling.md)** - Comprehensive function calling guide
-- **Tool Development** - Creating new tools for agents
-- **MCP Integration** - Model Context Protocol support
-- **API Management** - Managing external API integrations
+Agents are an experimental feature. You see the **Agents** item in the sidebar, and can open the agent pages, only when both of these hold:
 
-### [Integration](./integration/)
-Connecting agents to your systems:
-- **API Endpoints** - REST API reference
-- **WebSocket Events** - Real-time communication
-- **Project Context** - Connecting agents to project data
-- **Authentication** - Security and permissions
+- An administrator has turned on the `EnableAgents` setting.
+- The **Agents** toggle in the **Beta Features** section of **Profile > Settings > General** is on. Until you set it yourself, it follows the administrator's `EnableAgentsDefault` setting.
 
-## Quick Start Guides
+When an administrator has turned agents off, the toggle shows "Disabled by administrator". If you open an agent page while the feature is off for you, the page says "Agents is an experimental feature" and offers an **Open Settings** button.
 
-### For Developers New to Agents
-1. **Start Here**: Read the [Architecture Overview](./architecture/overview.md)
-2. **Get Technical**: Explore [Function Calling](./tools/function-calling.md)
-3. **Build Something**: Follow the integration guides
+## How an agent joins a chat
 
-### For Product Managers
-1. **Agent Capabilities**: Understand what agents can do today
-2. **Roadmap Planning**: See what's coming next in the roadmap
-3. **Use Cases**: Review real-world applications and examples
-4. **Resource Planning**: Understand development and operational requirements
+- **@mention**: type one of the agent's trigger words in your message. A mention summons only agents you own, and only when no agent is attached to the chat yet. A matched agent stays attached to the chat. In a shared chat, an agent the chat owner attached also answers for collaborators. An attached agent that neither you nor the chat owner can still open (for example after its share was removed) no longer answers.
+- **Agents menu**: switch an agent on in the **Agents** menu in the chat input toolbar. This menu lists the 10 most recently updated agents that you own or that are shared with you. In a new chat, the agents you switch on are attached when you send the first message.
 
-### For DevOps/Operations
-1. **System Architecture**: Understand the technical infrastructure
-2. **Monitoring**: Set up proper monitoring and alerting
-3. **Scaling**: Plan for growth and performance
-4. **Security**: Implement proper security measures
+A reply that an agent shaped shows a bar above it: "Agent Response:" for one agent or "Collaborative Response:" for several, followed by a chip for each agent.
 
-## Current Capabilities
+## Limits
 
-### Production Ready
-- **Rich Personality System**: 20+ personality dimensions with D20-based generation
-- **Multi-Agent Collaboration**: Multiple agents working together on responses
-- **Real-time Attachments**: Dynamic agent attachment to conversations
-- **Function Calling**: Comprehensive tool system with 6+ built-in tools
-- **Visual Attribution**: Clear display of which agents contributed to responses
-- **Persistent Memory**: Agents remember context across sessions
+The number of agents you can own depends on your account level: 2 for a demo user, 10 for a paid user, 20 for a VIP user and 50 for a manager. Administrators have no limit. When you reach it, creating another agent fails with "Agent limit reached for your tier", followed by the maximum.
 
-### In Development
-- **Advanced Memory Integration**: Deep integration with project knowledge
-- **Tool Creation Platform**: GUI for creating new tools
-- **Agent Marketplace**: Sharing and discovering agents
-- **Advanced Workflows**: Complex multi-step task execution
+An agent accepts up to 20 trigger words. Each one starts with `@` followed by 1 to 31 letters, numbers, underscores or hyphens, and cannot start or end with a hyphen. Trigger words are stored in lowercase, and a duplicate that differs only in case is dropped.
 
-### Future Vision
-- **Autonomous Task Execution**: Agents working independently with oversight
-- **Cross-System Integration**: Agents interacting with external systems
-- **Advanced Learning**: Agents improving through experience
-- **Swarm Intelligence**: Large-scale agent coordination
+## Next steps
 
-## Key Features
-
-### **Personality-Driven Responses**
-Agents don't just provide information—they respond with unique personalities, quirks, and communication styles that make each interaction distinctive.
-
-### **Human-in-the-Loop**
-Intelligent confidence scoring determines when agents should ask for human guidance, ensuring quality and safety.
-
-### **Extensible Tool System**
-Add new capabilities to agents through the standardized function calling system, from simple utilities to complex integrations.
-
-### **Enterprise Ready**
-Built with security, scalability, and monitoring in mind. Supports role-based access control and audit logging.
-
-### **Multi-Provider Support**
-Works with OpenAI, Anthropic, Google, and AWS AI services, with automatic failover and load balancing.
-
-## Success Metrics
-
-Agents in production are delivering:
-- **90%+ Task Completion Rate**: Most agent requests are fulfilled successfully
-- **3x Faster Response Times**: Agents respond faster than human operators
-- **50% Reduction in Support Tickets**: Agents handle routine questions automatically
-- **High User Satisfaction**: Users report positive experiences with agent interactions
-
-## Security & Compliance
-
-The agent system is built with enterprise-grade security:
-- **RBAC Integration**: Role-based access control for all agent operations
-- **Audit Logging**: Complete audit trail of all agent actions
-- **API Key Management**: Secure storage and rotation of external API keys
-- **Content Filtering**: Automatic content moderation and safety checks
-- **Rate Limiting**: Protection against abuse and runaway processes
-
-## Safety Features
-
-Built-in safeguards ensure responsible AI deployment:
-- **Credit Circuit Breakers**: Automatic stops to prevent runaway costs
-- **Execution Limits**: Caps on agent execution time and resources
-- **Human Oversight**: Required approval for high-impact actions
-- **Error Recovery**: Graceful handling of failures and edge cases
-
-## Recent Achievements
-
-### Major Milestones Completed
-- **✅ Agent Persistence Fixed**: Agents now properly survive session creation
-- **✅ Multi-Agent Responses**: Multiple agents can collaborate on single responses
-- **✅ Visual Attribution**: Users can see which agents influenced each response
-- **✅ WorkBench Integration**: Seamless pre-session agent management
-- **✅ Portrait Modal System**: Beautiful agent profile viewing experience
-
-### Technical Breakthroughs
-- **Personality-Driven System Prompts**: Agents respond with authentic personalities
-- **Revolutionary UI/UX**: Industry-leading agent management interface
-- **Robust Error Handling**: Comprehensive error recovery and user feedback
-- **Performance Optimization**: Sub-second response times for most operations
-
-## Community & Support
-
-### Getting Help
-- **Technical Issues**: Check the troubleshooting sections in each guide
-- **Feature Requests**: Review the roadmap and submit enhancement requests
-- **Bug Reports**: Use the issue tracking system with detailed reproduction steps
-- **General Questions**: Join the community discussion forums
-
-### Contributing
-- **Documentation**: Help improve these guides with your experience
-- **Code Contributions**: Submit pull requests for bug fixes and enhancements
-- **Testing**: Help test new features and provide feedback
-- **Community Support**: Help other developers with their questions
-
----
-
-**Ready to get started?** Begin with the [Architecture Overview](./architecture/overview.md) to understand the foundational concepts, then dive into the specific areas that interest you most!
-
----
-
-*Last updated: [Current Date] | Version: 1.0 | Status: Production Ready* 
+- [Quick Start Guide](./quick-start.md) - create your first agent and use it in a chat.
+- [Function Calling Tools Manual](./tools/function-calling.md)
+- [Agents API](../api/agents.md) - create an agent and run it through the public API.

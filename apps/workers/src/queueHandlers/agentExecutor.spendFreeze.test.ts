@@ -68,7 +68,12 @@ describe('createSpendFreezeDenialReader monthly key spend cap', () => {
       })),
       incrementSpend: vi.fn(async () => undefined),
     },
-    oauthGrants: { findSpendState: vi.fn(async () => null), incrementMonthlySpend: vi.fn(async () => undefined) },
+    oauthGrants: {
+      findSpendState: vi.fn(async () => null),
+      findSpendStateById: vi.fn(async () => null),
+      incrementMonthlySpend: vi.fn(async () => undefined),
+      incrementMonthlySpendById: vi.fn(async () => undefined),
+    },
   });
   const run = { userId: 'user-1', apiKeyId: 'key-1' };
 

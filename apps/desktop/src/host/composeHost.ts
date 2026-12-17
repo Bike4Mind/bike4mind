@@ -35,6 +35,7 @@ export type AppCollaborators = Pick<
   | 'capabilities'
   | 'media'
   | 'videoJobs'
+  | 'directModes'
   | 'sidebarSections'
   | 'mcp'
   | 'local'

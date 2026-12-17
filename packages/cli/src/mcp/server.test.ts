@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { LocalRuntime } from '@bike4mind/local-models';
 import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES, type ModelToolsDeps } from './modelTools';
@@ -249,12 +249,6 @@ describe('buildStdioMcpServer read-only session', () => {
       params: [{ name: 'label', type: 'string', description: 'Label', required: true, in: 'body' }],
     };
     const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [writeEntry] });
-    const catalog = vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue({
-      family: { familyIds: ['maxcut'], solverIds: ['greedy'] },
-      scheduling: { solverIds: ['greedy'] },
-      defaultSolverIds: ['greedy'],
-      limits: { maxSolversPerRequest: 4, defaultTimeoutMs: 5000, maxTimeoutMs: 15000, maxTotalBudgetMs: 20000 },
-    });
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(undefined);
 
     const server = await buildStdioMcpServer(STORED_LOGIN, modelTools, notice);
@@ -268,7 +262,6 @@ describe('buildStdioMcpServer read-only session', () => {
     expect(writes.sort()).toEqual(['models_pull', 'models_remove', 'stop_job']);
     expect(names).not.toContain('example_create');
     expect(manifest).not.toHaveBeenCalled();
-    expect(catalog).not.toHaveBeenCalled();
     expect(notice).toHaveBeenCalledWith(expect.stringContaining('--api-key or set B4M_API_KEY'));
   });
 
@@ -296,10 +289,9 @@ describe('buildStdioMcpServer with --toolsets narrower than the default set', ()
     vi.restoreAllMocks();
   });
 
-  it('adds no solver, manifest or local model tools', async () => {
+  it('adds no manifest or local model tools', async () => {
     stubCaller({ scopes: ['notebooks:read'] });
     const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest');
-    const catalog = vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog');
     const modelTools = { hub: vi.fn() } as unknown as ModelToolsDeps;
 
     const server = await buildStdioMcpServer({ ...KEYED, toolsets: 'notebooks' }, modelTools);
@@ -316,7 +308,6 @@ describe('buildStdioMcpServer with --toolsets narrower than the default set', ()
       'wait_for_job',
     ]);
     expect(manifest).not.toHaveBeenCalled();
-    expect(catalog).not.toHaveBeenCalled();
   });
 });
 

@@ -655,6 +655,14 @@ export function ReloadIcon() {
   );
 }
 
+export function LoopIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M2.5 7V5.5a2 2 0 0 1 2-2h8m-2.5-2.25 2.5 2.25L10 5.75M13.5 9v1.5a2 2 0 0 1-2 2h-8M6 10.25l-2.5 2.25L6 14.75" />
+    </Glyph>
+  );
+}
+
 /** The account itself, for the menu row that opens the profile. */
 export function UserIcon() {
   return (
@@ -1057,6 +1065,79 @@ export function RailLibraryIcon() {
       <rect x="2.5" y="5" width="9" height="8.5" rx="1.5" />
       <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
       <path d="m2.5 11.5 2.5-2.5 2 2 1.5-1.5 3 3" />
+    </Glyph>
+  );
+}
+
+export function KeyIcon() {
+  return (
+    <Glyph>
+      <circle cx="5.5" cy="10.5" r="2.5" />
+      <path d="M7.3 8.7L13 3m-2 2l1.5 1.5M9.5 6.5L11 8" />
+    </Glyph>
+  );
+}
+
+export function LockIcon() {
+  return (
+    <Glyph>
+      <rect x="3" y="7" width="10" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+    </Glyph>
+  );
+}
+
+export function UsersIcon() {
+  return (
+    <Glyph>
+      <circle cx="6" cy="5.5" r="2.2" />
+      <path d="M2 13c0-2.2 1.8-3.8 4-3.8s4 1.6 4 3.8" />
+      <path d="M10.5 3.5a2.2 2.2 0 010 4M12 9.5c1.3.5 2 1.7 2 3.5" />
+    </Glyph>
+  );
+}
+
+export function LinkIcon() {
+  return (
+    <Glyph>
+      <path d="M6.5 9.5l3-3M7 4.5l.8-.8a2.5 2.5 0 013.5 3.5l-.8.8M9 11.5l-.8.8a2.5 2.5 0 01-3.5-3.5l.8-.8" />
+    </Glyph>
+  );
+}
+
+export function ListIcon() {
+  return (
+    <Glyph>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+    </Glyph>
+  );
+}
+
+/** View counts: an open eye. */
+export function EyeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Glyph>
+  );
+}
+
+/** The filter popover's button: a funnel. */
+export function FilterIcon() {
+  return (
+    <Glyph>
+      <path d="M2.5 3.5h11l-4.25 5v4l-2.5 1v-5z" />
+    </Glyph>
+  );
+}
+
+/** Desktop-width preview: a screen on its stand. */
+export function MonitorIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="8" rx="1.25" />
+      <path d="M8 11v2.5M5.5 13.5h5" />
     </Glyph>
   );
 }

@@ -1,0 +1,4297 @@
+{
+  "web": {
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
+    "entries": [
+      {
+        "date": "2026-12-16",
+        "headline": "New layout and features in the Artifacts section of the desktop app",
+        "items": [
+          {
+            "category": "new",
+            "text": "The Artifacts section in the desktop app now features a new layout with live status, filters, and actions similar to the web version."
+          },
+          {
+            "category": "new",
+            "text": "The Artifacts page shows live status and allows filtering and management of artifacts."
+          },
+          {
+            "category": "improved",
+            "text": "Desktop now prompts before running code outside the sandbox for approved app launches."
+          },
+          {
+            "category": "fixed",
+            "text": "The \"Report an issue\" dialog now has smaller text and icons, and its description box matches light and dark mode."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.15.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.4"
+          },
+          {
+            "text": "v2026.12.15.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.5"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-15",
+        "headline": "Opt-in to more tools with hosted MCP clients",
+        "items": [
+          {
+            "category": "new",
+            "text": "Hosted MCP clients can opt in to more tools by choosing toolsets when connecting."
+          },
+          {
+            "category": "new",
+            "text": "A Linux sandbox launcher allows users to run commands in a separate network namespace."
+          },
+          {
+            "category": "new",
+            "text": "The documentation now features a Quickstart guide for new users to get started with the web app."
+          },
+          {
+            "category": "new",
+            "text": "The docs navbar now includes links to Get started, CLI docs, and an interactive API reference."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now choose cookie retention modes in the desktop browser, including shared, until quit, and per session."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now use realtime voice calls with an ElevenLabs Conversational AI agent."
+          },
+          {
+            "category": "new",
+            "text": "The connector consent screen now shows app origin, capabilities, and publication scope."
+          },
+          {
+            "category": "improved",
+            "text": "Access to the curated knowledge lake now requires a product-neutral entitlement."
+          },
+          {
+            "category": "improved",
+            "text": "In Orchestrate conversations, agent requests now show the originating agent and prioritize urgent requests."
+          },
+          {
+            "category": "improved",
+            "text": "Websites can now play sound in the B4M Desktop browser."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.14.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.14.3"
+          },
+          {
+            "text": "v2026.12.15.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.1"
+          },
+          {
+            "text": "v2026.12.15.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.2"
+          },
+          {
+            "text": "v2026.12.15.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.15.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-14",
+        "headline": "New skill tools for MCP clients to update and submit skills",
+        "items": [
+          {
+            "category": "new",
+            "text": "Live Artifacts now sits in the main sidebar list, while Agents moves to its old spot under More."
+          },
+          {
+            "category": "new",
+            "text": "When reporting a bug, you can now pick what went wrong with one tap."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now connect MCP clients like Claude Code to update skills and submit new versions."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app now retries the login shell PATH probe after a slow first start."
+          },
+          {
+            "category": "improved",
+            "text": "Desktop now features a What's new section in About and after updates."
+          },
+          {
+            "category": "fixed",
+            "text": "Every message is now retained in same-role runs on the Anthropic adapter."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.14.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.14.1"
+          },
+          {
+            "text": "v2026.12.14.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.14.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-12",
+        "headline": "Export approval logs directly from the Help menu",
+        "items": [
+          {
+            "category": "new",
+            "text": "Export your approval log from the Help menu or an approval card to share with the team."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now classify network calls as proxyable or not proxyable in the sandbox."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.12.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.12.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-11",
+        "headline": "Set monthly credit limits for API keys in profile settings",
+        "items": [
+          {
+            "category": "new",
+            "text": "The Agent View now shows the model each agent runs on in its details panel and during hover."
+          },
+          {
+            "category": "new",
+            "text": "You can now set a monthly credit limit on an MCP API key or connected app from your profile settings."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now connect Bike4Mind to Claude and other MCP apps by signing in with OAuth."
+          },
+          {
+            "category": "new",
+            "text": "Web-synced chats in B4M Desktop can now run local shell commands without a separate conversation."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app's production editor is now organized into Brief, Shots, Edit, and Export stages, enhancing workflow."
+          },
+          {
+            "category": "new",
+            "text": "You can now upload product photos directly from your computer in the production editor."
+          },
+          {
+            "category": "improved",
+            "text": "Temporary chat is now a clock button at the top of a new chat and is deleted when closed."
+          },
+          {
+            "category": "improved",
+            "text": "The production editor is now split into Brief, Shots, Edit, and Export tabs for enhanced organization."
+          },
+          {
+            "category": "fixed",
+            "text": "Text from PDF files now keeps its line breaks instead of running together as one block."
+          },
+          {
+            "category": "fixed",
+            "text": "Skills can now read their own files and other installed skills without needing to share the folder."
+          },
+          {
+            "category": "fixed",
+            "text": "Notebook search now highlights matches in headings, lists, and all markdown elements, making it easier to find content."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.10.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.10.3"
+          },
+          {
+            "text": "v2026.12.10.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.10.4"
+          },
+          {
+            "text": "v2026.12.10.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.10.5"
+          },
+          {
+            "text": "v2026.12.11.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.11.1"
+          },
+          {
+            "text": "v2026.12.11.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.11.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-10",
+        "headline": "Publishers can now set custom link-card images for shared content",
+        "items": [
+          {
+            "category": "new",
+            "text": "Publishers can choose the image that appears when a link to their published page is shared in chat apps and social posts."
+          },
+          {
+            "category": "new",
+            "text": "MCP clients can now read your Live Artifacts and their comments, reply to comments and resolve them."
+          },
+          {
+            "category": "new",
+            "text": "You can now direct a Studio production from the desktop app using an AI director."
+          },
+          {
+            "category": "new",
+            "text": "Links to shared artifacts now show a richer preview card when posted in chat apps and social networks."
+          },
+          {
+            "category": "new",
+            "text": "You can now turn on Temporary chat when starting a new conversation, which auto-deletes after 30 days."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop app, you can now create a Short film production and manage briefs and brand kits from your Library."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.09.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.09.3"
+          },
+          {
+            "text": "v2026.12.10.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.10.1"
+          },
+          {
+            "text": "v2026.12.10.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.10.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-09",
+        "headline": "New invite page streamlines notebook sharing",
+        "items": [
+          {
+            "category": "new",
+            "text": "You can now prefill the create bar with draft prompts and suggested parameters based on uploaded files."
+          },
+          {
+            "category": "new",
+            "text": "Each product on the status page now has its own dedicated status page, badge, and feeds."
+          },
+          {
+            "category": "new",
+            "text": "A new invite page clarifies sharing details and simplifies joining notebooks."
+          },
+          {
+            "category": "new",
+            "text": "You can now type or paste a folder path to create a new folder in the host folder picker."
+          },
+          {
+            "category": "new",
+            "text": "Cross-organization data lake sharing now requires acceptance instead of granting instant access."
+          },
+          {
+            "category": "new",
+            "text": "The Desktop agent can now start an Electron app from your project and interact with it after you approve the launch."
+          },
+          {
+            "category": "new",
+            "text": "Each data lake now has its own page, showing proposals and files."
+          },
+          {
+            "category": "new",
+            "text": "A lake's page now features a What is new tab for recently added files."
+          },
+          {
+            "category": "new",
+            "text": "Lake settings now open in a side panel, allowing management without leaving the page."
+          },
+          {
+            "category": "new",
+            "text": "With web sync turned on, a new chat you start in B4M Desktop is also a Bike4Mind web chat."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app now shows the host badge on remote session rows outside their project group."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop app, Settings now lets you turn on auto-fix, auto-merge, and auto-archive for new pull requests."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop app, pull requests you are reviewing now have their own eye icon."
+          },
+          {
+            "category": "new",
+            "text": "Files attached to messages in Desktop chats synced with web notebooks are now uploaded and sent with the message."
+          },
+          {
+            "category": "new",
+            "text": "Space join links now display the Space name, owner, and member count, with a clear Join Space button."
+          },
+          {
+            "category": "new",
+            "text": "You can now add a remote machine in Desktop by typing its address in Settings > Connections."
+          },
+          {
+            "category": "new",
+            "text": "On macOS, Desktop can run agent shell commands in a sandbox, enhancing security."
+          },
+          {
+            "category": "new",
+            "text": "A new tutorial shows how to turn on Deep Research and read its report."
+          },
+          {
+            "category": "new",
+            "text": "When you ask a chat for a video, you can now turn the request into a Studio production in one click."
+          },
+          {
+            "category": "new",
+            "text": "Attach files directly to replies in Desktop scene agent chats."
+          },
+          {
+            "category": "improved",
+            "text": "Help Center search now finds articles when you type several words, such as 'upload file'."
+          },
+          {
+            "category": "improved",
+            "text": "Spaces invites, join links, settings, and domains are clearer and give feedback when you act."
+          },
+          {
+            "category": "improved",
+            "text": "Screen readers now announce the add-files button in the File Browser on phones."
+          },
+          {
+            "category": "improved",
+            "text": "The artifact viewer no longer opens empty after a page reload."
+          },
+          {
+            "category": "improved",
+            "text": "Agent View now provides more room for running agents, allowing you to hide the message box until needed."
+          },
+          {
+            "category": "improved",
+            "text": "Desktop now prompts before creating a local copy of synced web chats, ensuring continuous syncing."
+          },
+          {
+            "category": "improved",
+            "text": "While a long conversation is being compacted, the chat now shows a status with a timer under your message."
+          },
+          {
+            "category": "fixed",
+            "text": "The new-chat screen no longer shifts while it finishes loading, keeping suggested prompts stable."
+          },
+          {
+            "category": "fixed",
+            "text": "The Share dialog now shows who each notebook is shared with, so you can see whose access you are removing."
+          },
+          {
+            "category": "fixed",
+            "text": "Code blocks you type in the chat box are now sent as code blocks, keeping their formatting."
+          },
+          {
+            "category": "fixed",
+            "text": "When you have no files yet, the Add Files picker now lets you upload files directly."
+          },
+          {
+            "category": "fixed",
+            "text": "The error message for offline hosts now names the host by its label instead of an internal ID."
+          },
+          {
+            "category": "fixed",
+            "text": "Shared replies that start with a table or code block now get a readable page title instead of raw markdown."
+          },
+          {
+            "category": "fixed",
+            "text": "Opening a conversation on a remote machine that is offline now shows messages read-only with a reconnect notice."
+          },
+          {
+            "category": "fixed",
+            "text": "Creating or renaming a project with a blank name now shows \"Project name is required.\" instead of saving an unnamed project."
+          },
+          {
+            "category": "fixed",
+            "text": "The Deep Research tutorial no longer leaves you stuck on its first step when the model list cannot load."
+          },
+          {
+            "category": "fixed",
+            "text": "Editing a prompt so it contains only spaces no longer replaces the original message and reply."
+          },
+          {
+            "category": "fixed",
+            "text": "An open page now maintains reply ordering when switching viewer layouts, ensuring the latest matching reply is visible."
+          },
+          {
+            "category": "fixed",
+            "text": "The `/` skill picker now lists skills from a remote host during a session on another computer."
+          },
+          {
+            "category": "fixed",
+            "text": "Joining a Space from the email-domain banner now provides a confirmation link to the Space."
+          },
+          {
+            "category": "fixed",
+            "text": "Guided tours now indicate failed messages and allow resending instead of waiting."
+          },
+          {
+            "category": "fixed",
+            "text": "The artifact viewer now automatically switches to the updated version when changes are requested."
+          },
+          {
+            "category": "fixed",
+            "text": "Searching a notebook now ignores extra spaces around your query and shows a clear no-matches state."
+          },
+          {
+            "category": "fixed",
+            "text": "Searching Projects now shows a clear no-results state instead of prompting to create a project."
+          },
+          {
+            "category": "fixed",
+            "text": "Queued messages now scroll with the conversation, ensuring they are visible when sending follow-ups."
+          },
+          {
+            "category": "fixed",
+            "text": "Text typed while a notebook is still opening is no longer lost, improving the message sending experience."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.02.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.3"
+          },
+          {
+            "text": "v2026.12.02.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.4"
+          },
+          {
+            "text": "v2026.12.02.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.5"
+          },
+          {
+            "text": "v2026.12.02.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.6"
+          },
+          {
+            "text": "v2026.12.02.7",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.7"
+          },
+          {
+            "text": "v2026.12.03.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.1"
+          },
+          {
+            "text": "v2026.12.03.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.2"
+          },
+          {
+            "text": "v2026.12.03.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.4"
+          },
+          {
+            "text": "v2026.12.03.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.5"
+          },
+          {
+            "text": "v2026.12.03.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.6"
+          },
+          {
+            "text": "v2026.12.03.7",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.03.7"
+          },
+          {
+            "text": "v2026.12.04.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.04.1"
+          },
+          {
+            "text": "v2026.12.04.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.04.2"
+          },
+          {
+            "text": "v2026.12.04.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.04.3"
+          },
+          {
+            "text": "v2026.12.08.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.08.1"
+          },
+          {
+            "text": "v2026.12.09.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.09.1"
+          },
+          {
+            "text": "v2026.12.09.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.09.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-07",
+        "headline": "Invitees can now use email-bound invites for OAuth sign-up",
+        "items": [
+          {
+            "category": "new",
+            "text": "Invitees can now use email-bound invites when signing up through Google, GitHub, or Apple."
+          },
+          {
+            "category": "new",
+            "text": "Invitees now land on a specific package or invite landing path instead of the default page."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.07.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.07.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-06",
+        "headline": "View incident history on the new public status page",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now view a public status page with incident history and uptime information."
+          },
+          {
+            "category": "new",
+            "text": "B4M Desktop now bills a Studio Production export to the selected payer account."
+          },
+          {
+            "category": "new",
+            "text": "The orchestrator now knows each agent by the name shown on the stage."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop app, a sub-session now starts on its parent's approval mode."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.05.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.05.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-02",
+        "headline": "Choose which Slack channels the app may read",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organization admins can now choose which Slack channels the app may show inside the app."
+          },
+          {
+            "category": "new",
+            "text": "You can now create a data lake that keeps up with a topic, choosing from templates like AI lab releases."
+          },
+          {
+            "category": "new",
+            "text": "Desktop now has an Artifacts place on the left rail, showing all your artifacts with search and version history."
+          },
+          {
+            "category": "new",
+            "text": "Your account data export now includes the roles you hold in apps that sign in with your account."
+          },
+          {
+            "category": "fixed",
+            "text": "New accounts see the welcome screen and guided-tour offer before What's New."
+          },
+          {
+            "category": "fixed",
+            "text": "Tutorials now ensure prompts and notices do not obstruct the Send button or other actions."
+          },
+          {
+            "category": "fixed",
+            "text": "Attached slide decks are now readable on the first message, and long documents can be read in sections."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.01.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.01.4"
+          },
+          {
+            "text": "v2026.12.02.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.1"
+          },
+          {
+            "text": "v2026.12.02.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.02.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-01",
+        "headline": "Refresh chats and briefs on Android with pull-to-refresh",
+        "items": [
+          {
+            "category": "new",
+            "text": "On Android, pull the chats list or your brief down to refresh it."
+          },
+          {
+            "category": "new",
+            "text": "A new tutorial shows how to export your chats from ChatGPT or Claude and import them into notebooks."
+          },
+          {
+            "category": "new",
+            "text": "Desktop can now attach files, change a chat's model and settings, and edit or regenerate replies in chats."
+          },
+          {
+            "category": "new",
+            "text": "In a Space or organization, admins can now update shared skills from their own copy."
+          },
+          {
+            "category": "new",
+            "text": "In a Space or organization, members can propose changes to a shared skill for maintainers to accept or decline."
+          },
+          {
+            "category": "new",
+            "text": "Research site lists are now color-coded as Always use, Ask me first, and Never use for better visibility."
+          },
+          {
+            "category": "improved",
+            "text": "If the app stops unexpectedly, conversations now show where they were interrupted for easy recovery."
+          },
+          {
+            "category": "fixed",
+            "text": "Outgoing GitHub webhook deliveries that hit a temporary error are now retried instead of being dropped."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.12.01.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.01.1"
+          },
+          {
+            "text": "v2026.12.01.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.01.2"
+          },
+          {
+            "text": "v2026.12.01.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.12.01.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-30",
+        "headline": "Upload attachments and manage connection settings in the desktop app",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now upload attachments and change session settings in the desktop app."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now manage connection settings for remote hosts in the desktop app."
+          },
+          {
+            "category": "new",
+            "text": "Free accounts can now read how many of today's credits are left from response headers."
+          },
+          {
+            "category": "new",
+            "text": "New documentation helps set up and automate data lake research with an API."
+          },
+          {
+            "category": "fixed",
+            "text": "Research runs now return as many search results as the configured maximum allows."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.29.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.29.2"
+          },
+          {
+            "text": "v2026.11.29.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.29.3"
+          },
+          {
+            "text": "v2026.11.30.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.30.1"
+          },
+          {
+            "text": "v2026.11.30.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.30.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-29",
+        "headline": "New guided tutorials for onboarding users",
+        "items": [
+          {
+            "category": "new",
+            "text": "New users can take a guided tour of the basics with core tutorials in the notebook."
+          },
+          {
+            "category": "new",
+            "text": "Studio Productions can now reuse saved characters for consistent branding across shots."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app now syncs all web notebooks, newest first, without a 5,000 item cap."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.29.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.29.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-27",
+        "headline": "Redesigned desktop Studio layout matches web version",
+        "items": [
+          {
+            "category": "new",
+            "text": "The desktop app's Studio layout now mirrors the web version for improved usability."
+          },
+          {
+            "category": "new",
+            "text": "Orchestrator sessions are now marked with an icon in the desktop sidebar for easy identification."
+          },
+          {
+            "category": "fixed",
+            "text": "The Answer Diagnosis panel now accurately counts knowledge base tool runs."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.26.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.26.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-26",
+        "headline": "Quickly access features with new desktop sidebar pagination",
+        "items": [
+          {
+            "category": "new",
+            "text": "The desktop sidebar now opens quickly even with thousands of conversations, loading older ones as you scroll."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app can now open on Chat, Code, or Studio every time, or keep reopening wherever you left off."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app has a Library for storing generated images and videos, filterable by type."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app has a new left rail for moving between Chat, Code, and Studio."
+          },
+          {
+            "category": "new",
+            "text": "Settings in the desktop app are now organized into category pages with search functionality."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app features a new Agents place that lists all conversations waiting for your attention."
+          },
+          {
+            "category": "new",
+            "text": "You can now turn on syncing of your web conversations directly from the Desktop sidebar."
+          },
+          {
+            "category": "improved",
+            "text": "Studio in the desktop app now matches the web version's design, enhancing visual consistency."
+          },
+          {
+            "category": "fixed",
+            "text": "The credits orb in the desktop app now shows your balance and runway status at a glance."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.25.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.25.2"
+          },
+          {
+            "text": "v2026.11.26.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.26.1"
+          },
+          {
+            "text": "v2026.11.26.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.26.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-25",
+        "headline": "Access the new Spaces page and manage invites directly from your inbox",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now access the Spaces page, receive Space invites in the inbox, and use Space join links."
+          },
+          {
+            "category": "new",
+            "text": "Gemini 4 Neon is now available in the model picker."
+          },
+          {
+            "category": "new",
+            "text": "The Studio Create form has a cleaner layout with controls organized for better usability."
+          },
+          {
+            "category": "improved",
+            "text": "You can now undo a research setting change, a proposal decision, or a file change from a lake's History."
+          },
+          {
+            "category": "improved",
+            "text": "The Studio Trail now shows how a take was made as a strip of thumbnails, with the current take highlighted."
+          },
+          {
+            "category": "improved",
+            "text": "In Orchestrate, agents now show accurate statuses, indicating if they are waiting on a command."
+          },
+          {
+            "category": "improved",
+            "text": "You can now pin a different session to each pane in Orchestrate for better multitasking."
+          },
+          {
+            "category": "improved",
+            "text": "The Desktop credits menu now shows when credits are about to expire."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.24.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.24.2"
+          },
+          {
+            "text": "v2026.11.24.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.24.3"
+          },
+          {
+            "text": "v2026.11.25.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.25.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-24",
+        "headline": "Listen to briefs and respond by voice in your organization",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now change a team member's role from the Members tab."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app now allows setting a credit budget for orchestration runs, pausing when limits are reached."
+          },
+          {
+            "category": "new",
+            "text": "In Studio Productions, a new Direct button lets the assistant plan shots and assemble cuts."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app now has a full menu bar and remembers window size and position."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now have a brief read to you and respond by voice."
+          },
+          {
+            "category": "new",
+            "text": "On Android, you can now capture photos, scan documents, and dictate messages directly in chat."
+          },
+          {
+            "category": "new",
+            "text": "On iPhone, you can now create a shareable Studio Scene by adding music to a video from your gallery."
+          },
+          {
+            "category": "new",
+            "text": "You can now pause and resume a research schedule without losing its cadence in data lakes."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop app, you can now copy code blocks and edit past prompts with ease."
+          },
+          {
+            "category": "new",
+            "text": "Lake History now records structured research changes and file events for better tracking."
+          },
+          {
+            "category": "improved",
+            "text": "Unsent messages in the Desktop app's composer are now preserved across app restarts."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app's buttons, fields, and menus are now more compact and consistent in appearance."
+          },
+          {
+            "category": "fixed",
+            "text": "Teams that require MFA now ask members to set it up immediately after the grace period ends."
+          },
+          {
+            "category": "fixed",
+            "text": "The invite code field is now optional when sign-ups are open."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.23.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.23.1"
+          },
+          {
+            "text": "v2026.11.23.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.23.2"
+          },
+          {
+            "text": "v2026.11.24.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.24.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-21",
+        "headline": "See and act on brief decisions directly",
+        "items": [
+          {
+            "category": "improved",
+            "text": "Briefs now show whether each decision is still waiting, approved, denied, replaced or expired, and you can act on them directly."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.20.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.20.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-20",
+        "headline": "Reframe video clips individually in Productions",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now enable notifications for any waiting session in the desktop app through a new Settings toggle."
+          },
+          {
+            "category": "new",
+            "text": "Studio Productions can now generate captions that follow voiceovers, keeping them in sync as you edit."
+          },
+          {
+            "category": "new",
+            "text": "In Productions you can now reframe each clip separately for various output sizes."
+          },
+          {
+            "category": "improved",
+            "text": "In the desktop app, sub-sessions now nest under their parent sessions for better organization."
+          },
+          {
+            "category": "improved",
+            "text": "When archiving a conversation, you can now also archive its finished sub-sessions."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.19.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.19.2"
+          },
+          {
+            "text": "v2026.11.20.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.20.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-19",
+        "headline": "Export Productions to MP4 with multiple sizes",
+        "items": [
+          {
+            "category": "new",
+            "text": "Productions can be exported to MP4 in several sizes at once, with live progress and a download link for each size."
+          },
+          {
+            "category": "new",
+            "text": "The 3D model pane now keeps each build as a version you can preview, compare, and restore."
+          },
+          {
+            "category": "new",
+            "text": "Create images, videos, music, speech, and sound effects from the desktop Studio pane."
+          },
+          {
+            "category": "new",
+            "text": "In Focus mode, answer agent questions and manage commands without leaving the view."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now share one agent-state palette and reserve a reset-to-Board shortcut."
+          },
+          {
+            "category": "improved",
+            "text": "Team pages now explain owner-only areas instead of hiding them, showing a read-only summary of credits and seats."
+          },
+          {
+            "category": "fixed",
+            "text": "The Studio Library now lists uploaded files alongside generated content."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.18.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.18.3"
+          },
+          {
+            "text": "v2026.11.19.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.19.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-18",
+        "headline": "Combine video and music into a shareable clip",
+        "items": [
+          {
+            "category": "new",
+            "text": "You can now combine a video and a music track into a single shareable clip."
+          },
+          {
+            "category": "new",
+            "text": "Free accounts can start one QuestMaster quest; a subscription is needed for additional quests."
+          },
+          {
+            "category": "new",
+            "text": "You can now edit images in Studio with masks and reference images."
+          },
+          {
+            "category": "new",
+            "text": "The 3D model pane now includes measurement and section tools."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now claim verified email domains for Spaces, allowing users with matching verified emails to join."
+          },
+          {
+            "category": "new",
+            "text": "The Tavern now has a quest board showing each agent's tasks and their completion status."
+          },
+          {
+            "category": "new",
+            "text": "Team pages now list pending invitations in one table with clear actions."
+          },
+          {
+            "category": "new",
+            "text": "Orchestrate introduces two new views: Tile Wall and Aquarium for agent monitoring."
+          },
+          {
+            "category": "new",
+            "text": "You can now opt a Slack channel to forward messages marked with a selected reaction."
+          },
+          {
+            "category": "new",
+            "text": "Admins can now switch Studio Productions from admin-only to paid users without a deploy."
+          },
+          {
+            "category": "new",
+            "text": "Studio has a new Create layout: pick a medium from the side rail and generate in one place."
+          },
+          {
+            "category": "improved",
+            "text": "File paths in replies are now clickable in the desktop app for easier navigation."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.17.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.17.4"
+          },
+          {
+            "text": "v2026.11.17.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.17.5"
+          },
+          {
+            "text": "v2026.11.18.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.18.1"
+          },
+          {
+            "text": "v2026.11.18.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.18.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-17",
+        "headline": "Delete backups and imports when an account is purged",
+        "items": [
+          {
+            "category": "new",
+            "text": "When an account is deleted, all associated AI-edit backups, emailed attachments, and uploaded notebook imports are also removed."
+          },
+          {
+            "category": "new",
+            "text": "You can now remove the background from a reference image in Studio."
+          },
+          {
+            "category": "new",
+            "text": "Images made in chat now appear as live cards showing progress and are saved to your Files."
+          },
+          {
+            "category": "new",
+            "text": "You can now share and save generated media directly to your device."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now limit which AI providers, models, and built-in tools their organization can use."
+          },
+          {
+            "category": "new",
+            "text": "Organizations will now receive alerts for significant discrepancies in nightly spend reconciliation."
+          },
+          {
+            "category": "new",
+            "text": "You can now find every artifact you have saved under Artifacts in the sidebar."
+          },
+          {
+            "category": "new",
+            "text": "Studio detail now shows how generated media relates with lineage chips and allows branching from any generated item."
+          },
+          {
+            "category": "new",
+            "text": "Orchestrate has a new Focus mode that shows only the agents waiting on you or that failed."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop interface has been polished with a refreshed sign-in screen and improved import suggestions."
+          },
+          {
+            "category": "improved",
+            "text": "Team pages work on phones and are accessible for screen readers."
+          },
+          {
+            "category": "fixed",
+            "text": "Error handling has been improved to display a status message instead of raw HTML on failed requests."
+          },
+          {
+            "category": "fixed",
+            "text": "In-chat media tools now check your account status before processing."
+          },
+          {
+            "category": "fixed",
+            "text": "Images made in Image Studio now appear on their card as soon as they are ready, without reloading the page."
+          },
+          {
+            "category": "fixed",
+            "text": "When you leave a team, the app updates your features and models immediately, without a page reload."
+          },
+          {
+            "category": "fixed",
+            "text": "Personal billing screens now show the Team plan for team members, without offering an upgrade to Pro."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.16.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.16.4"
+          },
+          {
+            "text": "v2026.11.16.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.16.5"
+          },
+          {
+            "text": "v2026.11.17.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.17.1"
+          },
+          {
+            "text": "v2026.11.17.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.17.2"
+          },
+          {
+            "text": "v2026.11.17.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.17.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-16",
+        "headline": "Set budget alerts for your organization",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now export organization settings, member roles, usage, billing ledger, and audit events."
+          },
+          {
+            "category": "new",
+            "text": "API keys can now call web search, web page fetch, and current weather tools as documented endpoints."
+          },
+          {
+            "category": "new",
+            "text": "Organization owners can now set a monthly credit budget and get notified when usage crosses it or the balance runs low."
+          },
+          {
+            "category": "new",
+            "text": "A new API endpoint allows clients to view the lineage of generated media, showing how files are related."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now edit the team's name, description, logo, and billing contact from the team's Settings tab."
+          },
+          {
+            "category": "new",
+            "text": "Teams can choose how long to keep chat history, uploaded files, and generated media."
+          },
+          {
+            "category": "new",
+            "text": "In the desktop 3D viewer, you can now drag a model's lids, doors, and drawers directly."
+          },
+          {
+            "category": "improved",
+            "text": "Studio has a new look with a darker workspace and easy access to your credit balance."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.16.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.16.1"
+          },
+          {
+            "text": "v2026.11.16.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.16.2"
+          },
+          {
+            "text": "v2026.11.16.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.16.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-14",
+        "headline": "Verify email domains for automatic organization joining",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can verify an email domain, allowing users with matching addresses to join automatically or with one click."
+          },
+          {
+            "category": "new",
+            "text": "Studio now notifies you when your images, video, or music are ready, even if you have moved to another page."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can publish reusable definitions to a shared library and add personal copies from your pickers."
+          },
+          {
+            "category": "new",
+            "text": "Organization sharing settings now control public links and outside sharing, with optional email-domain exceptions."
+          },
+          {
+            "category": "new",
+            "text": "You can now use a passkey as your two-step verification method, instead of an authenticator app."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now filter and sort team members by role or status, and remove multiple members at once."
+          },
+          {
+            "category": "new",
+            "text": "Bike4Mind Desktop offers a menu-bar summary and an always-on-top mini Tavern for easy agent management."
+          },
+          {
+            "category": "new",
+            "text": "API keys now show legacy status and end dates, helping users manage their access."
+          },
+          {
+            "category": "improved",
+            "text": "You can now choose how many times auto-fix tries a pull request before it stops, from 1 to 20, in Settings."
+          },
+          {
+            "category": "fixed",
+            "text": "\"Allow in this chat\" now covers later edits to the same file in the desktop app."
+          },
+          {
+            "category": "fixed",
+            "text": "Sending the first message in a new chat no longer switches the view to a different chat in the desktop app."
+          },
+          {
+            "category": "fixed",
+            "text": "Prompt optimization no longer fails intermittently in the AI features."
+          },
+          {
+            "category": "fixed",
+            "text": "The artifact viewer now opens on the artifact's latest saved version instead of Version 1."
+          },
+          {
+            "category": "fixed",
+            "text": "Desktop now indicates when a chat's working folder is missing instead of showing a confusing shell error."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.13.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.4"
+          },
+          {
+            "text": "v2026.11.13.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.5"
+          },
+          {
+            "text": "v2026.11.13.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.6"
+          },
+          {
+            "text": "v2026.11.14.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.14.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-13",
+        "headline": "Invite members with roles and bulk options in organizations",
+        "items": [
+          {
+            "category": "new",
+            "text": "Team owners can now see recent invoices in the Billing tab, with links to view each invoice or download its PDF."
+          },
+          {
+            "category": "new",
+            "text": "Teams can require MFA setup at the next login after a grace period and view member enrollment status."
+          },
+          {
+            "category": "new",
+            "text": "The desktop agent can now set up a repeating task for you, accepting an end time with '--until'."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now choose a role when inviting members and bulk invite using pasted text or CSV files."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can share an invite link with an expiry and optional email-domain limit, and resend pending invitations."
+          },
+          {
+            "category": "new",
+            "text": "In the Desktop app's 3D model view, you can click a part and type a change for direct editing."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now create API keys that belong to them, ensuring integrations remain functional even after a member departs."
+          },
+          {
+            "category": "new",
+            "text": "Research configurations can now automatically admit trusted results into the data lake, up to a limit you set."
+          },
+          {
+            "category": "new",
+            "text": "Organization activity can now be filtered and exported as a CSV file from the new Audit tab."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now use BFL and xAI image job providers for image generation."
+          },
+          {
+            "category": "new",
+            "text": "Create v2 now builds each medium's controls from the selected model's capability catalog entry."
+          },
+          {
+            "category": "improved",
+            "text": "The MFA setup step now explains its purpose and provides a clear option to sign out."
+          },
+          {
+            "category": "improved",
+            "text": "Desktop settings are now grouped by purpose, with clearer descriptions and expandable advanced options."
+          },
+          {
+            "category": "fixed",
+            "text": "Users can continue chatting in desktop sessions even after a task is canceled."
+          },
+          {
+            "category": "fixed",
+            "text": "The Tavern view now keeps every agent within reach and announces when an agent needs you, finishes or fails."
+          },
+          {
+            "category": "fixed",
+            "text": "Artifacts shared with you now show their saved versions instead of 'Not saved'."
+          },
+          {
+            "category": "fixed",
+            "text": "The notebook summarizer now retains the previous summary when the model returns no text."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.12.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.12.4"
+          },
+          {
+            "text": "v2026.11.13.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.1"
+          },
+          {
+            "text": "v2026.11.13.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.2"
+          },
+          {
+            "text": "v2026.11.13.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.13.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-12",
+        "headline": "New tutorial feature for marked sessions",
+        "items": [
+          {
+            "category": "new",
+            "text": "Core tutorials can now answer chat turns based on their recorded script during marked sessions."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now save local Desktop conversations and project memories to a folder of their choice from Settings."
+          },
+          {
+            "category": "new",
+            "text": "Your account export now reports collection counts and can notify you when the archive is ready."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now manage managers and transfer ownership from the Members tab."
+          },
+          {
+            "category": "new",
+            "text": "The app now requires and records terms acceptance before credit purchases."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now receive Live Activity progress updates for agent runs and chat turns via push notifications."
+          },
+          {
+            "category": "new",
+            "text": "Deleting your account no longer requires deleting or transferring a sole-owner organization; it is removed automatically."
+          },
+          {
+            "category": "improved",
+            "text": "Desktop permissions now have separate views and improved navigation for easier management."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app now asks about fewer routine shell commands, showing only the parts that need a decision."
+          },
+          {
+            "category": "improved",
+            "text": "The file browser for the Studio Library now includes locked filters, inline mode, and the ability to star files."
+          },
+          {
+            "category": "improved",
+            "text": "Users can now select a Reasoning Effort level for Claude models in Advanced AI settings, which is honored in web chat."
+          },
+          {
+            "category": "fixed",
+            "text": "Referral invitees now receive the standard signup grant when they verify their email and make their first payment."
+          },
+          {
+            "category": "fixed",
+            "text": "Opening a conversation whose reply was resumed now shows its messages immediately."
+          },
+          {
+            "category": "fixed",
+            "text": "FabFile documents now generate signed download URLs per read instead of storing them."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.11.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.5"
+          },
+          {
+            "text": "v2026.11.11.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.6"
+          },
+          {
+            "text": "v2026.11.11.7",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.7"
+          },
+          {
+            "text": "v2026.11.12.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.12.1"
+          },
+          {
+            "text": "v2026.11.12.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.12.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-11",
+        "headline": "Edit images with bounding box support for region edits",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now edit images with bounding box support for region edits."
+          },
+          {
+            "category": "new",
+            "text": "The sign-in page now names the product you are signing in to when accessing a link while signed out."
+          },
+          {
+            "category": "new",
+            "text": "Open Billing from your desktop account menu to view your balance and make purchases."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app now provides hints for using Claude Code and web syncs during conversations."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now send feedback from the desktop account menu."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now switch custom MCP connectors on or off for individual chats from the Tools menu."
+          },
+          {
+            "category": "new",
+            "text": "You can now choose how long a private link stays valid when you create or regenerate it."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now transfer billing ownership to an admin."
+          },
+          {
+            "category": "new",
+            "text": "You can update an existing skill from a newer SKILL.md and see what changes before applying it."
+          },
+          {
+            "category": "new",
+            "text": "Public API routes now allow creating and updating skills from a SKILL.md without using the browser."
+          },
+          {
+            "category": "improved",
+            "text": "The usage page now shows readable names for charges and a consistent spend breakdown."
+          },
+          {
+            "category": "improved",
+            "text": "Model pickers and chat now automatically reflect changes in the model catalog without needing to reload."
+          },
+          {
+            "category": "improved",
+            "text": "The lake manager's folder tree now shows accurate per-folder counts across the entire lake."
+          },
+          {
+            "category": "fixed",
+            "text": "Public profiles now show availability and account details to workspace colleagues."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.10.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.10.2"
+          },
+          {
+            "text": "v2026.11.10.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.10.3"
+          },
+          {
+            "text": "v2026.11.10.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.10.4"
+          },
+          {
+            "text": "v2026.11.11.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.1"
+          },
+          {
+            "text": "v2026.11.11.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.2"
+          },
+          {
+            "text": "v2026.11.11.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.3"
+          },
+          {
+            "text": "v2026.11.11.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.11.4"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-10",
+        "headline": "Render images as background jobs in your workspace",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now render images as background jobs with the same lifecycle as video and music."
+          },
+          {
+            "category": "new",
+            "text": "You can use `/loop` in Desktop to repeat a prompt or skill while the app is open."
+          },
+          {
+            "category": "new",
+            "text": "You can now drop a SKILL.md, a skill folder or a.zip onto the skill import area."
+          },
+          {
+            "category": "new",
+            "text": "The public API can now remove project members, list and send project invites, and manage a project's system prompts."
+          },
+          {
+            "category": "improved",
+            "text": "Suspended accounts now receive clear notices explaining the reason for suspension and how to appeal."
+          },
+          {
+            "category": "fixed",
+            "text": "Documents that are too large to process or cannot be opened now indicate the reason instead of reporting no text."
+          },
+          {
+            "category": "fixed",
+            "text": "The 3D model pane no longer fails its first build after the app starts on a busy computer."
+          },
+          {
+            "category": "fixed",
+            "text": "Billing now shows the active team's plan, renewal and seats, and the account chip names the team."
+          },
+          {
+            "category": "fixed",
+            "text": "Deleting a message in a notebook now also removes the public page you published from that reply."
+          },
+          {
+            "category": "fixed",
+            "text": "The Billing dialog's history now also lists the credits your plan grants."
+          },
+          {
+            "category": "fixed",
+            "text": "Desktop asks before quitting when agents or other background work are active."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.09.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.09.3"
+          },
+          {
+            "text": "v2026.11.09.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.09.4"
+          },
+          {
+            "text": "v2026.11.10.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.10.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-09",
+        "headline": "Download your account data with updated privacy policy",
+        "items": [
+          {
+            "category": "new",
+            "text": "The privacy policy now explains how to download a copy of your account data."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now use their custom MCP connectors in chat and agents, with read-only tools running immediately."
+          },
+          {
+            "category": "new",
+            "text": "Highlight text in a chat to reply to that exact passage or start a side chat about it."
+          },
+          {
+            "category": "new",
+            "text": "New notebooks will now be named from the first prompt immediately."
+          },
+          {
+            "category": "new",
+            "text": "3D models in the desktop app now render with realistic materials and lighting options."
+          },
+          {
+            "category": "new",
+            "text": "Cinematic turntable video export is now available for 3D models in the desktop app."
+          },
+          {
+            "category": "new",
+            "text": "The Tavern now features living light and improved interaction with agents."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app's composer toolbar has been decluttered for a tidier interface."
+          },
+          {
+            "category": "improved",
+            "text": "The 3D model pane opens earlier during creation, providing a first version sooner."
+          },
+          {
+            "category": "fixed",
+            "text": "Each chat now has its own 3D model pane, ensuring the correct model is displayed when switching chats."
+          },
+          {
+            "category": "fixed",
+            "text": "Unusable saved SSH servers now show in the Model servers list with details on what is wrong and how to fix it."
+          },
+          {
+            "category": "fixed",
+            "text": "Notebooks created via the API now receive automatic titles for better organization."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.08.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.08.3"
+          },
+          {
+            "text": "v2026.11.09.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.09.1"
+          },
+          {
+            "text": "v2026.11.09.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.09.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-08",
+        "headline": "Discover embedding models and manage custom connectors easily",
+        "items": [
+          {
+            "category": "new",
+            "text": "You can discover available embedding models and their dimensions through the embeddings API."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now add, review, and manage custom MCP connectors through a new web UI."
+          },
+          {
+            "category": "new",
+            "text": "Desktop can now find and save model servers over SSH, expanding connectivity options."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now search for users, keys, and organizations by identifier from the command palette."
+          },
+          {
+            "category": "new",
+            "text": "Restricted-tier users can now run a substitute model on specific platform-metered routes."
+          },
+          {
+            "category": "new",
+            "text": "Users can now chat with local models without needing to sign in."
+          },
+          {
+            "category": "fixed",
+            "text": "The API Keys page now indicates when a paid plan is needed for API key creation before attempting it."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.08.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.08.1"
+          },
+          {
+            "text": "v2026.11.08.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.08.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-07",
+        "headline": "Publish project files and sessions via the public API",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now add members through invitations."
+          },
+          {
+            "category": "new",
+            "text": "The public API can now list, add and remove a project's files and sessions."
+          },
+          {
+            "category": "new",
+            "text": "Code sessions in Bike4Mind Desktop can now build 3D models from a prompt."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now set a warning tier for young-account spend that alerts at 2 USD."
+          },
+          {
+            "category": "new",
+            "text": "Bike4Mind Desktop can now show your Bike4Mind web conversations in the sidebar."
+          },
+          {
+            "category": "new",
+            "text": "The legacy Quest Master views now say they are being retired."
+          },
+          {
+            "category": "new",
+            "text": "Accounts under manual review are auto-approved after successful card payment that passes fraud screening."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now store Stripe webhook events and view a billing timeline."
+          },
+          {
+            "category": "new",
+            "text": "Self-hosted installs now index built-in help articles for chat searches, updated every 6 hours."
+          },
+          {
+            "category": "new",
+            "text": "Image edits with FLUX.2 models now accept reference images."
+          },
+          {
+            "category": "new",
+            "text": "The Desktop app can now find sessions by GitHub issue or PR number."
+          },
+          {
+            "category": "new",
+            "text": "The curated catalog now includes modality, license labels, and runtime profiles for better model selection."
+          },
+          {
+            "category": "fixed",
+            "text": "Images saved to Files from a chat now appear under Generated with their prompt and settings."
+          },
+          {
+            "category": "fixed",
+            "text": "When you delete a notebook or a file, any page you published from it is unpublished too."
+          },
+          {
+            "category": "fixed",
+            "text": "If your Notion connection fails, you are now asked to reconnect instead of seeing a server error."
+          },
+          {
+            "category": "fixed",
+            "text": "When low on credits, Claude now spends less of your remaining balance thinking, ensuring a reply."
+          },
+          {
+            "category": "fixed",
+            "text": "Organizations will now receive one spend alert per spender, improving clarity in monitoring credit usage."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.06.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.4"
+          },
+          {
+            "text": "v2026.11.06.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.5"
+          },
+          {
+            "text": "v2026.11.06.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.6"
+          },
+          {
+            "text": "v2026.11.07.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.07.1"
+          },
+          {
+            "text": "v2026.11.07.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.07.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-06",
+        "headline": "Send bulk actions for notebooks and files in one request",
+        "items": [
+          {
+            "category": "new",
+            "text": "Favoriting, tagging, and sharing multiple notebooks or files is now done in a single step."
+          },
+          {
+            "category": "new",
+            "text": "Users can now see detailed setup steps for spawned agents instead of just a generic \"Preparing\" status."
+          },
+          {
+            "category": "new",
+            "text": "When an account is deleted, all saved AI provider keys are erased."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now delete their accounts from Settings with a 14-day grace period to cancel the deletion."
+          },
+          {
+            "category": "new",
+            "text": "Desktop sessions that start other agents can now switch to an Orchestrate view to manage all agents at once."
+          },
+          {
+            "category": "improved",
+            "text": "The deep research progress panel is redesigned for better clarity and organization."
+          },
+          {
+            "category": "improved",
+            "text": "Users now have limits on the number of in-flight presigned uploads, reserving bytes against their quota."
+          },
+          {
+            "category": "fixed",
+            "text": "The sign-in process now includes checks for the recipient address before sending sign-in codes."
+          },
+          {
+            "category": "fixed",
+            "text": "New self-serve signups are now automatically enrolled in the staged signup grant."
+          },
+          {
+            "category": "fixed",
+            "text": "Image generations that used the retired GPT-Image-1 now run on GPT-Image-2 instead of failing."
+          },
+          {
+            "category": "fixed",
+            "text": "The orchestrator dock can now be resized by dragging its edge, and the Board fits its columns without scrolling sideways."
+          },
+          {
+            "category": "fixed",
+            "text": "Signing in with a payment-hold account now shows a notice explaining the hold status."
+          },
+          {
+            "category": "fixed",
+            "text": "A message you start typing now stays with the conversation you typed it in, even when switching conversations."
+          },
+          {
+            "category": "fixed",
+            "text": "The desktop window no longer scrolls into empty space, improving navigation and visibility."
+          },
+          {
+            "category": "fixed",
+            "text": "Chat settings now apply only to the specific chat they were changed in, enhancing user control."
+          },
+          {
+            "category": "fixed",
+            "text": "Importing a ChatGPT or Claude history file that is invalid will now be marked as failed, preventing blocks."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.05.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.05.3"
+          },
+          {
+            "text": "v2026.11.06.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.1"
+          },
+          {
+            "text": "v2026.11.06.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.2"
+          },
+          {
+            "text": "v2026.11.06.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.06.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-05",
+        "headline": "Message any session across projects with new desktop feature",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now benefit from a higher spend ceiling with the new trusted-account tier."
+          },
+          {
+            "category": "new",
+            "text": "Desktop conversations can now message any other conversation across projects, with approval holds and @-mentions."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now use capped grant packages for invite signups."
+          },
+          {
+            "category": "new",
+            "text": "Inviters can now see their referral rewards and receive notifications about them."
+          },
+          {
+            "category": "new",
+            "text": "The Speech tab in Studio now lists every TTS voice with a play button for samples."
+          },
+          {
+            "category": "new",
+            "text": "Buying a credit pack now releases the remaining signup grant schedule."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now perform per-user signup grant admin actions."
+          },
+          {
+            "category": "new",
+            "text": "Image uploads are now moderated based on a per-user daily allowance of detector calls."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.05.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.05.1"
+          },
+          {
+            "text": "v2026.11.05.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.05.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-04",
+        "headline": "Sign in with Apple now available for organizations",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now enable Sign in with Apple for user authentication."
+          },
+          {
+            "category": "new",
+            "text": "Users can now attach PDF files to chats in Bike4Mind Desktop."
+          },
+          {
+            "category": "new",
+            "text": "Users can now add folders to a chat from the composer menu."
+          },
+          {
+            "category": "new",
+            "text": "Organizations will receive alerts on credit spend spikes."
+          },
+          {
+            "category": "new",
+            "text": "New accounts will now receive a daily credit drip based on a schedule."
+          },
+          {
+            "category": "fixed",
+            "text": "When a tool fails in a chat with an OpenAI model, the assistant now explains the failure."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.04.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.04.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-03",
+        "headline": "Chat with model servers over SSH on Desktop",
+        "items": [
+          {
+            "category": "new",
+            "text": "The Desktop download page now offers a Windows installer for the latest desktop release."
+          },
+          {
+            "category": "new",
+            "text": "Desktop releases now include a single Windows installer that supports both x64 and arm64 builds."
+          },
+          {
+            "category": "new",
+            "text": "Desktop can now add a model server by its SSH address and chat with its Ollama through an SSH client."
+          },
+          {
+            "category": "new",
+            "text": "When Ollama does not answer on this computer, the Models screen now informs the user and offers steps to resolve the issue."
+          },
+          {
+            "category": "new",
+            "text": "The pull dialog now shows where a model will be saved and how much space is free."
+          },
+          {
+            "category": "new",
+            "text": "Installed models on the Models screen now have a 'Use in chat' button to start a new conversation."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.02.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.02.2"
+          },
+          {
+            "text": "v2026.11.03.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.03.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-02",
+        "headline": "Post messages to Slack channels with new API key feature",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now enable Slack channels for API posting, allowing messages and replies to be sent as the Bike4Mind bot."
+          },
+          {
+            "category": "new",
+            "text": "Alarm notifications now include categories, and cost alarms can be sent to a dedicated Slack channel."
+          },
+          {
+            "category": "improved",
+            "text": "On a fresh install, the CLI now preselects the hosted server for easier sign-in."
+          },
+          {
+            "category": "improved",
+            "text": "The CLI sign-in screen now provides a pre-filled link for easier access."
+          },
+          {
+            "category": "improved",
+            "text": "The CLI now remembers input history across sessions, making it easier to reuse commands."
+          },
+          {
+            "category": "improved",
+            "text": "The CLI can now access and manage model servers saved in the Desktop application."
+          },
+          {
+            "category": "fixed",
+            "text": "Organizations can now unlink expired Atlassian or Notion connections directly from the integrations section."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.01.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.01.2"
+          },
+          {
+            "text": "v2026.11.02.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.02.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-01",
+        "headline": "New accounts must verify email before sending invites or using tools",
+        "items": [
+          {
+            "category": "new",
+            "text": "New accounts must verify their email and reach the minimum account age before using key features."
+          },
+          {
+            "category": "new",
+            "text": "New alarms have been added to monitor young-account LLM spending and credit overdrafts."
+          },
+          {
+            "category": "new",
+            "text": "Usage events will now record the funding source for credits spent, improving tracking."
+          },
+          {
+            "category": "improved",
+            "text": "The 'Try the desktop app' suggestion in the sidebar has a new clickable design."
+          },
+          {
+            "category": "improved",
+            "text": "The left navigation now keeps up to eight items in view, moving the rest into a More menu."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.11.01.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.11.01.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-31",
+        "headline": "Require 3-D Secure for first purchases on new accounts",
+        "items": [
+          {
+            "category": "new",
+            "text": "The first purchase on a new account may ask you to confirm the payment with your bank (3-D Secure)."
+          },
+          {
+            "category": "new",
+            "text": "The session panel now shows how context is used, including tools and project files."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now enable a feature that allows verified users to rate two model answers and earn promotional credits."
+          },
+          {
+            "category": "new",
+            "text": "Users can now pay failed renewal invoices immediately from the billing page."
+          },
+          {
+            "category": "new",
+            "text": "A message sent from one desktop session to another is now delivered after the current step."
+          },
+          {
+            "category": "improved",
+            "text": "Free credits in your credit history now say where they came from instead of 'Generic credit addition.'"
+          },
+          {
+            "category": "fixed",
+            "text": "Organizations will no longer see incorrect alerts for credit purchases when the owner has been deleted."
+          },
+          {
+            "category": "fixed",
+            "text": "Agents set to Claude Opus 4 or Opus 4.1 now run on Claude Opus 4.8 instead of failing."
+          },
+          {
+            "category": "fixed",
+            "text": "Invite request limits are now enforced for all invite routes."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.30.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.4"
+          },
+          {
+            "text": "v2026.10.30.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.5"
+          },
+          {
+            "text": "v2026.10.30.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.6"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-30",
+        "headline": "Edit user profiles directly from the user profile page",
+        "items": [
+          {
+            "category": "new",
+            "text": "Admins can edit a user's name, username, and email from the user profile, with email changes requiring confirmation."
+          },
+          {
+            "category": "new",
+            "text": "New chats in the desktop app now open with example prompts for images, video, voice, sound effects, music and writing."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now rate curated picks and fit badges based on hardware specifications entered in the settings."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now share one CloudFront viewer-response function across preview stages, reducing the number of functions needed."
+          },
+          {
+            "category": "new",
+            "text": "New accounts unlock the rest of their free credits gradually based on daily usage."
+          },
+          {
+            "category": "improved",
+            "text": "The model picker for free accounts now lists paid-only models as locked, with an Upgrade button."
+          },
+          {
+            "category": "improved",
+            "text": "Pasted and attached files now appear as previews in the message box with upload progress."
+          },
+          {
+            "category": "fixed",
+            "text": "Emailing files or notebooks now allows up to 5 recipients per email, with sending limits per hour and per day."
+          },
+          {
+            "category": "fixed",
+            "text": "The API reference now documents `promptText` on a `wait: true` chat reply as an object, not a string."
+          },
+          {
+            "category": "fixed",
+            "text": "Cache reads for the Claude model will now be billed at their published rates."
+          },
+          {
+            "category": "fixed",
+            "text": "Signing in to the desktop app now starts on the Bike4Mind server with nothing to type."
+          },
+          {
+            "category": "fixed",
+            "text": "Buying credits now unlocks access to paid models and personal API keys."
+          },
+          {
+            "category": "fixed",
+            "text": "Accounts awaiting signup review temporarily lose AI access while keeping existing data access."
+          },
+          {
+            "category": "fixed",
+            "text": "Long answers on thinking models no longer get cut off and restarted after six minutes."
+          },
+          {
+            "category": "fixed",
+            "text": "Organizations can now ensure that free-tier accounts only have access to allowed models."
+          },
+          {
+            "category": "fixed",
+            "text": "Free accounts can use the media models explicitly included in the free-tier model list."
+          },
+          {
+            "category": "fixed",
+            "text": "The sign-in process will now refuse requests with a misconfigured Turnstile gate, improving security during sign-in."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.29.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.5"
+          },
+          {
+            "text": "v2026.10.29.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.6"
+          },
+          {
+            "text": "v2026.10.29.8",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.8"
+          },
+          {
+            "text": "v2026.10.29.9",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.9"
+          },
+          {
+            "text": "v2026.10.30.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.1"
+          },
+          {
+            "text": "v2026.10.30.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.2"
+          },
+          {
+            "text": "v2026.10.30.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.30.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-29",
+        "headline": "See model fit ratings for your machine in the CLI",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now see a FIT rating for each model build, indicating whether it is suitable for the machine."
+          },
+          {
+            "category": "new",
+            "text": "The Models screen now features a Curated tab with tailored model recommendations and fit badges for your computer's memory."
+          },
+          {
+            "category": "new",
+            "text": "The Credits ledger can be filtered by model, source, and date, with a spend breakdown by model or source."
+          },
+          {
+            "category": "new",
+            "text": "Settings now has a Worktrees page that lists and allows removal of unused worktrees."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now serve local model tools without needing a backend."
+          },
+          {
+            "category": "new",
+            "text": "The Models screen can now store a Hugging Face token for accessing private and gated repositories."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now control custom connectors from a new Connectors tab."
+          },
+          {
+            "category": "new",
+            "text": "The agent authoring assistants are now available through the public API."
+          },
+          {
+            "category": "new",
+            "text": "Desktop conversations can now pass messages through up to five sessions."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now view active grants and audit events in the Permissions settings."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop model picker now lists the newest models first and no longer shows each model's internal id."
+          },
+          {
+            "category": "improved",
+            "text": "Organizations can now see mirrored price, currency, and cancel state information on subscriptions."
+          },
+          {
+            "category": "fixed",
+            "text": "Signing up with Google or GitHub now needs a verified email address from that provider."
+          },
+          {
+            "category": "fixed",
+            "text": "Fixes a rare failure where DeepSeek tool-call history could end in an error instead of an answer."
+          },
+          {
+            "category": "fixed",
+            "text": "Veo 3.1 Fast is no longer available for new videos; new videos now use Gemini Omni Flash."
+          },
+          {
+            "category": "fixed",
+            "text": "Returning browsers can now successfully install a new service worker without issues caused by unnecessary files."
+          },
+          {
+            "category": "fixed",
+            "text": "When sharing is stopped, files are removed from the recipient's system files and conversations."
+          },
+          {
+            "category": "fixed",
+            "text": "Unavailable files can now be removed from system prompts to stop warning messages."
+          },
+          {
+            "category": "fixed",
+            "text": "Project owners no longer retain access to files from departing members."
+          },
+          {
+            "category": "fixed",
+            "text": "The multi-factor authentication setup window now fits on smaller screens and scrolls."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.28.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.28.5"
+          },
+          {
+            "text": "v2026.10.28.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.28.6"
+          },
+          {
+            "text": "v2026.10.29.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.1"
+          },
+          {
+            "text": "v2026.10.29.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.2"
+          },
+          {
+            "text": "v2026.10.29.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.3"
+          },
+          {
+            "text": "v2026.10.29.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.29.4"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-28",
+        "headline": "Chat with model servers on other machines",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now chat with Ollama and OpenAI-compatible servers on other machines through the model servers settings."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now share multi-file skills through the Skill Market, including helper scripts and reference documents."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now group several approved skills into a bundle for easier installation in the Skill Market."
+          },
+          {
+            "category": "new",
+            "text": "The Skill Market API now returns a skill's Claude Code tool list and its supporting files with the listing details."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now unlock starter credits without a card by verifying a GitHub account on the Billing screen."
+          },
+          {
+            "category": "new",
+            "text": "Suspicious signup bursts can now pause pending starter credits until their email domain is reviewed."
+          },
+          {
+            "category": "new",
+            "text": "Local models can now read GGUF metadata from files and Hugging Face."
+          },
+          {
+            "category": "new",
+            "text": "Inviters will now receive rewards when their invited friends provide their first answer."
+          },
+          {
+            "category": "new",
+            "text": "The Turnstile challenge will now run before starting OAuth sign-in."
+          },
+          {
+            "category": "improved",
+            "text": "Skill authors can now access improved instructions for the Claude Code team marketplace setup."
+          },
+          {
+            "category": "improved",
+            "text": "Organizations can now publish and manage Skill Market listings using an API key with the skills:write scope."
+          },
+          {
+            "category": "fixed",
+            "text": "Self-hosted deployments can now enforce Cloudflare Turnstile on sign-in when the secret key is set."
+          },
+          {
+            "category": "fixed",
+            "text": "Fixes a request error that could occur on Bedrock Claude models when a conversation's tool history was cut off at the start."
+          },
+          {
+            "category": "fixed",
+            "text": "The API now clearly reports when an AI model exhausts its response budget instead of failing generically."
+          },
+          {
+            "category": "fixed",
+            "text": "Agents can now be created and edited with any model that is selectable in chat."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.27.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.27.4"
+          },
+          {
+            "text": "v2026.10.28.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.28.1"
+          },
+          {
+            "text": "v2026.10.28.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.28.2"
+          },
+          {
+            "text": "v2026.10.28.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.28.4"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-27",
+        "headline": "New signup credits visibility and eligibility checks for enrolled accounts",
+        "items": [
+          {
+            "category": "new",
+            "text": "Enrolled accounts can see released signup credits and their remaining grant in Billing."
+          },
+          {
+            "category": "new",
+            "text": "The users list can group accounts by email domain and highlight unusual signup activity."
+          },
+          {
+            "category": "new",
+            "text": "Connected Drive folders now sync automatically every hour without manual intervention."
+          },
+          {
+            "category": "new",
+            "text": "Admin writes now use a unified confirmation dialog that includes a reason for the action."
+          },
+          {
+            "category": "new",
+            "text": "CLI users can now find, download, and switch local models directly from the command line."
+          },
+          {
+            "category": "new",
+            "text": "CloudWatch alarms now post plain-English messages to a dedicated Slack channel."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now receive suggestions for up to three unused Gears features, including credit bonuses."
+          },
+          {
+            "category": "new",
+            "text": "A Models screen has been added to Desktop for browsing, downloading, and removing local models."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now publish multi-file React artifacts as a single shareable page."
+          },
+          {
+            "category": "new",
+            "text": "A React app split across several files can now be published as a single shareable page."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now enforce credit limits for hosted deployments."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now apply new rate-based rules for sign-in code and credits routes to manage traffic more effectively."
+          },
+          {
+            "category": "new",
+            "text": "When deleting a desktop conversation, you can also remove its unused worktree and branch."
+          },
+          {
+            "category": "new",
+            "text": "An optional Cloudflare Turnstile challenge can now be added to the email sign-in code request process."
+          },
+          {
+            "category": "new",
+            "text": "Generated files now include information about their origins and the requests that created them."
+          },
+          {
+            "category": "improved",
+            "text": "The developer docs for the Completions API now match the live API specifications."
+          },
+          {
+            "category": "improved",
+            "text": "Image edits with GPT Image models now work on large source images, including images you generated earlier."
+          },
+          {
+            "category": "fixed",
+            "text": "The notebook actions menu in the sidebar now fits on screen and scrolls for easy access."
+          },
+          {
+            "category": "fixed",
+            "text": "\"Export All\" in Knowledge Files now downloads your knowledge files correctly instead of an empty archive."
+          },
+          {
+            "category": "fixed",
+            "text": "CSV exports now open in spreadsheet apps with formula-like cells displayed as plain text."
+          },
+          {
+            "category": "fixed",
+            "text": "\"Export All\" now correctly downloads your knowledge files instead of an empty archive."
+          },
+          {
+            "category": "fixed",
+            "text": "If a chat request costs more than your credits, the difference is now taken from your next purchase."
+          },
+          {
+            "category": "fixed",
+            "text": "Text refinements now use credits when the model runs, aligning with chat usage."
+          },
+          {
+            "category": "fixed",
+            "text": "If a chat request exceeds your credits, the difference is now taken from your next purchase."
+          },
+          {
+            "category": "fixed",
+            "text": "Organizations can now ensure that free signup credits are granted only once per inbox, even when using different email aliases."
+          },
+          {
+            "category": "fixed",
+            "text": "Client-caused errors now return clearer 400/403 responses instead of a generic 500 error."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.26.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.26.2"
+          },
+          {
+            "text": "v2026.10.26.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.26.3"
+          },
+          {
+            "text": "v2026.10.26.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.26.4"
+          },
+          {
+            "text": "v2026.10.26.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.26.5"
+          },
+          {
+            "text": "v2026.10.27.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.27.1"
+          },
+          {
+            "text": "v2026.10.27.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.27.2"
+          },
+          {
+            "text": "v2026.10.27.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.27.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-26",
+        "headline": "Seven FLUX.2 image models now available for generation",
+        "items": [
+          {
+            "category": "new",
+            "text": "Seven FLUX.2 models are now available in image generation, each with its own quality and price."
+          },
+          {
+            "category": "new",
+            "text": "Storage limits now show their source and can be reset to the default allocation."
+          },
+          {
+            "category": "new",
+            "text": "Analytics now includes optional fields for lane and synthetic user counts."
+          },
+          {
+            "category": "improved",
+            "text": "The admin user view has been enhanced with a full-page layout for better organization."
+          },
+          {
+            "category": "fixed",
+            "text": "Each account can now have up to 100 communication channels."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.25.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.25.3"
+          },
+          {
+            "text": "v2026.10.25.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.25.5"
+          },
+          {
+            "text": "v2026.10.26.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.26.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-25",
+        "headline": "Add offline local history and models for Desktop conversations",
+        "items": [
+          {
+            "category": "new",
+            "text": "The app now correctly renders multi-file React artifacts in the chat preview and side panel."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now opt-in to use offline local history and models for Desktop conversations."
+          },
+          {
+            "category": "new",
+            "text": "A new grid view with thumbnails has been added to the Live Artifacts section."
+          },
+          {
+            "category": "improved",
+            "text": "Publishing now has a daily allowance: 200 publishes per day, or 20 for accounts in their first week."
+          },
+          {
+            "category": "fixed",
+            "text": "Archived versions of a published page now count toward your storage limit."
+          },
+          {
+            "category": "fixed",
+            "text": "Moderated users will now be blocked from accessing AI features."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.25.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.25.1"
+          },
+          {
+            "text": "v2026.10.25.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.25.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-24",
+        "headline": "Daily Slack report now ranks users by credits spent",
+        "items": [
+          {
+            "category": "new",
+            "text": "The daily Slack activity report now shows who spent the most credits, linking to each person's admin profile."
+          },
+          {
+            "category": "new",
+            "text": "What's New can now show a picture for a release that has no video."
+          },
+          {
+            "category": "new",
+            "text": "The product now reports billing and account lifecycle events to Overwatch."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now manage a blocked email domain list for the signup gate."
+          },
+          {
+            "category": "new",
+            "text": "The Desktop footer now displays the monthly credit allowance."
+          },
+          {
+            "category": "new",
+            "text": "The workspace panel controls have been redesigned for better usability."
+          },
+          {
+            "category": "new",
+            "text": "Self-hosted deployments now check hourly for storage usage discrepancies."
+          },
+          {
+            "category": "improved",
+            "text": "The limit on the number of published pages per user and organization has been removed."
+          },
+          {
+            "category": "fixed",
+            "text": "When generating audio, requests now wait for capacity instead of failing, with refunds for busy service responses."
+          },
+          {
+            "category": "fixed",
+            "text": "When your desktop session stops being accepted, the app now renews it automatically."
+          },
+          {
+            "category": "fixed",
+            "text": "Replies that get cut off at the model's output limit now show a notice explaining the response was truncated."
+          },
+          {
+            "category": "fixed",
+            "text": "The expiry time for presigned URLs is now capped at 3600 seconds."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.23.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.23.2"
+          },
+          {
+            "text": "v2026.10.24.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.24.1"
+          },
+          {
+            "text": "v2026.10.24.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.24.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-23",
+        "headline": "Offer video generation on in-app voice calls",
+        "items": [
+          {
+            "category": "new",
+            "text": "Organizations can now ask for a video during a voice call in the app, with the clip appearing in chat when ready."
+          },
+          {
+            "category": "new",
+            "text": "You can now download the desktop app from a new page in the web app, linked from the sidebar and the profile menu."
+          },
+          {
+            "category": "new",
+            "text": "The Image Generation tool now shows which image model it will use and roughly how many credits each image costs, before you send."
+          },
+          {
+            "category": "new",
+            "text": "Code sessions in the desktop app now show a session panel in the top-right corner with project and context details."
+          },
+          {
+            "category": "new",
+            "text": "Amazon Nova Pro is now available as a chat model."
+          },
+          {
+            "category": "new",
+            "text": "API callers using Claude models can now defer tool definitions and let the model search for tools."
+          },
+          {
+            "category": "new",
+            "text": "In the Bike4Mind CLI, you can queue messages while the agent works."
+          },
+          {
+            "category": "new",
+            "text": "The desktop agent now sees every skill you have installed."
+          },
+          {
+            "category": "new",
+            "text": "A bearer token is now required for the command `b4m mcp serve --http`."
+          },
+          {
+            "category": "improved",
+            "text": "The desktop app's dark mode now uses the same blue-tinted colors as the web app."
+          },
+          {
+            "category": "improved",
+            "text": "The skills list in Customize is shorter and easier to scan with collapsible skill groups."
+          },
+          {
+            "category": "fixed",
+            "text": "The CLI now strips terminal control sequences from model output and error messages for better security."
+          },
+          {
+            "category": "fixed",
+            "text": "Image replies no longer stay stuck on 'Running...' and now show the image or an error instead."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.22.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.22.3"
+          },
+          {
+            "text": "v2026.10.22.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.22.4"
+          },
+          {
+            "text": "v2026.10.23.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.23.1"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-22",
+        "headline": "Add a copy and save menu to chat images",
+        "items": [
+          {
+            "category": "new",
+            "text": "When a reply is slow or had to retry, a note under it indicates so, with a turn ID for support."
+          },
+          {
+            "category": "new",
+            "text": "Right-click an image in a conversation to copy it, save it, or attach it to your next message."
+          },
+          {
+            "category": "new",
+            "text": "You can now ask the Bike4Mind Slack bot to make a video; it posts the finished clip back in the same thread."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app has a new 'Worktree by default' setting that starts new Code sessions in their own git worktree automatically."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now attach short videos to each What's New release note after a production release."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now see a new consent screen that lists the federated:admin-status scope during the federated admin check."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.22.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.22.1"
+          },
+          {
+            "text": "v2026.10.22.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.22.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-21",
+        "headline": "What's New announcements can now include a product video",
+        "items": [
+          {
+            "category": "new",
+            "text": "What's New announcements can now include a short video of the feature."
+          },
+          {
+            "category": "new",
+            "text": "You can now bring your Claude Code sessions and claude.ai chats into the desktop app."
+          },
+          {
+            "category": "new",
+            "text": "Minute-window API-key usage is now displayed with reset times in the profile API Keys tab."
+          },
+          {
+            "category": "new",
+            "text": "Organizations can now install their approved Skill Market skills in Claude Code through a team plugin marketplace."
+          },
+          {
+            "category": "new",
+            "text": "You can preview team member management, monthly credit limits, and usage before subscribing."
+          },
+          {
+            "category": "new",
+            "text": "You can now upload skills from Bike4Mind desktop to your account and publish them to the Skill Market."
+          },
+          {
+            "category": "new",
+            "text": "The admin dashboard now opens with usage charts and links to key features."
+          },
+          {
+            "category": "new",
+            "text": "Users can now export skills to Claude Code as SKILL.md and import SKILL.md into new skills."
+          },
+          {
+            "category": "new",
+            "text": "Agents and the CLI can now make quick typed decisions without a full conversation turn."
+          },
+          {
+            "category": "new",
+            "text": "You can now enter a target URL when sending a test ping from an organization's webhook settings."
+          },
+          {
+            "category": "improved",
+            "text": "The balance display now shows answers left as the primary unit, with credits as secondary."
+          },
+          {
+            "category": "improved",
+            "text": "Long projects in the desktop sidebar now show their 20 most recent sessions, with a 'Show more' button for the rest."
+          },
+          {
+            "category": "improved",
+            "text": "The API documentation now correctly states that credits are calculated as USD cost multiplied by 2000."
+          },
+          {
+            "category": "improved",
+            "text": "Admins can now view a new Activity tab that provides detailed insights into user actions."
+          },
+          {
+            "category": "improved",
+            "text": "Admins will receive alerts for critical actions in the audit log, enhancing security and oversight."
+          },
+          {
+            "category": "improved",
+            "text": "Customers will benefit from improved insights into their first interactions with the product."
+          },
+          {
+            "category": "improved",
+            "text": "Admins can now track critical actions like role changes and deletions in the audit log."
+          },
+          {
+            "category": "improved",
+            "text": "You can now set permanent permission rules for the desktop agent in Settings."
+          },
+          {
+            "category": "improved",
+            "text": "The CLI now asks clearly before re-running a sandbox-blocked command outside the sandbox."
+          },
+          {
+            "category": "fixed",
+            "text": "API keys limited to image generation can now remove the images they upload for editing."
+          },
+          {
+            "category": "fixed",
+            "text": "Recent activity on the admin dashboard now covers the full seven-day period."
+          },
+          {
+            "category": "fixed",
+            "text": "Credit checks for text-to-speech, transcription, agents and media tools are stricter, refusing work that your balance cannot cover."
+          },
+          {
+            "category": "fixed",
+            "text": "Skill Market listings that need a second look now wait for a reviewer before they go live, regardless of sharing settings."
+          },
+          {
+            "category": "fixed",
+            "text": "The desktop app can now edit your Claude Code skills while protecting your Claude credentials and permission settings."
+          },
+          {
+            "category": "fixed",
+            "text": "Authentication requests now finish promptly when the signing-key lookup fails instead of hanging until timeout."
+          },
+          {
+            "category": "fixed",
+            "text": "Clients will receive a 503 error instead of a 401 when there is a database connection issue."
+          },
+          {
+            "category": "fixed",
+            "text": "After connecting a GitHub repository, the data lake now opens directly onto the repository's folders."
+          },
+          {
+            "category": "fixed",
+            "text": "Audio Studio now provides a consistent billing experience similar to Video and Music Studio."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.21.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.1"
+          },
+          {
+            "text": "v2026.10.21.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.2"
+          },
+          {
+            "text": "v2026.10.21.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.3"
+          },
+          {
+            "text": "v2026.10.21.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.4"
+          },
+          {
+            "text": "v2026.10.21.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.5"
+          },
+          {
+            "text": "v2026.10.21.6",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.6"
+          },
+          {
+            "text": "v2026.10.21.7",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.7"
+          },
+          {
+            "text": "v2026.10.21.8",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.21.8"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-20",
+        "headline": "Admins can now edit storage limits directly from the interface",
+        "items": [
+          {
+            "category": "new",
+            "text": "Admins can now easily edit an organization's storage limit directly from the admin interface."
+          },
+          {
+            "category": "new",
+            "text": "Users can now have customized session settings for different surfaces, enhancing their experience."
+          },
+          {
+            "category": "new",
+            "text": "The effort picker for local models now allows users to switch thinking on or off for faster responses."
+          },
+          {
+            "category": "new",
+            "text": "You can now choose which model writes the suggested next prompt in Settings, including local models."
+          },
+          {
+            "category": "new",
+            "text": "Admin Settings now remembers the selected section and search after a page refresh, allowing link sharing."
+          },
+          {
+            "category": "new",
+            "text": "Team owners can now appoint managers who connect GitHub and Drive sources to the team's data lakes."
+          },
+          {
+            "category": "new",
+            "text": "Admins will now receive notifications when image moderation incidents require review."
+          },
+          {
+            "category": "new",
+            "text": "A suggested task can now run right in the current conversation instead of a new session."
+          },
+          {
+            "category": "new",
+            "text": "Organization admins can now see how much of the organization's storage is used, and by whom, under Usage > Storage."
+          },
+          {
+            "category": "improved",
+            "text": "The default effort level for adaptive-thinking Claude models is now set to medium, reducing output costs for customers."
+          },
+          {
+            "category": "improved",
+            "text": "Billing for specific services is now correctly adjusted to reflect regional rates."
+          },
+          {
+            "category": "improved",
+            "text": "Voice calls are billed more consistently, charging for reserved time even if disconnected."
+          },
+          {
+            "category": "improved",
+            "text": "OAuth error responses are now logged to help diagnose authentication issues more effectively."
+          },
+          {
+            "category": "improved",
+            "text": "New logging for LLM tool loops provides better insights into performance, improving user experience."
+          },
+          {
+            "category": "fixed",
+            "text": "New desktop releases will now carry dated tags, ensuring they appear ahead of older releases in the release list."
+          },
+          {
+            "category": "fixed",
+            "text": "Llama requests on Bedrock now respect the generation limit without rejecting fitting prompts."
+          },
+          {
+            "category": "fixed",
+            "text": "The system now accurately manages credits for various research configurations, ensuring users are billed correctly."
+          },
+          {
+            "category": "fixed",
+            "text": "Model prices have been updated to reflect accurate billing according to provider rate cards."
+          },
+          {
+            "category": "fixed",
+            "text": "Local models served through Ollama can now complete multi-step tool use instead of failing after the first tool call."
+          },
+          {
+            "category": "fixed",
+            "text": "When a song request is refused because it names a real artist, the assistant now rewrites the request and tries again automatically instead of stopping at a blocked song."
+          },
+          {
+            "category": "fixed",
+            "text": "Sound effects and speech billing now correctly reflect the selected account, ensuring accurate charges."
+          },
+          {
+            "category": "fixed",
+            "text": "Image generation and image edit API calls now accept the billing organization as `organization_id`, improving request handling."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.20.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.20.1"
+          },
+          {
+            "text": "v2026.10.20.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.20.2"
+          },
+          {
+            "text": "v2026.10.20.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.20.3"
+          },
+          {
+            "text": "v2026.10.20.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.20.4"
+          },
+          {
+            "text": "v2026.10.20.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.20.5"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-19",
+        "headline": "Admins can now access a new Audit Log page for enhanced oversight",
+        "items": [
+          {
+            "category": "new",
+            "text": "Admins can now access a new Audit Log page to review security and compliance events."
+          },
+          {
+            "category": "new",
+            "text": "You can now connect a GitHub repository to your personal data lake, not just an organization's."
+          },
+          {
+            "category": "new",
+            "text": "You can now start a new chat directly inside a sidebar section from the section's '+' button."
+          },
+          {
+            "category": "new",
+            "text": "Files added to an organization's data lake now count against the organization's storage quota instead of the uploader's personal quota."
+          },
+          {
+            "category": "new",
+            "text": "Subscription owners now get an email when a renewal payment fails, with a link to update their payment method."
+          },
+          {
+            "category": "new",
+            "text": "You can now hide workspaces you don't use from your sidebar under Settings > Workspaces."
+          },
+          {
+            "category": "improved",
+            "text": "The public documentation site is now automatically updated with the latest changes."
+          },
+          {
+            "category": "fixed",
+            "text": "Credit holds are now automatically swept if they are never settled or refunded."
+          },
+          {
+            "category": "fixed",
+            "text": "Error logging for Bedrock request failures has been improved to avoid exposing user prompt text."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.19.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.19.1"
+          },
+          {
+            "text": "v2026.10.19.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.19.2"
+          },
+          {
+            "text": "v2026.10.19.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.19.3"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-18",
+        "headline": "Add music, speech, and sound effects capabilities in Studio",
+        "items": [
+          {
+            "category": "new",
+            "text": "Users can now see the last-synced time for their GitHub and Drive connections."
+          },
+          {
+            "category": "new",
+            "text": "Studio now includes a Music tab for creating songs with custom lyrics or model-generated content."
+          },
+          {
+            "category": "new",
+            "text": "New Speech and Sound effects tabs have been added to Studio for improved audio generation."
+          },
+          {
+            "category": "improved",
+            "text": "The workspace now automatically selects a default branch when none is picked."
+          },
+          {
+            "category": "improved",
+            "text": "Data lakes now display the last synced time in the manager header for better data freshness awareness."
+          },
+          {
+            "category": "fixed",
+            "text": "Chat responses now correctly display tool calls as intended."
+          },
+          {
+            "category": "fixed",
+            "text": "Subagent executions now correctly resolve retired model IDs."
+          },
+          {
+            "category": "fixed",
+            "text": "Messages sent through agent mode now retain their attachments."
+          },
+          {
+            "category": "fixed",
+            "text": "Enhanced security measures now prevent the reuse of TOTP codes for safer multi-factor authentication."
+          },
+          {
+            "category": "fixed",
+            "text": "Agent mode now properly displays a confirmation card for GitHub/Atlassian writes."
+          },
+          {
+            "category": "fixed",
+            "text": "Improved error handling for chat responses ensures a smoother user experience."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.18.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.18.1"
+          },
+          {
+            "text": "v2026.10.18.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.18.2"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-16",
+        "headline": "Exciting New Features and Important Fixes in Your AI Workspace",
+        "items": [
+          {
+            "category": "new",
+            "text": "You can now share skills through the Skill Market, allowing for publishing, importing, and rating skills."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app's sidebar now lets you create your own sections and organize conversations."
+          },
+          {
+            "category": "new",
+            "text": "You will soon be able to track file ownership and storage limits for your organization."
+          },
+          {
+            "category": "new",
+            "text": "You can now generate and edit PNG images using the AI API, enhancing your image editing capabilities."
+          },
+          {
+            "category": "new",
+            "text": "The desktop app now has a built-in terminal for enhanced user interaction."
+          },
+          {
+            "category": "new",
+            "text": "Users can now install Bike4Mind Desktop with a single terminal command on macOS and Linux."
+          },
+          {
+            "category": "new",
+            "text": "Users can now see a detailed breakdown of their storage usage, helping them understand how their storage is allocated."
+          },
+          {
+            "category": "new",
+            "text": "Admins can now access the admin console more easily without manual email management."
+          },
+          {
+            "category": "new",
+            "text": "Self-hosted Kubernetes deployments can now use an external MongoDB replica set."
+          },
+          {
+            "category": "new",
+            "text": "Downloadable installers are now available for Apple Silicon and Intel Macs and Linux x64."
+          },
+          {
+            "category": "new",
+            "text": "A new Integrations page lists every integration and AI model provider."
+          },
+          {
+            "category": "new",
+            "text": "The chat input has been redesigned for cleaner usage on mobile devices."
+          },
+          {
+            "category": "improved",
+            "text": "Team plan members now receive Pro rate limits and accurate reporting of their plan status."
+          },
+          {
+            "category": "improved",
+            "text": "The retrieval process now searches all relevant data lakes in a chat for comprehensive results."
+          },
+          {
+            "category": "improved",
+            "text": "You can now confirm your identity before making account security changes."
+          },
+          {
+            "category": "improved",
+            "text": "The CLI remains responsive during long sessions and file edits."
+          },
+          {
+            "category": "improved",
+            "text": "The API now charges for image generations only when they are successfully delivered."
+          },
+          {
+            "category": "improved",
+            "text": "The transcript management for AI requests has been enhanced for better accuracy."
+          },
+          {
+            "category": "fixed",
+            "text": "Editing a file no longer inflates your storage usage; it now changes only by how much the file grew or shrank."
+          },
+          {
+            "category": "fixed",
+            "text": "When a tool fails in a chat, the assistant now stops retrying it and provides an answer instead."
+          },
+          {
+            "category": "fixed",
+            "text": "You can now delete attachments directly from Jira and Confluence without additional confirmation."
+          },
+          {
+            "category": "fixed",
+            "text": "GitHub-synced data lakes now show your repository's folders in the file tree and keep them after each sync."
+          },
+          {
+            "category": "fixed",
+            "text": "Forced retrieval now works correctly even when a lake is chosen, ensuring relevant information is received."
+          },
+          {
+            "category": "fixed",
+            "text": "You can now run various tools in the CLI that were previously rejected, expanding your command options."
+          },
+          {
+            "category": "fixed",
+            "text": "Model aliases now correctly point to the active models, ensuring users access the latest versions without confusion."
+          },
+          {
+            "category": "fixed",
+            "text": "The system now prevents empty answers by adjusting the relevance threshold, improving the quality of retrieved information."
+          },
+          {
+            "category": "fixed",
+            "text": "Uploads will now fail if the embedding key is missing, preventing incorrect model usage and ensuring data consistency."
+          },
+          {
+            "category": "fixed",
+            "text": "Follow-up questions will now retrieve the correct documents, enhancing the relevance of responses."
+          },
+          {
+            "category": "fixed",
+            "text": "Citation chips will no longer appear when the retrieved passages are not used, providing clearer and more accurate responses."
+          },
+          {
+            "category": "fixed",
+            "text": "New data lakes will now have unique slugs even when moving existing lakes, preventing errors during creation."
+          },
+          {
+            "category": "fixed",
+            "text": "Users will now receive accurate feedback delivery statuses, reducing confusion about report notifications."
+          },
+          {
+            "category": "fixed",
+            "text": "The music generation tool now provides clearer guidance on how to prompt for music styles without naming specific artists."
+          },
+          {
+            "category": "fixed",
+            "text": "Users will now be redirected to the latest available model if they attempt to use a retired or disabled one."
+          },
+          {
+            "category": "fixed",
+            "text": "Chat replies will now correctly indicate which model generated the response, improving transparency for users."
+          },
+          {
+            "category": "fixed",
+            "text": "Existing chat sessions can now correctly retrieve data from the specified lake, ensuring more accurate responses."
+          },
+          {
+            "category": "fixed",
+            "text": "The cookie consent banner now clearly names each tracking vendor."
+          },
+          {
+            "category": "fixed",
+            "text": "Stopping a Claude reply partway through now charges for the part already written."
+          },
+          {
+            "category": "fixed",
+            "text": "The Tools button in the chat composer is now accessible even in narrow panes."
+          },
+          {
+            "category": "fixed",
+            "text": "Video files in the Files list view now display correctly without overlapping."
+          },
+          {
+            "category": "fixed",
+            "text": "Generated media is now served through secure, short-lived URLs."
+          },
+          {
+            "category": "fixed",
+            "text": "The API keys interface has been improved for better organization and clarity."
+          }
+        ],
+        "links": [
+          {
+            "text": "v2026.10.16.1",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.16.1"
+          },
+          {
+            "text": "v2026.10.16.2",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.16.2"
+          },
+          {
+            "text": "v2026.10.16.3",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.16.3"
+          },
+          {
+            "text": "v2026.10.16.4",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.16.4"
+          },
+          {
+            "text": "v2026.10.16.5",
+            "url": "https://github.com/Bike4Mind/bike4mind/releases/tag/v2026.10.16.5"
+          }
+        ]
+      }
+    ]
+  },
+  "desktop": {
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
+    "entries": [
+      {
+        "date": "2026-12-16",
+        "headline": "Desktop v0.375.0",
+        "items": [
+          {
+            "category": "fixed",
+            "text": "Skip the request_directory card for a folder already readable."
+          }
+        ],
+        "links": [
+          {
+            "text": "v0.375.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.375.0"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-15",
+        "headline": "Desktop v0.367.0 to v0.373.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Live status, filters and actions in the Artifacts place."
+          },
+          {
+            "category": "new",
+            "text": "Resolve git remote names for sandbox proxy routing."
+          },
+          {
+            "category": "new",
+            "text": "Remember an approved app launch per project."
+          },
+          {
+            "category": "new",
+            "text": "Answer a deep Orchestrate agent's request from the parent."
+          },
+          {
+            "category": "new",
+            "text": "Add a Linux sandbox launcher with the network proxy."
+          },
+          {
+            "category": "fixed",
+            "text": "Ask before a jq filter prints the whole environment."
+          },
+          {
+            "category": "fixed",
+            "text": "Keep orchestration guidance in the composer."
+          },
+          {
+            "category": "fixed",
+            "text": "Ask before code set up in this session runs outside the sandbox."
+          },
+          {
+            "category": "fixed",
+            "text": "Refuse creating a .claude folder in the sandbox."
+          },
+          {
+            "category": "fixed",
+            "text": "Judge gh upload and download paths like curl -T and -o."
+          },
+          {
+            "category": "fixed",
+            "text": "Stop orchestration evaluation on a server budget refusal, keep missing cost null."
+          }
+        ],
+        "links": [
+          {
+            "text": "v0.373.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.373.0"
+          },
+          {
+            "text": "v0.372.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.372.0"
+          },
+          {
+            "text": "v0.371.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.371.0"
+          },
+          {
+            "text": "v0.370.1",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.370.1"
+          },
+          {
+            "text": "v0.369.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.369.0"
+          },
+          {
+            "text": "v0.368.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.368.0"
+          },
+          {
+            "text": "v0.367.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.367.0"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-14",
+        "headline": "Desktop v0.356.0 to v0.364.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add cookie retention modes to the browser."
+          },
+          {
+            "category": "new",
+            "text": "Run npm-family installs inside the sandbox through the proxy."
+          },
+          {
+            "category": "new",
+            "text": "Let sandboxed commands write named Claude working-state folders."
+          },
+          {
+            "category": "new",
+            "text": "Automate file uploads in the browser."
+          },
+          {
+            "category": "new",
+            "text": "Let sandboxed nix commands reach the Nix daemon."
+          },
+          {
+            "category": "new",
+            "text": "Give proxied gh and GitHub git calls the gh login, with the ssh-to-https rewrite."
+          },
+          {
+            "category": "new",
+            "text": "Model servers over SSH verify host keys like Remote Connections."
+          },
+          {
+            "category": "new",
+            "text": "Copy sub-session ID and debug info from the Agent View."
+          },
+          {
+            "category": "new",
+            "text": "Show plain-language What's new in About and after an update."
+          },
+          {
+            "category": "fixed",
+            "text": "Enable audio in browser tabs."
+          },
+          {
+            "category": "fixed",
+            "text": "Fail an orchestration evaluation worker task with a named reason when no worker runs."
+          },
+          {
+            "category": "fixed",
+            "text": "Guide edits to shared Claude skills."
+          },
+          {
+            "category": "fixed",
+            "text": "End the live evaluation run on a permanent admission refusal."
+          },
+          {
+            "category": "fixed",
+            "text": "Request folder access in synced chats."
+          },
+          {
+            "category": "fixed",
+            "text": "Remove the ambient glow popup."
+          },
+          {
+            "category": "fixed",
+            "text": "Retry the login shell PATH probe after it fails."
+          },
+          {
+            "category": "fixed",
+            "text": "Let a session read the Codex engine's installed skill folders."
+          },
+          {
+            "category": "fixed",
+            "text": "Ask before an unread shell command runs outside the sandbox."
+          }
+        ],
+        "links": [
+          {
+            "text": "v0.364.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.364.0"
+          },
+          {
+            "text": "v0.362.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.362.0"
+          },
+          {
+            "text": "v0.361.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.361.0"
+          },
+          {
+            "text": "v0.360.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.360.0"
+          },
+          {
+            "text": "v0.359.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.359.0"
+          },
+          {
+            "text": "v0.357.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.357.0"
+          },
+          {
+            "text": "v0.356.0",
+            "url": "https://github.com/Bike4Mind/desktop-releases/releases/tag/desktop-v0.356.0"
+          }
+        ]
+      }
+    ]
+  },
+  "cli": {
+    "fetchedAt": "2026-12-16T06:23:29.671Z",
+    "entries": [
+      {
+        "date": "2026-12-14",
+        "headline": "CLI 5.7.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "b4m mcp serve now runs on @bike4mind/mcp-server, the package behind the hosted /api/mcp endpoint, so stdio and the hosted server offer the same core tools."
+          },
+          {
+            "category": "new",
+            "text": "Run b4m mcp serve on the shared mcp-server package"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-14",
+        "headline": "CLI 5.6.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Model servers over SSH verify host keys like Remote Connections"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-09",
+        "headline": "CLI 5.5.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Hosted MCP server for Live Artifacts and Bike4Mind context"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-08",
+        "headline": "CLI 5.4.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add sub-daily research schedules with a web search floor and split run caps"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-04",
+        "headline": "CLI 5.3.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Follow, discover and site moves on the public API and MCP"
+          },
+          {
+            "category": "new",
+            "text": "public_lakes option keeps API callers on every public lake"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-02",
+        "headline": "CLI 5.2.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Server-advertised tool manifest for overlay MCP tools"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-01",
+        "headline": "CLI 5.1.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Sync the fallback model catalog with live provider data"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-25",
+        "headline": "CLI 5.0.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Remove the v4 QuestMaster chat-plan path and its questmasterplans readers"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-25",
+        "headline": "CLI 4.10.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Undo a lake change through the public API and MCP"
+          },
+          {
+            "category": "new",
+            "text": "List and call functions from the CLI MCP server"
+          },
+          {
+            "category": "new",
+            "text": "Share a pinned function with a project, an organization, or named people"
+          },
+          {
+            "category": "new",
+            "text": "Review a shared function before it runs, kept while its interface holds"
+          },
+          {
+            "category": "new",
+            "text": "Asynchronous function calls for runs longer than a request can wait"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-24",
+        "headline": "CLI 4.9.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add the versioned image job API and deprecate the quest image routes"
+          },
+          {
+            "category": "new",
+            "text": "Add opt-in fullscreen terminal rendering"
+          },
+          {
+            "category": "new",
+            "text": "Classify a moderated chat turn as content_blocked"
+          },
+          {
+            "category": "new",
+            "text": "write_todos on the shared plan schema with an Ink plan block"
+          },
+          {
+            "category": "new",
+            "text": "Let Spaces be a listing audience"
+          },
+          {
+            "category": "new",
+            "text": "MCP tools to set up and maintain lake research"
+          },
+          {
+            "category": "new",
+            "text": "Require existing scopes on API-key routes for batch, artifacts, publish and userinfo"
+          },
+          {
+            "category": "new",
+            "text": "Record structured research changes and file events in lake history"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-18",
+        "headline": "CLI 4.8.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add session Studio generation and asset workspaces"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-16",
+        "headline": "CLI 4.6.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add an api-keys:manage scope for the user API key routes"
+          },
+          {
+            "category": "new",
+            "text": "Pull-based notebook mirror feed and b4m mirror command"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-22",
+        "headline": "CLI 4.0.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Require a bearer token for mcp serve --http"
+          },
+          {
+            "category": "new",
+            "text": "Upload local skills and publish them to the Skill Market"
+          },
+          {
+            "category": "new",
+            "text": "Add b4m skills push to import a SKILL.md as a skill"
+          },
+          {
+            "category": "new",
+            "text": "Load deferred tools via tool_reference on Anthropic models"
+          },
+          {
+            "category": "new",
+            "text": "Serve solver tools from the stdio MCP server"
+          },
+          {
+            "category": "new",
+            "text": "Add Bob site-read tools to the B4M MCP server"
+          },
+          {
+            "category": "new",
+            "text": "Native tool search on Bedrock"
+          },
+          {
+            "category": "new",
+            "text": "Queue steering and follow-up messages with race-safe cancel"
+          },
+          {
+            "category": "new",
+            "text": "Collapse skill groups and list only SKILL.md as a skill"
+          },
+          {
+            "category": "new",
+            "text": "List every model-invocable skill in the agent prompt"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-21",
+        "headline": "CLI 3.4.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add the decide server tool to the CLI and shared tool schemas, with deployment-aware availability and permission handling."
+          },
+          {
+            "category": "new",
+            "text": "Export skills to Claude Code as SKILL.md and import SKILL.md into new skills"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-20",
+        "headline": "CLI 3.3.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Ask before retrying a sandbox-denied command outside the sandbox"
+          },
+          {
+            "category": "new",
+            "text": "RemoteSkillSource: opt-in includeImports (Skill Market imports kept and marked untrusted, for hosts that run them wrapped as untrusted content) and invalidate() to refetch inside the TTL."
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-19",
+        "headline": "CLI 3.2.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Typed response schemas for quest plans, quest timeout and groups"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-18",
+        "headline": "CLI 3.1.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Add create_artifact tool to the B4M MCP server"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-17",
+        "headline": "CLI 3.0.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Require an explicit authOrigin on ToolContext"
+          },
+          {
+            "category": "new",
+            "text": "Serve generated media through short-lived signed URLs"
+          },
+          {
+            "category": "new",
+            "text": "Emit a toolStarted frame when a tool call opens"
+          },
+          {
+            "category": "new",
+            "text": "Fail send_message on errored/stopped turns and stop the turn on cancel"
+          },
+          {
+            "category": "new",
+            "text": "Add a typed @bike4mind/sdk client generated from the OpenAPI spec"
+          },
+          {
+            "category": "new",
+            "text": "Add the Electron desktop client"
+          },
+          {
+            "category": "new",
+            "text": "Add the Skill Market (publish, safety scan, review, import, rate)"
+          },
+          {
+            "category": "new",
+            "text": "Stream assistant text to the TUI as it arrives"
+          },
+          {
+            "category": "new",
+            "text": "Show Bike4Mind account skills in Customize and the picker"
+          },
+          {
+            "category": "new",
+            "text": "Add publish_artifact tool to the B4M MCP server"
+          },
+          {
+            "category": "new",
+            "text": "Repair the transcript before every model request"
+          },
+          {
+            "category": "new",
+            "text": "Typed model-call errors and one retry decision"
+          },
+          {
+            "category": "new",
+            "text": "Report reasoning tokens in the completions usage event"
+          },
+          {
+            "category": "new",
+            "text": "Route every CLI-built tool through the permission wrapper"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-09",
+        "headline": "CLI 2.1.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Return datalake_tag from GET /api/v1/data-lakes"
+          },
+          {
+            "category": "new",
+            "text": "Add generate_image MCP tool"
+          },
+          {
+            "category": "new",
+            "text": "Add list, get and create project tools to the MCP server"
+          },
+          {
+            "category": "new",
+            "text": "Add rename/clone/delete notebook tools to mcp serve"
+          },
+          {
+            "category": "new",
+            "text": "Report send_message progress while the reply is generated"
+          },
+          {
+            "category": "new",
+            "text": "Expose Briefcase prompts as MCP prompts"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-10-06",
+        "headline": "CLI 2.0.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Deliver all generated audio through one shared module, by URL when oversized"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-09-29",
+        "headline": "CLI 1.2.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Harden the CLI trust boundary against a hostile cloned repo"
+          },
+          {
+            "category": "new",
+            "text": "Harden the CLI sandbox network gate."
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      },
+      {
+        "date": "2026-09-22",
+        "headline": "CLI 1.1.0",
+        "items": [
+          {
+            "category": "new",
+            "text": "Gate repo config, MCP, hooks and skills behind a per-project trust decision"
+          }
+        ],
+        "links": [
+          {
+            "text": "Changelog",
+            "url": "https://github.com/Bike4Mind/bike4mind/blob/main/packages/cli/CHANGELOG.md"
+          }
+        ]
+      }
+    ],
+    "dates": {
+      "5.7.0": "2026-12-14T14:49:27.260Z",
+      "5.6.0": "2026-12-14T13:47:44.702Z",
+      "5.5.0": "2026-12-09T01:33:43.658Z",
+      "5.4.0": "2026-12-08T02:36:47.372Z",
+      "5.3.0": "2026-12-04T15:51:34.763Z",
+      "5.2.0": "2026-12-02T07:26:40.603Z",
+      "5.1.0": "2026-12-01T05:58:29.455Z",
+      "5.0.0": "2026-11-25T13:23:38.408Z",
+      "4.10.0": "2026-11-25T10:23:43.648Z",
+      "4.9.0": "2026-11-24T02:10:35.570Z",
+      "4.8.0": "2026-11-18T07:29:30.298Z",
+      "4.6.0": "2026-11-16T04:58:33.343Z",
+      "4.0.0": "2026-10-22T21:58:31.937Z",
+      "3.4.0": "2026-10-21T07:51:08.136Z",
+      "3.3.0": "2026-10-20T16:10:57.229Z",
+      "3.2.0": "2026-10-19T12:02:08.449Z",
+      "3.1.0": "2026-10-18T02:53:32.166Z",
+      "3.0.0": "2026-10-17T10:04:21.668Z",
+      "2.1.0": "2026-10-09T09:30:43.431Z",
+      "2.0.0": "2026-10-06T00:24:12.231Z",
+      "1.2.0": "2026-09-29T02:48:29.930Z",
+      "1.1.0": "2026-09-22T07:25:59.217Z",
+      "1.0.0": "2026-09-15T08:41:39.622Z",
+      "0.22.0": "2026-09-14T23:46:04.041Z",
+      "0.21.0": "2026-09-11T14:46:00.061Z",
+      "0.20.0": "2026-08-12T09:16:56.068Z"
+    },
+    "unpublished": [
+      "5.8.0",
+      "4.7.0",
+      "4.5.0",
+      "4.4.0",
+      "4.3.0",
+      "4.2.0",
+      "4.1.0",
+      "1.4.0",
+      "1.3.0",
+      "0.19.0"
+    ]
+  }
+}

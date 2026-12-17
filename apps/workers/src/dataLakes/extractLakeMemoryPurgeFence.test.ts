@@ -58,6 +58,7 @@ vi.mock('@bike4mind/database', () => ({
         : null;
     },
     claimLakeMemoryExtraction: (...a: unknown[]) => claimLakeMemoryExtractionMock(...a),
+    getLakeMemoryRehomeAt: async () => null,
     releaseLakeMemoryExtraction: (...a: unknown[]) => releaseLakeMemoryExtractionMock(...a),
     setLakeMemoryProgressIfOwned: async (
       id: string,
@@ -83,7 +84,8 @@ vi.mock('@bike4mind/database', () => ({
     findLakeMemoryExtractionMembers: (...a: unknown[]) => findLakeMemoryExtractionMembersMock(...a),
   },
 }));
-vi.mock('@bike4mind/common', () => ({
+vi.mock('@bike4mind/common', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/common')>()),
   MEMENTO_EMBEDDING_MODEL: 'text-embedding-3-small',
   toMementoVector: (v: number[]) => v,
   LAKE_MEMORY_EXTRACTION_LEASE_MS: 15 * 60_000,
@@ -96,7 +98,13 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
-  dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
+  dataLakeService: {
+    lakeMembershipScope: () => 'datalake:test',
+    lakeMembershipSignals: () => ({ inLake: true }),
+    lakeMemoryOwnerId: (lake: { createdByUserId: string; ownerKind?: string }) =>
+      lake.ownerKind === 'platform' ? 'platform-principal' : lake.createdByUserId,
+    isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform',
+  },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
   lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),

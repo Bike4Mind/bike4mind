@@ -72,7 +72,7 @@ export const wsConnectTicketRepository = {
     return WsConnectTicket.findOneAndUpdate(
       { ticket, used: false, expiresAt: { $gt: new Date() } },
       { $set: { used: true } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 };

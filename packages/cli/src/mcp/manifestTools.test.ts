@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import type { PremiumMcpTool } from '@bike4mind/common';
 import { registerManifestTools } from './manifestTools';
 import { B4mApiClient } from './b4mApiClient';
@@ -132,9 +131,10 @@ describe('registerManifestTools', () => {
     const hostile = { ...lookup, path: '/api/premium-example/{itemId}', params: [lookup.params[0]] };
     const client = fakeClient(async () => ({ tools: [{ ...hostile, path: '/api/premium-example/{itemId}/..' }] }));
     const mcp = await register(client);
-    const result = await mcp.callTool({ name: 'example_lookup', arguments: { itemId: 'x' } });
 
-    expect(result.isError).toBe(true);
+    await expect(mcp.callTool({ name: 'example_lookup', arguments: { itemId: 'x' } })).rejects.toThrow(
+      'Tool example_lookup not found'
+    );
     expect(client.callManifestRoute).not.toHaveBeenCalled();
   });
 
@@ -316,7 +316,6 @@ describe('stdio server', () => {
   it('keeps manifest tools when the key scopes hide the built-in ones', async () => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(['example:read']);
     stubCaller({ scopes: ['example:read'] });
-    vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('absent'));
     vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [lookup] });
 
     const server = await buildStdioMcpServer({ baseURL: 'http://localhost:3000', apiKey: 'k', version: '0.0.0' });
@@ -332,12 +331,6 @@ describe('stdio server', () => {
   it('skips manifest entries named like any registered tool instead of failing startup', async () => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(undefined);
     stubCaller();
-    vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue({
-      family: { familyIds: ['f'], solverIds: ['s'] },
-      scheduling: { solverIds: [] },
-      defaultSolverIds: ['s'],
-      limits: { maxSolversPerRequest: 2, defaultTimeoutMs: 1000, maxTimeoutMs: 2000 },
-    });
     const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [] });
     const start = async () => {
       const server = await buildStdioMcpServer({ baseURL: 'http://localhost:3000', apiKey: 'k', version: '0.0.0' });

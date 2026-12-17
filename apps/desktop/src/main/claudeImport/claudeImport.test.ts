@@ -46,7 +46,7 @@ import {
   importedTurnAsText,
   isImportedToolTurn,
 } from './continuation';
-import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId } from '@shared/claudeImport';
+import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId, webSyncSettings } from '@shared/claudeImport';
 import { mapQuests, readNotebook } from './webSessionMapper';
 import { mapConversation } from './claudeChatMapper';
 import { userTypedText } from '../chat/typedUserText';
@@ -613,7 +613,10 @@ describe('sync hints', () => {
       services.push(service);
       return service;
     };
-    return { service: make(), get, make, warn };
+    const service = make();
+    // The web count feeds the card's "turn web sync on" option, so it only runs while sync is off.
+    await service.setWebSettings({ enabled: false });
+    return { service, get, make, warn };
   }
 
   it('counts Claude worktree sessions by name and the web notebooks with one request', async () => {
@@ -789,9 +792,40 @@ describe('web session sync', () => {
   }
 
   describe('Bike4Mind web sync', () => {
-    it('does nothing until enabled, then imports notebooks with a web origin', async () => {
+    it('syncs by default for a user who never chose', async () => {
       const web = fakeWeb(oneNotebook());
       const { service, store } = await setup(new Map([['account-a', web.api]]));
+      expect((await service.state()).web.settings).toEqual({ choice: null, enabled: true });
+      await service.syncWeb();
+      expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.importOrigin).toMatchObject({ kind: 'b4m-web' });
+    });
+
+    it("records the toggle as the user's choice, and other settings writes keep it", async () => {
+      const { service } = await setup(new Map());
+      await service.setCodeSettings({ includeSubagents: true });
+      expect((await service.state()).web.settings.choice).toBeNull();
+      expect((await service.setWebSettings({ enabled: true })).web.settings).toEqual({ choice: 'on', enabled: true });
+      await service.setCodeSettings({ includeSubagents: false });
+      expect((await service.state()).web.settings.choice).toBe('on');
+      expect((await service.setWebSettings({ enabled: false })).web.settings).toEqual({
+        choice: 'off',
+        enabled: false,
+      });
+      await service.setCodeSettings({ includeSubagents: true });
+      expect((await service.state()).web.settings.choice).toBe('off');
+      expect((await service.setWebSettings({})).web.settings.choice).toBe('off');
+    });
+
+    it('turns sync off for good when the web imports are removed', async () => {
+      const { service } = await setup(new Map());
+      await service.removeImported('b4m-web');
+      expect((await service.state()).web.settings).toEqual({ choice: 'off', enabled: false });
+    });
+
+    it('does nothing while turned off, then imports notebooks with a web origin', async () => {
+      const web = fakeWeb(oneNotebook());
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: false });
       await service.syncWeb();
       expect(web.get).not.toHaveBeenCalled();
 
@@ -1935,6 +1969,7 @@ describe('web session sync', () => {
     it('returns null without touching the server while web sync is off', async () => {
       const notebook = fakeNotebookApi();
       const { service } = await setup(new Map(), ACCOUNT_A, ['gpt-5'], notebook.api);
+      await service.setWebSettings({ enabled: false });
       expect(await service.createWebChat(request)).toBeNull();
       expect(notebook.post).not.toHaveBeenCalled();
     });
@@ -2876,7 +2911,7 @@ describe('webSessionMapper', () => {
         name: 'Trip plan',
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-03T00:00:00.000Z',
-        version: expect.stringMatching(/^v2\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
+        version: expect.stringMatching(/^v3\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
       });
     });
 
@@ -2949,11 +2984,82 @@ describe('ImportStateStore', () => {
       slowRead.gate = new Promise<void>(resolve => (release = resolve));
       const reading = store.readSettings();
       slowRead.gate = null;
-      await store.writeSettings({ ...DEFAULT_SETTINGS, web: { enabled: true } });
+      await store.writeSettings({ ...DEFAULT_SETTINGS, web: webSyncSettings('off') });
       release();
 
-      expect((await reading).web.enabled).toBe(true);
-      expect((await store.readSettings()).web.enabled).toBe(true);
+      expect((await reading).web).toEqual({ choice: 'off', enabled: false });
+      expect((await store.readSettings()).web).toEqual({ choice: 'off', enabled: false });
+    });
+  });
+
+  describe('ImportStateStore web sync choice', () => {
+    async function storeWith(settings: unknown, scopes: Record<string, unknown> = {}) {
+      const root = await mkdtemp(join(tmpdir(), 'import-choice-'));
+      const settingsPath = join(root, 'claude-import.json');
+      const stateDirectory = join(root, 'state');
+      if (settings !== undefined) await writeFile(settingsPath, JSON.stringify(settings), 'utf8');
+      await mkdir(stateDirectory, { recursive: true });
+      for (const [name, scope] of Object.entries(scopes)) {
+        await writeFile(join(stateDirectory, `${name}.json`), JSON.stringify(scope), 'utf8');
+      }
+      const reopen = () => new ImportStateStore(settingsPath, stateDirectory);
+      const stored = async () => JSON.parse(await readFile(settingsPath, 'utf8')) as { web: unknown };
+      return { store: reopen(), reopen, stored };
+    }
+    const legacy = (enabled: boolean) => ({ ...DEFAULT_SETTINGS, web: { enabled } });
+    const cursor = { sessionId: 's', version: 'v', status: 'imported' };
+
+    it.each([
+      ['never chose', null, { choice: null, enabled: true }],
+      ['turned it on', 'on', { choice: 'on', enabled: true }],
+      ['turned it off', 'off', { choice: 'off', enabled: false }],
+    ] as const)('reads a user who %s', async (_, choice, expected) => {
+      const { store } = await storeWith({ ...DEFAULT_SETTINGS, web: { choice, enabled: choice !== 'off' } });
+      expect((await store.readSettings()).web).toEqual(expected);
+    });
+
+    it('starts on, never chosen, without a settings file', async () => {
+      const { store } = await storeWith(undefined);
+      expect((await store.readSettings()).web).toEqual({ choice: null, enabled: true });
+    });
+
+    it('migrates an old file that had sync on to an explicit on', async () => {
+      const { store, stored } = await storeWith(legacy(true));
+      expect((await store.readSettings()).web).toEqual({ choice: 'on', enabled: true });
+      expect((await stored()).web).toEqual({ choice: 'on', enabled: true });
+    });
+
+    it('migrates an old off that never synced to never chosen, which is on', async () => {
+      const { store, stored } = await storeWith(legacy(false), {
+        'account-a': { version: 1, webNotebooks: {}, webLastSyncAt: null },
+      });
+      expect((await store.readSettings()).web).toEqual({ choice: null, enabled: true });
+      expect((await stored()).web).toEqual({ choice: null, enabled: true });
+    });
+
+    it.each([
+      ['a notebook cursor', { version: 1, webNotebooks: { 'notebook-1': cursor }, webLastSyncAt: null }],
+      ['a last web sync', { version: 1, webNotebooks: {}, webLastSyncAt: '2026-01-01T00:00:00.000Z' }],
+    ])('migrates an old off with %s in any account to an explicit off', async (_, synced) => {
+      const { store } = await storeWith(legacy(false), {
+        'account-a': { version: 1, files: {} },
+        'account-b': synced,
+      });
+      expect((await store.readSettings()).web).toEqual({ choice: 'off', enabled: false });
+    });
+
+    it('keeps the migrated answer after the first default-on sync writes scope state', async () => {
+      const { store, reopen } = await storeWith(legacy(false));
+      expect((await store.readSettings()).web.choice).toBeNull();
+      const scope = await store.scope('account-a');
+      scope.webLastSyncAt = '2026-06-01T00:00:00.000Z';
+      await store.saveScope('account-a');
+      expect((await reopen().readSettings()).web).toEqual({ choice: null, enabled: true });
+    });
+
+    it('reads an unknown stored choice as never chosen', async () => {
+      const { store } = await storeWith({ ...DEFAULT_SETTINGS, web: { choice: 'maybe', enabled: false } });
+      expect((await store.readSettings()).web).toEqual({ choice: null, enabled: true });
     });
   });
 

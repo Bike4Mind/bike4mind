@@ -59,7 +59,7 @@ class ActivityRepository extends BaseRepository<IActivityDocument> implements IA
     return this.model
       .find({
         ownerType: ownerType,
-        ownerId: new mongoose.Types.ObjectId(ownerId),
+        ownerId: new mongoose.Types.ObjectId(ownerId).toHexString(),
       })
       .sort({ createdAt: -1 });
   }
