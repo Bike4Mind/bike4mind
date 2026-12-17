@@ -1,6 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Dropdown from '@mui/joy/Dropdown';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
@@ -19,6 +23,7 @@ import {
   removeTake,
   sendShotsToTimeline,
   shotTimelineFileId,
+  takeFromFile,
   updateShot,
   type StudioShotPatch,
 } from './shotListEdits';
@@ -133,9 +138,13 @@ type ShotRowProps = {
   disabled: boolean;
   actionsBlocked: string | undefined;
   running: ProductionAction | null;
+  /** Project screenshots (Files ids), best first. */
+  screens: readonly string[];
   onEdit: ShotsChange;
   onAction: (action: ProductionAction) => void;
 };
+
+const screenLabel = (index: number) => (index === 0 ? 'Project page, top' : `Project page, section ${index + 1}`);
 
 const ShotRow = memo(function ShotRow({
   shot,
@@ -145,6 +154,7 @@ const ShotRow = memo(function ShotRow({
   disabled,
   actionsBlocked,
   running,
+  screens,
   onEdit,
   onAction,
 }: ShotRowProps) {
@@ -315,6 +325,31 @@ const ShotRow = memo(function ShotRow({
           >
             {shot.clipFileId ? 'Animate again' : 'Animate'}
           </Button>
+          {screens.length > 0 && (
+            <Dropdown>
+              <MenuButton
+                size="sm"
+                variant="soft"
+                color="neutral"
+                disabled={disabled}
+                data-testid={`${testId}-use-screen-btn`}
+              >
+                Use a project screenshot
+              </MenuButton>
+              <Menu placement="bottom-start">
+                {screens.map((fileId, screenIndex) => (
+                  <MenuItem
+                    key={fileId}
+                    selected={shot.chosenFileId === fileId}
+                    onClick={() => onEdit(shots => takeFromFile(shots, shot.id, fileId))}
+                    data-testid={`${testId}-use-screen-${screenIndex}-btn`}
+                  >
+                    {screenLabel(screenIndex)}
+                  </MenuItem>
+                ))}
+              </Menu>
+            </Dropdown>
+          )}
         </Stack>
       </Stack>
     </Stack>
@@ -334,7 +369,10 @@ export function ShotsBoard({
   actionsBlocked,
   onShotsChange,
   onTimelineChange,
+  screens = [],
 }: {
+  /** Project screenshots a shot can use as its take, best first. */
+  screens?: readonly string[];
   shots: StudioShot[];
   timeline: StudioTimeline;
   assets: ReadonlyMap<string, ProductionAsset>;
@@ -437,6 +475,7 @@ export function ShotsBoard({
               disabled={disabled}
               actionsBlocked={actionsBlocked}
               running={actions.running}
+              screens={screens}
               onEdit={edit}
               onAction={run}
             />

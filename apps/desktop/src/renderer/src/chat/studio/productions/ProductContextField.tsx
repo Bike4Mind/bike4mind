@@ -4,14 +4,18 @@ import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { ProductionsApi } from '@shared/productions';
+import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { CloseIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { LibraryThumb } from './LibraryThumb';
+import { ProjectReview } from './ProjectReview';
 
 export type ContextFile = { fileId: string; name: string; image: boolean };
 
-type ContextApi = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+type ContextApi = Pick<
+  ProductionsApi,
+  'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder' | 'projectScan' | 'importProject'
+>;
 
 /** Product context for Direct: one control for files and a folder, by native dialog or drop, with a removable list. */
 export function ProductContextField({
@@ -20,12 +24,17 @@ export function ProductContextField({
   disabled = false,
   onChange,
   onBusyChange,
+  onProjectBrief,
+  onProjectImported,
 }: {
   productionId: string;
   api: ContextApi;
   disabled?: boolean;
   onChange: (files: ContextFile[]) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** Takes the brief text the user accepted from the linked folder's scan; without it the review is not shown. */
+  onProjectBrief?: (brief: string) => void;
+  onProjectImported?: (detail: ProductionDetail) => void;
 }) {
   const [files, setFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
@@ -178,6 +187,17 @@ export function ProductContextField({
             </Stack>
           ))}
         </Stack>
+      )}
+      {folder && onProjectBrief && (
+        <ProjectReview
+          productionId={productionId}
+          folder={folder}
+          api={api}
+          disabled={disabled || busy}
+          onBrief={onProjectBrief}
+          {...(onProjectImported ? { onImported: onProjectImported } : {})}
+          {...(onBusyChange ? { onBusyChange } : {})}
+        />
       )}
       {busy && (
         <Typography
