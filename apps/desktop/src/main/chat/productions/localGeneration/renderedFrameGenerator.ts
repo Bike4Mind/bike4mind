@@ -1,4 +1,5 @@
 import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
@@ -35,6 +36,7 @@ const LOGO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg
 const COMPOSITION_ID = 'keyframe';
 /** ms. */
 const PROBE_TTL_MS = 30_000;
+const VERSION_CHECK_TIMEOUT_MS = 30_000;
 const BRAND_TTL_MS = 5 * 60_000;
 
 const optionText = (options: Record<string, unknown> | undefined, key: string): string | undefined => {
@@ -158,9 +160,21 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
     id: RENDERED_FRAMES_ID,
     step: 'images',
     probe() {
-      return probes.get('cli', async () =>
-        (await findCli()) ? { available: true } : { available: false, reason: HYPERFRAMES_NOT_INSTALLED }
-      );
+      return probes.get('cli', async () => {
+        if (!(await findCli())) return { available: false, reason: HYPERFRAMES_NOT_INSTALLED };
+        // A CLI on PATH can still refuse to start, e.g. under a Node too old for it; find that out before a render.
+        try {
+          await runCli(['--version'], {
+            cwd: tmpdir(),
+            signal: AbortSignal.timeout(VERSION_CHECK_TIMEOUT_MS),
+            timeoutMs: VERSION_CHECK_TIMEOUT_MS,
+          });
+          return { available: true };
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return { available: false, reason: `The HyperFrames CLI did not start: ${detail}` };
+        }
+      });
     },
     async generate(request) {
       const text = keyFrameText(request);

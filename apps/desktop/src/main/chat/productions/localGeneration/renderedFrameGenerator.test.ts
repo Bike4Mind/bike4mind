@@ -86,11 +86,31 @@ describe('rendered frame layout', () => {
 });
 
 describe('rendered frame generator', () => {
-  it('is available only when the HyperFrames CLI is found', async () => {
-    const found = createRenderedFrameGenerator({ findCli: async () => ({ command: 'npx', args: [] }) });
+  it('is available only when the HyperFrames CLI is found and starts', async () => {
+    const runCli = vi.fn(async () => ({ stdout: '0.10.46', stderr: '' }));
+    const found = createRenderedFrameGenerator({
+      findCli: async () => ({ command: '/bin/hyperframes', args: [] }),
+      runCli,
+    });
     await expect(found.probe()).resolves.toEqual({ available: true });
-    const missing = createRenderedFrameGenerator({ findCli: async () => null });
+    expect(runCli).toHaveBeenCalledWith(['--version'], expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    const missing = createRenderedFrameGenerator({ findCli: async () => null, runCli });
     await expect(missing.probe()).resolves.toMatchObject({ available: false });
+    expect(runCli).toHaveBeenCalledTimes(1);
+  });
+
+  it('is unavailable when a CLI installed on PATH fails its version check', async () => {
+    const runCli = vi.fn(async () => {
+      throw new Error('hyperframes --version exited with code 1: requires Node.js >= 22');
+    });
+    const generator = createRenderedFrameGenerator({
+      findCli: async () => ({ command: '/bin/hyperframes', args: [] }),
+      runCli,
+    });
+    await expect(generator.probe()).resolves.toEqual({
+      available: false,
+      reason: expect.stringContaining('requires Node.js >= 22'),
+    });
   });
 
   it('writes the composition with the brand and snapshots it at 0 s', async () => {
