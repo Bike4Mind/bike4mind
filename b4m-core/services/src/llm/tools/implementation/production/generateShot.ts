@@ -13,7 +13,12 @@ import {
 import { IMAGE_JOB_BATCH_MAX } from '../../../../imageJobs/types';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
-import { isProductionToolConfig, type ProductionJobView, type ProductionToolConfig } from './config';
+import {
+  isProductionToolConfig,
+  type ProductionComposition,
+  type ProductionJobView,
+  type ProductionToolConfig,
+} from './config';
 import {
   buildShotImagePrompt,
   jobOutcome,
@@ -240,6 +245,36 @@ async function makeTakes(
   };
 }
 
+const shotClipPrompt = (shot: StudioShot) =>
+  `${shot.prompt ?? shot.title}. Subtle, smooth camera motion; keep the product exactly as it is.`;
+
+const shotClipDuration = (shot: StudioShot) => (model: VideoModelId) =>
+  videoDurationFor(VIDEO_MODEL_CATALOG[model], shot.durationMs ?? DEFAULT_SHOT_DURATION_MS);
+
+/** The clip this run already started for a shot, which stays reachable when video model access has since changed. */
+const startedClipFor = (context: Context, config: ProductionToolConfig, shot: StudioShot, aspectRatio: string) =>
+  findStartedShotClip(context, config, {
+    prompt: shotClipPrompt(shot),
+    stillFileId: shot.chosenFileId as string,
+    aspectRatio,
+    durationFor: shotClipDuration(shot),
+  });
+
+/** Whether a reanimate has anything to do: an admitted video model, or a clip this run already started. */
+async function canAnimate(
+  context: Context,
+  config: ProductionToolConfig,
+  composition: ProductionComposition,
+  shots: readonly StudioShot[]
+): Promise<boolean> {
+  if (config.video && pickVideoModel(config.video.usableModels)) return true;
+  const aspectRatio = primaryAspectRatio(composition);
+  for (const shot of shots.filter(candidate => candidate.chosenFileId)) {
+    if (await startedClipFor(context, config, shot, aspectRatio)) return true;
+  }
+  return false;
+}
+
 /** Animates every chosen take that has no clip yet, waits, and records the clips. */
 async function makeClips(
   context: Context,
@@ -254,19 +289,15 @@ async function makeClips(
   const aspectRatio = primaryAspectRatio(composition);
   const started = new Map<string, string>();
   for (const shot of shots.filter(candidate => candidate.chosenFileId && (reanimate || !candidate.clipFileId))) {
-    const shotMs = shot.durationMs ?? DEFAULT_SHOT_DURATION_MS;
-    const prompt = `${shot.prompt ?? shot.title}. Subtle, smooth camera motion; keep the product exactly as it is.`;
-    const stillFileId = shot.chosenFileId as string;
-    const durationFor = (candidate: VideoModelId) => videoDurationFor(VIDEO_MODEL_CATALOG[candidate], shotMs);
-    // A clip this run already started stays reachable when the caller's video model access has since changed.
-    const startedClip = await findStartedShotClip(context, config, { prompt, stillFileId, aspectRatio, durationFor });
+    const durationFor = shotClipDuration(shot);
+    const startedClip = await startedClipFor(context, config, shot, aspectRatio);
     const submitted: Submitted | undefined = startedClip
       ? { ok: true, jobIds: [startedClip.id] }
       : model
         ? await submitShotClip(context, config, {
             model,
-            prompt,
-            stillFileId,
+            prompt: shotClipPrompt(shot),
+            stillFileId: shot.chosenFileId as string,
             durationSeconds: durationFor(model),
             aspectRatio,
           })
@@ -323,7 +354,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           const composition = await config.compositions.get(args.compositionId);
           const selected = selectShots(composition.shots, args.shotIds);
           if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
-          if (args.reanimate && !(config.video && pickVideoModel(config.video.usableModels))) {
+          if (args.reanimate && !(await canAnimate(context, config, composition, selected))) {
             throw new ProductionToolError('video generation is not available, so the shot cannot be animated again.');
           }
           let shots = selected;

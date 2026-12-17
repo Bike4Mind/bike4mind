@@ -1360,6 +1360,51 @@ describe('production director tools', () => {
       expect(result).toMatch(/^Error: video generation is not available/);
       expect(shot1()).toEqual(before);
     });
+
+    it('resumes a clip this run already started when the last video model is withdrawn', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      const oldClip = shot1()!.clipFileId;
+
+      // The Animate action's run: its job scope lets a later call find the job by key.
+      const jobsByKey = new Map<string, ProductionJobView>();
+      const jobsById = new Map<string, ProductionJobView>();
+      let nextClip = 1;
+      harness.config.jobScope = 'action:run-1';
+      harness.config.video = {
+        usableModels: ['test-video'],
+        createJob: async input => {
+          const job: ProductionJobView = { id: `animate-${nextClip++}`, state: 'running' };
+          jobsByKey.set(input.idempotencyKey as string, job);
+          jobsById.set(job.id, job);
+          return { ok: true, job, created: true } as never;
+        },
+      };
+      harness.config.findJobByKey = async (_user, key) => jobsByKey.get(key) ?? null;
+      const findJobs = harness.config.findJobs;
+      harness.config.findJobs = async ids => [...(await findJobs(ids)), ...ids.flatMap(id => jobsById.get(id) ?? [])];
+
+      const first = JSON.parse(await run(productionGenerateShotTool, harness, reanimate));
+      expect(first.pending).toBe(true);
+      expect(jobsByKey.size).toBe(1);
+
+      // Access to the last video model is withdrawn while the clip is still rendering, then the clip finishes.
+      harness.config.video = null;
+      const [started] = [...jobsById.values()];
+      jobsById.set(started!.id, {
+        ...started!,
+        state: 'succeeded',
+        fileId: harness.addFile('video'),
+        durationSeconds: 3,
+      });
+
+      const second = JSON.parse(await run(productionGenerateShotTool, harness, reanimate));
+      expect(second.pending).toBeUndefined();
+      expect(second.note).toBeUndefined();
+      expect(jobsByKey.size).toBe(1);
+      expect(shot1()?.clipFileId).toBe(started && jobsById.get(started.id)?.fileId);
+      expect(shot1()?.clipFileId).not.toBe(oldClip);
+    });
   });
 
   describe('failures come back as an Error string, not a throw', () => {
