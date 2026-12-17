@@ -28,7 +28,8 @@ export function createSoundEffectsGenerator(library: AudioLibrary = audioLibrary
       if (!asset) throw new Error('No matching sound effect is available in the local library.');
       const source = await library.ensureAsset(asset, request.signal);
       request.signal.throwIfAborted();
-      const path = join(request.workDir, `sfx-${request.shotId ?? 'shot'}-${asset.id}.wav`);
+      const shot = (request.shotId ?? 'shot').replace(/[^A-Za-z0-9_-]/g, '_');
+      const path = join(request.workDir, `sfx-${shot}-${asset.id}.wav`);
       await copyFile(source, path);
       return { path, mimeType: 'audio/wav', durationSeconds: durationOf(decodeWav(await readFile(path))) };
     },

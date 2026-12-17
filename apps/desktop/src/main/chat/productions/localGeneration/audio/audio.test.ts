@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAudioLibrary } from './library';
 import { parseAudioManifest, type AudioManifest } from './manifest';
@@ -194,6 +194,13 @@ describe('probe and generation', () => {
     );
     expect(result.durationSeconds).toBe(0.25);
     expect(result.path).toContain('fx-hit');
+  });
+
+  it('keeps a shot id with path characters inside the work dir', async () => {
+    const result = await createSoundEffectsGenerator(makeLibrary()).generate(
+      request({ step: 'soundEffects', prompt: 'kind:hit', shotId: '../../escape' })
+    );
+    expect(dirname(result.path)).toBe(workDir);
   });
 
   it('stops when the signal is already aborted', async () => {
