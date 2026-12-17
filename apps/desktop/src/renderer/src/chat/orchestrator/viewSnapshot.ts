@@ -6,7 +6,7 @@ import {
   type ViewSnapshot,
 } from '@shared/viewSnapshot';
 import { hostChat } from '../../host/hostChat';
-import { agentNowText } from './activity';
+import { agentNowText, isVerifying } from './activity';
 import type { AgentView, ParentView } from './roster';
 import { isOneClickDecision } from './scene/bubbleAnswer';
 
@@ -27,6 +27,7 @@ function toViewAgent(agent: AgentView): ViewAgent {
     depth: agent.depth,
     updatedAt: agent.updatedAt,
     ...(now && { now }),
+    ...(agent.state === 'working' && !agent.preparing && isVerifying(agent.activity) && { verifying: true }),
     ...(agent.decision &&
       question &&
       agent.state === 'needs-you' && {

@@ -15,21 +15,18 @@ export const TRANSIT_STOP_LABEL: Record<TransitStop, string> = {
   done: 'Done',
 };
 
-// Activity text is activityLabel's present tense ("Running pnpm test", "Editing a.ts"), or a phase label.
-// "Running an agent:" (Task) and "Running a script in the page" are not shell commands.
-const SHELL_ACTIVITY = /^(running|starting in the background:)\s+(?!an agent:|a script in the page)(.*)$/i;
-// Matched only against a shell command, never a file path: "Editing check.ts" is editing, not verifying.
-const VERIFY_COMMAND = /\b(test|tests|vitest|jest|lint|typecheck|tsc|check|verify)\b/i;
+// Activity text is activityLabel's present tense ("Running pnpm", "Editing a.ts"), or a phase label.
+// It is shortened for display, so Reviewing comes from the snapshot's `verifying` flag instead.
 const PLANNING = /^(thinking|planning)\b/i;
 const WORKING =
   /^(editing|writing|reading|running|searching|patching|exploring|starting in the background|preparing|recalling|saving|sending|messaging|listing|checking background output|suggesting|updating|withdrawing|archiving|renaming|deleting)\b/i;
 
 /**
- * The stop an agent belongs at, from its state and the one-line activity the snapshot carries (the
- * only signal a view has). Only a working agent is read from its text; a working agent whose text is
- * missing or not recognised stays at Waiting rather than guessing a phase.
+ * The stop an agent belongs at, from its state, the one-line activity the snapshot carries and its
+ * `verifying` flag. Only a working agent is read from these; a working agent whose text is missing or
+ * not recognised stays at Waiting rather than guessing a phase.
  */
-export function transitPhase(state: AgentState, activity?: string): TransitPhase {
+export function transitPhase(state: AgentState, activity?: string, verifying = false): TransitPhase {
   switch (state) {
     case 'done':
       return 'done';
@@ -42,9 +39,8 @@ export function transitPhase(state: AgentState, activity?: string): TransitPhase
     case 'idle':
       return 'waiting';
     case 'working': {
+      if (verifying) return 'reviewing';
       const text = activity?.trim() ?? '';
-      const shell = SHELL_ACTIVITY.exec(text);
-      if (shell && VERIFY_COMMAND.test(shell[2])) return 'reviewing';
       if (PLANNING.test(text)) return 'planning';
       if (WORKING.test(text)) return 'working';
       return 'waiting';

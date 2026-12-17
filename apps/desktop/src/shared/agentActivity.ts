@@ -82,6 +82,17 @@ export function toolKind(name: string): ToolKind {
   return KIND_RULES.find(([, pattern]) => pattern.test(lowered))?.[0] ?? 'other';
 }
 
+// Matched only against a shell command, never a file path: editing check.ts is editing, not verifying.
+const VERIFY_COMMAND = /\b(test|tests|vitest|jest|lint|typecheck|tsc|check|verify)\b/i;
+
+/**
+ * A shell call that checks work (tests, lint, typecheck). Read from the raw command, never from
+ * activityLabel, which shortens `pnpm --filter api test` to `pnpm`.
+ */
+export function isVerifying(activity: AgentActivity | undefined): boolean {
+  return activity?.kind === 'tool' && toolKind(activity.tool) === 'shell' && VERIFY_COMMAND.test(activity.detail);
+}
+
 const PHASE_LABEL = {
   waiting: 'Waiting on the model',
   thinking: 'Thinking',

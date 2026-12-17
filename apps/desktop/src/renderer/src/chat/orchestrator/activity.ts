@@ -3,7 +3,14 @@ import { activityLabel } from '@shared/agentActivity';
 import { requestText } from '@shared/toolPhrases';
 import type { AgentView } from './roster';
 
-export { activityLabel, foldActivity, toolKind, type AgentActivity, type ToolKind } from '@shared/agentActivity';
+export {
+  activityLabel,
+  foldActivity,
+  isVerifying,
+  toolKind,
+  type AgentActivity,
+  type ToolKind,
+} from '@shared/agentActivity';
 
 /** The "Now" text shared by the table and board: live activity while working, the gated call while it
  * waits on approval, else how its last reply ended. */
