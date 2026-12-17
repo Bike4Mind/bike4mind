@@ -3,15 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { paneDocument } from '@shared/artifactPaneDocument';
 import { desktopTheme } from '../theme';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
-import {
-  type SessionArtifact,
-  artifactVersionIndex,
-  paneDocument,
-  sessionArtifacts,
-  updatedLabel,
-} from './sessionArtifacts';
+import { type SessionArtifact, artifactVersionIndex, sessionArtifacts, updatedLabel } from './sessionArtifacts';
 import type { ChatArtifact, ChatMessage } from '@shared/chat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -1011,8 +1011,8 @@ export class BrowserManager implements BrowserProvider {
    * matched by the model's identifier. Each tab reloads where it is: none is opened, activated or
    * focused, and an artifact no tab is showing is left alone.
    *
-   * The page is rebuilt with the same paneDocument the renderer opens it with, so the recorded
-   * content still matches when the updated version is picked again.
+   * The page is rebuilt with paneDocument, which leaves HTML verbatim as the renderer opens it, so
+   * the recorded content still matches when the updated version is picked again.
    */
   refreshArtifacts(sessionId: string, artifacts: readonly ChatArtifact[]): void {
     const tabs = this.sessions.get(sessionId)?.list ?? [];

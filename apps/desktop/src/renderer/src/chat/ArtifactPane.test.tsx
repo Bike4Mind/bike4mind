@@ -142,11 +142,13 @@ describe('ArtifactPane', () => {
     expect(find('artifact-publish-stub')).toBeNull();
   });
 
-  it('offers no Share for a web-mirrored version or one never saved', () => {
+  it('offers no Share for a web-mirrored version, and Share whether or not it saved, as the card does', () => {
     renderPane(entryOf([artifact('v1')], true));
     expect(find('artifact-publish-stub')).toBeNull();
     renderPane(entryOf([artifact('v1', { save: undefined })]));
-    expect(find('artifact-publish-stub')).toBeNull();
+    expect(find('artifact-publish-stub')).not.toBeNull();
+    renderPane(entryOf([artifact('v1', { save: { status: 'failed', reason: 'offline' } })]));
+    expect(find('artifact-publish-stub')).not.toBeNull();
   });
 
   it('copies the shown source', async () => {
@@ -233,9 +235,15 @@ describe('ArtifactPane', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('moves focus to the title on open', () => {
+  it('moves focus to the title on a user open only, and reports it did', () => {
+    const titleBox = () => get('artifact-pane-title').closest('[tabindex="-1"]');
     renderPane(entryOf([artifact('v1')]));
-    expect(document.activeElement?.contains(get('artifact-pane-title'))).toBe(true);
+    expect(document.activeElement).not.toBe(titleBox());
+
+    const onOpenFocused = vi.fn();
+    renderPane(entryOf([artifact('v1')]), { focusOnOpen: true, onOpenFocused });
+    expect(document.activeElement).toBe(titleBox());
+    expect(onOpenFocused).toHaveBeenCalledTimes(1);
   });
 
   it('covers the conversation with a Back button when there is no room beside it', () => {
@@ -245,9 +253,13 @@ describe('ArtifactPane', () => {
     renderPane(entryOf([artifact('v1')]), { onClose, conversation: { current: column } });
 
     expect(get('artifact-pane').dataset.cover).toBe('true');
+    expect(column.inert).toBe(true);
     expect(find('artifact-pane-resize-handle')).toBeNull();
     act(() => get('artifact-pane-back-btn').click());
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    act(() => root.render(<></>));
+    expect(column.inert).toBe(false);
   });
 
   it('sits beside the conversation, with no Back button, when there is room', () => {

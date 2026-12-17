@@ -37,7 +37,13 @@ export function openAt(
   return { sessionId, key, pinnedId: pinned ? artifactId : null };
 }
 
-/** Focus goes back to what opened the pane, or to `fallback` once that has left the page. */
-export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | null): void {
-  (opener?.isConnected ? opener : fallback)?.focus();
+/**
+ * Focus goes back to what opened the pane or, once that has left the page, to the composer in
+ * `column` (the column itself takes no focus).
+ */
+export function returnFocus(opener: HTMLElement | null, column: HTMLElement | null): void {
+  const target = opener?.isConnected
+    ? opener
+    : column?.querySelector<HTMLElement>('[data-testid="chat-composer-input"]');
+  target?.focus();
 }

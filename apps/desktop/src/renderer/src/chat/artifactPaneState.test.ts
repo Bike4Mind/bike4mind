@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
 import type { ChatArtifact, ChatMessage } from '@shared/chat';
 import { openAt, resolveShown, returnFocus } from './artifactPaneState';
 import { sessionArtifacts } from './sessionArtifacts';
@@ -54,23 +55,31 @@ describe('artifactPaneState', () => {
 });
 
 describe('returnFocus', () => {
-  const element = (isConnected: boolean) =>
-    ({ isConnected, focus: vi.fn() }) as unknown as HTMLElement & {
-      focus: ReturnType<typeof vi.fn>;
-    };
+  function page() {
+    document.body.innerHTML = '';
+    const opener = document.createElement('button');
+    const column = document.createElement('div');
+    const composer = document.createElement('textarea');
+    composer.dataset.testid = 'chat-composer-input';
+    column.append(composer);
+    document.body.append(opener, column);
+    return { opener, column, composer };
+  }
 
   it('focuses the opener while it is still on the page', () => {
-    const opener = element(true);
-    const fallback = element(true);
-    returnFocus(opener, fallback);
-    expect(opener.focus).toHaveBeenCalled();
-    expect(fallback.focus).not.toHaveBeenCalled();
+    const { opener, column } = page();
+    returnFocus(opener, column);
+    expect(document.activeElement).toBe(opener);
   });
 
-  it('falls back once the opener has gone, or when there was none', () => {
-    const fallback = element(true);
-    returnFocus(element(false), fallback);
-    returnFocus(null, fallback);
-    expect(fallback.focus).toHaveBeenCalledTimes(2);
+  it("falls back to the column's composer once the opener has gone, or when there was none", () => {
+    const { opener, column, composer } = page();
+    opener.remove();
+    returnFocus(opener, column);
+    expect(document.activeElement).toBe(composer);
+
+    composer.blur();
+    returnFocus(null, column);
+    expect(document.activeElement).toBe(composer);
   });
 });

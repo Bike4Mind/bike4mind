@@ -743,7 +743,9 @@ export function ChatShell({
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
   // The artifact pane, bound to its conversation the same way; it and the file pane never show together.
-  const [openArtifact, setOpenArtifact] = useState<(ArtifactPaneState & { opener: HTMLElement | null }) | null>(null);
+  const [openArtifact, setOpenArtifact] = useState<
+    (ArtifactPaneState & { opener: HTMLElement | null; focusOnOpen: boolean }) | null
+  >(null);
   const fileSelectionEpoch = useRef(0);
   const showFile = useCallback<ShowFile>(
     (requested, view) => {
@@ -871,17 +873,27 @@ export function ChatShell({
     (key: string, artifactId: string, opener: HTMLElement | null) => {
       if (!activeId) return;
       closeFile();
-      setOpenArtifact({ ...openAt(activeId, key, artifactId, artifactRows.current), opener });
+      setOpenArtifact({ ...openAt(activeId, key, artifactId, artifactRows.current), opener, focusOnOpen: true });
     },
     [activeId, closeFile]
   );
   const openArtifactNow = useRef(openArtifact);
   openArtifactNow.current = openArtifact;
+  // Returned after the pane unmounts, once a covering pane has taken `inert` off the conversation.
+  const focusAfterClose = useRef<{ opener: HTMLElement | null } | null>(null);
   const closeArtifact = useCallback(() => {
-    const opener = openArtifactNow.current?.opener ?? null;
+    focusAfterClose.current = { opener: openArtifactNow.current?.opener ?? null };
     setOpenArtifact(null);
-    returnFocus(opener, conversationColumn.current);
   }, []);
+  useEffect(() => {
+    if (openArtifact || !focusAfterClose.current) return;
+    returnFocus(focusAfterClose.current.opener, conversationColumn.current);
+    focusAfterClose.current = null;
+  }, [openArtifact]);
+  const artifactOpenFocused = useCallback(
+    () => setOpenArtifact(current => current && { ...current, focusOnOpen: false }),
+    []
+  );
   const selectArtifactVersion = useCallback(
     (pinnedId: string | null) => setOpenArtifact(current => current && { ...current, pinnedId }),
     []
@@ -3455,6 +3467,8 @@ export function ChatShell({
             onSelect={selectArtifactVersion}
             onClose={closeArtifact}
             onOpenInBrowser={openArtifactInBrowserPane}
+            focusOnOpen={openArtifact.focusOnOpen}
+            onOpenFocused={artifactOpenFocused}
           />
         )}
 

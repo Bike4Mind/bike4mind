@@ -76,6 +76,8 @@ export function ArtifactPane({
   onSelect,
   onClose,
   onOpenInBrowser,
+  focusOnOpen = false,
+  onOpenFocused,
 }: {
   entry: SessionArtifact;
   /** The version to show, or null to follow the latest. */
@@ -84,6 +86,9 @@ export function ArtifactPane({
   onSelect: (artifactId: string | null) => void;
   onClose: () => void;
   onOpenInBrowser?: (artifact: ChatArtifact) => void;
+  /** Set by a user open only, so a remount on returning to the conversation leaves focus alone. */
+  focusOnOpen?: boolean;
+  onOpenFocused?: () => void;
 }) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const version = shownVersion(entry, shownId);
@@ -148,11 +153,25 @@ export function ArtifactPane({
 
   const titleRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!focusOnOpen) return;
     titleRef.current?.focus({ preventScroll: true });
-  }, [entry.key]);
+    onOpenFocused?.();
+  }, [focusOnOpen, onOpenFocused]);
+
+  // Covered, the conversation is out of the tab order and the accessibility tree.
+  const covered = cover !== null;
+  useLayoutEffect(() => {
+    const column = conversation.current;
+    if (!covered || !column) return;
+    column.inert = true;
+    return () => {
+      column.inert = false;
+    };
+  }, [covered, conversation]);
 
   const shown = Math.min(width, limit);
-  const share = !failureNote && !version.mirrored && !!artifact.save;
+  // Matches the transcript card's Share: hidden on a web-mirrored reply and on a failed drawing.
+  const share = !failureNote && !version.mirrored;
 
   return (
     <Stack
@@ -279,7 +298,11 @@ export function ArtifactPane({
               Preview
             </Button>
           ) : (
-            <Tooltip size="sm" variant="soft" title="This type shows as source">
+            <Tooltip
+              size="sm"
+              variant="soft"
+              title={failureNote ? 'This version could not be drawn' : 'This type shows as source'}
+            >
               <span>
                 <Button value="preview" disabled data-testid="artifact-pane-preview-btn">
                   Preview
@@ -414,7 +437,7 @@ export function ArtifactPane({
         )}
       </Box>
 
-      {artifact.save && (
+      {(artifact.save || share) && (
         <Stack spacing={0.5} sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
           <SaveStatus artifact={artifact} />
           {share && <ArtifactPublishControl artifact={artifact} />}

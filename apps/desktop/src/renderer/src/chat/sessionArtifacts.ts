@@ -1,8 +1,6 @@
 import type { ChatArtifact, ChatMessage } from '@shared/chat';
 import { isWebMirroredId } from '@shared/claudeImport';
 
-export { paneDocument } from '@shared/artifactPaneDocument';
-
 /** One version of an artifact, as one reply in the conversation carried it. */
 export interface ArtifactVersion {
   artifact: ChatArtifact;
