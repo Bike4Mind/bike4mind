@@ -90,7 +90,7 @@ describe('buildComposition', () => {
 
   it.each(CLIP_MOVES)('builds a sized, timed, finite composition for %s', move => {
     const html = buildComposition({ ...base, move });
-    expect(html).toContain('data-composition-id="shot"');
+    expect(html).toContain('data-composition-id="shot" data-no-timeline');
     expect(html).toContain('data-width="1920" data-height="1080" data-duration="4"');
     expect(html).toContain('class="clip" data-start="0" data-duration="4"');
     expect(html).not.toMatch(/infinite|<script|https?:/);
@@ -234,6 +234,42 @@ describe('hyperframesClipGenerator', () => {
       reason: expect.stringMatching(/^The HyperFrames CLI is not installed/),
     });
     expect(deps.forget).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs doctor once for repeated and concurrent probes while the answer is fresh', async () => {
+    let clock = 0;
+    const deps = { ...fakeDeps(), now: () => clock };
+    const generator = createHyperframesClipGenerator(deps);
+    await Promise.all([generator.probe(), generator.probe()]);
+    expect(await generator.probe()).toEqual({ available: true });
+    expect(deps.run).toHaveBeenCalledTimes(1);
+    clock += 31 * 60_000;
+    await generator.probe();
+    expect(deps.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an unavailable answer only briefly', async () => {
+    let clock = 0;
+    const deps = { ...fakeDeps(), now: () => clock };
+    deps.run.mockResolvedValueOnce({ stdout: '{"ok":false}', stderr: '' });
+    const generator = createHyperframesClipGenerator(deps);
+    expect((await generator.probe()).available).toBe(false);
+    expect((await generator.probe()).available).toBe(false);
+    expect(deps.run).toHaveBeenCalledTimes(1);
+    clock += 5 * 60_000 + 1;
+    expect(await generator.probe()).toEqual({ available: true });
+    expect(deps.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('probes again after a render fails', async () => {
+    const deps = fakeDeps(async () => {
+      throw new Error('hyperframes render exited with code 1: browser gone');
+    });
+    const generator = createHyperframesClipGenerator(deps);
+    await generator.probe();
+    await expect(generator.generate(request())).rejects.toThrow(/browser gone/);
+    await generator.probe();
+    expect(deps.run.mock.calls.filter(([args]) => args[0] === 'doctor')).toHaveLength(2);
   });
 
   it('is unavailable on Windows without running the CLI', async () => {

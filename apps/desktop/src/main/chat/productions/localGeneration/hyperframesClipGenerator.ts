@@ -18,6 +18,9 @@ const SHORT_SIDE_PX = 1080;
 // Storyboard shots are capped at 30 s (productionTools.ts).
 const MAX_SHOT_SECONDS = 30;
 const DOCTOR_TIMEOUT_MS = 60_000;
+// probe() runs before every Direct turn and once per shot, and doctor launches a browser, so its answer is cached.
+const PROBE_READY_TTL_MS = 30 * 60_000;
+const PROBE_UNAVAILABLE_TTL_MS = 5 * 60_000;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 export interface ClipGeneratorDeps {
@@ -25,6 +28,7 @@ export interface ClipGeneratorDeps {
   forget: typeof forgetHyperframes;
   run: typeof runHyperframes;
   platform?: NodeJS.Platform;
+  now?: () => number;
 }
 
 /** The first move named in `prompt` ("punch in", "Ken-Burns", ...), or Ken Burns when none is. */
@@ -113,7 +117,8 @@ const CAPTION_CSS = `
 /**
  * A standalone, seek-safe HyperFrames composition for one shot: the key frame with one camera move,
  * driven by finite CSS keyframes (nothing fetched at render time). The caption shows only for the
- * caption-reveal move.
+ * caption-reveal move. The root carries data-no-timeline because no GSAP timeline is registered; without
+ * it the renderer polls 45 s for one on every render.
  */
 export function buildComposition(c: Composition): string {
   const seconds = Number(c.durationSeconds.toFixed(3));
@@ -142,7 +147,7 @@ export function buildComposition(c: Composition): string {
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="shot" data-start="0" data-width="${c.width}" data-height="${c.height}" data-duration="${seconds}" data-fps="${FPS}">
+    <div id="root" data-composition-id="shot" data-no-timeline data-start="0" data-width="${c.width}" data-height="${c.height}" data-duration="${seconds}" data-fps="${FPS}">
       <section id="shot-clip" class="clip" data-start="0" data-duration="${seconds}" data-track-index="0">
         ${layers}${caption}
       </section>
@@ -162,11 +167,28 @@ function safeName(id: string | undefined): string {
 }
 
 export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGenerator {
+  const now = deps.now ?? Date.now;
+  let cachedProbe: { result: LocalGeneratorAvailability; until: number } | undefined;
+  let pendingProbe: Promise<LocalGeneratorAvailability> | undefined;
+
   async function probe(): Promise<LocalGeneratorAvailability> {
     // npm installs .cmd shims on Windows, which execFile cannot spawn without a shell.
     if ((deps.platform ?? process.platform) === 'win32') {
       return { available: false, reason: 'Local clips are not supported on Windows yet.' };
     }
+    if (cachedProbe && now() < cachedProbe.until) return { ...cachedProbe.result };
+    pendingProbe ??= checkReady()
+      .then(result => {
+        cachedProbe = { result, until: now() + (result.available ? PROBE_READY_TTL_MS : PROBE_UNAVAILABLE_TTL_MS) };
+        return result;
+      })
+      .finally(() => {
+        pendingProbe = undefined;
+      });
+    return { ...(await pendingProbe) };
+  }
+
+  async function checkReady(): Promise<LocalGeneratorAvailability> {
     if (!(await deps.find())) return { available: false, reason: HYPERFRAMES_NOT_INSTALLED };
     try {
       const { stdout } = await deps.run(['doctor', '--json'], {
@@ -223,7 +245,13 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       const output = join(projectDir, 'clip.mp4');
       // A clip left by an earlier render of this shot must not pass for this one.
       await rm(output, { force: true });
-      await deps.run(['render', projectDir, '--output', output, '--fps', String(FPS)], { cwd: projectDir, signal });
+      try {
+        await deps.run(['render', projectDir, '--output', output, '--fps', String(FPS)], { cwd: projectDir, signal });
+      } catch (error) {
+        // The CLI or its browser may have gone away since the last probe; check again next time.
+        if (!isAbort(error, signal)) cachedProbe = undefined;
+        throw error;
+      }
       const rendered = await stat(output).catch(() => null);
       if (!rendered || rendered.size === 0) throw new Error('the render finished without writing a video.');
       return { path: output, mimeType: 'video/mp4', durationSeconds: seconds };
