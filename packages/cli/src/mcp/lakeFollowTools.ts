@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LAKE_FEED_DEFAULT_LIMIT, LAKE_FEED_MAX_LIMIT } from '@bike4mind/common';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { B4mApiClient } from './b4mApiClient.js';
 import type { ToolMeta } from './tools.js';
@@ -59,7 +60,13 @@ export const lakeFollowToolShapes = {
   unfollow_lake: { lake_id: lakeId },
   lake_whats_new: {
     lake_id: lakeId,
-    limit: z.number().int().min(1).max(50).default(20).describe('Maximum items to return'),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(LAKE_FEED_MAX_LIMIT)
+      .default(LAKE_FEED_DEFAULT_LIMIT)
+      .describe('Maximum items to return'),
     cursor: z.string().min(1).optional().describe('Pass back nextCursor from the previous page to continue'),
   },
 } satisfies Record<string, z.ZodRawShape>;

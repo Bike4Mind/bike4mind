@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ListDataLakeFeedResponseSchema, NotFoundError } from '@bike4mind/common';
+import { encodeCursor } from '@server/utils/cursorPagination';
 
 const { mockAssert, mockListFeed, mockRecordAccess } = vi.hoisted(() => ({
   mockAssert: vi.fn(),
@@ -183,6 +184,12 @@ describe('GET /api/v1/data-lakes/{id}/feed', () => {
     mockListFeed.mockClear();
 
     await expect(run({ cursor })).rejects.toMatchObject({ statusCode: 422 });
+    expect(mockListFeed).not.toHaveBeenCalled();
+  });
+
+  it('answers 422 for a cursor scoped to this lake whose inner value is malformed', async () => {
+    const cursor = encodeCursor(`v1.data-lakes.feed.${LAKE.id}`, 'not-a-feed-cursor');
+    await expect(run({ cursor })).rejects.toMatchObject({ statusCode: 422, message: 'Invalid cursor' });
     expect(mockListFeed).not.toHaveBeenCalled();
   });
 

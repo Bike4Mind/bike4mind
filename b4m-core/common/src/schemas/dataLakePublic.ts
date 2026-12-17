@@ -3,6 +3,7 @@ import { DATA_LAKE_STATUSES } from '../types/entities/DataLakeTypes';
 import { LAKE_ACCESS_REASONS, MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
 import { FileSummarySchema } from './publicFile';
+import { LAKE_FEED_DEFAULT_LIMIT, LAKE_FEED_MAX_LIMIT } from '../types/entities/LakeFeedTypes';
 import { PUBLIC_LAKES_LIST_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
@@ -153,9 +154,9 @@ export type DataLakeFileListItem = z.infer<typeof DataLakeFileListItemSchema>;
 export const ListDataLakeFilesResponseSchema = paginatedResponseSchema(DataLakeFileListItemSchema);
 export type ListDataLakeFilesResponse = z.infer<typeof ListDataLakeFilesResponseSchema>;
 
-/** The feed serves at most 50 items a page (`LAKE_FEED_MAX_LIMIT`), so its `limit` is narrower than the default. */
+/** The feed serves at most `LAKE_FEED_MAX_LIMIT` items a page, so its `limit` is narrower than the default. */
 export const ListDataLakeFeedQuerySchema = PaginationQuerySchema.extend({
-  limit: z.coerce.number().int().min(1).max(50).default(20),
+  limit: z.coerce.number().int().min(1).max(LAKE_FEED_MAX_LIMIT).default(LAKE_FEED_DEFAULT_LIMIT),
 });
 export type ListDataLakeFeedQuery = z.infer<typeof ListDataLakeFeedQuerySchema>;
 

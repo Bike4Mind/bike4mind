@@ -311,6 +311,20 @@ describe('listLakeFeed - ordering and paging', () => {
     expect((await feed(reader)).items.map(label)).toEqual(['archived', 'live']);
   });
 
+  it('leaves out an uncurated session summary, and lists it once curated into a notebook', async () => {
+    file('live');
+    file('summary');
+    (world.files.get('summary') as { sessionId?: string }).sessionId = 'session-1';
+    memberEvent('live', 1);
+    memberEvent('summary', 2);
+
+    expect((await feed(manager)).items.map(label)).toEqual(['live']);
+    expect((await feed(reader)).items.map(label)).toEqual(['live']);
+
+    world.files.get('summary')!.tags.push({ name: 'curated-notebook', strength: 1 } as never);
+    expect((await feed(reader)).items.map(label)).toEqual(['summary', 'live']);
+  });
+
   it('keeps going past a window of archived files, and reaches the older items', async () => {
     file('keep-a');
     file('keep-b');
