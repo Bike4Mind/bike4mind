@@ -794,3 +794,24 @@ export function askPhrase(tool: string): string {
 export function requestPhrase(tool: string, detail: string): string {
   return capitalize(requestText(tool, detail));
 }
+
+const LOCAL_PATH = /^(~|\.{0,2})\//;
+
+/**
+ * A parked call in short, for an OS notification: "Run: Lists the changed files", "Run python3".
+ * Never for anything the user approves from; those show the request whole ({@link requestPhrase}).
+ */
+export function noticePhrase(tool: string, input: Readonly<Record<string, unknown>>, detail: string): string {
+  if (isShellTool(tool)) {
+    const description = typeof input.description === 'string' ? input.description.trim() : '';
+    const verb = tool === 'bash_background' ? 'Start in the background' : 'Run';
+    if (description) return `${verb}: ${description}`;
+    const command = typeof input.command === 'string' ? input.command : detail;
+    return requestPhrase(tool, cleanCommand(command.replace(/^\$\s+/, '')));
+  }
+  const argument = detail.trim();
+  return requestPhrase(
+    tool,
+    LOCAL_PATH.test(argument) ? (argument.split('/').filter(Boolean).pop() ?? argument) : argument
+  );
+}
