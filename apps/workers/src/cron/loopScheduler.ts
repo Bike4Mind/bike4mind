@@ -1296,6 +1296,8 @@ function nextScheduledRunAt(loop: ILoop, now: Date): Date | null {
 /**
  * Puts the created run on the loop under its claim before the executor is invoked. Refuses it if the claim lapsed,
  * or, setting `race.lost`, if a concurrent dispatch of the owner's loops took the all-loops budget meanwhile.
+ * When the budget fits only one of two racing dispatches, both re-checks see both reservations and both withdraw:
+ * nothing overspends, the loops stay due and retry next tick, and may collide again. That costs delay, not credits.
  */
 function recordPendingRun(
   loop: ILoop,

@@ -39,7 +39,7 @@ import {
 } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
-import { laneCreditCap, loopAdmission, p2RunsLeft, PRIORITIES_OVER_P2_CAP } from './loopBudget';
+import { laneCreditCap, loopAdmission, p2RunsLeft, PRIORITIES_OVER_P2_CAP, userLoopsBudgetHolds } from './loopBudget';
 import {
   buildLoopQuery,
   LOOP_PROMPT_ANSWERS,
@@ -143,13 +143,21 @@ export async function admitDesktopRun(
   runsAfterClaim: number,
   now: Date,
   lanesLeft = 1
-): Promise<{ model: string; escalated: boolean; tools: string[]; creditCap?: number } | RunnerRefusal> {
+): Promise<
+  { model: string; escalated: boolean; tools: string[]; creditCap?: number; iterationCredits: number } | RunnerRefusal
+> {
   const { model, escalated } = loopRunModel(loop, stage, runsAfterClaim, ticketRunLimit(loop.stages));
   const admission = await loopAdmission(loop, model, now);
   if (!admission.ok) return refuse(409, admission.kind, ADMISSION_ERRORS[admission.kind]);
   const creditCap = laneCreditCap(admission.creditCap, lanesLeft, admission.iterationCredits);
   if (creditCap === 'too_small') return refuse(409, 'paced', "A lane's share of the budget is under one iteration");
-  return { model, escalated, tools: stage.tools?.length ? stage.tools : loop.tools, creditCap };
+  return {
+    model,
+    escalated,
+    tools: stage.tools?.length ? stage.tools : loop.tools,
+    creditCap,
+    iterationCredits: admission.iterationCredits,
+  };
 }
 
 const ADMISSION_ERRORS: Record<'credits' | 'loop_budget' | 'user_budget' | 'paced', string> = {
@@ -250,6 +258,11 @@ export async function claimRunnerTicket(
       // A parallel claim passed the lane check too: back out.
       await releaseRun();
       return refuse(409, 'lanes_full', `You have ${MAX_DESKTOP_RUNS_PER_USER} desktop runs active`);
+    }
+    // The run doc now reserves its cap, so a claim or cloud dispatch admitted on the same reading is seen here.
+    if (!(await userLoopsBudgetHolds(userId, now, admitted.iterationCredits))) {
+      await releaseRun();
+      return refuse(409, 'user_budget', ADMISSION_ERRORS.user_budget);
     }
     logger.info(`[Loops] Desktop run ${runId} claimed ticket ${ticket.id} of loop ${loop.id}`);
     await pushLoopChanged(userId, loop.id, logger);

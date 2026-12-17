@@ -387,6 +387,33 @@ describe('claimRunnerTicket', () => {
     expect(await ticketOf(ticket.id)).toMatchObject({ status: 'open' });
   });
 
+  it('backs out a claim when another run took the all-loops budget after it was admitted', async () => {
+    const loop = await createLoop();
+    const ticket = await createTicket(loop.id);
+    vi.spyOn(userRepository, 'findById').mockResolvedValue({ currentCredits: 1000, loopsDailyCredits: 50 } as never);
+    const create = agentExecutionRepository.createRunnerRun.bind(agentExecutionRepository);
+    vi.spyOn(agentExecutionRepository, 'createRunnerRun').mockImplementationOnce(async (...args) => {
+      const run = await create(...args);
+      // A concurrent dispatch of the same owner's loops reserved the whole cap meanwhile.
+      await AgentExecution.create({
+        userId: USER,
+        sessionId: 'session-1',
+        questId: 'session-1',
+        query: 'q',
+        model: 'm',
+        status: 'running',
+        loopId: loop.id,
+        creditCap: 50,
+        totalCreditsUsed: 0,
+      });
+      return run;
+    });
+
+    expect(await claimRunnerTicket(USER, ticket.id, NOW, logger)).toMatchObject({ status: 409, reason: 'user_budget' });
+    expect(await ticketOf(ticket.id)).toMatchObject({ status: 'open' });
+    expect(await AgentExecution.countDocuments({ runner: 'desktop', status: 'running' })).toBe(0);
+  });
+
   it("reserves an in-flight desktop run's cap against the loop budget", async () => {
     const loop = await createLoop({ budgetCreditsPerDay: 10 });
     const first = await claim((await createTicket(loop.id)).id);
