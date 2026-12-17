@@ -24,6 +24,7 @@ import { ApprovalModePreference } from '../main/chat/ApprovalModePreference';
 import { ChatService, type ChatServiceDeps, type ChatServiceLogger } from '../main/chat/ChatService';
 import { createCompletionRunMinter } from '../main/chat/completionRuns';
 import { DeferredToolsSetting, parseDeferredToolsOverride } from '../main/chat/DeferredToolsSetting';
+import type { MessageSearchControl, MessageSearchPatch } from '../main/chat/MessageIndexer';
 import { MessageQueue } from '../main/chat/MessageQueue';
 import { ModelPreference } from '../main/chat/ModelPreference';
 import { ApprovalLog } from '../main/chat/permissions/ApprovalLog';
@@ -151,6 +152,7 @@ export class HostRuntime {
   private readonly protection: HostProtection;
   private readonly media: HostCollaborators['media'];
   private readonly history: HostCollaborators['history'];
+  private readonly messageSearch: HostCollaborators['messageSearch'];
   /** Null when the app gave no attachment store; the attachment methods are then unavailable. */
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
@@ -160,7 +162,7 @@ export class HostRuntime {
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
-    const { pullRequests, modelServerNames, ...passedThrough } = collaborators;
+    const { pullRequests, modelServerNames, messageSearch, ...passedThrough } = collaborators;
     const dataDirectory = environment.dataDirectory;
     this.pullRequests = pullRequests;
     this.spareWorktrees = passedThrough.spareWorktrees;
@@ -169,6 +171,7 @@ export class HostRuntime {
     this.protection = protection;
     this.media = passedThrough.media;
     this.history = passedThrough.history;
+    this.messageSearch = messageSearch;
     this.attachments = passedThrough.attachments ?? null;
     this.uploads = this.attachments && new AttachmentUploads(this.attachments, { logger });
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
@@ -546,6 +549,23 @@ export class HostRuntime {
 
   clearHistory() {
     return this.availableHistory().clear();
+  }
+
+  searchMessages(query: string, mode: string, limit?: number) {
+    return this.availableMessageSearch().search(query, mode, limit);
+  }
+
+  messageSearchState() {
+    return this.availableMessageSearch().state();
+  }
+
+  setMessageSearch(patch: MessageSearchPatch) {
+    return this.availableMessageSearch().set(patch);
+  }
+
+  private availableMessageSearch(): MessageSearchControl {
+    if (!this.messageSearch) throw new Error('Local history is unavailable.');
+    return this.messageSearch;
   }
 
   /** False when the index could not open; the history methods then answer capabilityUnavailable. */

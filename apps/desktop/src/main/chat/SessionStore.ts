@@ -485,6 +485,12 @@ export interface PromptCacheTtlMemory {
  * directly in `baseDirectory`, which is what a test that does not care builds and what every
  * install before this looked like on disk.
  */
+/** Told after every session file write and removal; see MessageIndexer. Must not throw. */
+export type SessionWriteObserver = {
+  written(session: ChatSession, scopeKey: string): void;
+  removed(id: string, scopeKey: string): void;
+};
+
 export class SessionStore implements SessionWritesStore, ChatAllowanceStore, ApprovalJournalStore, TurnMarkerStore {
   private readonly studioFamilies = new StudioFamilyStore();
 
@@ -517,6 +523,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   private readonly summaryIndexes = new Map<string, Promise<Map<string, IndexedSummary>>>();
   /** Per scope directory; see LOCAL_USAGE_INDEX. */
   private readonly localUsageIndexes = new Map<string, Promise<Map<string, IndexedLocalUsage>>>();
+  private writeObserver: SessionWriteObserver | null = null;
   /** The scan running per scope directory; see localUsage. */
   private readonly localUsageScans = new Map<string, Promise<LocalUsageBucket[]>>();
 
@@ -775,6 +782,24 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     session.studioRootSessionId = family?.rootSessionId ?? session.id;
     await this.write(directory, session);
     return summarizeSession(session);
+  }
+
+  setWriteObserver(observer: SessionWriteObserver | null): void {
+    this.writeObserver = observer;
+  }
+
+  /** The scope key a scope directory belongs to: its folder name, as directoryFor derives it. */
+  private directoryScopeKey(directory: string): string {
+    return this.scope ? basename(directory) : 'default';
+  }
+
+  private notifyObserver(notify: (observer: SessionWriteObserver) => void): void {
+    if (!this.writeObserver) return;
+    try {
+      notify(this.writeObserver);
+    } catch (error) {
+      console.warn(`CHAT: a session write observer failed: ${String(error)}`);
+    }
   }
 
   /** Capture identity before an asynchronous operation that must not cross accounts. */
@@ -1758,6 +1783,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (!session || !session.importOrigin) return 'missing';
       if (isForkedImport(session)) return 'forked';
       await rm(this.filePath(directory, id), { force: true });
+      this.notifyObserver(observer => observer.removed(id, this.directoryScopeKey(directory)));
       return 'removed';
     });
   }
@@ -1774,6 +1800,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (this.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!directory) return;
       await rm(this.filePath(directory, id), { force: true });
+      this.notifyObserver(observer => observer.removed(id, this.directoryScopeKey(directory)));
     });
   }
 
@@ -2246,6 +2273,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const temporary = `${path}.tmp`;
     await writeFile(temporary, JSON.stringify(record, null, 2), 'utf8');
     await rename(temporary, path);
+    this.notifyObserver(observer => observer.written(session, this.directoryScopeKey(directory)));
   }
 }
 

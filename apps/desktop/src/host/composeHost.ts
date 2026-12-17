@@ -4,6 +4,7 @@ import { currentBillingPayer } from '../main/account/billingPayer';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
+import { MessageIndexer } from '../main/chat/MessageIndexer';
 import { createMessageSearchPreference, type MessageSearchPreference } from '../main/chat/messageSearchPreference';
 import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
 import { resolveMessageSearch } from '@shared/messageSearch';
@@ -169,12 +170,23 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
   const messageSearch = createMessageSearchPreference(environment.dataDirectory);
-  void messageSearch.load();
+  const messageSearchLoaded = messageSearch.load();
   const history = openHistory(
     options,
     () => events.historyChanged?.(),
     () => resolveMessageSearch(messageSearch.current().messageSearch)
   );
+  // Built before the runtime so it can be passed in; it reaches the store only once one exists.
+  const indexer =
+    history &&
+    new MessageIndexer({
+      history,
+      store: { list: () => runtime.store.list(), get: id => runtime.store.get(id) },
+      preference: messageSearch,
+      progress: progress => events.historyIndexing?.(progress),
+      stateChanged: state => events.messageSearchChanged?.(state),
+      warn: message => logger.warn(message),
+    });
   const runtime = new HostRuntime({
     environment,
     events,
@@ -194,6 +206,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       permissions,
       skills,
       ...(history ? { history } : {}),
+      ...(indexer ? { messageSearch: indexer } : {}),
       // Attachments sit inside the data directory but hold only what the user attached, so the
       // agent may be given a folder of them to hand to another tool; the file tools still refuse
       // every write there.
@@ -210,6 +223,10 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     ),
   });
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
+  if (indexer) {
+    runtime.store.setWriteObserver(indexer);
+    void messageSearchLoaded.then(() => indexer.backfill());
+  }
 
   return {
     runtime,
@@ -229,6 +246,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       void runtime.uploads?.dispose();
       skills.dispose();
       permissions.dispose();
+      runtime.store.setWriteObserver(null);
+      indexer?.dispose();
       history?.close();
     },
   };
