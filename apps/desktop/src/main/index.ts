@@ -379,6 +379,7 @@ void app.whenReady().then(async () => {
       browser.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
+      chat.purgeTemporarySessions(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.warn('QUIT: cleanup failed', result.reason);
