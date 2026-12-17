@@ -11,7 +11,8 @@ vi.mock('../../tools/userPath', () => ({
   findOnPath: (name: string) => findOnPath(name),
 }));
 
-const { findHyperframes, runHyperframes, resetHyperframesLookupForTests } = await import('./hyperframesCli');
+const { findHyperframes, forgetHyperframes, runHyperframes, resetHyperframesLookupForTests } =
+  await import('./hyperframesCli');
 
 function answer(error: Parameters<Callback>[0], stdout = '', stderr = '') {
   execFile.mockImplementationOnce((_file: string, _args: string[], _opts: unknown, callback: Callback) =>
@@ -55,6 +56,19 @@ describe('findHyperframes', () => {
     copy?.args.push('mutated');
     expect(await findHyperframes()).toEqual({ command: '/bin/hyperframes', args: [] });
     expect(findOnPath).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('forgetHyperframes', () => {
+  it('makes the next lookup look again, whether the CLI was found or missing', async () => {
+    findOnPath.mockResolvedValue('/bin/hyperframes');
+    await findHyperframes();
+    forgetHyperframes();
+    findOnPath.mockResolvedValue(null);
+    expect(await findHyperframes()).toBeNull();
+    forgetHyperframes();
+    findOnPath.mockImplementation(async (name: string) => (name === 'hyperframes' ? '/bin/hyperframes' : null));
+    expect(await findHyperframes()).toEqual({ command: '/bin/hyperframes', args: [] });
   });
 });
 

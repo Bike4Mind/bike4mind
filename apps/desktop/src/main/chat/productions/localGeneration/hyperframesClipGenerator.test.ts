@@ -52,7 +52,7 @@ function fakeDeps(render: (args: string[]) => Promise<void> = async () => undefi
     }
     return { stdout: '{"ok":true}', stderr: '' };
   });
-  return { find: async () => ({ command: 'hyperframes', args: [] }), run };
+  return { find: async () => ({ command: 'hyperframes', args: [] }), forget: vi.fn(), run, platform: 'darwin' };
 }
 
 describe('pickMove', () => {
@@ -165,6 +165,7 @@ describe('hyperframesClipGenerator', () => {
     await expect(generator.generate(request({ inputPath: undefined }))).rejects.toThrow(/Shot s1: .*no key frame/);
     await expect(generator.generate(request({ inputPath: join(dir, 'a.mp3') }))).rejects.toThrow(/not an image/);
     await expect(generator.generate(request({ durationSeconds: 0 }))).rejects.toThrow(/length/);
+    await expect(generator.generate(request({ durationSeconds: 31 }))).rejects.toThrow(/length/);
     expect(deps.run).not.toHaveBeenCalled();
   });
 
@@ -198,7 +199,7 @@ describe('hyperframesClipGenerator', () => {
   });
 
   it('probes for the CLI and for a ready renderer', async () => {
-    const missing = createHyperframesClipGenerator({ find: async () => null, run: vi.fn() });
+    const missing = createHyperframesClipGenerator({ ...fakeDeps(), find: async () => null });
     expect(await missing.probe()).toMatchObject({ available: false, reason: expect.stringMatching(/not installed/) });
 
     expect(await createHyperframesClipGenerator(fakeDeps()).probe()).toEqual({ available: true });
@@ -210,6 +211,7 @@ describe('hyperframesClipGenerator', () => {
       reason: expect.stringMatching(/not ready/),
     });
     expect(notReady.run.mock.calls[0][0]).toEqual(['doctor', '--json']);
+    expect(notReady.run.mock.calls[0][1].cwd).toBe(tmpdir());
 
     const broken = fakeDeps();
     broken.run.mockRejectedValueOnce(new Error('spawn failed'));
@@ -217,5 +219,29 @@ describe('hyperframesClipGenerator', () => {
       available: false,
       reason: expect.stringMatching(/spawn failed/),
     });
+    expect(broken.forget).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the CLI is not installed when doctor fails because it was uninstalled', async () => {
+    const deps = fakeDeps();
+    deps.find = vi
+      .fn()
+      .mockResolvedValueOnce({ command: 'npx', args: ['--no-install', 'hyperframes'] })
+      .mockResolvedValue(null);
+    deps.run.mockRejectedValueOnce(new Error('hyperframes doctor exited with code 1: npx canceled'));
+    expect(await createHyperframesClipGenerator(deps).probe()).toEqual({
+      available: false,
+      reason: expect.stringMatching(/^The HyperFrames CLI is not installed/),
+    });
+    expect(deps.forget).toHaveBeenCalledTimes(1);
+  });
+
+  it('is unavailable on Windows without running the CLI', async () => {
+    const deps = { ...fakeDeps(), platform: 'win32' as const };
+    expect(await createHyperframesClipGenerator(deps).probe()).toMatchObject({
+      available: false,
+      reason: expect.stringMatching(/not supported on Windows/),
+    });
+    expect(deps.run).not.toHaveBeenCalled();
   });
 });

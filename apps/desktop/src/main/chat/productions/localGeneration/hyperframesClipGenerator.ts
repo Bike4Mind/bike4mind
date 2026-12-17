@@ -1,6 +1,7 @@
 import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { findHyperframes, runHyperframes } from './hyperframesCli';
+import { findHyperframes, forgetHyperframes, HYPERFRAMES_NOT_INSTALLED, runHyperframes } from './hyperframesCli';
 import type {
   LocalGenerationRequest,
   LocalGenerationResult,
@@ -14,13 +15,16 @@ export type ClipMove = (typeof CLIP_MOVES)[number];
 const DEFAULT_MOVE: ClipMove = 'ken-burns';
 const FPS = 30;
 const SHORT_SIDE_PX = 1080;
-const MAX_SHOT_SECONDS = 120;
+// Storyboard shots are capped at 30 s (productionTools.ts).
+const MAX_SHOT_SECONDS = 30;
 const DOCTOR_TIMEOUT_MS = 60_000;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 export interface ClipGeneratorDeps {
   find: typeof findHyperframes;
+  forget: typeof forgetHyperframes;
   run: typeof runHyperframes;
+  platform?: NodeJS.Platform;
 }
 
 /** The first move named in `prompt` ("punch in", "Ken-Burns", ...), or Ken Burns when none is. */
@@ -159,12 +163,14 @@ function safeName(id: string | undefined): string {
 
 export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGenerator {
   async function probe(): Promise<LocalGeneratorAvailability> {
-    if (!(await deps.find())) {
-      return { available: false, reason: 'The HyperFrames CLI is not installed (npm install -g hyperframes).' };
+    // npm installs .cmd shims on Windows, which execFile cannot spawn without a shell.
+    if ((deps.platform ?? process.platform) === 'win32') {
+      return { available: false, reason: 'Local clips are not supported on Windows yet.' };
     }
+    if (!(await deps.find())) return { available: false, reason: HYPERFRAMES_NOT_INSTALLED };
     try {
       const { stdout } = await deps.run(['doctor', '--json'], {
-        cwd: process.cwd(),
+        cwd: tmpdir(),
         signal: new AbortController().signal,
         timeoutMs: DOCTOR_TIMEOUT_MS,
       });
@@ -178,6 +184,9 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       }
       return { available: true };
     } catch (error) {
+      // A CLI uninstalled since it was found fails doctor; look again so the reason says so.
+      deps.forget();
+      if (!(await deps.find())) return { available: false, reason: HYPERFRAMES_NOT_INSTALLED };
       return { available: false, reason: `Could not check HyperFrames: ${(error as Error).message}` };
     }
   }
@@ -227,4 +236,8 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
   return { id: 'hyperframes-clips', step: 'clips', probe, generate };
 }
 
-export const hyperframesClipGenerator = createHyperframesClipGenerator({ find: findHyperframes, run: runHyperframes });
+export const hyperframesClipGenerator = createHyperframesClipGenerator({
+  find: findHyperframes,
+  forget: forgetHyperframes,
+  run: runHyperframes,
+});
