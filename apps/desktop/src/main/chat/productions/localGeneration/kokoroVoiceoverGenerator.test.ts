@@ -158,9 +158,20 @@ describe('probe', () => {
     expect(deps.run).toHaveBeenCalledTimes(1);
   });
 
-  it('stays available when the CLI cannot list models', async () => {
+  it('stays available when an older CLI cannot list models but starts', async () => {
     const deps = fakes();
-    deps.run.mockRejectedValue(new Error('unknown command'));
+    deps.run.mockImplementation((async (args: string[]) => {
+      if (args[0] === 'models') throw new Error('unknown command');
+      return { stdout: '1.0.0', stderr: '' };
+    }) as never);
     expect((await createKokoroVoiceoverGenerator(deps as never).probe()).available).toBe(true);
+  });
+
+  it('is unavailable when the CLI cannot start', async () => {
+    const deps = fakes();
+    deps.run.mockRejectedValue(new Error('unsupported Node version'));
+    const result = await createKokoroVoiceoverGenerator(deps as never).probe();
+    expect(result.available).toBe(false);
+    expect(result.reason).toMatch(/could not start.*unsupported Node/);
   });
 });

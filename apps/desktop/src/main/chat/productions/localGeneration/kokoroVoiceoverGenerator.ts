@@ -113,7 +113,17 @@ export function createKokoroVoiceoverGenerator(overrides: Partial<KokoroDeps> = 
         };
       }
     } catch {
-      // An older CLI without `models list` still speaks; the model downloads on first use.
+      // An older CLI without `models list` still speaks, but one that cannot start (e.g. an unsupported Node) fails `--version` too.
+      try {
+        await deps.run(['--version'], {
+          cwd: process.cwd(),
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+          timeoutMs: PROBE_TIMEOUT_MS,
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return { available: false, reason: `The HyperFrames CLI could not start: ${detail}` };
+      }
     }
     return { available: true };
   }
