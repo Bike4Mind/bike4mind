@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import {
   PERMISSION_LISTS,
+  isDesktopWideShellRule,
   type ClaudeCodeSourceView,
   type PermissionMutationResult,
   type PermissionRuleLists,
@@ -13,6 +14,7 @@ import type { ClaudeCodeFile, ClaudeCodeSettings } from './ClaudeCodeSettings';
 import type { PermissionRuleStore } from './PermissionRuleStore';
 import {
   type CompiledRule,
+  DESKTOP_USER_SOURCE_ID,
   PermissionRuleSet,
   type ProtectedRoots,
   type RuleSource,
@@ -45,7 +47,7 @@ export interface PermissionServiceOptions {
 export const DESKTOP_USER_RULES_LABEL = 'Desktop rules';
 export const DESKTOP_PROJECT_RULES_LABEL = 'Desktop project rules';
 
-const DESKTOP_USER: RuleSource = { id: 'desktop-user', label: DESKTOP_USER_RULES_LABEL };
+const DESKTOP_USER: RuleSource = { id: DESKTOP_USER_SOURCE_ID, label: DESKTOP_USER_RULES_LABEL };
 
 function desktopProject(directory: string): RuleSource {
   return { id: `desktop-project:${directory}`, label: DESKTOP_PROJECT_RULES_LABEL, path: directory };
@@ -137,6 +139,9 @@ export class PermissionService {
   async setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult> {
     for (const list of PERMISSION_LISTS) {
       for (const rule of lists[list] ?? []) {
+        if (isDesktopWideShellRule(rule.trim()) && scope.kind !== 'user') {
+          return { ok: false, error: `${rule.trim()} belongs in Desktop rules for every project` };
+        }
         const parsed = parseRule(rule, { native: true, list });
         if (!parsed.ok) return { ok: false, error: `${rule}: ${parsed.reason}` };
       }

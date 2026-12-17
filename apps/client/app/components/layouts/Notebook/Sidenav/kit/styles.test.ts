@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extendTheme } from '@mui/joy/styles';
+import { realPx } from '@client/app/utils/pxToRem';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { SIDENAV } from './metrics';
 import {
@@ -55,7 +56,7 @@ describe('sidenav kit styles', () => {
     expect(pinnedSx(theme)).toMatchObject({ position: 'sticky', top: 0, pt: '10px' });
     expect(sectionSx).not.toHaveProperty('mt');
     expect(navStackSx).toMatchObject({ display: 'flex', flexDirection: 'column', gap: '2px', mt: '2px' });
-    expect(searchBarSx(theme, 78)).toMatchObject({ position: 'sticky', top: '78px', pt: '6px', pb: '10px' });
+    expect(searchBarSx(theme, 78)).toMatchObject({ position: 'sticky', top: realPx(78), pt: '6px', pb: '10px' });
     expect(listRowsSx).toMatchObject({ display: 'flex', flexDirection: 'column', gap: '2px' });
   });
 });
