@@ -36,10 +36,13 @@ const LANE_FREE = {
 };
 /** Fields `foldRun` writes only while the loop is live. */
 const SCHEDULE_FIELDS = ['nextRunAt', 'statusReason'] as const;
-const NO_LANE_ACTIVE = { 'activeExecutionIds.0': { $exists: false } };
+const NO_LANE_ACTIVE: mongoose.QueryFilter<ILoop> = { 'activeExecutionIds.0': { $exists: false } };
 // The `activeExecutionIds` predicate lets the planner use the partial index; the `.0` one alone matches its
 // partialFilterExpression but names no indexed key.
-const ANY_LANE_ACTIVE = { 'activeExecutionIds.0': { $exists: true }, activeExecutionIds: { $type: 'string' } };
+const ANY_LANE_ACTIVE: mongoose.QueryFilter<ILoop> = {
+  'activeExecutionIds.0': { $exists: true },
+  activeExecutionIds: { $type: 'string' },
+};
 
 /**
  * Pipeline expression for a finished run's memory: its own when nothing wrote the loop's memory since the run
@@ -295,7 +298,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
       ],
     };
     // Only while the alarm still applies: a long run while it is an active run, an idle alarm while live and idle.
-    const stillApplies = alarm.executionId
+    const stillApplies: mongoose.QueryFilter<ILoop> = alarm.executionId
       ? { activeExecutionIds: alarm.executionId }
       : { status: 'live', ...NO_LANE_ACTIVE };
     await this.loopModel.updateOne(

@@ -1313,8 +1313,12 @@ const MAX_VIEWER_CONNECTIONS = 10;
  * possibly for days, so the stale sweeps must not abort it (see `reconcileLoop` in `loopScheduler.ts`).
  * A desktop loop run is ended by its lease instead (`releaseExpiredRunnerLeases`), which also reopens its ticket.
  */
-const LOOP_PARKED = { status: 'paused', loopId: { $exists: true }, pendingGate: { $exists: true } };
-const NOT_LOOP_PARKED = { $nor: [LOOP_PARKED, { runner: 'desktop' }] };
+const LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = {
+  status: 'paused',
+  loopId: { $exists: true },
+  pendingGate: { $exists: true },
+};
+const NOT_LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = { $nor: [LOOP_PARKED, { runner: 'desktop' }] };
 
 /** A run's credits, or its `creditCap` while it is still in flight and that is higher (a budget reservation). */
 /** Created since `since`, or with `inFlight` also any run still active (each branch has its own index). */
@@ -1331,7 +1335,7 @@ const RESERVED_CREDITS = {
   ],
 };
 
-const activeRunnerRun = (id: string, userId: string) => ({
+const activeRunnerRun = (id: string, userId: string): mongoose.QueryFilter<IAgentExecution> => ({
   _id: id,
   userId,
   runner: 'desktop',
