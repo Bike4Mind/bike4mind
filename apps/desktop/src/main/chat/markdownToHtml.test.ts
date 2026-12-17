@@ -41,4 +41,11 @@ describe('markdownToHtml', () => {
     expect(html).toContain('<hr>');
     expect(html).toContain('<del>s</del> <code>i</code>');
   });
+
+  it('keeps a list that starts at 0 and inlines tight items', async () => {
+    const tight = await markdownToHtml('0. a\n1. b\n', 't');
+    expect(tight).toContain('<ol start="0"><li>a</li><li>b</li></ol>');
+    const loose = await markdownToHtml('- a\n\n- b\n', 't');
+    expect(loose).toContain('<li><p>a</p></li>');
+  });
 });

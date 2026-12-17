@@ -53,9 +53,14 @@ function block(nodes: readonly MdNode[]): string {
           return `<blockquote>${block(children)}</blockquote>`;
         case 'list': {
           const tag = node.ordered ? 'ol' : 'ul';
-          const start = node.ordered && node.start && node.start !== 1 ? ` start="${Math.trunc(node.start)}"` : '';
+          const start =
+            node.ordered && node.start != null && node.start !== 1 ? ` start="${Math.trunc(node.start)}"` : '';
+          const loose = node.spread === true || children.some(item => item.spread === true);
           const items = children.map(item => {
             const box = item.checked === true ? '[x] ' : item.checked === false ? '[ ] ' : '';
+            const [first, ...rest] = item.children ?? [];
+            if (!loose && first?.type === 'paragraph')
+              return `<li>${box}${inline(first.children ?? [])}${block(rest)}</li>`;
             return `<li>${box}${block(item.children ?? [])}</li>`;
           });
           return `<${tag}${start}>${items.join('')}</${tag}>`;

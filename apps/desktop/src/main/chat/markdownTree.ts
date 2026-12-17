@@ -10,6 +10,7 @@ export interface MdNode {
   alt?: string | null;
   lang?: string | null;
   checked?: boolean | null;
+  spread?: boolean | null;
   align?: (string | null)[] | null;
 }
 
