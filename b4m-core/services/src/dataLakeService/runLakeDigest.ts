@@ -230,15 +230,23 @@ export async function runLakeDigest(deps: RunLakeDigestDeps): Promise<LakeDigest
 
     const start = startOfSlice(sub, windowEnd);
     if (start >= windowEnd) return { kind: 'empty' };
-    const files: LakeDigestFile[] = read.items
-      .filter(item => {
-        const at = new Date(item.at).getTime();
-        return at > start && at <= windowEnd;
-      })
-      .map(item => ({ fileName: item.fileName, ...(item.source?.host ? { host: item.source.host } : {}) }));
+    const inWindow = read.items.filter(item => {
+      const at = new Date(item.at).getTime();
+      return at > start && at <= windowEnd;
+    });
+    const researchFoundCount = inWindow.filter(item => item.source?.foundByResearch).length;
+    const files: LakeDigestFile[] = inWindow.map(item => ({
+      fileName: item.fileName,
+      ...(item.source?.host ? { host: item.source.host } : {}),
+    }));
     const capped = read.capped && start < read.oldestReadAt;
     if (files.length === 0) return { kind: 'empty' };
-    return { kind: 'section', section: { lakeId: lake.id, lakeName: lake.name, files, capped }, lake, grants };
+    return {
+      kind: 'section',
+      section: { lakeId: lake.id, lakeName: lake.name, files, capped, researchFoundCount },
+      lake,
+      grants,
+    };
   };
 
   for (const [userId, subs] of queue) {

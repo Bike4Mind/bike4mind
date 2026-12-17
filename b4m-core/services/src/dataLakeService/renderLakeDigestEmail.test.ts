@@ -7,6 +7,7 @@ const section = (over: Partial<LakeDigestSection> = {}): LakeDigestSection => ({
   lakeName: 'Lake One',
   files: files(2),
   capped: false,
+  researchFoundCount: 0,
   unsubscribeToken: 'tok-lake1',
   ...over,
 });
@@ -44,6 +45,20 @@ describe('renderLakeDigestEmail', () => {
   it('says N+ with the files found when the read was capped', () => {
     expect(render([section({ files: files(200), capped: true })]).html).toContain('200+ new files');
     expect(render([section({ files: files(3), capped: true })]).html).toContain('3+ new files');
+  });
+
+  it('says how many files research found, singular and plural, under the lake name', () => {
+    const { html } = render([section({ researchFoundCount: 3 })]);
+    expect(html).toContain('Research found 3 of these files.');
+    expect(html.indexOf('Lake One')).toBeLessThan(html.indexOf('Research found'));
+    expect(render([section({ researchFoundCount: 1 })]).html).toContain('Research found 1 of these files.');
+  });
+
+  it('says at least when the read was capped and shows no line for zero', () => {
+    expect(render([section({ researchFoundCount: 3, capped: true })]).html).toContain(
+      'Research found at least 3 of these files.'
+    );
+    expect(render([section()]).html).not.toContain('Research found');
   });
 
   it('shows the decisions line with no amounts only when set', () => {
