@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchCli, fetchDesktop, fetchWeb, mergeRefresh, pruneWindow } from '../src/components/WhatsNewFeed/feed.mjs';
+import { entriesForSnapshot, fetchCli, fetchDesktop, fetchWeb } from '../src/components/WhatsNewFeed/feed.mjs';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'whats-new.json');
 const TIMEOUT_MS = 180_000;
@@ -58,13 +58,8 @@ async function main() {
       return;
     }
     const { dates, unpublished, floorDate } = result.value;
-    let { entries } = result.value;
-    if (floorDate) {
-      console.warn(`[whats-new] ${name}: older than ${floorDate} not fetched (page limit reached)`);
-      // Desktop and CLI only see part of their source at the limit, so days from the floor down stay from the last
-      // snapshot. The web feed is authoritative: what it no longer lists must go.
-      if (name !== 'web') entries = pruneWindow(mergeRefresh(snapshot[name].entries ?? [], result.value), now);
-    }
+    if (floorDate) console.warn(`[whats-new] ${name}: older than ${floorDate} not fetched (page limit reached)`);
+    const entries = entriesForSnapshot(name, snapshot[name].entries ?? [], result.value, now);
     snapshot[name] = { fetchedAt: now.toISOString(), entries, ...(dates && { dates }), ...(unpublished && { unpublished }) };
     console.log(`[whats-new] ${name}: ${entries.length} entries`);
     updated = true;
