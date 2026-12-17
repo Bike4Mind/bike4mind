@@ -64,6 +64,24 @@ describe('withProjectReferences', () => {
     expect(next.fontFamily).toBe('Arial');
   });
 
+  it('never pushes out the user images when the kit is full', () => {
+    const own = Array.from({ length: 20 }, (_, i) => i.toString(16).padStart(24, 'a'));
+    const full = withProjectReferences(
+      kit({ productFileIds: own }),
+      { screens: [], logo: null },
+      { screens: [S1], logo: null },
+      { colors: [] }
+    );
+    expect(full.productFileIds).toEqual(own);
+    const roomForOne = withProjectReferences(
+      kit({ productFileIds: own.slice(0, 19) }),
+      { screens: [], logo: null },
+      { screens: [S1, S2], logo: LOGO },
+      { colors: [] }
+    );
+    expect(roomForOne.productFileIds).toEqual([S1, ...own.slice(0, 19)]);
+  });
+
   it('keeps the existing colours when none are accepted', () => {
     const next = withProjectReferences(kit(), { screens: [], logo: null }, { screens: [], logo: null }, { colors: [] });
     expect(next.colors).toEqual(['#000000']);
@@ -124,6 +142,35 @@ describe('importProject', () => {
       fontFamily: 'Inter',
     });
     expect(getProjectRefs(ID)).toEqual({ screens: [S1, S2], logo: LOGO });
+  });
+
+  it('reports screenshots that did not fit and keeps every user image', async () => {
+    const root = await site();
+    setLinkedFolder(ID, root);
+    const own = Array.from({ length: 20 }, (_, i) => i.toString(16).padStart(24, 'a'));
+    vi.spyOn(MediaApiClient.prototype, 'uploadFile').mockResolvedValue({ id: S1 } as Awaited<
+      ReturnType<MediaApiClient['uploadFile']>
+    >);
+    const composition = {
+      brandKit: kit({ productFileIds: own }),
+      timeline: { outputs: [] },
+    } as unknown as StudioCompositionResponse;
+    const update = vi.fn(async (_id: string, patch: { brandKit: StudioBrandKit }) => ({
+      ...composition,
+      brandKit: patch.brandKit,
+    }));
+    const result = await importProject(
+      { id: ID, colors: [], logo: false, screenshots: true },
+      {
+        api,
+        productions: { get: vi.fn(async () => composition), update } as never,
+        capture: vi.fn(async () => [PNG]),
+        stillCurrent: () => true,
+      }
+    );
+    expect(update.mock.calls[0]![1].brandKit.productFileIds).toEqual(own);
+    expect(result.refs.screens).toEqual([]);
+    expect(result.skipped).toEqual([expect.stringMatching(/^Screenshots: 1 not added; .*your own images were kept/)]);
   });
 
   it('still saves the theme when the page cannot be captured', async () => {

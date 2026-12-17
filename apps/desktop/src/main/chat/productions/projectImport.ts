@@ -37,7 +37,8 @@ export async function projectScanFor(productionId: string): Promise<ProductionPr
 
 /**
  * The brand kit with the project's references in front of `productFileIds`: screenshots best first, then the logo,
- * then the user's own product images. References from an earlier import are replaced, never stacked.
+ * then the user's own product images. References from an earlier import are replaced, never stacked. The user's own
+ * images are never pushed out: project references only fill the room left under the limit.
  */
 export function withProjectReferences(
   kit: StudioBrandKit,
@@ -47,7 +48,9 @@ export function withProjectReferences(
 ): StudioBrandKit {
   const own = [...next.screens, ...(next.logo ? [next.logo] : [])];
   const stale = new Set([...previous.screens, ...(previous.logo ? [previous.logo] : []), ...own]);
-  const productFileIds = [...own, ...kit.productFileIds.filter(id => !stale.has(id))].slice(
+  const userImages = kit.productFileIds.filter(id => !stale.has(id));
+  const room = Math.max(0, STUDIO_COMPOSITION_LIMITS.brandProductFilesMax - userImages.length);
+  const productFileIds = [...own.slice(0, room), ...userImages].slice(
     0,
     STUDIO_COMPOSITION_LIMITS.brandProductFilesMax
   );
@@ -139,13 +142,22 @@ export async function importProject(
   }
 
   assertCurrent();
-  const refs: ProjectRefs = { screens: screens ?? previous.screens, logo: logo ?? previous.logo };
+  const wanted: ProjectRefs = { screens: screens ?? previous.screens, logo: logo ?? previous.logo };
   // Re-read first: PATCH replaces the whole brand kit, so it must be built from the newest one.
   const current = await deps.productions.get(request.id);
-  const brandKit = withProjectReferences(current.brandKit, previous, refs, {
+  const brandKit = withProjectReferences(current.brandKit, previous, wanted, {
     colors: request.colors,
     ...(request.fontFamily ? { fontFamily: request.fontFamily } : {}),
   });
+  const landed = new Set(brandKit.productFileIds);
+  const refs: ProjectRefs = { screens: wanted.screens.filter(id => landed.has(id)), logo: wanted.logo };
+  const left = (screens ?? []).filter(id => !landed.has(id)).length;
+  if (left > 0) {
+    skipped.push(
+      `Screenshots: ${left} not added; the brand kit holds ${STUDIO_COMPOSITION_LIMITS.brandProductFilesMax} ` +
+        'product images and your own images were kept. Remove some to make room, then import again.'
+    );
+  }
   const composition = await deps.productions.update(request.id, { brandKit }, 'Saving the brand kit');
   setProjectRefs(request.id, refs);
   return { composition, refs, skipped };
