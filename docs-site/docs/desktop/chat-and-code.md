@@ -55,6 +55,7 @@ Type `/` in the composer to see the commands.
 - **Drafts are kept:** an unsent prompt survives quitting the app.
 - **Find in conversation:** press Cmd/Ctrl+F.
 - **Attach files,** including PDFs.
+- **Dictate a message:** click the mic right of **+**, speak, then click **Insert text**. Your words go into the message box where the cursor is, and nothing is sent until you send it. Press Esc to cancel.
 
 ### Context and credits
 
