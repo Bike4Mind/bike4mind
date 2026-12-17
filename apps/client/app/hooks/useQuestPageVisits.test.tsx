@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 let mockPathname: string | undefined;
@@ -119,22 +119,58 @@ describe('useQuestPageVisits', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it('posts for a player through the staff grant from the entitlements the app already fetched, and never fetches them', () => {
+  it("asks for a grant-only player's entitlements in a fresh tab outside the app shell, and posts the landing once they arrive", async () => {
+    // A card's Go: a fresh tab on a page outside the shell, so nothing else asks for the entitlements
+    // and the cache is empty. The user is remembered, but the session isn't back yet.
+    mockCurrentUser = staff;
+    mockPathname = '/desktop';
+    mockAuthenticated = false;
+    apiGet.mockResolvedValue({ data: { entitlements: ['base', 'rounds:play'] } });
+    const { rerender } = renderVisits();
+    expect(apiGet).not.toHaveBeenCalled();
+
+    mockAuthenticated = true;
+    rerender();
+
+    await waitFor(() => expect(postedPaths()).toEqual(['/desktop']));
+    expect(apiGet).toHaveBeenCalledOnce();
+    expect(apiGet).toHaveBeenCalledWith('/api/entitlements');
+  });
+
+  it.each([
+    ['an admin', { ...customer, isAdmin: true }],
+    ['a developer', { ...customer, tags: ['Developer'] }],
+    ['a rounds tag player', player],
+  ])('never asks for the entitlements for %s, who plays without them', async (_who, user) => {
+    mockCurrentUser = user;
+    mockPathname = '/desktop';
+
+    renderVisits();
+    // Let a query the hook might have started run.
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(postedPaths()).toEqual(['/desktop']);
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it("shares the app shell's entitlements query: with them cached, a grant-only player posts at once and asks again for nothing", async () => {
     mockCurrentUser = staff;
     queryClient.setQueryData(['entitlements'], ['base', 'rounds:play']);
 
     renderVisits();
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(postedPaths()).toEqual(['/lakes']);
     expect(apiGet).not.toHaveBeenCalled();
   });
 
-  it('does not post for a grant-only player until those entitlements arrive, then posts the page they are on', () => {
+  it('posts the page a staff member is on when the grant reaches their entitlements later', async () => {
     mockCurrentUser = staff;
     const { rerender } = renderVisits();
+    await waitFor(() => expect(apiGet).toHaveBeenCalledOnce());
     expect(apiPost).not.toHaveBeenCalled();
-    expect(apiGet).not.toHaveBeenCalled();
 
+    // As a refetch after the grant is given would.
     act(() => {
       queryClient.setQueryData(['entitlements'], ['base', 'rounds:play']);
     });

@@ -68,16 +68,20 @@ export function postQuestPage(userId: string, pathname: string, now: number = Da
  * Posts each page the router settles on, for a Rounds player with a restored session. A tab opened
  * fresh (a card's Go) posts its first page once the session is back and the page has settled.
  *
- * The entitlements are read from the query the app shell already makes (`enabled: false` observes
- * it and never fetches), so this adds no request. Until it has them, a player through the staff
- * grant alone posts nothing, and then posts the page they are on.
+ * A player through the staff grant alone is known only by their entitlements. The app shell asks for
+ * them on every page inside it, but nothing does on a page outside it, which is where a card's Go can
+ * land in a fresh tab. So this asks too, but only for a signed-in user who isn't already a player as
+ * an admin, a developer or by the `rounds` tag, since only their play turns on the grant. It is the
+ * shell's query, so inside the shell it adds no request, and outside it at most one per its stale
+ * time. Once they arrive, the page the player is on is posted, a landing outside the shell included.
  *
  * Not gated on analytics consent, as the server's Rounds forward isn't: see quest-page.ts.
  */
 export function useQuestPageVisits(): void {
   const currentUser = useUser(state => state.currentUser);
   const isFullyAuthenticated = useIsFullyAuthenticated();
-  const { data: entitlements } = useEntitlements({ enabled: false });
+  const needsGrant = isFullyAuthenticated && !!currentUser && !playsRounds(currentUser, undefined);
+  const { data: entitlements } = useEntitlements({ enabled: needsGrant });
   const pathname = useRouterState({ select: state => state.resolvedLocation?.pathname });
 
   const userId = isFullyAuthenticated && currentUser && playsRounds(currentUser, entitlements) ? currentUser.id : null;
