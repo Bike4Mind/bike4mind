@@ -188,13 +188,13 @@ function sendsOverNetwork(reason: string): boolean {
 }
 
 /** Why `scan` needs the network, or null when nothing in it plainly does. */
-export function networkReason(scan: ShellScan): string | null {
-  const sending = scan.outbound.find(sendsOverNetwork);
+export function networkReason(scan: ShellScan, includeNpmPack = true): string | null {
+  const sending = scan.outbound.find(reason => sendsOverNetwork(reason) && (includeNpmPack || reason !== 'npm pack'));
   if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
   for (const entry of scan.commands) {
     const reason = commandNetworkReason(entry.text);
-    if (reason) return reason;
+    if (reason && (includeNpmPack || reason !== 'npm pack')) return reason;
   }
   return null;
 }
@@ -369,7 +369,7 @@ function commandProxyable(program: string, args: readonly string[]): boolean {
  * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
  * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
  */
-export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls): NetworkNeed {
+export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls, sandboxOnly = false): NetworkNeed {
   let any = false;
   let unreadCode = false;
   for (const reason of scan.outbound) {
@@ -393,6 +393,16 @@ export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls): NetworkNe
     if (!commandProxyable(parsed.program, args)) return 'not-proxyable';
   }
   if (!any) return 'none';
+  // The full profile contains unresolved paths, but it cannot tell what unread code sends over the proxy.
+  if (sandboxOnly) {
+    const unreadProgram =
+      unreadCode ||
+      scan.unreadCode ||
+      scan.startupCode ||
+      scan.programPathUnplaced ||
+      scan.commands.some(entry => entry.opaque !== undefined);
+    return unreadProgram || scan.argumentsAfterRedirect || gitUnread(scan) ? 'not-proxyable' : 'proxyable';
+  }
   // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
   const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
   return unread ? 'not-proxyable' : 'proxyable';
@@ -931,7 +941,7 @@ export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDe
  */
 const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
-  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
+  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec', 'pack'])],
   ['yarn', new Set(['', 'install', 'add', 'dlx'])],
   ['bun', new Set(['install', 'i', 'add', 'x'])],
   ['pip', new Set(['install', 'download', 'wheel'])],
@@ -1010,7 +1020,7 @@ export function packageStorePaths(
 
 /** `python -m pip ...` is pip. */
 function unwrapPythonModule(program: string, args: readonly string[]): { program: string; args: readonly string[] } {
-  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1]) {
+  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1] === 'pip') {
     return { program: args[1], args: args.slice(2) };
   }
   return { program, args };
@@ -1026,6 +1036,30 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
   const first = subcommandOf(program, args) ?? '';
   const second = first ? subcommandOf(program, args.slice(args.indexOf(first) + 1)) : undefined;
   return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
+}
+
+function pipTargetInstall(rawProgram: string, rawArgs: readonly string[]): boolean {
+  const { program, args } = unwrapPythonModule(rawProgram, rawArgs);
+  return (
+    /^pip(?:3(?:\.\d+)?)?$/.test(program) &&
+    subcommandOf('pip', args) === 'install' &&
+    args.some((arg, index) =>
+      arg.startsWith('--target=')
+        ? arg.length > '--target='.length
+        : (arg === '--target' || arg === '-t') && !!args[index + 1] && !args[index + 1].startsWith('-')
+    )
+  );
+}
+
+export function hasPipTargetInstall(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const part = programOf(entry.text);
+    return part !== null && pipTargetInstall(part.program, part.args);
+  });
+}
+
+export function hasNpmPack(scan: ShellScan): boolean {
+  return scan.commands.some(entry => commandNetworkReason(entry.text) === 'npm pack');
 }
 
 /** Managers whose installs and one-off runs may run inside (design 4.10). */
@@ -1103,7 +1137,7 @@ export function installCallFacts(
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
-  options: { github: boolean; installs?: InstallDecision | null } = { github: false },
+  options: { github: boolean; installs?: InstallDecision | null; pipTarget?: boolean } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   remotes?: GitRemoteUrls
@@ -1112,6 +1146,7 @@ export function proxyDeferral(
   if (namesGhAuth(scan)) return 'gh-credentials';
   if (!options.github && githubLoginUse(scan, remotes) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
+    if (options.pipTarget && pipTargetInstall(program, args)) continue;
     const manager = storeManager(program, args);
     if (!manager) continue;
     if (NPM_FAMILY.has(manager) && options.installs) {
@@ -1214,12 +1249,16 @@ export function subcommandOf(program: string, args: readonly string[]): string |
 export function commandNetworkReason(text: string): string | null {
   const parsed = programOf(text);
   if (!parsed) return null;
-  const { program, args } = parsed;
+  const { program, args } = unwrapPythonModule(parsed.program, parsed.args);
   if (NETWORK_PROGRAMS.has(program)) return program;
   const subcommands = NETWORK_SUBCOMMANDS.get(program);
   if (!subcommands) return null;
   const sub = subcommandOf(program, args);
   if (sub === undefined) return BARE_INSTALLS.has(program) ? program : null;
+  if (program === 'npm' && sub === 'pack') {
+    const packages = args.slice(args.indexOf(sub) + 1);
+    return packages.some(arg => /^(?:@[\w.-]+\/)?[\w][\w.-]*(?:@[^\s]+)?$/.test(wordValue(arg))) ? 'npm pack' : null;
+  }
   return subcommands.has(sub) ? `${program} ${sub}` : null;
 }
 
@@ -1340,7 +1379,7 @@ export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: 
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;
 }
 
-/** The input flag a model sets to ask for a command to run outside the sandbox; asking for it always asks the user. */
+/** The input flag a model sets to request a command run outside the sandbox. */
 export const UNSANDBOXED_INPUT = 'unsandboxed';
 export const UNSANDBOXED_REASON_INPUT = 'unsandboxed_reason';
 
@@ -1354,7 +1393,7 @@ export const UNSANDBOXED_PROPERTIES = {
     type: 'boolean',
     description:
       'Only when the sandbox, or the protected-locations profile, blocked a command the task needs: run it ' +
-      'outside them. The user is always asked first. Never set it on a first try.',
+      "outside them. Desktop applies the user's approval settings. Never set it on a first try.",
   },
   [UNSANDBOXED_REASON_INPUT]: {
     type: 'string',
@@ -1368,7 +1407,7 @@ export const SANDBOX_DESCRIPTION =
   'reach nothing beyond this computer (on Linux, not even servers on this computer), read no credential folders, and not open apps. Such a command ' +
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
-  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
+  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`. A failure ' +
   'with no such denial has another cause, which running outside the sandbox does not fix. For bash_execute, ' +
   '`unsandboxed: true` is honored only after a sandboxed run of the same command in the same folder, in this ' +
   'chat, failed with a denial; otherwise the command runs in the sandbox, with no ask.';
@@ -1381,7 +1420,7 @@ export const RAN_SANDBOXED_FIRST_NOTE =
 /** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
 export const UNKNOWN_DENIALS_NOTE =
   'Desktop could not observe whether the sandbox denied anything in this run, so the sandbox may or may not ' +
-  'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
+  'be why it failed. If it is, you may call again with `unsandboxed: true`.';
 
 /** What the note adds by how the sandboxed run ended; nothing after exit 0. */
 export function ranSandboxedFirstNote(outcome: {
@@ -1450,6 +1489,8 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
  */
 export type ProxyRoute = {
   github: boolean;
+  pipTarget?: boolean;
+  sandboxOnly?: boolean;
   /** The GitHub read grant (design 4.11). */
   read?: true;
   install?: { stores: string[]; pnpm: boolean; sessionCode: boolean };
@@ -1565,7 +1606,7 @@ function guessedNote(outcome: { stdout: string; stderr: string }): string | null
     'shared folders, their git folders and the temp folder, has no network beyond this computer (on Linux,',
     'not even servers on this computer), and',
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
-    '`unsandboxed_reason` saying what it needs; the user is asked first.',
+    '`unsandboxed_reason` saying what it needs.',
   ].join(' ');
 }
 
@@ -1593,8 +1634,8 @@ export function sandboxFailureNote(
   return [
     'The sandbox denied this command:',
     listDenials(blocking),
-    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
-      'the user is asked first. If none of them is what failed, the failure has another cause.',
+    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it. ' +
+      'If none of them is what failed, the failure has another cause.',
     ...(harmless.length > 0
       ? ['It also denied writes to tool state or cache files, which do not stop a command:', listDenials(harmless)]
       : []),

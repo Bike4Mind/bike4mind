@@ -17,7 +17,7 @@ Pick a mode from the mode pill in the composer:
 | Mode | What it does |
 | --- | --- |
 | **Ask for approval** | Always ask before running a command or changing a file. |
-| **Approve for me** | Runs everything except the always-ask list, repeated calls, leaving the sandbox, a signed-in site (once per site), and what your ask rules name. |
+| **Approve for me** | Runs commands and edits with prompts for the always-ask list, repeated calls, leaving the sandbox without a standing allow, a signed-in site (once per site), and what your ask rules name. |
 | **Full access** | Runs commands and edits without asking, except deletes that cannot be undone and the other actions that always ask, such as changes to protected settings. Commands can read any file on this computer and reach the internet. |
 
 Things to know about the modes:
@@ -33,13 +33,16 @@ Things to know about the modes:
 
 When a call needs your approval, a card shows what the agent wants to do.
 
-- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Delete them** and **Keep them** for several) for a delete that cannot be undone.
-- The menu beside **Allow once** has more choices:
+- **Allow in this chat** is the primary action on standard approval cards. Choose **Allow once** from the menu to run just this call, or **Don't run** to refuse it. Once-only calls, file edits, generations, and irreversible deletes have a one-time primary action.
+- The menu beside the primary action shows the choices available for that call:
   - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
-  - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
+  - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
-- An action that cannot be undone has no menu: it can only be allowed once. The menu is also missing on a call that Desktop asks about every time, such as a shell command that runs outside the sandbox.
+- A shell command that needs approval to run outside the sandbox offers **Always allow**. This saves the `SandboxEscape` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
+- When an approval card shows an outbound shell write, **Always allow** can save `OutboundWrite` for outbound shell writes to any host or service, in every chat and project. **Approve for me** already allows routine outbound shell writes. Manage the saved rule in **Settings > Permissions > Desktop rules**.
+- Each saved shell rule covers only its own effect. Other effects in the same command still follow the chat's approval mode and may require approval.
+- An irreversible action can only be allowed once.
 
 To keep a record, choose **Help > Export approval log...**.
 

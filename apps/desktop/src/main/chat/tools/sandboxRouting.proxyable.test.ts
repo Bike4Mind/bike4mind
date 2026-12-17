@@ -133,6 +133,15 @@ describe('networkNeed corpus', () => {
     );
   });
 
+  it('allows unresolved paths but excludes unread programs from a sandbox-only proxy route', () => {
+    const pack = ['npm pack left-pad'];
+    expect(networkNeed(scanOf(pack, { unread: true }), undefined, true)).toBe('proxyable');
+    expect(networkNeed(scanOf(pack, { unreadCode: true }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { outbound: ['eval'] }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { startupCode: true }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { programPathUnplaced: true }), undefined, true)).toBe('not-proxyable');
+  });
+
   it('never classifies a call with a nested script it cannot follow as proxyable', async () => {
     const command = 'cd x && bash -c "$X" && pnpm install';
     const scan = await scanShell(command, process.cwd(), [process.cwd()]);

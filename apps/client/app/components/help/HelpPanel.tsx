@@ -27,6 +27,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { realPx } from '@client/app/utils/pxToRem';
 import { useHelpPanel, type HelpPanelTab } from '@client/app/hooks/useHelpPanel';
 import { useHelpIndex, searchEntries, getEntryBySlug } from '@client/app/hooks/useHelpIndex';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
@@ -510,7 +511,7 @@ const HelpPanel: React.FC = () => {
       slotProps={{
         content: {
           sx: {
-            width: panelWidth,
+            width: realPx(panelWidth),
             maxWidth: '100vw',
             bgcolor: 'background.surface',
           },
@@ -783,7 +784,7 @@ const HelpPanel: React.FC = () => {
 
         {/* AI Help Chat - Admin feature flag controlled */}
         {isHelpChatEnabled && (
-          <Box sx={{ height: isChatOpen ? chatHeight : 'auto', flexShrink: 0 }}>
+          <Box sx={{ height: isChatOpen ? realPx(chatHeight) : 'auto', flexShrink: 0 }}>
             <HelpChat currentHelpSlug={currentSlug !== 'index' ? currentSlug : undefined} height={chatHeight} />
           </Box>
         )}

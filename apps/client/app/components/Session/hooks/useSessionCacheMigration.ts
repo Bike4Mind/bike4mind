@@ -4,6 +4,7 @@ import type { ISessionDocument } from '@bike4mind/common';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
 import { isSettledQuest } from '@client/app/utils/react-query';
+import { useStreamingState } from '@client/app/hooks/useStreamingState';
 
 type QuestPages = { pages: Array<{ data: Array<{ id: string; status?: string | null }> }> };
 
@@ -84,7 +85,15 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
         queryClient.setQueryData(['quests', 'session', realId], merged);
         // The tmp copy of a finished quest comes from the quest read, which omits creditsUsed, and a
         // finished quest gets no further frame, so the chip would wait for a reload. Refetch the list.
-        if (merged.pages.some(page => page.data.some(isSettledQuest))) {
+        // A running quest that is no longer the optimistic placeholder came from a read made after the real
+        // session was marked streaming, so an entry that is not streaming means a dropped terminal frame
+        // already ended the turn and nothing else will refetch.
+        const questList = merged.pages.flatMap(page => page.data);
+        const turnEnded =
+          questList.some(isSettledQuest) ||
+          (questList.some(quest => quest.status === 'running' && !('_optimistic' in quest && quest._optimistic)) &&
+            useStreamingState.getState().getStreamingStatus(realId) !== 'streaming');
+        if (turnEnded) {
           void queryClient.invalidateQueries({ queryKey: ['quests', 'session', realId], exact: true });
         }
         if (!options?.keepTmp) queryClient.removeQueries({ queryKey: ['quests', 'session', tmpId] });

@@ -102,6 +102,15 @@ export function isModelRequiresSubscriptionError(error: unknown): error is Forbi
   return error.additionalInfo?.errorCode === MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE;
 }
 
+/** Marks the config-gate refusal (tags, entitlements) in ForbiddenError.additionalInfo.reason; not a wire error code. */
+const MODEL_NOT_ACCESSIBLE_REASON = 'model_not_accessible';
+
+/** Whether an admission error is the model-configuration refusal (the model is not open to this caller). */
+export function isModelNotAccessibleError(error: unknown): error is ForbiddenError {
+  if (!(error instanceof ForbiddenError)) return false;
+  return error.additionalInfo?.reason === MODEL_NOT_ACCESSIBLE_REASON;
+}
+
 /** Whether an admission error is the organization model-policy refusal. */
 export function isOrgModelNotAllowedError(error: unknown): error is ForbiddenError {
   if (!(error instanceof ForbiddenError)) return false;
@@ -187,7 +196,9 @@ export function createModelAdmission({
       const needsEntitlements = !isAdmin && (config.allowedEntitlements?.length ?? 0) > 0;
       const keys = needsEntitlements ? await resolveEntitlements() : [];
       if (!isModelAccessible(config, user.tags || [], isAdmin, keys)) {
-        return new ForbiddenError(`Model "${modelId}" is not accessible and no fallback available`);
+        return new ForbiddenError(`Model "${modelId}" is not accessible and no fallback available`, {
+          reason: MODEL_NOT_ACCESSIBLE_REASON,
+        });
       }
     }
     if (await requiresPaidPlan(modelId, model)) {
