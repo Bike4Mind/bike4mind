@@ -3726,6 +3726,27 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return docs.map(d => d.id);
   }
 
+  async findLiveDataLakeMembersNotOwnedBy(scope: DataLakeMembershipScope, ownerUserId: string, limit: number) {
+    const filter = buildDataLakeMembershipQuery(scope, { deletedAt: null, userId: { $ne: ownerUserId } });
+    const [total, docs] = await Promise.all([
+      this.fabFileModel.countDocuments(filter),
+      this.fabFileModel.find(filter, { fileName: 1, userId: 1 }).sort({ _id: 1 }).limit(limit).lean(),
+    ]);
+    return {
+      total,
+      files: docs.map(d => ({ id: String(d._id), fileName: d.fileName ?? '', userId: String(d.userId) })),
+    };
+  }
+
+  async stampDataLakeTagOnPrefixOnlyMembers(scope: DataLakeMembershipScope, strength: number): Promise<number> {
+    const prefixOnly = buildDataLakePrefixOnlyMembershipFilter(scope);
+    if (!prefixOnly) return 0;
+    const result = await this.fabFileModel
+      .updateMany(prefixOnly, { $addToSet: { tags: { name: scope.datalakeTag, strength } } })
+      .setOptions({ includeDeleted: true, runValidators: true });
+    return result.modifiedCount;
+  }
+
   async findLiveMembersByDataLakeTag(scope: DataLakeMembershipScope): Promise<DataLakeLiveMember[]> {
     // `deletedAt: null` asserted explicitly rather than left to the soft-delete plugin's find hook,
     // matching softDeleteByDataLakeTag: a soft delete leaves the lake tags in place, so a tombstone

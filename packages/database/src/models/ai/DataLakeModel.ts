@@ -181,6 +181,8 @@ const DataLakeSchema = new mongoose.Schema(
     // field rather than sharing the lake-memory lease so the two LLM passes never block each other.
     // No index, same rationale as the leases above.
     modelInconsistencyRunAt: { type: Date },
+    // Lake-memory write fence lease (see IDataLake.lakeMemoryRehomeAt). Server-managed; no index.
+    lakeMemoryRehomeAt: { type: Date },
   },
   {
     timestamps: true,
@@ -1411,6 +1413,41 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     return res.modifiedCount === 1;
   }
 
+  async setPlatformRelease(
+    id: string,
+    released: boolean,
+    at: Date,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = released
+      ? await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', status: 'active', releasedAt: null },
+          { $set: { releasedAt: at, ...extra } },
+          { runValidators: true }
+        )
+      : await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', releasedAt: { $ne: null } },
+          { $set: { ...extra }, $unset: { releasedAt: 1 } },
+          { runValidators: true }
+        );
+    return res.modifiedCount === 1;
+  }
+
+  async setPlatformResearchBudget(
+    id: string,
+    usd: number | null,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = await this.dataLakeModel.updateOne(
+      { _id: id, ownerKind: 'platform' },
+      usd === null
+        ? { $set: { ...extra }, $unset: { researchBudgetMonthlyUsd: 1 } }
+        : { $set: { researchBudgetMonthlyUsd: usd, ...extra } },
+      { runValidators: true }
+    );
+    return res.modifiedCount === 1;
+  }
+
   async claimLakeMemoryExtraction(id: string, at: Date, staleBefore: Date): Promise<boolean> {
     // Guard in the FILTER, not a prior read: an unset/missing field OR a stamp older than staleBefore (a
     // crashed run's expired lease) is claimable. A concurrent claimer that already wrote a FRESH stamp
@@ -1463,6 +1500,46 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       { _id: id, modelInconsistencyRunAt: claimedAt },
       { $set: { modelInconsistencyRunAt: null } }
     );
+  }
+
+  async claimLakeMemoryRehome(id: string, at: Date, staleBefore: Date): Promise<boolean> {
+    const res = await this.dataLakeModel.updateOne(
+      {
+        _id: id,
+        $or: [
+          { lakeMemoryRehomeAt: null },
+          { lakeMemoryRehomeAt: { $exists: false } },
+          { lakeMemoryRehomeAt: { $lt: staleBefore } },
+        ],
+      },
+      { $set: { lakeMemoryRehomeAt: at } },
+      { runValidators: true }
+    );
+    return res.modifiedCount === 1;
+  }
+
+  async releaseLakeMemoryRehome(id: string, claimedAt: Date): Promise<void> {
+    await this.dataLakeModel.updateOne(
+      { _id: id, lakeMemoryRehomeAt: claimedAt },
+      { $set: { lakeMemoryRehomeAt: null } },
+      { runValidators: true }
+    );
+  }
+
+  async getLakeMemoryRehomeAt(id: string): Promise<Date | null> {
+    const doc = await this.dataLakeModel
+      .findById(id)
+      .select('lakeMemoryRehomeAt')
+      .lean<{ lakeMemoryRehomeAt?: Date | null } | null>();
+    return doc?.lakeMemoryRehomeAt ?? null;
+  }
+
+  async getLakeMemoryRehomeAtByTag(datalakeTag: string): Promise<Date | null> {
+    const doc = await this.dataLakeModel
+      .findOne({ datalakeTag })
+      .select('lakeMemoryRehomeAt')
+      .lean<{ lakeMemoryRehomeAt?: Date | null } | null>();
+    return doc?.lakeMemoryRehomeAt ?? null;
   }
 
   async setLakeMemoryProgressIfOwned(

@@ -25,7 +25,9 @@ export function useWizardIdentityPreview(enabled: boolean) {
   const recoverableLake = useDataLakeWizardStore(s => s.recoverableLake);
 
   const submitted = submittedTagPrefix(config.tagPrefix);
-  const reusedLake = canReuseRecoverableLake(recoverableLake, submitted, activeOrgId()) ? recoverableLake : null;
+  const reusedLake = canReuseRecoverableLake(recoverableLake, submitted, activeOrgId(), !!config.platformLake)
+    ? recoverableLake
+    : null;
   const isAutoPrefix = !!autoDerivedTagPrefix && config.tagPrefix === autoDerivedTagPrefix;
 
   const { debouncedValue, setValue } = useDebounceValue(submitted, 400);

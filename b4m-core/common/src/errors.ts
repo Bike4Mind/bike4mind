@@ -317,6 +317,21 @@ export class ConflictError extends HTTPError {
 }
 
 /**
+ * Thrown by a lake-memory writer while the lake's memory is being moved to a new owner. A 409 so a
+ * request route tells the caller to retry; a queue handler rethrows so the message is redelivered.
+ */
+export class LakeMemoryFencedError extends ConflictError {
+  constructor(additionalInfo?: Record<string, unknown>) {
+    super('Lake memory is being moved to a new owner; retry shortly', { retryable: true, ...additionalInfo });
+    this.name = 'LakeMemoryFencedError';
+  }
+}
+
+export function isLakeMemoryFencedError(err: unknown): err is LakeMemoryFencedError {
+  return err instanceof LakeMemoryFencedError || (err instanceof Error && err.name === 'LakeMemoryFencedError');
+}
+
+/**
  * Thrown by `BaseRepository.updateGuarded` when a version-guarded write matches no document because a
  * concurrent writer advanced the doc's `__v` since this caller read it - a lost optimistic-concurrency
  * race. Extends ConflictError so an uncaught one surfaces as a retryable 409 rather than a 500; a

@@ -532,6 +532,10 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
     return this.findSummaries({ ...PLATFORM_MCP_OWNER });
   }
 
+  async listPlatformByHost(urlHost: string): Promise<IMcpConnectionSummary[]> {
+    return this.findSummaries({ ...PLATFORM_MCP_OWNER, urlHost: urlHost.toLowerCase() });
+  }
+
   async listPlatformSlugs(): Promise<string[]> {
     return this.model.distinct('slug', { ...PLATFORM_MCP_OWNER });
   }

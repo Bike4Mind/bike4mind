@@ -13,7 +13,9 @@ vi.mock('./customMcpAccess', () => ({
   resolveCustomMcpContext: mocks.resolveCustomMcpContext,
   evaluateConnectionPolicy: mocks.evaluateConnectionPolicy,
 }));
-vi.mock('@bike4mind/database', () => ({ mcpConnectionRepository: { listForUser: mocks.listForUser } }));
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
+  mcpConnectionRepository: { listForUser: mocks.listForUser },
+}));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
   getMcpPresetHost: (id: string | undefined) => (id === 'acme-preset' ? 'mcp.acme.test' : undefined),

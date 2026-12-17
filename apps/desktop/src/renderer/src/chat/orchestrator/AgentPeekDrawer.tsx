@@ -264,6 +264,7 @@ export function ReplyBox({
   onSent,
   renderHistory,
   canSendQueuedNow = false,
+  stopTurn,
   skills,
 }: {
   agentId: string;
@@ -273,6 +274,8 @@ export function ReplyBox({
   onSent(): void;
   renderHistory?: (queuedMessages: ReactNode) => ReactNode;
   canSendQueuedNow?: boolean;
+  /** Opts the input into Escape stopping a running turn; omitted, Escape is left alone. */
+  stopTurn?: { streaming: boolean; stop(): void };
   /** Opts in to the `/` skill picker; without it `/` is an ordinary character. */
   skills?: SkillsController;
 }) {
@@ -299,8 +302,8 @@ export function ReplyBox({
   const restoreQueued = useCallback(
     (id: string, returned: NonNullable<ChatQueueEvent['returned']>) => {
       const message = returned.messages.find(entry => entry.id === id);
-      if (!message?.attachments?.length) return;
-      restore(message.attachments);
+      if (!message) return;
+      if (message.attachments?.length) restore(message.attachments);
       setText(current => [message.text, current].filter(Boolean).join('\n\n'));
       if (returned.detail) setError(returned.detail);
     },
@@ -319,20 +322,32 @@ export function ReplyBox({
         for (const message of event.returned.messages) earlyReturns.current.set(message.id, event.returned);
       }
       const id = queuedId.current;
-      if (id && !ids.has(id)) {
+      if (!showQueueInHistory && event.returned && !sendingRef.current) {
+        // The host hands back the whole batch, which may include drafts queued before this box
+        // mounted or a return that lands before the first queue read resolves. Reversed so the
+        // restored text keeps its original order.
+        const { returned } = event;
+        for (const message of [...returned.messages].reverse()) {
+          if (!ids.has(message.id)) restoreQueued(message.id, returned);
+        }
+        if (id && !ids.has(id)) queuedId.current = null;
+      } else if (id && !ids.has(id)) {
         queuedId.current = null;
         if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
       }
       setQueue(event.queued);
     });
-    if (showQueueInHistory) {
-      void hostChat.getQueuedMessages(agentId).then(
-        messages => {
-          if (active && latestQueue.current.version === 0 && !sendingRef.current) setQueue(messages);
-        },
-        () => undefined
-      );
-    }
+    void hostChat.getQueuedMessages(agentId).then(
+      messages => {
+        if (!active || latestQueue.current.version !== 0 || sendingRef.current) return;
+        setQueue(messages);
+        // A box mounted over an existing queue (Direct reopened mid-turn) must still own the newest
+        // entry, or a Stop that hands it back would be dropped.
+        const newest = messages.at(-1);
+        if (!showQueueInHistory && newest && !queuedId.current) queuedId.current = newest.id;
+      },
+      () => undefined
+    );
     return () => {
       active = false;
       unsubscribe();
@@ -377,8 +392,19 @@ export function ReplyBox({
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      const restored = new Set<string>();
+      if (!showQueueInHistory) {
+        // Direct restores the whole batch a return carried while Send was pending, once, in order.
+        for (const returned of new Set(earlyReturns.current.values())) {
+          for (const message of [...returned.messages].reverse()) {
+            if (restored.has(message.id) || latestQueue.current.ids.has(message.id)) continue;
+            restored.add(message.id);
+            restoreQueued(message.id, returned);
+          }
+        }
+      }
       for (const id of new Set([previousQueueId, acceptedQueueId])) {
-        if (!id) continue;
+        if (!id || restored.has(id)) continue;
         const returned = earlyReturns.current.get(id);
         if (returned) restoreQueued(id, returned);
       }
@@ -445,9 +471,13 @@ export function ReplyBox({
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
-      if (composerEscapeAction({ pickerOpen, streaming: false }) === 'dismiss-picker') {
+      const escape = composerEscapeAction({ pickerOpen, streaming: stopTurn?.streaming ?? false });
+      if (escape === 'dismiss-picker') {
         event.preventDefault();
         setDismissed(text);
+      } else if (escape === 'stop' && stopTurn) {
+        event.preventDefault();
+        stopTurn.stop();
       }
       return;
     }

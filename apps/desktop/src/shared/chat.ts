@@ -26,6 +26,7 @@ import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
 import type { LocalCopyReason } from './webLinkedChat';
+import { parseLocalModelId } from '@bike4mind/local-models/model-settings';
 
 export {
   localModelId,
@@ -1424,6 +1425,12 @@ export function localBackend(runtimeId: string): string {
   return `local-${runtimeId}`;
 }
 
+/** The engine a turn on `model` runs on, or undefined for a hosted model, whose engine is its catalog provider. */
+export function sessionEngineOf(model: string): string | undefined {
+  const runtimeId = parseLocalModelId(model)?.runtimeId;
+  return runtimeId ? localBackend(runtimeId) : undefined;
+}
+
 /**
  * Held by a device-local conversation with no model to pick. Malformed on purpose: `isLocalModel`
  * is true so it never goes hosted, `parseLocalModelId` is null so it names no model.
@@ -1826,7 +1833,7 @@ export interface ChatSessionOrigin {
 }
 
 interface ChatSessionMeta {
-  /** The runtime engine that runs this session. Nothing writes it yet, so debug info falls back to the model's provider. */
+  /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;
   workerSelection?: ModelSelection;

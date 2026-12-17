@@ -1,25 +1,14 @@
 ---
 title: Model Cards
-description: Archived model cards and system cards for the frontier models Bike4Mind builds on
+description: Notes on, and links to, the vendor model cards and system cards for models Bike4Mind supports
 sidebar_position: 1
+last_reviewed: 2026-12-16
 ---
 
-# Model Cards &amp; System Cards
+# Model Cards
 
-This section preserves the **model cards** and **system cards** for the frontier
-models that Bike4Mind builds on. We archive them here for two reasons:
-
-1. **Durability.** Model access changes — models get deprecated, suspended, or
-   pulled by vendors or regulators. The card outlives the model. Keeping a local
-   copy means our reasoning, citations, and narrative work stay anchored to the
-   document even when the live endpoint goes away.
-2. **Grounding.** When we write about what a model can and cannot do — its
-   safeguards, routing behavior, benchmark posture, alignment results — we want
-   to cite the primary source, not our memory of a launch-day blog post.
+This section collects notes on the model cards and system cards that model vendors publish, with links to the vendor's own copy. When you need to know what a model can and cannot do, cite the vendor's card rather than a summary.
 
 ## Available cards
 
-- [Claude Fable 5 &amp; Claude Mythos 5](./fable-5-mythos-5.md) — Anthropic's
-  Mythos-class frontier model, in its safeguarded (Fable) and less-constrained
-  (Mythos) configurations. Access suspended June 12, 2026 under a US
-  export-control directive; the system card remains published.
+- [Claude Fable 5 and Claude Mythos 5](https://www.anthropic.com/claude-fable-5-mythos-5-system-card) - Anthropic's system card for its Mythos-class model, which Anthropic releases as Claude Fable 5 (general release) and Claude Mythos 5 (the same model with safeguards lifted in some areas, for limited access). Bike4Mind's model catalog includes Claude Fable 5, as well as Claude Fable 5.1 and Claude Fable 5.2. Anthropic suspended access to both on June 12, 2026 and made them available again on July 1, 2026.

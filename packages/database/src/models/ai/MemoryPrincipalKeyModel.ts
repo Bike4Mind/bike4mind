@@ -154,6 +154,24 @@ class MemoryPrincipalKeyRepository extends BaseRepository<IMemoryPrincipalKey> {
   }
 
   /**
+   * Re-point a principal's key row (live or tombstone) to a new DEK owner. The DEK and the principal
+   * id are untouched. Idempotent; returns how many rows changed.
+   */
+  async reassignPrincipalOwner(
+    principalKind: IMemoryPrincipalKey['principalKind'],
+    principalId: string,
+    ownerUserId: string
+  ): Promise<number> {
+    if (!principalId) throw new Error('reassignPrincipalOwner requires a principalId');
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ownerUserId: { $ne: ownerUserId } },
+      { $set: { ownerUserId } },
+      { runValidators: true }
+    );
+    return res.modifiedCount ?? 0;
+  }
+
+  /**
    * The principal's key, or null once it has been destroyed (or never existed).
    *
    * A tombstone row reads back as null here for free: the row survives with `dek` unset, so the

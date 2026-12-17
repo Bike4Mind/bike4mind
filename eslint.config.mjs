@@ -503,6 +503,8 @@ export default defineConfig([
     'apps/android/app/src/main/assets/**',
     // electron-vite's build output; 'dist'/'build' above do not cover it.
     'apps/desktop/out/**',
+    // Vendored third-party script served to the Desktop artifact frame.
+    'apps/desktop/vendor/**',
     'packages/sdk/src/generated/**',
     'apps/client/next.config.js',
     'apps/client/next-i18next.config.js',
@@ -553,6 +555,27 @@ export default defineConfig([
         setTimeout: 'readonly',
         AbortSignal: 'readonly',
       },
+    },
+  },
+
+  {
+    // Inlined into the Desktop artifact frame and run there as classic scripts; the bundle's
+    // bootstrap supplies the names after the browser's own.
+    files: ['apps/desktop/src/main/chat/artifacts/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: {
+        window: 'readonly',
+        Event: 'readonly',
+        React: 'readonly',
+        useState: 'readonly',
+        useEffect: 'readonly',
+        require: 'readonly',
+        CHART_CONFIG: 'readonly',
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', { varsIgnorePattern: '^__DEFAULT_EXPORT__$', caughtErrorsIgnorePattern: '^_' }],
     },
   },
 

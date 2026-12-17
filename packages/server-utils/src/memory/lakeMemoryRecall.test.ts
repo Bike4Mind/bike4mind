@@ -144,6 +144,19 @@ describe('recallLakeMemoryForSession', () => {
       expect(recalled()).toEqual([{ datalakeTag: 'datalake:p', ownerUserId: PLATFORM_LAKES_SYSTEM_USER_ID }]);
     });
 
+    it('drops an unreleased platform lake even for a user the gate would admit', async () => {
+      findByDatalakeTag.mockResolvedValue({ ...platformLake, releasedAt: undefined });
+      findUser.mockResolvedValue({ id: 'u1', tags: ['researcher'], isAdmin: false });
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recallLakeMemoryMock).not.toHaveBeenCalled();
+    });
+
     it('never recalls ambiently, even for a reader', async () => {
       findUser.mockResolvedValue({ id: 'u1', tags: ['researcher'], isAdmin: false });
       await recallLakeMemoryForSession({

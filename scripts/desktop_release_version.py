@@ -142,6 +142,16 @@ def visible_commits(changes, shared):
             and note_relevant(sha, shared)]
 
 
+def note_subjects(visible):
+    """Subjects for What's new: Desktop-scoped, or changing apps/desktop itself.
+
+    A change that reaches Desktop only through shared code (a server feature in b4m-core) stays
+    in the Commits list but is not announced to Desktop users.
+    """
+    return [subject for sha, subject in visible
+            if re.match(r'[a-z]+\(desktop\)', subject) or note_relevant(sha, frozenset())]
+
+
 def release_notes(version, previous, repository, destination):
     shared = shared_note_inputs('HEAD')
     if previous:
@@ -155,7 +165,7 @@ def release_notes(version, previous, repository, destination):
     lines = [f'# Desktop {version}', '', f'Version selection: {reason}.', '']
     visible = visible_commits(changes, shared)
     # PR labels are not looked up yet; user_entry accepts them for a future `release-note: skip`.
-    entries = version_notes(version, '', [subject for _, subject in visible])['entries']
+    entries = version_notes(version, '', note_subjects(visible))['entries']
     lines.extend(["## What's new", '', notes_markdown(entries) or 'No user-facing changes in this version.', ''])
     if visible:
         lines.extend(['<details><summary>Commits</summary>', ''])
@@ -293,12 +303,12 @@ def current_history(version, previous, releases):
         shared = shared_note_inputs(sha)
         if previous_sha:
             shared |= shared_note_inputs(previous_sha)
-        return [subject for _, subject in visible_commits(release_changes(previous_sha, sha), shared)]
+        return note_subjects(visible_commits(release_changes(previous_sha, sha), shared))
 
     shared = shared_note_inputs('HEAD')
     if previous:
         shared |= shared_note_inputs(previous)
-    current = [subject for _, subject in visible_commits(release_changes(previous, 'HEAD'), shared)]
+    current = note_subjects(visible_commits(release_changes(previous, 'HEAD'), shared))
     return release_history(version, git('show', '-s', '--format=%cs', 'HEAD'), current, releases,
                            subjects_between, lambda sha: git('show', '-s', '--format=%cs', sha))
 
