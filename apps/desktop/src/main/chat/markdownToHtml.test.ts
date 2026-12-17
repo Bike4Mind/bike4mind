@@ -48,4 +48,11 @@ describe('markdownToHtml', () => {
     const loose = await markdownToHtml('- a\n\n- b\n', 't');
     expect(loose).toContain('<li><p>a</p></li>');
   });
+
+  it('turns a single newline in prose into a line break, as the chat shows it', async () => {
+    const html = await markdownToHtml('Line 1\nLine 2\nLine 3', 't');
+    expect(html).toContain('Line 1<br>');
+    expect(html).toContain('Line 2<br>');
+    expect(html).toContain('Line 3');
+  });
 });
