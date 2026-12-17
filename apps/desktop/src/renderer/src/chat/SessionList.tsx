@@ -1572,6 +1572,8 @@ export function SessionList({
   const sidebarRoot = useRef<HTMLDivElement>(null);
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<BulkDeleteSession[] | null>(null);
   const [bulkDeleteHidden, setBulkDeleteHidden] = useState(0);
+  // After a failed bulk delete the retry keeps worktrees by default, as the single delete does.
+  const [bulkDeleteKeepWorktree, setBulkDeleteKeepWorktree] = useState(false);
   const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
@@ -1755,11 +1757,23 @@ export function SessionList({
       'delete',
       web ? 'remove' : 'delete',
       requests.map(request => request.id),
-      () => onDeleteMany(requests)
+      async () => {
+        try {
+          const failed = await onDeleteMany(requests);
+          setBulkDeleteKeepWorktree(failed.length > 0);
+          return failed;
+        } catch (cause: unknown) {
+          setBulkDeleteKeepWorktree(true);
+          throw cause;
+        }
+      }
     );
   };
 
-  const requestBatchSection = () => setNameRequest({ kind: 'create', sessionIds: movableIds });
+  const requestBatchSection = () => {
+    if (batchRunning.current) return;
+    setNameRequest({ kind: 'create', sessionIds: movableIds });
+  };
 
   // Read inside the key handler so the listener is bound once rather than rebuilt on every
   // keystroke in the search box, which re-orders this list. The row actions read it for the
@@ -2006,6 +2020,13 @@ export function SessionList({
   );
 
   const draggingSectionId = draggedSession ? sectionOf(userSections, draggedSession) : undefined;
+  // A selected row carries the whole selection, so targets follow the selection, not the row's own section.
+  const batchDrag = !!draggedSession && selection.has(draggedSession) && selection.size > 1;
+  const sectionTakesDrag = (sectionId: string) =>
+    batchDrag ? movableIds.some(id => sectionOf(userSections, id) !== sectionId) : sectionId !== draggingSectionId;
+  const listTakesDrag = batchDrag
+    ? movableIds.some(id => sectionOf(userSections, id) !== undefined)
+    : !!draggingSectionId;
 
   // dragover rather than dragenter, which flickers across a section's children. Stopped here so
   // the list around the section never sees it.
@@ -2013,7 +2034,7 @@ export function SessionList({
     if (!draggedSession || !event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
     event.preventDefault();
     event.stopPropagation();
-    event.dataTransfer.dropEffect = sectionId === draggingSectionId ? 'none' : 'move';
+    event.dataTransfer.dropEffect = sectionTakesDrag(sectionId) ? 'move' : 'none';
     if (dropTarget?.kind !== 'section' || dropTarget.sectionId !== sectionId) {
       setDropTarget({ kind: 'section', sectionId });
     }
@@ -2033,7 +2054,7 @@ export function SessionList({
   // section has nowhere new to go there, so it is not offered as a target at all.
   const dragOverList = (event: DragEvent<HTMLElement>) => {
     if (!event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
-    if (!draggingSectionId) {
+    if (!listTakesDrag) {
       // Not prevented, so the list is no target; a section lit up on the way here still goes dark.
       event.dataTransfer.dropEffect = 'none';
       if (dropTarget !== null) setDropTarget(null);
@@ -2537,6 +2558,7 @@ export function SessionList({
         <BulkDeleteDialog
           sessions={bulkDeleteTargets}
           hiddenCount={bulkDeleteHidden}
+          defaultRemoveWorktree={!bulkDeleteKeepWorktree}
           onConfirm={requests => {
             deleteConfirmed(bulkDeleteTargets, requests);
             setBulkDeleteTargets(null);

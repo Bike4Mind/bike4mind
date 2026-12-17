@@ -448,6 +448,90 @@ describe('SessionList multi-select', () => {
     expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s1', 's2'], null);
   });
 
+  it('offers the list as a drop target for a selected row in no section when other selected rows are in one', async () => {
+    const moveMany = vi.fn<(ids: readonly string[], sectionId: string | null) => Promise<string[]>>(async () => []);
+    await mount(SESSIONS, null, {
+      userSections: { sections: [{ id: 'w', name: 'Work' }], assignments: { s2: 'w' } },
+      sectionActions: {
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany,
+        createWith: async () => [],
+      },
+    });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    const data = new Map<string, string>();
+    const transfer = {
+      dropEffect: 'none',
+      effectAllowed: 'all',
+      get types() {
+        return [...data.keys()];
+      },
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      setDragImage: () => {},
+    };
+    const fire = (node: HTMLElement, type: string) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      act(() => {
+        node.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    fire(row('s1'), 'dragstart');
+    await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    expect(fire(row('s3'), 'dragover')).toBe(true);
+    fire(row('s3'), 'drop');
+    await settle();
+    expect(moveMany).toHaveBeenCalledExactlyOnceWith(['s2'], null);
+  });
+
+  it('ignores New section from the row menu while a batch is still running', async () => {
+    let finish: (failed: string[]) => void = () => {};
+    const onArchiveMany = vi.fn(() => new Promise<string[]>(resolve => (finish = resolve)));
+    await mount(SESSIONS, null, { onArchiveMany, userSections: { sections: [], assignments: {} } });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => query('sidebar-selection-archive-btn')?.click());
+    await settle();
+    await openRowMenu('s2');
+    act(() => query('chat-bulk-move-btn')?.click());
+    await settle();
+    act(() => query('chat-move-new-section-btn')?.click());
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => finish([]));
+  });
+
+  it('keeps worktrees by default when retrying a bulk delete that failed', async () => {
+    const inspectWorktreeRemoval = vi.fn(async () => ({
+      path: '/repo/wt',
+      branch: 'b4m/x',
+      safe: true,
+      removable: true,
+      reason: null,
+    }));
+    Object.assign(window.b4m, { chat: { inspectWorktreeRemoval } });
+    onDeleteMany = vi.fn(async () => ['s1']);
+    const code = SESSIONS.map(session => ({ ...session, mode: 'code', directory: '/repo' }) as ChatSessionSummary);
+    await mount(code, null, { mode: 'code' });
+    await clickRow('s1', PRIMARY);
+    await clickRow('s2', PRIMARY);
+    act(() => query('sidebar-selection-delete-btn')?.click());
+    await settle();
+    expect(query('bulk-delete-worktree-checkbox-s1')?.querySelector('input')?.checked).toBe(true);
+    act(() => query('bulk-delete-confirm-btn')?.click());
+    await settle();
+    expect(selectedIds()).toEqual(['s1']);
+    act(() => query('sidebar-selection-delete-btn')?.click());
+    await settle();
+    expect(query('bulk-delete-worktree-checkbox-s1')?.querySelector('input')?.checked).toBe(false);
+  });
+
   it('ignores the row menu and a drop while a batch is still running', async () => {
     let finish: (failed: string[]) => void = () => {};
     const onArchiveMany = vi.fn(() => new Promise<string[]>(resolve => (finish = resolve)));
