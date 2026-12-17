@@ -199,6 +199,18 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
     setSession(next);
   }, []);
 
+  /** Only a Chat draft can be temporary; a Code draft keeps what it has. */
+  const setTemporary = useCallback((temporary: boolean) => {
+    const draft = current.current;
+    if (!draft || sending.current || draft.mode !== 'chat') return;
+    const { temporary: _was, ...withoutTemporary } = draft;
+    // Main refuses history for a temporary chat, so a choice made before turning it on is dropped.
+    const { historyEnabled: _history, ...withoutHistory } = withoutTemporary;
+    const next: ChatSession = temporary ? { ...withoutHistory, temporary: true } : withoutTemporary;
+    current.current = next;
+    setSession(next);
+  }, []);
+
   const chooseDirectory = useCallback(
     async (directory: string) => {
       const before = current.current;
@@ -288,6 +300,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
               })
             : await window.b4m.chat.createSession({
                 ...section,
+                ...(draft.temporary ? { temporary: true } : {}),
                 ...(hostId === LOCAL_HOST_ID && draftCanStartOnWeb(draft)
                   ? { web: { model: draft.model, prompt: text, attachments: attachments.length } }
                   : {}),
@@ -447,5 +460,5 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
       },
     };
   };
-  return { session, start, discard, wrap, busy, patch, share };
+  return { session, start, discard, wrap, busy, patch, share, setTemporary };
 }
