@@ -107,7 +107,7 @@ import {
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
-import { gitRemoteUrlsFor } from './sandboxRemotes';
+import { githubUrlsRewritten, gitRemoteUrlsFor } from './sandboxRemotes';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -868,6 +868,8 @@ export async function shellApproval(
       process.platform,
       remoteConfig
     ) &&
+    // The call's rewrite to the app's git server must be the one git applies (design 4.11).
+    !(gitGrantFetches(scan) && (await githubUrlsRewritten(scan))) &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const githubLogin =
@@ -1728,7 +1730,7 @@ async function runProxied(
     route.github
       ? { github: true, writable: context.roots }
       : route.read
-        ? { grant: 'read', git: route.readGit === true, writable: context.roots }
+        ? { grant: 'read', ...(route.readGit ? { git: true as const } : {}), writable: context.roots }
         : {}
   );
   if (!call) {

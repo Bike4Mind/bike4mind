@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gitRemoteUrlsFor } from './sandboxRemotes';
+import { githubUrlsRewritten, gitRemoteUrlsFor } from './sandboxRemotes';
 import { githubLoginUse, namedGitRemote, networkNeed, proxyDeferral } from './sandboxRouting';
 import { scanShell } from './shellScan';
 
@@ -132,6 +132,24 @@ describe('git remote names resolved for the proxy route', () => {
       need: 'proxyable',
       login: 'required',
     });
+  });
+
+  it('tells when a folder git runs in rewrites github.com URLs', async () => {
+    const rewritten = async (command: string, cwd: string) => {
+      const scan = await scanShell(command, cwd, [root]);
+      if (!scan) throw new Error('scan failed');
+      return githubUrlsRewritten(scan);
+    };
+    expect(await rewritten('git fetch origin', join(root, 'tossh'))).toBe(true);
+    expect(await rewritten('git fetch origin', join(root, 'rewritten'))).toBe(true);
+    expect(await rewritten('git fetch origin && git log', app())).toBe(false);
+  });
+
+  it('still resolves a remote after a gh read or jq', async () => {
+    for (const command of ['gh pr view 1 && git fetch origin', 'gh pr view 1 | jq .title && git fetch']) {
+      expect((await classify(command, app())).need, command).toBe('proxyable');
+    }
+    expect((await classify('gh repo set-default x/y && git fetch', app())).need).toBe('not-proxyable');
   });
 
   it('resolves an implied remote only when nothing earlier could change the branch', async () => {

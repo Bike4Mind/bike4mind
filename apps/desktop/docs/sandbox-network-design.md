@@ -560,7 +560,11 @@ without the login in its environment. The app attaches the login to each request
   `accept-encoding`, `content-type`, `content-encoding`, `content-length`, `git-protocol`,
   `user-agent`); bodies stream both ways, request bodies capped at 64 MiB; a connection idle for
   60 s is cut. Redirects go back to git unfollowed, so a renamed private repository fails and
-  falls back. Nothing goes out when the call's allowlist lacks `github.com`.
+  falls back. Nothing goes out when the call's allowlist lacks `github.com`. git applies one
+  `insteadOf` rule per URL and prefers the user's own config on a tie, so a call whose repository
+  config has an `insteadOf` rule naming github.com (or whose config cannot be read) gets no grant
+  and keeps its other route. The server cuts its requests to github.com when the call ends. A gh
+  read or `jq` before the fetch does not stop its remote from being resolved (4.5).
 - **Logging:** each `api.github.com` request, and each request through the git server (host
   `github.com`, shape `/{owner}/{repo}/info/refs` and the like), is a `socket` entry in the connection log, and the
   proxy-run line carries `github`: the grant and, per request, the method, a shape (a REST path with
