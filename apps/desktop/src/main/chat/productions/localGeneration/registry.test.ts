@@ -10,8 +10,8 @@ const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): L
 });
 
 describe('local generator registry', () => {
-  it('ships no generators of its own yet', () => {
-    expect(localGenerators).toEqual([]);
+  it('ships the local music and sound effect generators', () => {
+    expect(localGenerators.map(generator => generator.step).sort()).toEqual(['music', 'soundEffects']);
   });
 
   it('picks the first generator for the step whose probe is available', async () => {
