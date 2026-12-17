@@ -21,14 +21,17 @@ window.matchMedia ??= ((query: string) => ({
 
 // jsdom does no layout, so each display block reports the widths set here.
 const widths = { scroll: 0, client: 0 };
-const resizeCallbacks: (() => void)[] = [];
+type FakeObserver = { callback: () => void; observing: boolean; disconnected: boolean };
+const observers: FakeObserver[] = [];
+const live = () => observers.filter(o => o.observing && !o.disconnected);
+const resize = () => act(() => live().forEach(o => o.callback()));
 let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
   widths.scroll = 0;
   widths.client = 0;
-  resizeCallbacks.length = 0;
+  observers.length = 0;
   vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('katex-display') ? widths.scroll : 0;
   });
@@ -38,11 +41,17 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
+      private readonly state: FakeObserver;
       constructor(callback: () => void) {
-        resizeCallbacks.push(callback);
+        this.state = { callback, observing: false, disconnected: false };
+        observers.push(this.state);
       }
-      observe() {}
-      disconnect() {}
+      observe() {
+        this.state.observing = true;
+      }
+      disconnect() {
+        this.state.disconnected = true;
+      }
     }
   );
   container = document.createElement('div');
@@ -78,8 +87,18 @@ describe('ReplyMarkdown math overflow', () => {
     expect(displayBlock()?.getAttribute('tabindex')).toBe('0');
 
     widths.client = 1000;
-    act(() => resizeCallbacks.forEach(callback => callback()));
+    resize();
     expect(displayBlock()?.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('keeps one live observer across streamed updates and none after unmount', () => {
+    render(WIDE.slice(0, -2), true);
+    render(WIDE, true);
+    render(WIDE);
+    expect(live()).toHaveLength(1);
+    act(() => root.unmount());
+    expect(live()).toHaveLength(0);
+    root = createRoot(container);
   });
 
   it('leaves a display block that fits out of the tab order', () => {
