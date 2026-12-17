@@ -197,6 +197,8 @@ and Approve for me, and runs in Full access. No new prompt kind is added.
   - As built in step 5: github.com only, for a remote the command names as `git@github.com:` or
     `ssh://git@github.com/`. Other spellings (another user, a port, `github.com:o/r`) and a remote
     named only by its config name (`git fetch origin`) keep routing outside.
+  - A read-grant call's `git fetch` and `git ls-remote` of the project's GitHub repositories go to
+    the call's loopback git server instead, which attaches the login in the app (4.11).
 - **Agent-socket route (later, separate step, only if the rewrite cannot cover a real case):**
   - `ssh` would run with a `ProxyCommand` that makes a `CONNECT host:22` to the proxy, with port 22
     allowed only for listed git hosts. macOS `/usr/bin/nc` cannot send `Proxy-Authorization`, so
@@ -481,9 +483,9 @@ without the login in its environment. The app attaches the login to each request
 - **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
   `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. Every process in the call
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
-  a pure read with no writes; a script that fits a small grammar (`readGrantScript`): simple
-  commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with
-  `cd`, `gh` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  a pure read with no writes, but for the git fetches below; a script that fits a small grammar
+  (`readGrantScript`): simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a
+  newline, each starting with `cd`, `gh`, `git` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
   redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
   bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
   glob or `~` inside double quotes either; as many commands read by the grammar, not
@@ -494,7 +496,7 @@ without the login in its environment. The app attaches the login to each request
   `gh api` REST reads), parsed once (`parseGhRead`) with only the options listed for it and
   none repeated; `gh api` takes no method option and exactly one endpoint, `repos/{owner}/{repo}`
   or below; `gh repo view` takes at most one repository, `[github.com/]OWNER/REPO` or its https
-  URL; at least one gh command; no assignment, function or alias that changes lookup; no
+  URL; at least one gh command or git fetch; no assignment, function or alias that changes lookup; no
   `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
   session-code check that failed, as for the login route; and every repository the call names
   (`-R`, `--repo`, a github.com URL, the `gh api` endpoint, the `gh repo view` repository) in
@@ -509,6 +511,12 @@ without the login in its environment. The app attaches the login to each request
   call runs with `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, so gh sends
   no telemetry or update check, and with `BASH_ENV`, `GH_FORCE_TTY`, `GH_PAGER`, `PAGER`,
   `GH_BROWSER`, `BROWSER` and `GH_REPO` set empty over the user's environment.
+  A git command is a git report (`readOnlyGit`: `log`, `show`, `diff`, `status` and the like), or
+  `git fetch` or `git ls-remote` (`gitGrantPart`) with no option that sets config, points git
+  elsewhere or names a program, naming a plain remote name or none, whose URLs (resolved as in
+  4.6, in the folder the part runs in) are all github.com repositories in scope. `clone`, `pull`,
+  `push` and `submodule` keep their route unchanged. A fetch writes the repository's refs and
+  objects, which the sandbox lets it; its config and hooks stay protected.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
   starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
   extend it, and a chat dropped from the app's cache keeps an empty scope rather than a new read.
@@ -536,13 +544,31 @@ without the login in its environment. The app attaches the login to each request
     never followed.
   - A request to another host is tunnelled through the proxy as the call, so the allowlist and log
     of 4.3 and 4.8 apply, and it never carries the login.
-- **Logging:** each `api.github.com` request is a `socket` entry in the connection log, and the
+- **git fetch through the app** (`githubGit.ts`): a `read` call with a git fetch also gets a
+  loopback HTTP server of its own on `127.0.0.1`, on a random port, that closes when the call
+  ends. Any local process can reach a loopback port, so every request must start with a random
+  per-call path prefix, compared in constant time; a request without it is refused and nothing is
+  sent. The call's command-scope git config rewrites `https://github.com/`, `git@github.com:` and
+  `ssh://git@github.com/` to `http://127.0.0.1:<port>/<prefix>/`, sets an empty `http.proxy` for
+  that address, drops credential helpers for github.com and the server, and sets
+  `GIT_TERMINAL_PROMPT=0`, so git never asks the keychain or a prompt. The login is never in the
+  call's environment, config or files. Per request (`classifyGitHubGitRequest`), only
+  `GET /{owner}/{repo}[.git]/info/refs?service=git-upload-pack` and
+  `POST /{owner}/{repo}[.git]/git-upload-pack` for a repository in scope get the login, as
+  `Authorization: Basic` with `x-access-token`; receive-pack, LFS and every other path go out
+  without it. Requests go to `github.com:443` over TLS with a listed set of headers (`accept`,
+  `accept-encoding`, `content-type`, `content-encoding`, `content-length`, `git-protocol`,
+  `user-agent`); bodies stream both ways, request bodies capped at 64 MiB; a connection idle for
+  60 s is cut. Redirects go back to git unfollowed, so a renamed private repository fails and
+  falls back. Nothing goes out when the call's allowlist lacks `github.com`.
+- **Logging:** each `api.github.com` request, and each request through the git server (host
+  `github.com`, shape `/{owner}/{repo}/info/refs` and the like), is a `socket` entry in the connection log, and the
   proxy-run line carries `github`: the grant and, per request, the method, a shape (a REST path with
   no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
 - **Fallback:** a request that went out without the login and failed (any status outside 2xx but
   304) makes the run fall back
-  (`login-withheld`). The call runs again outside, as 4.9; a granted call never writes here, since the
-  grant requires a read-only script. Running again outside is sound only while the scan reads
+  (`login-withheld`). The call runs again outside, as 4.9; a granted call never writes here but
+  for a git fetch, which only updates the same refs when it runs again. Running again outside is sound only while the scan reads
   every part of a read-grant call; a change that lets unread code take this route must stop the
   automatic re-run.
 - **What gh sends:** recorded with gh 2.103.3 for the fitted reads above: REST `GET` under
