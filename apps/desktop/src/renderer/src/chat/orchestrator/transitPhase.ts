@@ -15,13 +15,13 @@ export const TRANSIT_STOP_LABEL: Record<TransitStop, string> = {
   done: 'Done',
 };
 
-// Activity text is "<tool> <detail>" (activityLabel), or a phase label such as "Thinking".
-const SHELL_TOOL = /^bash/;
-// Matched only against a shell command, never a file path: "file_edit check.ts" is editing, not verifying.
+// Activity text is activityLabel's present tense ("Running pnpm test", "Editing a.ts"), or a phase label.
+const SHELL_ACTIVITY = /^(running|starting in the background:)\s+(.*)$/i;
+// Matched only against a shell command, never a file path: "Editing check.ts" is editing, not verifying.
 const VERIFY_COMMAND = /\b(test|tests|vitest|jest|lint|typecheck|tsc|check|verify)\b/i;
 const PLANNING = /^(thinking|planning)\b/i;
 const WORKING =
-  /^(file_edit|file_write|file_read|bash|glob_files|grep_search|web_fetch|web_search|session_|preparing|writing a reply)/i;
+  /^(editing|writing|reading|running|searching|patching|exploring|starting in the background|preparing|recalling|saving|sending|messaging|listing|checking background output)\b/i;
 
 /**
  * The stop an agent belongs at, from its state and the one-line activity the snapshot carries (the
@@ -42,8 +42,8 @@ export function transitPhase(state: AgentState, activity?: string): TransitPhase
       return 'waiting';
     case 'working': {
       const text = activity?.trim() ?? '';
-      const [tool = '', ...rest] = text.split(/\s+/);
-      if (SHELL_TOOL.test(tool) && VERIFY_COMMAND.test(rest.join(' '))) return 'reviewing';
+      const shell = SHELL_ACTIVITY.exec(text);
+      if (shell && VERIFY_COMMAND.test(shell[2])) return 'reviewing';
       if (PLANNING.test(text)) return 'planning';
       if (WORKING.test(text)) return 'working';
       return 'waiting';

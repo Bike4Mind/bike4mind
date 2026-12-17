@@ -186,11 +186,17 @@ describe('needsYou', () => {
           content: '',
           createdAt: at,
           toolCalls: [
-            { id: 'c1', name: 'bash', input: { command: 'pnpm test' }, status: 'awaiting-approval', approvalId: 'ap1' },
+            {
+              id: 'c1',
+              name: 'bash_execute',
+              input: { command: 'pnpm test' },
+              status: 'awaiting-approval',
+              approvalId: 'ap1',
+            },
           ],
         },
       ] as ChatMessage[];
-      expect(needsYouBody(messages)).toBe('bash pnpm test');
+      expect(needsYouBody(messages)).toBe('Run pnpm test');
     });
 
     it('says it is waiting when there is no parked call to describe', () => {

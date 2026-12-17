@@ -1,5 +1,6 @@
 import { SESSION_SETUP_LABEL } from '@shared/chat';
 import { activityLabel } from '@shared/agentActivity';
+import { requestText } from '@shared/toolPhrases';
 import type { AgentView } from './roster';
 
 export { activityLabel, foldActivity, toolKind, type AgentActivity, type ToolKind } from '@shared/agentActivity';
@@ -13,6 +14,6 @@ export function agentNowText(
   if (agent.state === 'working' && agent.activity) return activityLabel(agent.activity);
   // A call parked at the approval gate is still the agent's current tool.
   if (agent.state === 'needs-you' && agent.activity?.kind === 'tool')
-    return `Waiting for approval: ${activityLabel(agent.activity)}`;
+    return `Waiting for approval to ${requestText(agent.activity.tool, agent.activity.detail)}`;
   return agent.lastSnippet || undefined;
 }

@@ -4,6 +4,9 @@
  */
 import type { ChatStreamEvent } from './chat';
 import { describeToolInput } from './toolDetail';
+import { activityPhrase, CHECKING_BACKGROUND_OUTPUT, preparingPhrase } from './toolPhrases';
+
+export { CHECKING_BACKGROUND_OUTPUT };
 
 /** What a running agent is doing right now, as far as its stream shows. Status only, never stored. */
 export type AgentActivity =
@@ -85,11 +88,9 @@ const PHASE_LABEL = {
   responding: 'Writing a reply',
 } as const;
 
-export const CHECKING_BACKGROUND_OUTPUT = 'Checking background output';
-
 export function activityLabel(activity: AgentActivity): string {
   if (activity.tool === 'bash_output') return CHECKING_BACKGROUND_OUTPUT;
-  if (activity.kind === 'tool') return `${activity.tool} ${activity.detail}`.trim();
-  if (activity.phase === 'writing-tool') return `Preparing ${activity.tool ?? 'a tool'}`;
+  if (activity.kind === 'tool') return activityPhrase(activity.tool, activity.detail);
+  if (activity.phase === 'writing-tool') return preparingPhrase(activity.tool);
   return PHASE_LABEL[activity.phase];
 }

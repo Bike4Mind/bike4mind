@@ -4,6 +4,7 @@ import type { ChatMessage, ChatSessionStatus, ChatSessionStatusEvent, ChatSessio
 import { descendantsOf } from './spawnTree';
 import { personasUnder } from './stagePersonas';
 import { describeToolInput } from './toolDetail';
+import { requestPhrase } from './toolPhrases';
 
 /*
  * The needs-you rules, shared by the renderer (which announces while a window is open) and main
@@ -153,5 +154,5 @@ export function needsYouTitle(sessions: readonly ChatSessionSummary[], sessionId
 export function needsYouBody(messages: readonly ChatMessage[]): string {
   const call = pendingCallsIn(messages).at(-1);
   if (!call) return 'Waiting for your answer';
-  return `${call.name} ${describeToolInput(call)}`.trim();
+  return requestPhrase(call.name, describeToolInput(call));
 }
