@@ -2,8 +2,9 @@ import type { ChatToolCall } from '@shared/chat';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME } from '@shared/questions';
+import { isDesktopWideShellRule } from '@shared/permissions';
 import type { ApprovalPendingDecision, PendingDecision, PendingDecisionKind } from '@shared/pendingDecisions';
-import { chatAllowLabel } from '../../approvalModes';
+import { chatAllowLabel, defaultsToChatApproval } from '../../approvalModes';
 import { summarizeInput } from '../../toolRows';
 
 /*
@@ -56,6 +57,7 @@ export interface CommandApproval {
   text: string;
   /** Allow in this chat is offered (the card would offer it too). */
   allowInChat: boolean;
+  chatByDefault: boolean;
   /** What that option is called; an always-ask card says it covers the exact call only. */
   allowLabel: string;
   /** What "Allow in this chat" covers, as the card's scope line says it. */
@@ -95,6 +97,7 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
     hasDiff ||
     call.approvalChoice !== undefined ||
     call.approvalIrreversible === true ||
+    call.approvalRules?.some(isDesktopWideShellRule) === true ||
     (call.approvalParts?.length ?? 0) > 0 ||
     // Cards with a form of their own rather than a yes or no.
     call.name === ASK_USER_TOOL_NAME ||
@@ -110,6 +113,7 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
     description: descriptionLine(call.approvalDescription),
     text,
     allowInChat,
+    chatByDefault: defaultsToChatApproval(call),
     allowLabel: chatAllowLabel(call),
     scope: allowInChat ? call.approvalAlways : undefined,
     moreInDetails:
@@ -117,7 +121,8 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
   };
 }
 
-export type DialogueKeyAction = 'once' | 'chat' | 'deny' | 'open' | 'expand' | 'next' | 'previous' | 'minimize';
+export type DialogueKeyAction =
+  'approve' | 'once' | 'chat' | 'deny' | 'open' | 'expand' | 'next' | 'previous' | 'minimize';
 
 /** What a key does in the box, or undefined. Modified keys are left to the app (Cmd+C must still copy). */
 export function dialogueKeyAction(event: {
@@ -134,6 +139,8 @@ export function dialogueKeyAction(event: {
   if (event.key === 'Escape') return 'minimize';
   switch (event.key.toLowerCase()) {
     case 'a':
+      return 'approve';
+    case '1':
       return 'once';
     case 'c':
       return 'chat';
