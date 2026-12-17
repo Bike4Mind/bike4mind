@@ -11,6 +11,7 @@ const themed = createThemedMount();
 afterEach(() => {
   themed.unmount();
   onChange.mockReset();
+  window.localStorage.clear();
 });
 
 const models = [
@@ -178,6 +179,33 @@ describe('OrchestratePill', () => {
     await act(async () => el('orchestrate-budget-start-btn').click());
 
     expect(onChange).toHaveBeenCalledWith(true, 2500);
+  });
+
+  it('remembers the skip preference after starting and skips the budget prompt on a later launch', async () => {
+    await themed.render(<OrchestratePill on={false} onChange={onChange} />);
+    act(() => el('composer-orchestrate-toggle').click());
+    act(() => el('orchestrate-budget-skip-prompt').click());
+    await act(async () => el('orchestrate-budget-start-btn').click());
+    expect(onChange).toHaveBeenCalledOnce();
+
+    themed.unmount();
+    await themed.render(<OrchestratePill on={false} onChange={onChange} />);
+    act(() => el('composer-orchestrate-toggle').click());
+    expect(query('orchestrate-budget-dialog')).toBeNull();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith(true, undefined);
+  });
+
+  it('discards the checkbox choice when the budget prompt is cancelled', async () => {
+    await themed.render(<OrchestratePill on={false} onChange={onChange} />);
+    const toggle = el('composer-orchestrate-toggle');
+    act(() => toggle.click());
+    act(() => el('orchestrate-budget-skip-prompt').click());
+    act(() => el('orchestrate-budget-cancel-btn').click());
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => toggle.click());
+    expect((el('orchestrate-budget-skip-prompt') as HTMLInputElement).checked).toBe(false);
   });
 
   it('shows the budget in the tooltip while on', async () => {

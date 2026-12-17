@@ -8,6 +8,7 @@ import type { RootPolicy } from '@shared/orchestration';
 import { AgentsIcon } from '../icons';
 import { OrchestrationSummary, hasUnavailableModel } from '../OrchestrationSummary';
 import { OrchestrateBudgetDialog } from './OrchestrateBudgetDialog';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestratorPrefs';
 
 const ON_LABEL = 'Orchestrate on: new work is split across agents';
 
@@ -16,8 +17,7 @@ const ON_LABEL = 'Orchestrate on: new work is split across agents';
  * work across agents. Lives in the composer beside the approval mode because, like it, the choice
  * shapes the next turn; which surface the header shows is a separate, view-only switch.
  * Icon-only so the footer stays one quiet row; the tint alone carries the state, and the tooltip
- * carries the run policy (planner and worker models) once one exists. Turning it on first asks for
- * the run's credit budget; turning it off is immediate.
+ * carries the run policy (planner and worker models) once one exists.
  */
 export function OrchestratePill({
   on,
@@ -71,7 +71,11 @@ export function OrchestratePill({
           variant={on ? 'soft' : 'plain'}
           color={on ? 'primary' : 'neutral'}
           disabled={disabled}
-          onClick={() => (on ? onChange(false) : setAsking(true))}
+          onClick={() => {
+            if (on) onChange(false);
+            else if (readSkipBudgetPrompt()) onChange(true, undefined);
+            else setAsking(true);
+          }}
           data-testid="composer-orchestrate-toggle"
           sx={{ flexShrink: 0, borderRadius: 'xl', position: 'relative', ...(!on && { color: 'text.tertiary' }) }}
         >
@@ -97,7 +101,8 @@ export function OrchestratePill({
       <OrchestrateBudgetDialog
         open={asking}
         onCancel={() => setAsking(false)}
-        onStart={budgetCredits => {
+        onStart={(budgetCredits, skipPrompt) => {
+          if (skipPrompt) writeSkipBudgetPrompt();
           setAsking(false);
           onChange(true, budgetCredits);
         }}

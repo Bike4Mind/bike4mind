@@ -231,6 +231,7 @@ describe('presenter', () => {
   };
 
   const FULL_PARENT: { [K in keyof Required<ParentView>]: ParentView[K] } = {
+    title: `${SECRET} parent title`,
     status: 'needs-action',
     activity: { kind: 'tool', tool: 'bash', detail: `${SECRET} root command` },
   };

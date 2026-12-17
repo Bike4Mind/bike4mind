@@ -268,6 +268,17 @@ describe('TavernView', () => {
     expect(text.endsWith('\u2026')).toBe(true);
   });
 
+  it('shows session titles and three loading dots while the avatars wait on the model', async () => {
+    const activity = { kind: 'phase', phase: 'waiting' } as const;
+    const title = 'Investigate the desktop sign-in flow';
+    await renderTavern([agentFixture('a', 'working', { title, activity })], false, null, {
+      parent: { title: 'Coordinate testing', status: 'processing', activity },
+    });
+
+    expect(el('orchestrator-tavern-bubble-a').textContent).toBe(`${title.slice(0, 23)}\u2026...`);
+    expect(el('orchestrator-tavern-host-bubble').textContent).toBe('Coordinate testing...');
+  });
+
   it('calls onSelect when a sprite is clicked', async () => {
     await renderTavern([agentFixture('a', 'working')]);
     await act(async () => el('orchestrator-tavern-agent-a').click());

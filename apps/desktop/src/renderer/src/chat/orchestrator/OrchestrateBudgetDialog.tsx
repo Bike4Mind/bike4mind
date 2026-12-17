@@ -1,4 +1,5 @@
 import Button from '@mui/joy/Button';
+import Checkbox from '@mui/joy/Checkbox';
 import DialogActions from '@mui/joy/DialogActions';
 import DialogContent from '@mui/joy/DialogContent';
 import DialogTitle from '@mui/joy/DialogTitle';
@@ -22,16 +23,20 @@ export function OrchestrateBudgetDialog({
 }: {
   open: boolean;
   onCancel(): void;
-  onStart(budgetCredits: number | undefined): void;
+  onStart(budgetCredits: number | undefined, skipPrompt: boolean): void;
 }) {
   const [text, setText] = useState('');
+  const [skipPrompt, setSkipPrompt] = useState(false);
   useEffect(() => {
-    if (open) setText('');
+    if (open) {
+      setText('');
+      setSkipPrompt(false);
+    }
   }, [open]);
   const parsed = parseBudgetCredits(text);
   const invalid = parsed === undefined;
   const start = () => {
-    if (!invalid) onStart(parsed ?? undefined);
+    if (!invalid) onStart(parsed ?? undefined, skipPrompt);
   };
 
   return (
@@ -62,6 +67,13 @@ export function OrchestrateBudgetDialog({
                   : 'Shared by the planner and every agent it starts. The run pauses when it is used up, and you can raise it then.'}
               </FormHelperText>
             </FormControl>
+            <Checkbox
+              label="Don’t show this again"
+              checked={skipPrompt}
+              onChange={event => setSkipPrompt(event.target.checked)}
+              slotProps={{ input: { 'data-testid': 'orchestrate-budget-skip-prompt' } }}
+              sx={{ mt: 2 }}
+            />
           </form>
         </DialogContent>
         <DialogActions>
