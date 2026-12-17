@@ -47,6 +47,13 @@ const h = vi.hoisted(() => ({
   sendToQueue: vi.fn(async () => undefined),
   getVector: vi.fn(),
   getEmbedding: vi.fn(),
+  selfHostOpenSearchEnabled: vi.fn(() => false),
+  indexChunks: vi.fn(async (chunks: { id: string }[]) => chunks.map(chunk => chunk.id)),
+}));
+
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  selfHostOpenSearchEnabled: h.selfHostOpenSearchEnabled,
 }));
 
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: (...a: unknown[]) => h.sendToQueue(...(a as [])) }));
@@ -71,7 +78,7 @@ vi.mock('@bike4mind/fab-pipeline', () => ({
   isEmbeddingSpaceConflictError: (e: unknown) => e instanceof Error && e.name === 'EmbeddingSpaceConflictError',
   // Mock vectors are 2-wide, so dimension validation is bypassed here.
   getAtlasIndexForModel: vi.fn(() => null),
-  FabFileChunkSearchIndex: { deleteByFabFileId: vi.fn() },
+  FabFileChunkSearchIndex: { deleteByFabFileId: vi.fn(), indexChunks: h.indexChunks },
 }));
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({ sendToClient: vi.fn(async () => undefined) }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
@@ -144,7 +151,9 @@ async function seedChunkedFile() {
   return { userId: user.id as string, fabFileId: fabFile.id as string, chunkIds: chunks.map(chunk => chunk.id) };
 }
 
-const vectorize = (seeded: Awaited<ReturnType<typeof seedChunkedFile>>) => {
+const vectorize = (seeded: Awaited<ReturnType<typeof seedChunkedFile>>, { openSearch = false } = {}) => {
+  h.selfHostOpenSearchEnabled.mockReturnValue(openSearch);
+  h.indexChunks.mockClear();
   h.getEmbedding.mockResolvedValue(null);
   h.getVector.mockImplementation(async (text: string) => vectorForText(text));
   const event = {
@@ -192,5 +201,35 @@ describe('fabFileVectorize with several chunks in one message', () => {
     expect(writesBeforeFailure).toBe(CHUNK_COUNT - 1);
     expect(await FabFileChunk.countDocuments({ fabFileId: seeded.fabFileId, 'vector.0': { $exists: true } })).toBe(0);
     expect(await FabFileChunk.countDocuments({ fabFileId: seeded.fabFileId, embeddingModel: EMBEDDING_MODEL })).toBe(0);
+  });
+
+  it('saves every chunk index label when OpenSearch is on', async () => {
+    const seeded = await seedChunkedFile();
+
+    await vectorize(seeded, { openSearch: true });
+
+    const stored = await FabFileChunk.find({ fabFileId: seeded.fabFileId });
+    expect(stored).toHaveLength(CHUNK_COUNT);
+    for (const chunk of stored) {
+      expect([...(chunk.vector ?? [])]).toEqual(vectorForText(chunk.text));
+      expect(chunk.retrievalIndexModel).toBe(EMBEDDING_MODEL);
+    }
+  });
+
+  it('saves no index label when one chunk write fails with OpenSearch on', async () => {
+    const seeded = await seedChunkedFile();
+    const realUpdate = fabFileChunkRepository.update.bind(fabFileChunkRepository);
+    const lastChunkId = seeded.chunkIds.at(-1);
+    vi.spyOn(fabFileChunkRepository, 'update').mockImplementation(async data => {
+      if (data.id === lastChunkId) throw new Error('chunk write failed');
+      return realUpdate(data);
+    });
+
+    await expect(vectorize(seeded, { openSearch: true })).rejects.toThrow('chunk write failed');
+
+    expect(
+      await FabFileChunk.countDocuments({ fabFileId: seeded.fabFileId, retrievalIndexModel: EMBEDDING_MODEL })
+    ).toBe(0);
+    expect(h.indexChunks).not.toHaveBeenCalled();
   });
 });
