@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
@@ -35,6 +34,7 @@ import {
   awaitsWorktree,
   normalizeSessionTitle,
   SESSION_TITLE_MAX_LENGTH,
+  type ChatSessionExportFormat,
   type ChatSessionMode,
   type ChatSessionStatus,
   type ChatSessionSummary,
@@ -67,6 +67,8 @@ import { useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
+import { MenuShortcut, onMenuShortcutKeyDown } from './menuShortcuts';
+import { CopyMarkdownItem, SessionExportEntryItem, SessionExportMenuItems } from './SessionExportMenuItems';
 import { MessageSessionDialog } from './MessageSessionDialog';
 import {
   AgentsIcon,
@@ -395,7 +397,7 @@ interface RowActions {
   toggleArchived: (session: ChatSessionSummary) => void;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   rename: (session: ChatSessionSummary, title: string) => void;
-  download: (session: ChatSessionSummary) => void;
+  exportAs: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Absent hides the Copy items; see useSessionCopy. */
   copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
@@ -435,28 +437,6 @@ interface RowProps extends NestProps {
   bulkUnpin?: boolean;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
   bulkUnarchive?: boolean;
-}
-
-/** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
-function MenuShortcut({ letter }: { letter: string }) {
-  return (
-    <Typography aria-hidden level="body-xs" textColor="text.tertiary" sx={{ ml: 3, fontFamily: 'monospace' }}>
-      {letter}
-    </Typography>
-  );
-}
-
-/**
- * A bare letter runs the item whose data-shortcut it is, by clicking it so the item's own handler
- * decides what happens (closing, switching view). Marked handled so Joy's type-to-focus stays out.
- */
-function onRowMenuKeyDown(event: ReactKeyboardEvent<HTMLElement> & { defaultMuiPrevented?: boolean }) {
-  if (event.metaKey || event.ctrlKey || event.altKey || !/^[a-z]$/i.test(event.key)) return;
-  const item = event.currentTarget.querySelector<HTMLElement>(`[data-shortcut="${event.key.toUpperCase()}"]`);
-  if (!item || item.getAttribute('aria-disabled') === 'true') return;
-  event.preventDefault();
-  event.defaultMuiPrevented = true;
-  item.click();
 }
 
 /** Shown in place of the main menu items, not as a flyout: Joy has no nested menu. */
@@ -676,7 +656,7 @@ const SessionRow = memo(function SessionRow({
   bulkUnarchive = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuView, setMenuView] = useState<'main' | 'move'>('main');
+  const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
   const [editing, setEditing] = useState(false);
   const nestHeat: SubActivity =
     status === 'needs-action' || subActivity === 'needs-action'
@@ -689,8 +669,8 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
-  // Download is Desktop's own call, so only a local session offers it; Pin needs a host that serves
-  // session actions.
+  // Export and Copy as Markdown are Desktop's own calls, so only a local session offers them; Pin needs a host
+  // that serves session actions.
   const hostId = summaryHostId(session);
   const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
 
@@ -760,9 +740,17 @@ const SessionRow = memo(function SessionRow({
               >
                 <MoreIcon />
               </MenuButton>
-              <Menu size="sm" placement="bottom-end" onKeyDown={onRowMenuKeyDown} sx={{ minWidth: 200 }}>
+              <Menu size="sm" placement="bottom-end" onKeyDown={onMenuShortcutKeyDown} sx={{ minWidth: 200 }}>
                 {bulk ? (
                   <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
+                ) : menuView === 'export' ? (
+                  <SessionExportMenuItems
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                    onExport={format => actions.exportAs(session, format)}
+                  />
                 ) : menuView === 'move' ? (
                   <MoveToItems
                     session={session}
@@ -813,15 +801,7 @@ const SessionRow = memo(function SessionRow({
                     </MenuItem>
                     {desktopChat && (
                       <>
-                        <MenuItem
-                          onClick={() => actions.download(session)}
-                          data-testid="chat-download-session-btn"
-                          data-shortcut="L"
-                          aria-keyshortcuts="L"
-                        >
-                          <Box sx={{ flex: 1 }}>Download</Box>
-                          <MenuShortcut letter="L" />
-                        </MenuItem>
+                        <SessionExportEntryItem onOpen={() => setMenuView('export')} testId="chat-export-session-btn" />
                         <MenuItem
                           onClick={() =>
                             actions.setOrchestratorLabel(
@@ -843,6 +823,12 @@ const SessionRow = memo(function SessionRow({
                     {actions.copy && (
                       <>
                         <ListDivider />
+                        {desktopChat && (
+                          <CopyMarkdownItem
+                            onCopy={() => actions.copy?.(session, 'markdown')}
+                            testId="chat-copy-session-markdown-btn"
+                          />
+                        )}
                         <MenuItem
                           onClick={() => actions.copy?.(session, 'id')}
                           data-testid="chat-copy-session-id-btn"
@@ -1335,12 +1321,10 @@ export function SessionList({
   onToggleArchived,
   onSetOrchestratorLabel,
   onRename,
-  onDownload,
+  onExport,
   onCopySession,
   renameError,
   onDismissRenameError,
-  downloadError,
-  onDismissDownloadError,
   sectionError,
   onDismissSectionError,
   userSections,
@@ -1383,15 +1367,13 @@ export function SessionList({
   /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
   onSetOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   onRename: (session: ChatSessionSummary, title: string) => void;
-  onDownload: (session: ChatSessionSummary) => void;
+  /** Saves the session in `format`; the caller owns the save dialog and the result toast. */
+  onExport: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Copies a session's ID or debug info; absent leaves the Copy items out of the row menu. */
   onCopySession?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
   renameError?: string | null;
   onDismissRenameError?: () => void;
-  /** Set when saving a conversation to a file failed; cleared by clicking it. */
-  downloadError?: string | null;
-  onDismissDownloadError?: () => void;
   sectionError?: string | null;
   onDismissSectionError?: () => void;
   /** The user's own sections and which sessions sit in them; see useSidebarSections. */
@@ -1572,7 +1554,7 @@ export function SessionList({
     onToggleArchived,
     onSetOrchestratorLabel,
     onRename,
-    onDownload,
+    onExport,
     onCopySession,
     sectionActions,
   };
@@ -1689,7 +1671,7 @@ export function SessionList({
       toggleArchived: session => target.current.onToggleArchived(session),
       setOrchestratorLabel: (session, label) => target.current.onSetOrchestratorLabel(session, label),
       rename: (session, title) => target.current.onRename(session, title),
-      download: session => target.current.onDownload(session),
+      exportAs: (session, format) => target.current.onExport(session, format),
       ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
       message: session => setMessageTarget(session),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
@@ -2078,18 +2060,6 @@ export function SessionList({
             data-testid="chat-rename-error"
           >
             {renameError}
-          </Alert>
-        )}
-        {downloadError && (
-          <Alert
-            size="sm"
-            color="danger"
-            variant="soft"
-            sx={{ cursor: 'pointer', mx: 0.5 }}
-            onClick={onDismissDownloadError}
-            data-testid="chat-download-error"
-          >
-            {downloadError}
           </Alert>
         )}
         {sectionError && (
