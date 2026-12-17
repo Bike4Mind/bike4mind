@@ -16,7 +16,12 @@ import type {
   LakeFeedItem,
   LakeFeedPage,
 } from '@bike4mind/common';
-import { encodeLakeFeedCursor, LAKE_FEED_DEFAULT_LIMIT, LAKE_FEED_MAX_LIMIT } from '@bike4mind/common';
+import {
+  encodeLakeFeedCursor,
+  isExcludedSessionSummary,
+  LAKE_FEED_DEFAULT_LIMIT,
+  LAKE_FEED_MAX_LIMIT,
+} from '@bike4mind/common';
 import { isFallbackLake } from './assertLakeAccess';
 import { satisfiesMembershipScope } from './lakeMembership';
 import { resolveLakeMembershipScope } from './lakeMembershipScope';
@@ -178,7 +183,14 @@ export async function listLakeFeed(
       const newest = latest.get(row.fabFileId);
       if (newest && !sameKey(newest, row.key)) continue;
       const file = fileById.get(row.fabFileId);
-      if (!file || file.deletedAt || file.archivedAt || !satisfiesMembershipScope(scope, file)) continue;
+      if (
+        !file ||
+        file.deletedAt ||
+        file.archivedAt ||
+        isExcludedSessionSummary(file) ||
+        !satisfiesMembershipScope(scope, file)
+      )
+        continue;
       kept.push({ kind: 'file', key: row.key, file });
     }
     return kept;

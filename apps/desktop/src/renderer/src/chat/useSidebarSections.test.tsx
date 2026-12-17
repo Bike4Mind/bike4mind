@@ -57,6 +57,94 @@ describe('useSidebarSections', () => {
       expect(latest?.sections).toEqual(renamed);
     });
 
+    it('moves many sessions one at a time and reports the ones that failed', async () => {
+      await mount(() => Promise.resolve(renamed));
+      const order: string[] = [];
+      let inFlight = 0;
+      const moved: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a', s3: 'a' } };
+      const moveSession = vi.fn(async (id: string) => {
+        inFlight += 1;
+        expect(inFlight).toBe(1);
+        order.push(id);
+        await Promise.resolve();
+        inFlight -= 1;
+        if (id === 's2') throw new Error('disk full');
+        return moved;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      Object.assign((window as unknown as { b4m: { sidebar: object } }).b4m.sidebar, { moveSession });
+
+      let failed: string[] = [];
+      await act(async () => {
+        failed = (await latest?.actions.moveMany(['s1', 's2', 's3'], 'a')) ?? [];
+      });
+
+      expect(order).toEqual(['s1', 's2', 's3']);
+      expect(failed).toEqual(['s2']);
+      expect(latest?.sections).toEqual(moved);
+    });
+
+    it('creates a section with the first session, then moves the rest into it', async () => {
+      await mount(() => Promise.resolve(renamed));
+      const created: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a' } };
+      const moved: SidebarSectionsState = { sections: initial.sections, assignments: { s1: 'a', s2: 'a', s3: 'a' } };
+      const createSection = vi.fn(async () => created);
+      const moveSession = vi.fn<(id: string, sectionId: string | null) => Promise<SidebarSectionsState>>(async id => {
+        if (id === 's3') throw new Error('disk full');
+        return moved;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      Object.assign((window as unknown as { b4m: { sidebar: object } }).b4m.sidebar, { createSection, moveSession });
+
+      let failed: string[] = [];
+      await act(async () => {
+        failed = (await latest?.actions.createWith('Work', ['s1', 's2', 's3'])) ?? [];
+      });
+
+      expect(createSection).toHaveBeenCalledExactlyOnceWith('Work', 's1');
+      expect(moveSession.mock.calls.map(([id, sectionId]) => [id, sectionId])).toEqual([
+        ['s2', 'a'],
+        ['s3', 'a'],
+      ]);
+      expect(failed).toEqual(['s3']);
+    });
+
+    it('reports every session when the section cannot be created', async () => {
+      await mount(() => Promise.resolve(renamed));
+      const moveSession = vi.fn();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      Object.assign((window as unknown as { b4m: { sidebar: object } }).b4m.sidebar, {
+        createSection: vi.fn(async () => Promise.reject(new Error('disk full'))),
+        moveSession,
+      });
+
+      let failed: string[] = [];
+      await act(async () => {
+        failed = (await latest?.actions.createWith('Work', ['s1', 's2'])) ?? [];
+      });
+
+      expect(failed).toEqual(['s1', 's2']);
+      expect(moveSession).not.toHaveBeenCalled();
+      expect(latest?.sections).toEqual(initial);
+    });
+
+    it('reports the rest when the created state does not place the first session', async () => {
+      await mount(() => Promise.resolve(renamed));
+      const moveSession = vi.fn();
+      Object.assign((window as unknown as { b4m: { sidebar: object } }).b4m.sidebar, {
+        createSection: vi.fn(async () => initial),
+        moveSession,
+      });
+
+      let failed: string[] = [];
+      await act(async () => {
+        failed = (await latest?.actions.createWith('Work', ['s1', 's2', 's3'])) ?? [];
+      });
+
+      expect(failed).toEqual(['s2', 's3']);
+      expect(moveSession).not.toHaveBeenCalled();
+    });
+
     it('keeps the previous state when the call rejects', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       await mount(() => Promise.reject(new Error('disk full')));

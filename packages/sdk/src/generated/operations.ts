@@ -573,6 +573,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/credits/transactions',
   },
+  listDataLakeFeed: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/feed',
+  },
   listDataLakeFiles: {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/files',
