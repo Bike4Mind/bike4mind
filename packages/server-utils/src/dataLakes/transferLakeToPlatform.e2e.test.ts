@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KnowledgeType, PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
@@ -11,6 +11,7 @@ import {
   mongoose,
   orgGitHubLakeConnectionRepository,
   orgGoogleDriveConnectionRepository,
+  userRepository,
   withTransaction,
 } from '@bike4mind/database';
 import { dataLakeService } from '@bike4mind/services';
@@ -40,6 +41,7 @@ const rehome = () => ({ ...createRehomeLakeMemoryDeps(), baseBackoffMs: 1, maxBa
 const adapters = (over: { rehome?: ReturnType<typeof rehome> } = {}) => ({
   db: {
     dataLakes: dataLakeRepository,
+    users: userRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
     grantOffers: dataLakeGrantOfferRepository,
     ownershipOffers: dataLakeOwnershipOfferRepository,
@@ -140,6 +142,43 @@ beforeEach(async () => {
 });
 
 describe('transferLakeToPlatform', () => {
+  describe('the platform principal user', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const principalRow = () => userRepository.findById(PLATFORM_LAKES_SYSTEM_USER_ID);
+
+    it('creates the principal before the owner grant when it does not exist', async () => {
+      const create = vi.spyOn(userRepository, 'findOrCreateByEmail');
+      const grant = vi.spyOn(dataLakeAccessGrantRepository, 'upsertGrant');
+      expect(await principalRow()).toBeNull();
+
+      await transfer();
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][1]).toMatchObject({ _id: PLATFORM_LAKES_SYSTEM_USER_ID, isSystem: true });
+      const ownerGrant = grant.mock.calls.findIndex(([g]) => g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID);
+      expect(create.mock.invocationCallOrder[0]).toBeLessThan(grant.mock.invocationCallOrder[ownerGrant]);
+      expect(await principalRow()).not.toBeNull();
+    });
+
+    it('does not create it again when it already exists', async () => {
+      await transfer();
+      const create = vi.spyOn(userRepository, 'findOrCreateByEmail');
+      await transfer({ budgetUsd: 5 });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('fails without writing a grant when platform lakes exist but the principal is missing', async () => {
+      await mongoose.connection.db!.collection('datalakes').insertOne({ name: 'Other', ownerKind: 'platform' });
+      const grant = vi.spyOn(dataLakeAccessGrantRepository, 'upsertGrant');
+
+      await expect(transfer()).rejects.toThrow('The platform lakes system user is missing while platform lakes exist');
+
+      expect(grant).not.toHaveBeenCalled();
+      expect(await roleOf(PLATFORM_LAKES_SYSTEM_USER_ID)).toBeUndefined();
+      expect((await lakeRow())?.ownerKind).toBeUndefined();
+    });
+  });
+
   it('moves ownership to the principal, demotes the admin and keeps everything else', async () => {
     const result = await transfer({ budgetUsd: 25 });
     expect(result.changed).toBe(true);

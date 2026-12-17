@@ -1521,6 +1521,10 @@ describe('runLakeResearch', () => {
 
       expect(result).toBe('left_pending');
       expect(h.autoApprove).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/owner did not resolve/),
+        expect.objectContaining({ ownerUserId: expect.any(String) })
+      );
     });
 
     it('keeps the run succeeded and reports left_pending when the service throws', async () => {

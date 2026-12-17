@@ -9,6 +9,7 @@ import {
   dataLakeGrantOfferRepository,
   dataLakeOwnershipOfferRepository,
   fabFileRepository,
+  userRepository,
   lakeConnectorClaimRepository,
   orgGitHubLakeConnectionRepository,
   orgGoogleDriveConnectionRepository,
@@ -47,6 +48,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const { lake } = await dataLakeService.transferLakeToPlatform(actor, id, input, {
       db: {
         dataLakes: dataLakeRepository,
+        users: userRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
         grantOffers: dataLakeGrantOfferRepository,
         ownershipOffers: dataLakeOwnershipOfferRepository,
