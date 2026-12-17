@@ -20,7 +20,6 @@ const chipSx = {
   minWidth: 16,
   height: 16,
   px: '4px',
-  mx: '1px 0',
   ml: '2px',
   borderRadius: 'sm',
   bgcolor: 'background.level2',

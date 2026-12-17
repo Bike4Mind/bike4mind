@@ -3,19 +3,19 @@ import Box from '@mui/joy/Box';
 import Link from '@mui/joy/Link';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { findCitationMarkers } from '@bike4mind/common';
 import type { TurnSource } from '@shared/webSearch';
 import { CODE_SPAN } from '@shared/webCitations';
 import { CitationChip, sourceTitle } from './CitationChip';
 import { routePrLink } from './prLinks';
 import { WebLinkContext } from './WebResults';
+import { findChipMarkers } from './markdown/citations';
 
 /** The sources a reply's text cites, in number order. Markers in code do not count. */
 export function citedSources(text: string, sources: readonly TurnSource[]): TurnSource[] {
   if (sources.length === 0) return [];
   const cited = new Set<number>();
   for (const prose of text.split(CODE_SPAN)) {
-    for (const marker of findCitationMarkers(prose)) {
+    for (const marker of findChipMarkers(prose)) {
       for (const number of marker.numbers) cited.add(number.value);
     }
   }

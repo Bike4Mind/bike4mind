@@ -1,3 +1,4 @@
+import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
 /**
  * Painting find matches with the CSS Custom Highlight API: ranges are registered by name and
  * styled with `::highlight(name)`, so nothing is wrapped in the React-owned DOM and a re-render
@@ -35,7 +36,7 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
       node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
-      !node.parentElement.closest('[data-citation-chip]')
+      !node.parentElement.closest(`[${CITATION_CHIP_ATTRIBUTE}]`)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });

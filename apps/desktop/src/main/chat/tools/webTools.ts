@@ -349,7 +349,7 @@ export const webFetch: ToolDefinition = {
     const where = oneLine(url.toString(), 300);
     const n = web.sources?.assign(url.toString());
     const lead = n
-      ? `Source [${n}]: ${where}${offset ? ` (from offset ${offset})` : ''}`
+      ? `Source [${n}]: ${url.toString()}${offset ? ` (from offset ${offset})` : ''}`
       : `Content of ${where}${offset ? ` from offset ${offset}` : ''}.`;
     return frameWebContent(lead, body);
   },

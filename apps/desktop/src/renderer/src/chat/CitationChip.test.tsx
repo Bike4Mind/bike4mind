@@ -48,6 +48,10 @@ describe('the sources list', () => {
     expect(citedSources('nothing', SOURCES)).toEqual([]);
   });
 
+  it('skips link labels and reference definitions, as the chips do', () => {
+    expect(citedSources('[1](https://a.example) and\n\n[2]: https://b.example', SOURCES)).toEqual([]);
+  });
+
   it('draws a heading and one row per source', () => {
     const html = renderToStaticMarkup(<ReplySources sources={SOURCES.slice(0, 2)} />);
     expect(html).toContain('Sources');
