@@ -1,64 +1,99 @@
-import { useEffect, useState } from 'react';
-import type { ChatSessionSummary } from '@shared/chat';
-import type { LocalHistoryResult } from '@shared/history';
+import { useCallback, useEffect, useState } from 'react';
+import type { ChatSessionMode } from '@shared/chat';
+import type { LocalMessageSearchResult } from '@shared/history';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { hostClient } from '../host/HostClient';
-import { hostChat } from '../host/hostChat';
+import { hostChat, type HostChat } from '../host/hostChat';
 
 export const LOCAL_HISTORY_CHANGED = 'local-history-changed';
 
+export type MessageSearchState = Awaited<ReturnType<HostChat['messageSearch']>>;
+export type IndexingProgress = { done: number; total: number };
+
 type SearchState = {
-  query: string;
-  sessions: readonly ChatSessionSummary[];
-  results: LocalHistoryResult[];
-  error: string | null;
+  key: string;
+  messages: LocalMessageSearchResult[];
+  pages: LocalMessageSearchResult[];
+  error: { reason: string } | null;
 };
 
-export function useLocalHistory(query: string, sessions: readonly ChatSessionSummary[]) {
+const NO_RESULTS: LocalMessageSearchResult[] = [];
+
+/**
+ * The sidebar's search of this computer's index for one chat mode, plus the message-search
+ * preference and backfill progress the sidebar reports beside the results.
+ */
+export function useLocalHistory(query: string, mode: ChatSessionMode) {
   const needle = query.trim();
+  const key = `${mode}\n${needle}`;
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<SearchState | null>(null);
+  const [messageSearch, setMessageSearchState] = useState<MessageSearchState | null>(null);
+  const [indexing, setIndexing] = useState<IndexingProgress | null>(null);
+  const retry = useCallback(() => setRevision(current => current + 1), []);
+
   useEffect(() => {
-    const invalidate = () => {
-      setState(null);
-      setRevision(current => current + 1);
-    };
-    window.addEventListener(LOCAL_HISTORY_CHANGED, invalidate);
-    const unsubscribe = hostClient.onNotification('history/changed', (_params, hostId) => {
-      if (hostId === LOCAL_HOST_ID) invalidate();
-    });
+    let cancelled = false;
+    hostChat.messageSearch().then(
+      next => !cancelled && setMessageSearchState(next),
+      () => undefined
+    );
+    window.addEventListener(LOCAL_HISTORY_CHANGED, retry);
+    const unsubscribers = [
+      hostClient.onNotification('history/changed', (_params, hostId) => {
+        if (hostId === LOCAL_HOST_ID) retry();
+      }),
+      hostClient.onNotification('history/messageSearchChanged', (params, hostId) => {
+        if (hostId !== LOCAL_HOST_ID) return;
+        setMessageSearchState(params.state);
+        if (!params.state.enabled) setIndexing(null);
+        retry();
+      }),
+      hostClient.onNotification('history/indexing', (params, hostId) => {
+        if (hostId !== LOCAL_HOST_ID) return;
+        setIndexing(params.done < params.total ? params : null);
+        if (params.done >= params.total) retry();
+      }),
+    ];
     return () => {
-      window.removeEventListener(LOCAL_HISTORY_CHANGED, invalidate);
-      unsubscribe();
+      cancelled = true;
+      window.removeEventListener(LOCAL_HISTORY_CHANGED, retry);
+      for (const unsubscribe of unsubscribers) unsubscribe();
     };
-  }, []);
+  }, [retry]);
+
   useEffect(() => {
     if (!needle) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      const search = async () => {
-        try {
-          const results = await hostChat.searchHistory(needle);
-          if (!cancelled) setState({ query: needle, sessions, results, error: null });
-        } catch (error) {
-          if (!cancelled) {
-            setState({
-              query: needle,
-              sessions,
-              results: [],
-              error: `Could not search local history. ${error instanceof Error ? error.message : String(error)}`,
-            });
-          }
+      hostChat.searchMessages(needle, mode).then(
+        ({ messages, pages }) => {
+          if (!cancelled) setState({ key, messages, pages, error: null });
+        },
+        (error: unknown) => {
+          if (cancelled) return;
+          const reason = error instanceof Error ? error.message : String(error);
+          setState({ key, messages: [], pages: [], error: { reason } });
         }
-      };
-      void search();
+      );
     }, 120);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [needle, sessions, revision]);
-  return needle && state?.query === needle && state.sessions === sessions
-    ? { results: state.results, error: state.error }
-    : { results: [], error: null };
+  }, [needle, mode, key, revision]);
+
+  const current = needle && state?.key === key ? state : null;
+  const setMessageSearch = useCallback(async (change: { enabled?: boolean; nudgeDismissed?: true }) => {
+    setMessageSearchState(await hostChat.setMessageSearch(change));
+  }, []);
+  return {
+    messages: current?.messages ?? NO_RESULTS,
+    pages: current?.pages ?? NO_RESULTS,
+    error: current?.error ?? null,
+    retry,
+    indexing,
+    messageSearch,
+    setMessageSearch,
+  };
 }

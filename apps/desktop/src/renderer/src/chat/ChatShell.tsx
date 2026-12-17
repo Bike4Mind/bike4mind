@@ -2612,6 +2612,11 @@ export function ChatShell({
                   )
                 : undefined
             }
+            onTurnOnWebSync={
+              importState?.signedIn && !webSyncOn && onOpenImportSettings
+                ? () => onOpenImportSettings('b4m-web')
+                : undefined
+            }
           />
         )}
       </Box>

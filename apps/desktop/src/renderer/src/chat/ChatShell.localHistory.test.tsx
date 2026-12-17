@@ -144,16 +144,21 @@ beforeEach(() => {
         getSession,
         sendMessage,
         setSessionHistory,
-        searchHistory: async () => [
-          {
-            id: 'history-second',
-            sessionId: 'second',
-            kind: 'session',
-            title: 'Code content match',
-            snippet: 'needle',
-            capturedAt: '2026-10-01T00:00:00.000Z',
-          },
-        ],
+        searchMessages: async () => ({
+          messages: [
+            {
+              id: 'history-second',
+              sessionId: 'second',
+              kind: 'session',
+              title: 'Code content match',
+              snippet: 'needle',
+              capturedAt: '2026-10-01T00:00:00.000Z',
+              mode: 'chat',
+              archived: false,
+            },
+          ],
+          pages: [],
+        }),
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => [],
         listModels: async () => ({ models: [] }),
@@ -279,7 +284,7 @@ describe('local model and history reachability', () => {
       })
     );
     await searchHistory('needle');
-    await act(async () => el('local-history-result').click());
+    await act(async () => el('message-results-row').click());
     expect(el('browser-pane-history').dataset.enabled).toBe('null');
     await act(async () =>
       resolveSession({ ...SESSIONS[1], model, messages: [], historyEnabled: true } as unknown as ChatSession)
@@ -304,7 +309,7 @@ describe('local model and history reachability', () => {
     await act(async () => el('chat-panes-menu-btn').click());
     getSession.mockReturnValue(new Promise(() => undefined));
     await searchHistory('needle');
-    await act(async () => el('local-history-result').click());
+    await act(async () => el('message-results-row').click());
     await openPanesMenu();
     expect(document.querySelector('[data-testid="chat-history-indicator"]')).toBeNull();
   });

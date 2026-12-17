@@ -753,7 +753,7 @@ describe('searching with sections', () => {
 
     await search('zzz');
     expect(all('sidebar-section')).toEqual([]);
-    expect(query('chat-sessions-empty')).not.toBeNull();
+    expect(query('message-results-no-match')).not.toBeNull();
 
     await search('');
     expect(all('sidebar-section-name').map(node => node.textContent)).toEqual(['Work', 'Home']);
