@@ -51,10 +51,16 @@ export function SessionExportMenuItems({
   onExport: (format: ChatSessionExportFormat) => void;
 }) {
   const first = useRef<HTMLDivElement>(null);
-  // After Joy's own pass, which puts focus on the first row on every items change.
+  // Joy's list moves focus to the first row after every items change, a few ms after a frame callback; the
+  // second pass wins that race.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => first.current?.focus());
-    return () => cancelAnimationFrame(frame);
+    const focusWord = () => first.current?.focus();
+    const frame = requestAnimationFrame(focusWord);
+    const timer = window.setTimeout(focusWord, 80);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   return (
