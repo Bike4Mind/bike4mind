@@ -47,6 +47,8 @@ describe('markdownToDocx', () => {
     expect(xml).toContain('<w:tbl>');
     expect(xml).toContain('<w:tblHeader/>');
     expect(xml.match(/<w:tc>/g)).toHaveLength(4);
+    expect(xml).toContain('<w:tblW w:type="dxa" w:w="9026"/>');
+    expect(xml).toContain('<w:tblGrid><w:gridCol w:w="4513"/><w:gridCol w:w="4513"/></w:tblGrid>');
   });
 
   it('keeps web and mail links live and flattens any other scheme to text', async () => {
