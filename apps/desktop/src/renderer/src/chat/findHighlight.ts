@@ -7,6 +7,8 @@
  * NEAREST scope, so a reply round's scope does not also count the tool rows drawn inside it.
  */
 
+import { CITATION_CHIP_ATTRIBUTE } from './CitationChip';
+
 export const FIND_HIGHLIGHT = 'chat-find';
 export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
 
@@ -34,7 +36,8 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
-      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope
+      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
+      !node.parentElement.closest(`[${CITATION_CHIP_ATTRIBUTE}]`)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });
