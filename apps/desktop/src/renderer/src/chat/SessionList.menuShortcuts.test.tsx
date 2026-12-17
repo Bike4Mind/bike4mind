@@ -268,6 +268,20 @@ describe('SessionList Export', () => {
     expect(document.activeElement).toBe(query('chat-export-docx-btn'));
   });
 
+  it('leaves focus alone when the user already moved to another format', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await click(query('chat-export-session-btn') as HTMLElement);
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    act(() => query('chat-export-html-btn')?.focus());
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+    });
+    expect(document.activeElement).toBe(query('chat-export-html-btn'));
+  });
+
   it('hands the session and the picked format to the action, by click or by letter', async () => {
     const onExport = vi.fn();
     const session = summary('a', 'Alpha');
