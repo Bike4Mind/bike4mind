@@ -87,4 +87,13 @@ describe('markdownToDocx', () => {
     expect(continued).toMatch(/<w:ind w:left="720"/);
     expect(continued).toContain('code');
   });
+
+  it('keeps bold and code formatting inside a live link label', async () => {
+    const xml = await documentXml('see [**bold** and `code` label](https://example.com)');
+    const link = xml.match(/<w:hyperlink[\s\S]*?<\/w:hyperlink>/)?.[0] ?? '';
+    expect(link).toContain('<w:b/>');
+    expect(link).toContain('bold');
+    expect(link).toContain('Consolas');
+    expect(link).toContain('0563C1');
+  });
 });
