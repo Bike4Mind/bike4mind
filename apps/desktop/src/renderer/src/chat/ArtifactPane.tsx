@@ -105,14 +105,15 @@ export function ArtifactPane({
   const [cover, setCover] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const covering = useRef(false);
   const clamp = useCallback((next: number) => clampArtifactPaneWidth(next, limit), [limit]);
-  const [preferred, setPreferred] = useState<'preview' | 'code'>('preview');
+  // Tied to the artifact key so opening a different artifact starts on Preview again.
+  const [codeFor, setCodeFor] = useState<string | null>(null);
   // Keyed by id so a failure belongs to the version that had it, and switching versions clears it.
   const [failure, setFailure] = useState<{ id: string; note: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const failureNote = failure?.id === artifact.id ? failure.note : undefined;
   const canPreview = RENDERED_TYPES.has(artifact.type) && !failureNote;
-  const view = canPreview && preferred === 'preview' ? 'preview' : 'code';
+  const view = canPreview && codeFor !== entry.key ? 'preview' : 'code';
 
   const onFailureChange = useCallback(
     (note: string | undefined) => {
@@ -289,7 +290,7 @@ export function ArtifactPane({
           variant="outlined"
           color="neutral"
           value={view}
-          onChange={(_event, value) => value && setPreferred(value as 'preview' | 'code')}
+          onChange={(_event, value) => value && setCodeFor(value === 'code' ? entry.key : null)}
           aria-label="View"
           data-testid="artifact-pane-view-toggle"
         >

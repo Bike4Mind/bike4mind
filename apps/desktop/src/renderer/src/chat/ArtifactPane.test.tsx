@@ -132,6 +132,15 @@ describe('ArtifactPane', () => {
     expect(find('artifact-card-stub')).not.toBeNull();
   });
 
+  it('keeps Code across versions of one artifact and opens another artifact on Preview', () => {
+    renderPane(entryOf([artifact('v1'), artifact('v2')]));
+    act(() => get('artifact-pane-code-btn').click());
+    renderPane(entryOf([artifact('v1'), artifact('v2')]), { shownId: 'v1' });
+    expect(find('artifact-card-stub')).toBeNull();
+    renderPane({ ...entryOf([artifact('other')]), key: 'other-page' });
+    expect(find('artifact-card-stub')).not.toBeNull();
+  });
+
   it('falls back to Code with the reason and no Share when the drawing fails', () => {
     failWith.note = 'The page could not be shown.';
     renderPane(entryOf([artifact('v1')]));
