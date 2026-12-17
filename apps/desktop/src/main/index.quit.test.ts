@@ -23,6 +23,8 @@ const harness = vi.hoisted(() => {
     quit: vi.fn(),
     exit: vi.fn(),
     windows: [] as EventEmitter[],
+    defaultSession: {},
+    installCaptureGrant: vi.fn<(session: unknown, isAppRenderer: (id: number) => boolean) => void>(),
   };
 });
 
@@ -60,11 +62,13 @@ vi.mock('electron', async () => {
       off: vi.fn(),
     },
     screen: { getAllDisplays: () => [] },
+    session: { defaultSession: harness.defaultSession },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
   };
 });
 vi.mock('./account', () => ({ registerAccount: vi.fn() }));
+vi.mock('./dictation/captureGrant', () => ({ installCaptureGrant: harness.installCaptureGrant }));
 vi.mock('./auth', () => ({
   registerAuth: () => ({ getState: () => ({}), initialize: harness.initialize }),
   onAuthStateChanged: vi.fn(),
@@ -159,6 +163,7 @@ describe('application quit', () => {
     harness.initialize.mockReset().mockResolvedValue(undefined);
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
+    harness.installCaptureGrant.mockReset();
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
     harness.showMessageBox.mockReset().mockResolvedValue({ response: 0, checkboxChecked: false });
@@ -188,6 +193,15 @@ describe('application quit', () => {
     app.emit('before-quit', event);
     return event;
   }
+
+  it('narrows microphone capture on the default session to the app windows', async () => {
+    expect(harness.installCaptureGrant).toHaveBeenCalledOnce();
+    const [session, isAppRenderer] = harness.installCaptureGrant.mock.calls[0];
+    const { id } = (harness.windows[0] as unknown as { webContents: { id: number } }).webContents;
+    expect(session).toBe(harness.defaultSession);
+    expect(isAppRenderer(id)).toBe(true);
+    expect(isAppRenderer(id + 100)).toBe(false);
+  });
 
   it('restores authentication before bootstrapping with evaluation disabled', async () => {
     await vi.waitFor(() => expect(harness.runLiveEvaluation).toHaveBeenCalledOnce());
