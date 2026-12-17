@@ -10,16 +10,15 @@ import {
 } from './commandWords';
 
 /**
- * Effects of a shell command that stop "Approve for me" but not Full access: each is a scan fact and a
- * reason the card asks. The floor
- * (hardFloor.ts) holds the irreversible ones in every mode; what is here can be undone or is a
- * normal step of some tasks, so whether the user meant it is the question.
+ * Effects of a shell command that the approval card can report. The floor (hardFloor.ts) holds
+ * irreversible actions in every mode.
  *
  * Must stay in sync with: hardFloor.ts (a `gh pr merge` or a volume delete is the floor's, not this
- * module's) and shellTools.ts (which reports these as stopping auto only).
+ * module's) and shellTools.ts (which assigns effects and mode stops).
  */
 export function shellEffectReasons(
-  commands: readonly { words: string; nestedWords?: readonly string[] }[]
+  commands: readonly { words: string; nestedWords?: readonly string[] }[],
+  { includeThreadMetadata = true } = {}
 ): CodedReason[] {
   const reasons: CodedReason[] = [];
   const add = (code: ApprovalReasonCode, sentence: string): void => {
@@ -27,7 +26,7 @@ export function shellEffectReasons(
   };
   for (const text of commands.flatMap(command => [command.words, ...(command.nestedWords ?? [])])) {
     const { words, invoked } = commandWords(text);
-    if (writesRemotely(words)) {
+    if (writesRemotely(words, includeThreadMetadata)) {
       add('outbound-write', 'Sends a change to another service, such as a request with a body or a comment.');
     }
     if (prunesBroadly(words)) add('broad-cleanup', 'Removes every unused container image, build cache or container.');
@@ -39,7 +38,7 @@ export function shellEffectReasons(
   return reasons;
 }
 
-function writesRemotely(words: readonly string[]): boolean {
+function writesRemotely(words: readonly string[], includeThreadMetadata: boolean): boolean {
   switch (words[0]) {
     case 'curl':
       return curlWrites(words);
@@ -50,7 +49,7 @@ function writesRemotely(words: readonly string[]): boolean {
     case 'xh':
       return httpieWrites(words);
     case 'gh':
-      return ghWrites(words);
+      return ghWrites(words, includeThreadMetadata);
     default:
       return false;
   }
@@ -107,7 +106,7 @@ function httpieWrites(words: readonly string[]): boolean {
 
 /**
  * `gh` subcommands that speak on, or change the state of, an issue or pull request that already exists.
- * `edit` (labels, title) and `pin` are routine, reversible metadata and are left to the mode.
+ * `pin` is routine, reversible metadata and is left to the mode.
  */
 const GH_THREAD_WRITES: ReadonlySet<string> = new Set([
   'comment',
@@ -140,21 +139,20 @@ const GH_API_VALUED: ReadonlySet<string> = new Set([
 ]);
 const GH_API_FIELDS = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]\S/;
 
-function ghWrites(words: readonly string[]): boolean {
+function ghWrites(words: readonly string[], includeThreadMetadata: boolean): boolean {
   const [group, verb] = operands(words, VALUED_GH_OPTIONS);
-  if (group === 'issue' || group === 'pr') return GH_THREAD_WRITES.has(verb ?? '');
+  if (group === 'issue' || group === 'pr') {
+    return verb === 'edit' ? includeThreadMetadata : GH_THREAD_WRITES.has(verb ?? '');
+  }
   if (group !== 'api') return false;
-  if (operands(words, GH_API_VALUED)[1] === 'graphql') return words.some(word => /\bmutation\b/.test(word));
+  const endpoint = operands(words, GH_API_VALUED)[1] ?? '';
+  if (endpoint === 'graphql') return words.some(word => /\bmutation\b/.test(word));
   const method = ghApiMethod(words);
   // Fields make `gh api` send a POST unless a method says otherwise.
   const writes = method !== null ? !READ_METHODS.has(method) : words.some(word => GH_API_FIELDS.test(word));
-  return writes && !editsThreadMetadata(method ?? 'POST', operands(words, GH_API_VALUED)[1] ?? '');
+  return writes && (includeThreadMetadata || !editsThreadMetadata(method ?? 'POST', endpoint));
 }
 
-/**
- * The API form of `gh pr|issue edit`: a PATCH of the issue or pull request itself (title, body, state
- * fields aside from a merge) or a write of its labels, which the mode decides as it does `edit`.
- */
 function editsThreadMetadata(method: string, endpoint: string): boolean {
   const path = endpoint.replace(/^\//, '').replace(/[?#].*$/, '');
   if (method === 'PATCH') return /^repos\/[^/]+\/[^/]+\/(pulls|issues)\/[^/]+$/.test(path);

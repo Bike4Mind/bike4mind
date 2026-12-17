@@ -1,6 +1,7 @@
 import { FC, PointerEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Drawer, IconButton, Typography } from '@mui/joy';
 import ArrowBack from '@mui/icons-material/ArrowBack';
+import { realPx } from '@client/app/utils/pxToRem';
 import { HEADER_ICON_BUTTON_SX } from '@client/app/components/Session/AISettings/headerIconButtonSx';
 
 // A drag past this distance closes the sheet, as does a quick flick past FLICK_MIN_PX.
@@ -138,7 +139,7 @@ const BottomSheet: FC<BottomSheetProps> = ({
             pb: 'calc(8px + env(safe-area-inset-bottom))',
             // Follows the finger while dragging; on release Joy's own transform takes over again and
             // animates the sheet back up, or away if the drag closed it.
-            ...(dragY !== null && { transform: `translateY(${dragY}px)`, transition: 'none' }),
+            ...(dragY !== null && { transform: `translateY(${realPx(dragY)})`, transition: 'none' }),
           },
         },
       }}

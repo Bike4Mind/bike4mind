@@ -23,6 +23,7 @@ export type DirectorTrackKind = keyof typeof DIRECTOR_TRACK_IDS;
 
 const TRACK_ORDER: readonly DirectorTrackKind[] = ['video', 'music', 'voice', 'sfx', 'captions'];
 export const DEFAULT_SHOT_DURATION_MS = 4000;
+export const VOICE_LEAD_IN_MS = 200;
 const MUSIC_FADE_OUT_MS = 1000;
 
 type Clips = StudioTimelineTrack['clips'];

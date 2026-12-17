@@ -223,6 +223,24 @@ beforeEach(() => {
 
 describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy route', () => {
   describe('approval', () => {
+    it('keeps a pip target install and a session-written test in the sandbox', async () => {
+      const scratch = join(root, 'scratch');
+      await mkdir(scratch, { recursive: true });
+      const script = join(root, 'handoff.test.py');
+      await writeFile(script, 'print("ok")\n');
+      const context = contextFor();
+      await recordSessionWrite(context, script);
+      const command =
+        `S=${scratch}; python3 -m pip install --quiet --target $S/py PyYAML==6.0.3 2>&1 | tail -2; ` +
+        'PYTHONPATH=$S/py python3 handoff.test.py 2>&1 | tail -8';
+      const prompt = await shellApproval('bash_execute', { command }, context);
+      expect(prompt).toMatchObject({ sandboxRoute: 'proxy', sandboxed: true });
+      expect(prompt.stopCodes?.auto).not.toContain('session-code-outside');
+      expect(prompt.askInAuto).toBeUndefined();
+      expect(await bashExecute.run({ command }, context)).toContain('proxied-run');
+      expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: expect.anything() })]);
+    });
+
     it('decides a proxyable call exactly as before, and only logs the route differently', async () => {
       const command = 'curl -sf https://api.example.com/x --compressed';
       const on = await shellApproval('bash_execute', { command }, contextFor());
@@ -273,6 +291,44 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       );
       expect(prompt.sandboxRoute).toBe('network');
     });
+  });
+
+  it.each(['python3 -m pip install --target ./packages PyYAML==6.0.3', 'npm pack @tanstack/query-core@5.108.3'])(
+    'does not fall back outside if the proxy becomes unavailable for %s',
+    async command => {
+      const context = contextFor();
+      await shellApproval('bash_execute', { command }, context);
+      network.setAvailable(false);
+      await expect(bashExecute.run({ command }, context)).rejects.toThrow('proxy-unavailable');
+      expect(launches()).toEqual([]);
+    }
+  );
+
+  it('proxies npm pack when comparing downloaded files in scratch', async () => {
+    const command =
+      `S=${root}/qc && mkdir -p $S && cd $S && ` +
+      'npm pack @tanstack/query-core@5.108.3 @tanstack/react-query@5.108.3 --silent >/dev/null && ' +
+      'mkdir -p old-core old-react && tar xzf tanstack-query-core-5.108.3.tgz -C old-core && ' +
+      'tar xzf tanstack-react-query-5.108.3.tgz -C old-react && cd - >/dev/null && ' +
+      'diff -ru $S/old-core/package/build/modern node_modules/@tanstack/query-core/build/modern | head -300; ' +
+      'diff -ru $S/old-react/package/build/modern node_modules/@tanstack/react-query/build/modern | head -200';
+    const context = contextFor();
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt).toMatchObject({ sandboxRoute: 'proxy', sandboxed: true });
+    expect(prompt.stopCodes?.auto ?? []).toEqual([]);
+    expect(await bashExecute.run({ command }, context)).toContain('proxied-run');
+  });
+
+  it('keeps npm pack in the sandbox when the proxy preference is off', async () => {
+    network.setEnabled(false);
+    const context = contextFor();
+    const command = 'npm pack left-pad@1.3.0';
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.sandboxRoute).toBeUndefined();
+    await bashExecute.run({ command }, context);
+    expect(network.opened).not.toHaveBeenCalled();
+    expect(launches()).toEqual([expect.objectContaining({ sandboxed: true })]);
   });
 
   describe('a proxied run', () => {

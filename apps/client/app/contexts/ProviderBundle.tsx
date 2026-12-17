@@ -4,6 +4,7 @@ import { LLMProvider } from './LLMContext';
 import { OrganizationProvider } from './OrganizationContext';
 import { SessionsProvider } from './SessionsContext';
 import { UserSettingsProvider } from './UserSettingsContext';
+import { TextSizeSync } from '@client/app/components/TextSize/TextSizeSync';
 import { AdminSettingsProvider } from './AdminSettingsContext';
 import { ProjectAddToModalProvider } from '@client/app/components/Project/ProjectAddToModal';
 import { SnackbarProvider } from './SnackbarContext';
@@ -40,6 +41,7 @@ interface ProviderBundleProps {
 const CoreDataProviders: React.FC<{ children: ReactNode }> = ({ children }) => (
   <InboxProvider>
     <UserSettingsProvider>
+      <TextSizeSync />
       <AdminSettingsProvider cacheTTL={5 * 60 * 1000} fetchOnMount={true}>
         <MFAEnforcementWrapper>
           <LLMProvider />

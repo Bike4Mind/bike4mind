@@ -92,7 +92,9 @@ describe('ClientOutdatedBanner', () => {
 
   // 375px phone: the side menu is a fixed overlay with a 56px header holding Inbox, What's New and close.
   describe('with the side menu', () => {
-    const topOfBanner = () => getComputedStyle(screen.getByTestId('client-outdated-banner')).top;
+    // jsdom resolves the CSS max() to calc(Npx).
+    const topOfBanner = () =>
+      getComputedStyle(screen.getByTestId('client-outdated-banner')).top.replace(/^calc\((.+)\)$/, '$1');
 
     beforeEach(() => {
       useClientOutdatedStore.setState({ outdated: true });

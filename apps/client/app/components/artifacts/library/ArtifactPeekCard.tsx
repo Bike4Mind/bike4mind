@@ -7,6 +7,7 @@ import { ArtifactStatusBadge, PreviewBadge } from './ArtifactStatusBadge';
 import { Sparkline } from './Sparkline';
 import { formatRelativeDate, shortLiveUrl } from './artifactLibraryFormat';
 import { RowPreview, rowThumbnailUrl } from './artifactRowPreview';
+import { realPx, scaledPx } from '@client/app/utils/pxToRem';
 import { displayTitle } from './useArtifactActions';
 
 const CARD_WIDTH = 440;
@@ -18,7 +19,7 @@ type Placement = { left: number; top: number; width: number; originX: number; or
 
 /** Beside the thumbnail, flipped to its left or shifted up so the card stays inside the viewport. */
 export function placePeekCard(anchor: DOMRect, cardHeight: number, viewport: { width: number; height: number }) {
-  const width = Math.min(CARD_WIDTH, viewport.width - 2 * MARGIN);
+  const width = Math.min(scaledPx(CARD_WIDTH), viewport.width - 2 * MARGIN);
   let left = anchor.right + GAP;
   if (left + width > viewport.width - MARGIN) left = anchor.left - GAP - width;
   if (left < MARGIN) left = Math.max(MARGIN, viewport.width - MARGIN - width);
@@ -115,9 +116,9 @@ export function ArtifactPeekCard({ item, anchor, pinned, reducedMotion }: Artifa
       data-pinned={pinned}
       sx={{
         position: 'fixed',
-        left: placement?.left ?? 0,
-        top: placement?.top ?? 0,
-        width: placement?.width ?? CARD_WIDTH,
+        left: realPx(placement?.left ?? 0),
+        top: realPx(placement?.top ?? 0),
+        width: placement ? realPx(placement.width) : CARD_WIDTH,
         zIndex: 'popup',
         pointerEvents: 'none',
         visibility: placement ? 'visible' : 'hidden',
@@ -128,7 +129,7 @@ export function ArtifactPeekCard({ item, anchor, pinned, reducedMotion }: Artifa
         borderColor: 'divider',
         boxShadow: 'lg',
         opacity: entered ? 1 : 0,
-        transformOrigin: placement ? `${placement.originX}px ${placement.originY}px` : 'center',
+        transformOrigin: placement ? `${realPx(placement.originX)} ${realPx(placement.originY)}` : 'center',
         ...(reducedMotion
           ? { transform: 'none', transition: 'opacity 150ms' }
           : {

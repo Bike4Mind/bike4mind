@@ -2,11 +2,12 @@ import '@/app/globals.css';
 import Script from 'next/script';
 import { ReactNode } from 'react';
 import { Source_Serif_4, Libre_Franklin, JetBrains_Mono, Inter } from 'next/font/google';
-import { AppRouterCacheProvider } from '@mui/material-nextjs/v16-appRouter';
 import { ColorSchemeScript } from './ColorSchemeScript';
+import { StyleCacheProvider } from './StyleCacheProvider';
 import { SerwistProvider } from './serwist';
 import { gaBootstrapScript, getGaMeasurementIds } from './utils/gaConsentBootstrap';
 import { authFragmentCaptureScript } from './utils/authParams';
+import { textSizeBootstrapScript } from './utils/textSize';
 import { Metadata } from 'next';
 
 // Pins the GA cookie to an apex instead of gtag's 'auto' default; unset is a
@@ -96,6 +97,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* Before the GA tag below: its page_view records the full URL. */}
         <script dangerouslySetInnerHTML={{ __html: authFragmentCaptureScript() }} />
         <ColorSchemeScript />
+        <script dangerouslySetInnerHTML={{ __html: textSizeBootstrapScript() }} />
         {GA_MEASUREMENT_IDS.length > 0 && (
           <>
             <Script
@@ -107,10 +109,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </Script>
           </>
         )}
-        <AppRouterCacheProvider options={{ key: 'joy' }}>
+        <StyleCacheProvider>
           {/* The client providers mount with the SPA in [[...slug]]/SpaApp, so they stay out of SSR. */}
           <SerwistProvider swUrl="/serwist/sw.js">{children}</SerwistProvider>
-        </AppRouterCacheProvider>
+        </StyleCacheProvider>
       </body>
     </html>
   );

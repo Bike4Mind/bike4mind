@@ -10,6 +10,7 @@ import {
   type PublicMusicModel,
 } from '@bike4mind/common';
 import type { MusicJobDeps } from '@bike4mind/services/musicJobs';
+import { isMediaModelAdmitted, type MediaModelCaller } from '../billing/assertMediaModelAdmission';
 
 export type MusicModelAvailabilityDeps = Pick<MusicJobDeps, 'providers' | 'getSettings' | 'resolveApiKey'>;
 
@@ -39,10 +40,11 @@ export const toPublicMusicModel = (id: MusicModelId): PublicMusicModel => {
   };
 };
 
-/** Enabled by admin settings, registered in this deployment, and backed by a key this caller can use. */
+/** As listUsableVideoModels: also limited to the models the caller's model access rules admit. */
 export async function listUsableMusicModels(
   userId: string,
-  deps: MusicModelAvailabilityDeps
+  deps: MusicModelAvailabilityDeps,
+  caller: MediaModelCaller = {}
 ): Promise<PublicMusicModel[]> {
   const settings = await deps.getSettings();
   const keys = new Map<MusicProviderId, Promise<boolean>>();
@@ -51,7 +53,10 @@ export async function listUsableMusicModels(
     const { provider } = MUSIC_MODEL_CATALOG[id];
     if (!isMusicModelEnabled(id, settings.musicGeneration) || !deps.providers.get(provider)) continue;
     if (!keys.has(provider)) keys.set(provider, deps.resolveApiKey(provider, userId).then(Boolean));
-    if (await keys.get(provider)) usable.push(toPublicMusicModel(id));
+    if (!(await keys.get(provider))) continue;
+    if (await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId)) {
+      usable.push(toPublicMusicModel(id));
+    }
   }
   return usable;
 }
