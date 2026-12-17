@@ -68,7 +68,7 @@ export function OrchestrateBudgetDialog({
               </FormHelperText>
             </FormControl>
             <Checkbox
-              label="Don’t show this again"
+              label="Don't show this again"
               checked={skipPrompt}
               onChange={event => setSkipPrompt(event.target.checked)}
               slotProps={{ input: { 'data-testid': 'orchestrate-budget-skip-prompt' } }}
