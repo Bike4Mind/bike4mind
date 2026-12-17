@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -225,5 +225,79 @@ describe('probe and generation', () => {
       createMusicGenerator(makeLibrary()).generate(request({ signal: controller.signal }))
     ).rejects.toThrow();
     expect(downloads).toEqual([]);
+  });
+});
+
+describe('library downloads', () => {
+  const calmAsset = () => makeManifest().assets.find(a => a.id === 'bed-calm')!;
+  const waitForAbort = (async (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+    })) as unknown as typeof fetch;
+
+  it('rejects and leaves no file when aborted mid-download', async () => {
+    const controller = new AbortController();
+    const library = createAudioLibrary({ manifest: makeManifest(), resolveDir: async () => dir, fetchImpl: waitForAbort });
+    const pending = library.ensureAsset(calmAsset(), controller.signal);
+    setTimeout(() => controller.abort(), 10);
+    await expect(pending).rejects.toThrow();
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('times out a stalled download with a clear message', async () => {
+    const library = createAudioLibrary({
+      manifest: makeManifest(),
+      resolveDir: async () => dir,
+      fetchImpl: waitForAbort,
+      downloadTimeoutMs: 20,
+    });
+    await expect(library.ensureAsset(calmAsset(), new AbortController().signal)).rejects.toThrow(/timed out/);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('rejects a declared content-length above the cap', async () => {
+    const library = createAudioLibrary({
+      manifest: makeManifest(),
+      resolveDir: async () => dir,
+      fetchImpl: (async () =>
+        new Response(calmBytes as unknown as ConstructorParameters<typeof Response>[0], {
+          headers: { 'content-length': String(50 * 1024 * 1024) },
+        })) as unknown as typeof fetch,
+    });
+    await expect(library.ensureAsset(calmAsset())).rejects.toThrow(/larger than expected/);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('rejects a body that exceeds the cap without a content-length', async () => {
+    const library = createAudioLibrary({
+      manifest: makeManifest(),
+      resolveDir: async () => dir,
+      fetchImpl: (async () => new Response(new Uint8Array(3 * 1024 * 1024))) as unknown as typeof fetch,
+    });
+    await expect(library.ensureAsset(calmAsset())).rejects.toThrow(/larger than expected/);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('re-downloads a corrupt cached file', async () => {
+    await writeFile(join(dir, 'bed-calm.wav'), new Uint8Array([9, 9, 9]));
+    const path = await makeLibrary().ensureAsset(calmAsset());
+    expect(downloads).toHaveLength(1);
+    expect(sha(await readFile(path))).toBe(calmAsset().sha256);
+  });
+
+  it('lets concurrent fetches of the same asset both succeed', async () => {
+    const library = makeLibrary();
+    const [a, b] = await Promise.all([library.ensureAsset(calmAsset()), library.ensureAsset(calmAsset())]);
+    expect(a).toBe(b);
+    expect(sha(await readFile(a))).toBe(calmAsset().sha256);
+    expect(await readdir(dir)).toEqual(['bed-calm.wav']);
+  });
+
+  it('does not re-read a file it has already verified', async () => {
+    const library = makeLibrary();
+    const path = await library.ensureAsset(calmAsset());
+    await writeFile(path, new Uint8Array([1]));
+    expect(await library.ensureAsset(calmAsset())).toBe(path);
+    expect(downloads).toHaveLength(1);
   });
 });
