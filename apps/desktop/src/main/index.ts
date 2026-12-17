@@ -5,12 +5,13 @@ import './installIpcGate';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, screen, session as electronSession, shell } from 'electron';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
 import { describeBusy, isBusy, type UpdateBusyReport } from '@shared/update';
 import appIcon from '../../build/icon.png?asset';
 import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
+import { installCaptureGrant } from './dictation/captureGrant';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { BUILD_CHANNEL } from './buildChannel';
@@ -206,6 +207,8 @@ void app.whenReady().then(async () => {
   persistConsoleWarnings(console, app.getPath('logs'));
   // Started now so the first command or PR poll does not wait on a slow login shell.
   void resolveUserPath();
+
+  installCaptureGrant(electronSession.defaultSession, id => appWindows().some(window => window.webContents.id === id));
 
   // macOS reads the dock icon from the app bundle, which only a packaged build has, so a
   // dev run would otherwise sit in the dock as Electron's own atom.
