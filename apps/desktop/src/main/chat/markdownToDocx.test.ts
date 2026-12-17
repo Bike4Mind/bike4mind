@@ -108,4 +108,10 @@ describe('markdownToDocx', () => {
     expect(link).toContain('Consolas');
     expect(link).toContain('0563C1');
   });
+
+  it('turns a single newline in prose into a line break, as the chat shows it', async () => {
+    const xml = await documentXml('Line 1\nLine 2\nLine 3');
+    expect(xml.match(/<w:br\/>/g)).toHaveLength(2);
+    expect(xml).not.toMatch(/<w:t[^>]*>[^<]*Line 1\nLine 2/);
+  });
 });
