@@ -68,6 +68,22 @@ describe('labelSearchResults', () => {
     expect(parseWebSearchResults(stored).map(hit => hit.url)).toEqual(['https://a.dev/x', 'https://b.dev/y']);
   });
 
+  it('numbers the last hit of server-shaped output, where every hit ends in a newline', () => {
+    const hit = (n: number, host: string) => `${n}. **${host}**\nsnippet\nSource: [h](https://${host}/)\n`;
+    const multi = `Here's what I found:\n\n${[hit(1, 'a.dev'), hit(2, 'b.dev'), hit(3, 'c.dev')].join('\n')}`;
+    const labelled = labelSearchResults(multi, new TurnSourceCounter());
+    expect(labelled).toContain('[3] **c.dev**');
+    expect(labelled.endsWith('\n')).toBe(true);
+    expect(numberTurnSources([{ name: 'web_search', status: 'done', preview: labelled }]).map(s => s.n)).toEqual([
+      1, 2, 3,
+    ]);
+
+    const single = labelSearchResults(hit(1, 'o.dev'), new TurnSourceCounter());
+    expect(single).toContain('[1] **o.dev**');
+    const seed = numberTurnSources([{ name: 'web_search', status: 'done', preview: single }]);
+    expect(labelSearchResults(hit(1, 'x.dev'), new TurnSourceCounter(seed))).toContain('[2] **x.dev**');
+  });
+
   it('stays readable by parseWebSearchResults, with the number attached', () => {
     const hits = parseWebSearchResults(labelSearchResults(RESULT, new TurnSourceCounter()));
     expect(hits.map(hit => [hit.n, hit.title])).toEqual([

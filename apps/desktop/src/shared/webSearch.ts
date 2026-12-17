@@ -116,14 +116,15 @@ export function labelSearchResults(text: string, counter: TurnSourceCounter): st
     .split(/(\n{2,})/)
     .map(block => {
       if (labelled === MAX_HITS) return block;
-      const lines = block.split('\n');
+      const body = block.trimEnd();
+      const lines = body.split('\n');
       if (lines.length < 2) return block;
       const title = TITLE_LINE.exec(lines[0])?.[2]?.trim();
       const url = SOURCE_LINE.exec(lines[lines.length - 1])?.[1];
       if (!title || !url || !isWebUrl(url)) return block;
       labelled += 1;
       lines[0] = `[${counter.assign(url)}] **${title}**`;
-      return lines.join('\n');
+      return lines.join('\n') + block.slice(body.length);
     })
     .join('');
 }
