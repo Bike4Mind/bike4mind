@@ -8360,6 +8360,8 @@ export class ChatService {
     return this.withWorkspaceBindings(async (): Promise<StartSideChatResult> => {
       const parent = await this.deps.store.get(sessionId);
       if (!parent) return { ok: false, error: 'That conversation no longer exists.' };
+      // A side chat would be an ordinary, listed chat carrying an excerpt of the temporary one.
+      if (parent.temporary) return { ok: false, error: 'A temporary chat cannot start a side chat.' };
       const depth = (parent.origin?.depth ?? 0) + 1;
       if (depth > MAX_SPAWN_DEPTH) {
         return {
