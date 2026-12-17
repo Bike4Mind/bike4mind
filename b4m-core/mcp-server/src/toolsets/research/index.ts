@@ -357,8 +357,8 @@ export const undoLakeChange = defineTool({
   description:
     'Undoes one History row (event_id from get_lake_config_history, undoable true): a setting change, a config ' +
     'create or delete, a proposal decision, or a file add or remove. Refused when a later change touched the same ' +
-    'item. An MCP key cannot undo a file removal, nor any change to a config that auto-admits other than a ' +
-    'rename, pause or turn-off. The undo is recorded. ' +
+    'item. An MCP key cannot undo a file removal, and on a config that auto-admits its undo may only rename, ' +
+    'pause or remove the config or turn auto-admit off. The undo is recorded. ' +
     `${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,

@@ -120,7 +120,7 @@ by the transport's wait budget) and returns the job only if it has not settled.
 | `function_call:<callId>`        | `call_function` (always invoked async)                                                      | `GET /api/v1/functions/calls/{id}`                   | `POST .../cancel`                                                                                                                            |
 | `research_run:<lakeId>.<runId>` | `run_research`                                                                              | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits                                                                                            |
 | `agent_run:<executionId>` | `run_agent` | `GET /api/v1/agent-executions/{id}` | `POST .../cancel`; a run mid-iteration stops at the end of it |
-| `lake_file:<lakeId>.<fileId>` | `add_to_lake`, when ingest outlasts its wait | `GET /api/v1/data-lakes/{id}/files/{file_id}` | cannot be stopped; ingest ends on its own |
+| `lake_file:<lakeId>.<fileId>` | `add_to_lake`, when ingest outlasts its wait, or an approved `add_to_lake` confirmation (as `next_job`) | `GET /api/v1/data-lakes/{id}/files/{file_id}` | cannot be stopped; ingest ends on its own |
 | `bob_run:<runId>` | `bob_read_site` | `GET /api/premium-bob/bob-run?id=&view=agent` | cannot be stopped; the read ends on its own |
 | `bob_compare:<comparisonId>` | `bob_compare_sites` | `GET /api/premium-bob/bob-compare?id=&view=agent` | cannot be stopped; the read ends on its own |
 

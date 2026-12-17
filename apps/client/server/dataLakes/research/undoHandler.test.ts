@@ -16,7 +16,12 @@ const {
   touchIfStable: vi.fn(),
   addFileToDataLake: vi.fn(),
   removeFileFromDataLake: vi.fn(),
-  research: { updateResearchConfig: vi.fn(), createResearchConfig: vi.fn(), setResearchSchedulePaused: vi.fn() },
+  research: {
+    updateResearchConfig: vi.fn(),
+    createResearchConfig: vi.fn(),
+    setResearchSchedulePaused: vi.fn(),
+    deleteResearchConfig: vi.fn(),
+  },
   findConfig: vi.fn(),
 }));
 
@@ -111,6 +116,7 @@ describe('undoLakeConfigChangeHandler', () => {
         updateResearchConfig: (id: string, input: Record<string, unknown>, audit: unknown) => Promise<unknown>;
         setSchedulePaused: (id: string, paused: boolean, audit: unknown) => Promise<unknown>;
         createResearchConfig: (input: Record<string, unknown>, audit: unknown) => Promise<unknown>;
+        deleteResearchConfig: (id: string, audit: unknown) => Promise<unknown>;
       };
     };
     const mcpReq = { logger: {}, apiKeyInfo: { keyId: 'k', exposureCeiling: 'private' } } as unknown as Request;
@@ -209,6 +215,16 @@ describe('undoLakeConfigChangeHandler', () => {
       await undoLakeConfigChangeHandler(mcpReq, 'lake-1', 'evt-1', ctx);
       expect(findConfig).toHaveBeenCalledWith('c1', 'lake-1');
       expect(touchIfStable).toHaveBeenCalledWith('lake-1');
+    });
+
+    it('lets an MCP key undo the creation of an auto-admitting config, which removes it', async () => {
+      findConfig.mockResolvedValue({ autoAdmitTrusted: true });
+      undoLakeConfigChange.mockImplementation(async (_e: string, _l: unknown, deps: ConfigActions) =>
+        deps.actions.deleteResearchConfig('c1', {})
+      );
+
+      await undoLakeConfigChangeHandler(mcpReq, 'lake-1', 'evt-1', ctx);
+      expect(research.deleteResearchConfig).toHaveBeenCalledWith('c1', { id: 'lake-1' }, {}, [], expect.anything());
     });
 
     it('forwards the exact undo to the service on an auto-admitting config', async () => {
