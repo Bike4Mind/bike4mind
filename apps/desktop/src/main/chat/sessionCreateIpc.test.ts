@@ -29,6 +29,23 @@ describe('session create IPC', () => {
     expect(vi.mocked(creation.createSession).mock.calls).toEqual([['studio'], ['chat'], ['chat']]);
   });
 
+  describe('a temporary chat', () => {
+    it('is created temporary, and never starts a web chat even when the draft asked for one', async () => {
+      const web = { model: 'gpt-5', prompt: 'hello', attachments: 0 };
+      const { creation, create } = register({ id: 'bw-abc-n1' } as ChatSessionSummary);
+      await create({ temporary: true, web });
+      expect(vi.mocked(creation.createSession).mock.calls).toEqual([['chat', { temporary: true }]]);
+      expect(creation.createWebSession).not.toHaveBeenCalled();
+    });
+
+    it('is only honoured for a Chat session, and only for an explicit true', async () => {
+      const { creation, create } = register();
+      await create({ mode: 'studio', temporary: true });
+      await create({ temporary: 'yes' });
+      expect(vi.mocked(creation.createSession).mock.calls).toEqual([['studio'], ['chat']]);
+    });
+  });
+
   it('reads anything else the renderer sends as Chat', () => {
     for (const value of ['code', 'STUDIO', 1, null, {}]) expect(plainSessionMode(value)).toBe('chat');
     expect(plainSessionMode('studio')).toBe('studio');
