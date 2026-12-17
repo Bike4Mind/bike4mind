@@ -379,6 +379,11 @@ export interface IAgentExecution {
    */
   loopId?: string;
   /**
+   * The loop whose budgets a background subagent of a loop run spends against. It gives the child none of a loop
+   * run's behavior (tools, reflection, dispatch): it only puts the child's credits into the loop's spend sums.
+   */
+  loopSpendId?: string;
+  /**
    * Most credits this run may spend (`totalCreditsUsed`), set by the loop scheduler from the loop's and
    * owner's remaining daily budgets. The executor stops before an iteration that would cross it.
    */
@@ -915,6 +920,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     enableMementos: { type: Boolean },
     enableLattice: { type: Boolean },
     loopId: { type: String },
+    loopSpendId: { type: String },
     creditCap: { type: Number },
     workItemId: { type: String },
     ticketPriority: { type: String, enum: WORK_ITEM_PRIORITIES },
@@ -1396,7 +1402,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
 
   /**
    * Credits per loop over its top-level runs, keyed by loop id. Sync children roll up into their parent;
-   * background children carry no loopId, so they are not counted. `sessionIds` are the loops' notebooks:
+   * background children count through their `loopSpendId`. `sessionIds` are the loops' notebooks:
    * they narrow the scan to the {sessionId, status} index, while `loopId` leaves out any chat a user starts
    * by hand in a loop's notebook. With `since`, only runs created since then count, so a finished run that crossed
    * midnight counts toward the day it started. `reserveInFlight` as in `sumLoopCreditsForUser`: a loop's
@@ -1413,18 +1419,26 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
       {
         $match: {
           sessionId: { $in: sessionIds },
-          loopId: { $in: loopIds },
-          parentExecutionId: null,
-          ...(since && sinceOrInFlight(since, reserveInFlight)),
+          $and: [
+            {
+              $or: [{ loopId: { $in: loopIds }, parentExecutionId: null }, { loopSpendId: { $in: loopIds } }],
+            },
+            ...(since ? [sinceOrInFlight(since, reserveInFlight)] : []),
+          ],
         },
       },
-      { $group: { _id: '$loopId', credits: { $sum: reserveInFlight ? RESERVED_CREDITS : '$totalCreditsUsed' } } },
+      {
+        $group: {
+          _id: { $ifNull: ['$loopId', '$loopSpendId'] },
+          credits: { $sum: reserveInFlight ? RESERVED_CREDITS : '$totalCreditsUsed' },
+        },
+      },
     ]);
     return Object.fromEntries(rows.map(row => [row._id, row.credits]));
   }
 
   /**
-   * Credits over all of a user's top-level loop runs created since `since`. Served by the
+   * Credits over all of a user's top-level loop runs, and the background children they spawned, created since `since`. Served by the
    * { userId, createdAt } index. `reserveInFlight` counts a run still in flight at its `creditCap` when
    * that is higher, so parallel capped runs cannot each be admitted against the same remaining budget, and
    * counts one started before `since` too, so a run still spending across midnight is never outside both days.
@@ -1435,9 +1449,10 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
       {
         $match: {
           userId,
-          loopId: { $exists: true },
-          parentExecutionId: null,
-          ...sinceOrInFlight(since, reserveInFlight),
+          $and: [
+            { $or: [{ loopId: { $exists: true }, parentExecutionId: null }, { loopSpendId: { $exists: true } }] },
+            sinceOrInFlight(since, reserveInFlight),
+          ],
         },
       },
       { $group: { _id: null, credits: { $sum: credits } } },
@@ -1532,7 +1547,8 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
       ...(failures.unavailable.length > 0 && { toolsUnavailable: merged('toolsUnavailable', failures.unavailable) }),
       ...(failures.errored.length > 0 && { toolsErrored: merged('toolsErrored', failures.errored) }),
     };
-    if (Object.keys(set).length > 0) await this.model.updateOne({ _id: id }, [{ $set: set }], { runValidators: true });
+    if (Object.keys(set).length > 0)
+      await this.model.updateOne({ _id: id }, [{ $set: set }], { runValidators: true, updatePipeline: true });
   }
 
   /** A loop's top-level runs since `since`, newest first, capped (`truncated`): a cut drops the oldest. */
@@ -1568,6 +1584,20 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
       completedAt: doc.completedAt,
       totalCreditsUsed: doc.totalCreditsUsed,
     }));
+  }
+
+  /** Credits spent so far by the background children a run spawned, finished or not. */
+  async sumBackgroundChildCredits(spawnedByExecutionId: string): Promise<number> {
+    const [row] = await this.model.aggregate<{ credits: number }>([
+      {
+        $match: {
+          spawnedByExecutionId: new mongoose.Types.ObjectId(spawnedByExecutionId),
+          isBackgroundExecution: true,
+        },
+      },
+      { $group: { _id: null, credits: { $sum: '$totalCreditsUsed' } } },
+    ]);
+    return row?.credits ?? 0;
   }
 
   /**
@@ -2068,7 +2098,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
           },
         },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
   }
 
@@ -2355,7 +2385,8 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
           },
         },
         { $unset: opts?.keepCompletion ? ['pendingGate'] : ['pendingGate', 'pendingCompletion'] },
-      ]
+      ],
+      { updatePipeline: true }
     );
     return result.modifiedCount > 0;
   }

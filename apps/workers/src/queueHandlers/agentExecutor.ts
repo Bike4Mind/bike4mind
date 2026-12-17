@@ -20,6 +20,7 @@ import {
  * 3. Direct Lambda invocation with ContinuationSchema - resumes after permission response
  */
 
+import { backgroundChildLoopFields, cappedRunSpend } from './agentExecutor.loopSpend';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
@@ -2100,10 +2101,20 @@ async function runExecution(
         // for the heuristic that picks the path.
         const initialStatus = info.willDispatchToLambda ? 'pending' : 'running';
 
+        const backgroundLoopFields = info.isBackground
+          ? backgroundChildLoopFields(
+              execution,
+              cappedRunSpend(
+                (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+                await agentExecutionRepository.sumBackgroundChildCredits(executionId)
+              )
+            )
+          : {};
         const child = await agentExecutionRepository.create(
           info.isBackground
             ? {
                 ...baseFields,
+                ...backgroundLoopFields,
                 status: initialStatus,
                 isBackgroundExecution: true,
                 spawnedByExecutionId: executionId,
@@ -3740,7 +3751,11 @@ async function runExecution(
             modelInfo,
             lastInputTokens,
             creditCap: execution.creditCap,
-            readSpent: async () => (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+            readSpent: async () =>
+              cappedRunSpend(
+                (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+                await agentExecutionRepository.sumBackgroundChildCredits(executionId)
+              ),
             snapshot: () => {
               const checkpoint = agent.toCheckpoint();
               return { steps: checkpoint.steps, partialAnswer: extractFinalAnswer(checkpoint.steps) };

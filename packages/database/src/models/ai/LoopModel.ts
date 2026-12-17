@@ -210,7 +210,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
         },
         { $unset: ['leaseUntil'] },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
     return result.matchedCount > 0;
   }
@@ -314,7 +314,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
           },
         },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
   }
 
@@ -414,7 +414,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
           },
         },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
     return result.modifiedCount > 0;
   }
@@ -425,7 +425,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
     const result = await this.loopModel.updateOne(
       { _id: id, status: 'live' },
       [{ $set: { nextRunAt: { $min: ['$nextRunAt', now] }, idleStreak: 0, idleResetAt: now } }],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
     return result.matchedCount > 0;
   }
@@ -445,7 +445,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
           },
         },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
   }
 
@@ -526,7 +526,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
           },
         },
       ],
-      { runValidators: true }
+      { runValidators: true, updatePipeline: true }
     );
   }
 }

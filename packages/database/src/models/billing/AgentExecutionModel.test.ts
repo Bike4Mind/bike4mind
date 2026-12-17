@@ -168,6 +168,24 @@ describe('AgentExecutionRepository', () => {
       });
     });
 
+    it("counts a loop run's background subagents against the loop", async () => {
+      const parent = await agentExecutionRepository.create(
+        makeBaseExecution({ sessionId: 'sa', loopId: 'loopA', totalCreditsUsed: 10 })
+      );
+      await agentExecutionRepository.create(
+        makeBaseExecution({
+          sessionId: 'sa',
+          loopSpendId: 'loopA',
+          isBackgroundExecution: true,
+          spawnedByExecutionId: parent.id,
+          totalCreditsUsed: 30,
+        })
+      );
+
+      expect(await agentExecutionRepository.sumCreditsByLoop(['loopA'], ['sa'])).toEqual({ loopA: 40 });
+      expect(await agentExecutionRepository.sumBackgroundChildCredits(parent.id)).toBe(30);
+    });
+
     it('counts only runs created since the given time', async () => {
       const since = new Date('2026-10-30T00:00:00.000Z');
       const runAt = async (createdAt: string, totalCreditsUsed: number) => {
@@ -228,6 +246,24 @@ describe('AgentExecutionRepository', () => {
 
       expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since)).toBe(10);
       expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', new Date(Date.now() + 60_000))).toBe(0);
+    });
+
+    it("counts a loop run's background subagents in the owner's daily total", async () => {
+      const since = new Date(Date.now() - 60_000);
+      const parent = await agentExecutionRepository.create(
+        makeBaseExecution({ userId: 'u1', loopId: 'loopA', totalCreditsUsed: 4 })
+      );
+      await agentExecutionRepository.create(
+        makeBaseExecution({
+          userId: 'u1',
+          loopSpendId: 'loopA',
+          isBackgroundExecution: true,
+          spawnedByExecutionId: parent.id,
+          totalCreditsUsed: 20,
+        })
+      );
+
+      expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since)).toBe(24);
     });
 
     it('reserves an in-flight run at its credit cap when asked', async () => {
