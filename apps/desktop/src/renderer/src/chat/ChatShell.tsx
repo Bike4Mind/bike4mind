@@ -457,8 +457,15 @@ export function ChatShell({
       }),
     []
   );
+  // A temporary chat is never in `sessions`, so this is what tells it apart from one that is gone.
+  const [temporaryIds, setTemporaryIds] = useState<ReadonlySet<string>>(() => new Set());
+  const rememberTemporary = useCallback(
+    (id: string) => setTemporaryIds(current => (current.has(id) ? current : new Set(current).add(id))),
+    []
+  );
   const openCreatedSession = useCallback(
-    (id: string) => {
+    (id: string, options?: { temporary: true }) => {
+      if (options?.temporary) rememberTemporary(id);
       if (activeId && isSessionDraft(activeId) && readSurface(activeId) === 'orchestrate') {
         writeLayout(id, readLayout(activeId));
         writeSurface(id, 'orchestrate');
@@ -466,7 +473,7 @@ export function ChatShell({
       }
       setActiveId(id);
     },
-    [activeId]
+    [activeId, rememberTemporary]
   );
   const sessionDraft = useSessionDraft(openCreatedSession, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
@@ -670,20 +677,19 @@ export function ChatShell({
   const clearComposerFill = useCallback(() => setComposerFill(null), []);
   const [composerFocus, setComposerFocus] = useState(0);
   const temporaryChat = conversation.session?.temporary === true;
+  const temporaryOpen =
+    !!persistedId && (temporaryIds.has(persistedId) || (conversation.session?.id === persistedId && temporaryChat));
   const reopenTemporary = useCallback(
     (id: string) => {
+      rememberTemporary(id);
       setScreen('conversation');
       setMode('chat');
       setActiveId(id);
       setComposerFocus(request => request + 1);
     },
-    [setMode]
+    [setMode, rememberTemporary]
   );
-  const temporaryLeave = useTemporaryChatLeave(
-    persistedId,
-    temporaryChat && conversation.session?.id === persistedId,
-    reopenTemporary
-  );
+  const temporaryLeave = useTemporaryChatLeave(persistedId, temporaryOpen, reopenTemporary);
   // Per conversation, like the composer's own drafts: a quote waits in the one it was taken in.
   // One quote at a time - a second Reply replaces the first, so "Regarding:" always names exactly
   // one passage; to discuss a longer stretch, highlight the longer stretch.
@@ -1761,6 +1767,7 @@ export function ChatShell({
   useEffect(() => {
     if (settling) return;
     if (draftActive && sessionDraft.session?.mode === mode && screen === 'conversation') return;
+    if (temporaryOpen) return;
     const open = sessions.find(session => session.id === activeId);
     if (open?.mode === mode) return;
     // A live Claude Code CLI session is always the newest import; landing on it would select a
@@ -1768,7 +1775,17 @@ export function ChatShell({
     const candidate = (session: ChatSessionSummary) =>
       session.mode === mode && (importedInline || !isUntouchedImport(session));
     setActiveId(sessions.find(candidate)?.id ?? null);
-  }, [settling, activeId, sessions, mode, importedInline, draftActive, sessionDraft.session?.mode, screen]);
+  }, [
+    settling,
+    activeId,
+    sessions,
+    mode,
+    importedInline,
+    draftActive,
+    sessionDraft.session?.mode,
+    screen,
+    temporaryOpen,
+  ]);
 
   // The last session open in each session place, so returning to Chat or Code lands where the
   // user left it rather than on the most recent row. Stored with the place itself; see places.ts.
