@@ -70,7 +70,10 @@ function draftSettings(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-export function useSessionDraft(onCreated: (id: string) => void, onListChanged: () => Promise<void>) {
+export function useSessionDraft(
+  onCreated: (id: string, options?: { temporary: true }) => void,
+  onListChanged: () => Promise<void>
+) {
   const [session, setSession] = useState<ChatSession | null>(null);
   const current = useRef(session);
   current.current = session;
@@ -363,7 +366,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             setSession(null);
             // The pane belongs to the session now; the draft cleanup below must not keep it disabled.
             setBusy(false);
-            onCreated(id);
+            onCreated(id, draft.temporary ? { temporary: true } : undefined);
           }
         }
         if (holdsAttachments(hostId)) await hostChat.discardDraftAttachments(hostId, draft.id);
