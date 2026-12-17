@@ -1757,11 +1757,6 @@
       "count": 2
     }
   },
-  "apps/client/pages/api/ai/__tests__/llm.integration.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
   "apps/client/pages/api/ai/__tests__/refineText.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 26

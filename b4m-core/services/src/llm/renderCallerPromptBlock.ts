@@ -3,7 +3,7 @@ import { defangRetrievedContent } from '../dataLakeService/renderRetrievedConten
 
 /**
  * Prompt-injection defenses and block composer for the caller-supplied `systemPrompt` field on
- * POST /api/chat and /api/ai/llm - a per-request counterpart to the tenant- and user-authored
+ * POST /api/chat and /api/v1/turns - a per-request counterpart to the tenant- and user-authored
  * system-prompt surfaces the app UI exposes (organization, data lake, agent persona, skill). Shares
  * shape with renderDataLakePromptBlock.ts/renderRetrievedContentBlock.ts (fixed header our code
  * owns, plus a line-initial defang) but is neither: a lake prompt is author-supplied guidance a

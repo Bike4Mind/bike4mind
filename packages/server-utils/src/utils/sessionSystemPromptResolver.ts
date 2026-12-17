@@ -14,7 +14,7 @@ import { isSessionActivatablePromptId } from './sessionActivatablePrompts';
  * Every factory that builds ChatCompletionProcess options must pass THIS - see the drift guard in
  * `apps/client/__tests__/sessionSystemPromptWiring.repo.test.ts`. It is a shared module rather than an
  * inline lambda per factory because the inline version only ever reached one of them: the resolver
- * lived in `chatCompletionDefaults`, so `/api/ai/llm` (which dispatches every quest to the
+ * lived in `chatCompletionDefaults`, so the turns route (which dispatches every quest to the
  * always-on ChatCompletion worker) resolved `session.systemPromptId` to `undefined` and injected no
  * authored prompt at all, while the route had already suppressed the brand identity on the
  * assumption that it would. A capability wired per-factory is a capability that silently isn't.
@@ -24,7 +24,7 @@ import { isSessionActivatablePromptId } from './sessionActivatablePrompts';
  *
  * CACHED, short-TTL, per-process. A surface now DOES set `session.systemPromptId` (a data lake's
  * preferred prompt), so this runs on the per-turn completion path AND on the identity-suppression
- * decision in `/api/ai/llm` - two Mongo reads (`findByPromptId` + `getActiveContent`) each. The
+ * decision in the turns route - two Mongo reads (`findByPromptId` + `getActiveContent`) each. The
  * cache, keyed by promptId, keeps a busy session from re-reading the same prompt every turn; an
  * admin edit takes effect within the TTL. Mirrors `identityPromptCache` in `systemPrompts/loader.ts`
  * (per-Lambda-container, best-effort, correctness never depends on it). A null result (disabled or
@@ -50,7 +50,7 @@ export const loadSystemPromptById = async (promptId: string): Promise<string | n
 /**
  * Will this session actually get an authored system prompt injected at completion time?
  *
- * The suppression decision in `/api/ai/llm` (skip the generic brand identity when the session
+ * The suppression decision in the turns route (skip the generic brand identity when the session
  * carries its own prompt) MUST ask THIS, not mere allowlist membership. `systemPromptId` is a
  * reference the completion path RESOLVES, and an allowlisted id whose registry record an admin has
  * disabled - or a lake bound to a since-delisted id - resolves to null. Deciding suppression from

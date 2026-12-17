@@ -61,7 +61,7 @@ import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
  * drain only runs at all because the image makes node PID 1 with tsx as an in-process loader -
  * see Dockerfile.chatcompletion.
  *
- * Ingress: the frontend (`/api/ai/llm`, `/api/chat`) POSTs the QuestStartBody to this
+ * Ingress: the frontend (`/api/v1/turns`, `/api/chat`) POSTs the QuestStartBody to this
  * service's load balancer and gets a 202 back immediately; the service processes the quest
  * in-process and streams results over the existing WebSocket path. The ALB is internet-facing
  * (CloudFront needs a public origin for the completions path) but its SG ingress is locked to

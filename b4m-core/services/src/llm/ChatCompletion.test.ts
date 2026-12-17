@@ -4998,7 +4998,7 @@ describe('ChatCompletionProcess', () => {
 
         // The route half of this chain: dataLakeToolsDeniedFor (apps/client dataLakeScopes.ts) returns
         // DATA_LAKE_TOOL_NAMES for a datalake:read-less key and DATA_LAKE_WRITE_TOOL_NAMES for a
-        // datalake:read key, and /api/chat + /api/ai/llm pass it through as body.deniedTools
+        // datalake:read key, and /api/chat + /api/v1/turns pass it through as body.deniedTools
         // (dataLakeScopes.test.ts, chat.integration.test.ts, llm.integration.test.ts).
         it('withholds list_my_data_lakes on list intent for a datalake:read-less key', async () => {
           mockTextModel();

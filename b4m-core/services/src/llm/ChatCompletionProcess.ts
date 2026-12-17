@@ -4603,7 +4603,7 @@ export class ChatCompletionProcess {
         }),
         urls: urlMessages,
         attachedFiles: fabMessages,
-        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/ai/llm.
+        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/v1/turns.
         // Appended last so it sits at the tail of the stack - after even the caller's own
         // attached files/URLs above. Note this is assembly order only: in the retention table
         // it outranks lake grounding, so it defers by prose, not by budget priority.
