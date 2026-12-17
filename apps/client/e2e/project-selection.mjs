@@ -24,7 +24,7 @@ export const PATH_PROJECTS = [
   ['apps/client/app/components/ProfileModal/', ['profile']],
   ['apps/client/app/components/profile/', ['profile']],
   ['apps/client/app/components/datalake/', ['data-lake']],
-  ['apps/client/app/components/DataLakeWizard/', ['data-lake']],
+  ['apps/client/app/components/DataLakeWizard/', ['data-lake', 'admin']],
   ['apps/client/app/components/SkillsManagement/', ['skills']],
   ['apps/client/app/components/SkillMarket/', ['skills', 'skill-market']],
   ['apps/client/app/components/Studio/', ['studio']],

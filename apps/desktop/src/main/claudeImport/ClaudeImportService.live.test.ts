@@ -10,7 +10,14 @@ import { ClaudeImportService, type LiveApi } from './ClaudeImportService';
 import type { LiveSocket } from './WebLiveSocket';
 import { webSessionId } from './WebSessionSync';
 
-type Quest = { id: string; prompt: string; reply?: string; status?: string };
+type Quest = {
+  id: string;
+  prompt: string;
+  reply?: string;
+  status?: string;
+  images?: string[];
+  promptMeta?: { functionCalls?: Array<Record<string, unknown>> };
+};
 
 const ACCOUNT: SessionScope = { environmentUrl: 'https://web.test', accountId: 'account-a' };
 const SESSION_ID = webSessionId('nb1', importScopeTag(sessionScopeKey(ACCOUNT)));
@@ -143,6 +150,65 @@ describe('ClaudeImportService live updates', () => {
       expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:Pastel de nata'])
     );
     await vi.waitFor(async () => expect((await store.get(SESSION_ID))?.importOrigin?.runningSince).toBeUndefined());
+  });
+
+  /** Opens nb1 with a turn `q2` running on the web, whose frames the test then pushes. */
+  async function openRunningTurn() {
+    const web = fakeWeb([{ id: 'q1', prompt: 'Where to?', reply: 'Lisbon', status: 'done' }]);
+    const { store, service, sockets } = await setup(web);
+    await service.watchWebChat(SESSION_ID);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].open();
+    const turn: Quest = { id: 'q2', prompt: 'Draw it', status: 'running' };
+    web.quests.push(turn);
+    web.touch();
+    const push = (parts: Partial<Quest>) => sockets[0].push({ ...turn, status: 'running', ...parts });
+    push({});
+    const reply = async () => (await store.get(SESSION_ID))?.messages.find(message => message.id.endsWith('q2-r'));
+    const settle = async (parts: Partial<Quest>) => {
+      Object.assign(turn, parts, { status: 'done' });
+      web.touch();
+      sockets[0].push(turn);
+      await vi.waitFor(async () => expect((await store.get(SESSION_ID))?.importOrigin?.runningSince).toBeUndefined());
+      return (await reply())!;
+    };
+    await vi.waitFor(async () => expect(await contents(store)).toContain('p:Draw it'));
+    return { push, reply, settle };
+  }
+
+  const FUNCTION_CALLS = [{ name: 'image_generation', parameters: { prompt: 'a tram' }, returnValue: 'done' }];
+
+  it('shows generated media and artifacts while a reply streams, the same as once it settles', async () => {
+    const { push, reply, settle } = await openRunningTurn();
+    // The server lists generated images, audio and spreadsheets alike under `images`.
+    const parts = {
+      images: ['tram.png', 'bell.mp3', 'fares.xlsx'],
+      reply: 'Here is <artifact identifier="map" type="text/html" title="Map"><p>map</p></artifact>',
+    };
+    push(parts);
+    await vi.waitFor(async () => expect((await reply())?.content).toBe('Here is'));
+    const live = (await reply())!;
+    expect(live.web?.media?.map(entry => entry.kind)).toEqual(['image', 'audio', 'file']);
+    expect(live.artifacts).toHaveLength(1);
+
+    // Today's streaming frames leave the tool steps out, so their rows join when the turn settles.
+    expect(live.toolCalls).toBeUndefined();
+    const settled = await settle({ ...parts, promptMeta: { functionCalls: FUNCTION_CALLS } });
+    expect(settled.toolCalls?.map(call => call.name)).toEqual(['image_generation']);
+    expect(settled.web).toEqual(live.web);
+    expect(settled.artifacts).toEqual(live.artifacts);
+    expect(settled.content).toBe(live.content);
+  });
+
+  it('shows tool rows live when a frame carries its tool steps, the same as once it settles', async () => {
+    const { push, reply, settle } = await openRunningTurn();
+    const parts = { reply: 'Here is', promptMeta: { functionCalls: FUNCTION_CALLS } };
+    push(parts);
+    await vi.waitFor(async () => expect((await reply())?.toolCalls).toHaveLength(1));
+    const live = (await reply())!;
+    const settled = await settle(parts);
+    expect(settled.toolCalls).toEqual(live.toolCalls);
+    expect(settled.rounds).toEqual(live.rounds);
   });
 
   it('catches up once when the socket reopens', async () => {

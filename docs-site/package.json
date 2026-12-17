@@ -6,7 +6,7 @@
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start --port 3010 --no-open",
-    "build": "node scripts/check-docs-content.mjs && node scripts/fetch-whats-new.mjs && docusaurus build",
+    "build": "node scripts/check-docs-content.mjs && node scripts/fetch-whats-new.mjs && docusaurus build && node scripts/check-search-index.mjs",
     "check:content": "node scripts/check-docs-content.mjs",
     "fetch:whats-new": "node scripts/fetch-whats-new.mjs",
     "test:content": "node --test scripts/*.test.mjs",
@@ -24,6 +24,7 @@
     "@docusaurus/plugin-client-redirects": "3.10.2",
     "@docusaurus/preset-classic": "3.10.2",
     "@easyops-cn/docusaurus-search-local": "^0.51.1",
+    "@fontsource-variable/inter": "^5.3.2",
     "@mdx-js/react": "^3.0.0",
     "prism-react-renderer": "^2.3.0",
     "react": "^18.2.0",

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
+import type { ChartPalette } from '@shared/artifactCompile';
 
 /** Must match ARTIFACT_SANDBOX_URL in main/chat/artifacts/sandboxProtocol.ts. */
 const SANDBOX_URL = 'b4m-artifact://sandbox/';
@@ -20,10 +21,12 @@ const SANDBOX_URL = 'b4m-artifact://sandbox/';
  */
 const FRAME_SANDBOX = 'allow-scripts';
 
-const FRAME_HEIGHT = 420;
+/** A frame's height in the transcript. */
+export const FRAME_HEIGHT = 420;
 
 /**
- * Render one HTML artifact in isolation.
+ * Render one HTML document in isolation: an HTML artifact, or what main compiled a React or chart
+ * artifact into (CompiledArtifactFrame).
  *
  * The frame loads this app's own `b4m-artifact:` scheme rather than being given the artifact in
  * a `srcdoc`: a srcdoc document inherits the embedding page's CSP, which here is
@@ -33,23 +36,32 @@ const FRAME_HEIGHT = 420;
  *
  * Content crosses by postMessage after the frame says it is ready, exactly as the web app's
  * HtmlArtifactViewer does: the frame cannot be handed the markup before it has a listener, and
- * an opaque origin cannot be named as a targetOrigin, hence '*'. Nothing is read back - the
- * parent only ever posts - so there is no channel from artifact to renderer to get wrong.
+ * an opaque origin cannot be named as a targetOrigin, hence '*'. One thing is read
+ * back, and only where `onRuntimeError` is given: the message of an error that stopped a compiled
+ * artifact. Any artifact script could send it, so it is treated as text and nothing more.
  */
 export function HtmlArtifactFrame({
   content,
   title,
   height = FRAME_HEIGHT,
   preview = false,
+  palette,
+  onRuntimeError,
 }: {
   content: string;
   title: string;
   height?: number | string;
   /** A thumbnail: drawn but never focused, clicked or announced; the card around it is the control. */
   preview?: boolean;
+  /** A chart's colors, sent with its document and again whenever they change. */
+  palette?: ChartPalette;
+  onRuntimeError?: (message: string) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const sent = useRef(false);
+  // Read when the document is sent, which can be after a theme change the ready handler never saw.
+  const currentPalette = useRef(palette);
+  currentPalette.current = palette;
   const [failed, setFailed] = useState(false);
 
   const send = () => {
@@ -57,7 +69,10 @@ export function HtmlArtifactFrame({
     // artifact would be posted again into a document that no longer has the listener.
     if (sent.current) return;
     sent.current = true;
-    frame.current?.contentWindow?.postMessage({ type: 'artifact-html', content }, '*');
+    frame.current?.contentWindow?.postMessage(
+      { type: 'artifact-html', content, ...(currentPalette.current ? { palette: currentPalette.current } : {}) },
+      '*'
+    );
   };
 
   useEffect(() => {
@@ -77,6 +92,23 @@ export function HtmlArtifactFrame({
     // `send` is rebuilt every render around the current `content`, so the handler registered
     // here always posts the same body the effect was re-run for.
   }, [content]);
+
+  useEffect(() => {
+    // Before the document is sent there is nobody to restyle: it goes out with the current palette.
+    if (!palette || !sent.current) return;
+    frame.current?.contentWindow?.postMessage({ type: 'artifact-theme', palette }, '*');
+  }, [palette]);
+
+  useEffect(() => {
+    if (!onRuntimeError) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow) return;
+      const data = event.data as { type?: unknown; message?: unknown } | null;
+      if (data?.type === 'artifact-error' && typeof data.message === 'string') onRuntimeError(data.message);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [onRuntimeError]);
 
   if (failed) {
     return (
@@ -106,7 +138,8 @@ export function HtmlArtifactFrame({
         width: '100%',
         height,
         border: 'none',
-        bgcolor: 'common.white',
+        // The scheme is pinned so a dark app does not paint its own white page behind a dark chart.
+        ...(palette ? { bgcolor: palette.background, colorScheme: 'light' } : { bgcolor: 'common.white' }),
         ...(preview ? { pointerEvents: 'none' } : {}),
       }}
       data-testid="chat-artifact-frame"

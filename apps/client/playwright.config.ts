@@ -352,6 +352,7 @@ const config = defineConfig({
         /(?:^|\/)oauth-logout\.spec\.ts$/,
         /(?:^|\/)oauth-authorize\.spec\.ts$/,
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
+        /(?:^|\/)data-lake-platform\.spec\.ts$/,
       ],
     },
     // Per-spec test projects (each depends on its own setup, plus any `after` projects)

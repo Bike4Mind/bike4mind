@@ -93,8 +93,8 @@ export const PublicFunctionDetailSchema = PublicFunctionSchema.extend({
   mcp_tools: z
     .array(z.object({ server: z.string(), tools: z.array(z.string()) }))
     .describe(
-      "The MCP tools the function may call on the key owner's connections, by server host; empty when it " +
-        'declares none. Covered by review_hash.'
+      "The MCP tools the function may call, by server host: on the key owner's connection to that host or, " +
+        'with none, on a platform connector to it. Empty when it declares none. Covered by review_hash.'
     ),
   review_hash: z
     .string()

@@ -384,3 +384,47 @@ describe('transcribeUpload mapProviderError', () => {
     expect(deletes()).toHaveLength(1);
   });
 });
+
+describe('transcribeUpload provider invalid format', () => {
+  const providerError = (status: number, message: string) => Object.assign(new Error(message), { status });
+  const failWith = (err: Error) => mockOpenAI.mockRejectedValue(err);
+
+  it('turns a provider 400 invalid format into unsupported_type, warns, releases the hold and deletes', async () => {
+    failWith(providerError(400, "400 Invalid file format. Supported formats: ['flac', 'mp3']"));
+
+    await expect(run()).rejects.toMatchObject({
+      kind: 'unsupported_type',
+      message: expect.stringContaining('mp3, mp4, wav, webm, ogg, flac'),
+    });
+    expect(hold.release).toHaveBeenCalledTimes(1);
+    expect(hold.settle).not.toHaveBeenCalled();
+    expect(deletes()).toHaveLength(1);
+    expect(logger.warn).toHaveBeenCalledWith('Transcription provider rejected the audio format', expect.anything());
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('answers the same way without a mapProviderError (SPA route)', async () => {
+    failWith(providerError(400, '400 Invalid file format.'));
+
+    await expect(
+      transcribeUpload({
+        user: { id: 'u1' } as never,
+        fileKey: 'transcribe-uploads/u1/a.mp3',
+        receivedAt: new Date(),
+        logger,
+      })
+    ).rejects.toMatchObject({ kind: 'unsupported_type' });
+  });
+
+  it.each([
+    ['auth', providerError(401, '401 Incorrect API key')],
+    ['rate limit', providerError(429, '429 Rate limit reached')],
+    ['server error', providerError(500, '500 Invalid file format')],
+    ['an unrelated 400', providerError(400, '400 Unsupported parameter')],
+  ])('leaves a provider %s failure to mapProviderError', async (_label, err) => {
+    failWith(err);
+
+    await expect(run()).rejects.toBe(mapped);
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+});
