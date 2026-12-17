@@ -642,7 +642,7 @@ const AssistantTurn = memo(function AssistantTurn({
                 because the next round is a parse of its own. */}
             {presented.text.length > 0 && (
               <Box data-find-scope={roundScope(message.id, index)}>
-                <ReplyMarkdown text={presented.text} />
+                <ReplyMarkdown text={presented.text} streaming={streaming} />
               </Box>
             )}
             {presented.unfinishedArtifact !== null && (

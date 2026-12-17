@@ -11,6 +11,8 @@ import { FilePathLink } from '../FilePathLink';
 import { useImageMenu } from '../ImageContextMenu';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
 import { CodeBlock, UNKNOWN_LANGUAGE } from './CodeBlock';
+import { MermaidFence } from './MermaidFence';
+import { ReplyRenderOptionsContext } from './replyRenderOptions';
 import { markdownSx } from './markdownSx';
 import { closeOpenFence } from './streamingMarkdown';
 
@@ -78,7 +80,10 @@ function buildComponents(mode: 'light' | 'dark'): Components {
       }
       const language = /language-(\w+)/.exec(className ?? '')?.[1] ?? UNKNOWN_LANGUAGE;
       // An empty fence has no children at all.
-      return <CodeBlock code={String(children ?? '').replace(/\n$/, '')} language={language} mode={mode} />;
+      const code = String(children ?? '').replace(/\n$/, '');
+      // An empty mermaid fence has nothing to draw, so it stays the empty code block it was.
+      if (language === 'mermaid' && code.trim() !== '') return <MermaidFence code={code} mode={mode} />;
+      return <CodeBlock code={code} language={language} mode={mode} />;
     },
 
     img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
@@ -105,16 +110,27 @@ function buildComponents(mode: 'light' | 'dark'): Components {
  * rounds re-renders only the round still being written, and the nine above it are not reparsed
  * on any of the tokens that follow. A theme change still lands, because that arrives through
  * context rather than through props.
+ *
+ * `streaming` marks the round still being written; a mermaid fence stays code until it is false.
  */
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown({
+  text,
+  streaming = false,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const components = useMemo(() => buildComponents(mode), [mode]);
+  const options = useMemo(() => ({ streaming }), [streaming]);
 
   return (
-    <Box sx={markdownSx} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-        {closeOpenFence(text)}
-      </ReactMarkdown>
-    </Box>
+    <ReplyRenderOptionsContext.Provider value={options}>
+      <Box sx={markdownSx} data-testid="chat-markdown">
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+          {closeOpenFence(text)}
+        </ReactMarkdown>
+      </Box>
+    </ReplyRenderOptionsContext.Provider>
   );
 });
