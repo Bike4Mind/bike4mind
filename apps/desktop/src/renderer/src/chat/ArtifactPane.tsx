@@ -113,8 +113,8 @@ export function ArtifactPane({
   const [copied, setCopied] = useState(false);
 
   const failureNote = failure?.id === artifact.id ? failure.note : undefined;
-  const canPreview = RENDERED_TYPES.has(artifact.type) && !failureNote;
-  const view = canPreview && codeFor !== entry.key ? 'preview' : 'code';
+  const canPreview = RENDERED_TYPES.has(artifact.type);
+  const view = canPreview && !failureNote && codeFor !== entry.key ? 'preview' : 'code';
 
   const onFailureChange = useCallback(
     (note: string | undefined) => {
@@ -291,7 +291,11 @@ export function ArtifactPane({
           variant="outlined"
           color="neutral"
           value={view}
-          onChange={(_event, value) => value && setCodeFor(value === 'code' ? entry.key : null)}
+          onChange={(_event, value) => {
+            if (!value) return;
+            setCodeFor(value === 'code' ? entry.key : null);
+            if (value === 'preview') setFailure(null);
+          }}
           aria-label="View"
           data-testid="artifact-pane-view-toggle"
         >
@@ -300,11 +304,7 @@ export function ArtifactPane({
               Preview
             </Button>
           ) : (
-            <Tooltip
-              size="sm"
-              variant="soft"
-              title={failureNote ? 'This version could not be drawn' : 'This type shows as source'}
-            >
+            <Tooltip size="sm" variant="soft" title="This type shows as source">
               <span>
                 <Button value="preview" disabled data-testid="artifact-pane-preview-btn">
                   Preview
@@ -379,11 +379,7 @@ export function ArtifactPane({
           variant="soft"
           role="status"
           startDecorator={<ClockIcon />}
-          sx={{ mx: 1.5, mb: 1 }}
-          data-testid="artifact-pane-older-banner"
-        >
-          <Typography level="body-xs" textColor="inherit">
-            Showing v{version.number}. A newer version is in this chat.{' '}
+          endDecorator={
             <Link
               component="button"
               level="body-xs"
@@ -392,10 +388,17 @@ export function ArtifactPane({
                 titleRef.current?.focus({ preventScroll: true });
                 onSelect(null);
               }}
+              sx={{ ml: 'auto', whiteSpace: 'nowrap' }}
               data-testid="artifact-pane-show-latest-btn"
             >
               Show latest
             </Link>
+          }
+          sx={{ mx: 1.5, mb: 1, alignItems: 'center', gap: 1 }}
+          data-testid="artifact-pane-older-banner"
+        >
+          <Typography level="body-xs" textColor="inherit">
+            Showing v{version.number}. A newer version is in this chat.
           </Typography>
         </Alert>
       )}
@@ -405,7 +408,7 @@ export function ArtifactPane({
           direction="row"
           spacing={0.75}
           role="alert"
-          sx={{ px: 1.5, pb: 1, color: 'warning.plainColor', '& svg': { flexShrink: 0, mt: '1px' } }}
+          sx={{ mx: 1.5, mb: 1, color: 'warning.plainColor', '& svg': { flexShrink: 0, mt: '1px' } }}
           data-testid="artifact-pane-error"
         >
           <WarningIcon />
@@ -423,8 +426,10 @@ export function ArtifactPane({
           flexDirection: 'column',
           overflow: view === 'code' ? 'auto' : 'hidden',
           ...thinScrollbarSx,
-          borderTop: '1px solid',
+          mx: 1.5,
+          border: '1px solid',
           borderColor: 'divider',
+          borderRadius: 'sm',
           bgcolor: 'background.surface',
         }}
         data-testid="artifact-pane-body"
@@ -444,7 +449,13 @@ export function ArtifactPane({
       </Box>
 
       {(artifact.save || share) && (
-        <Stack spacing={0.5} sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.25}
+          sx={{ px: 1.5, pt: 1, pb: 1.5 }}
+          data-testid="artifact-pane-footer"
+        >
           <SaveStatus artifact={artifact} />
           {share && <ArtifactPublishControl artifact={artifact} />}
         </Stack>

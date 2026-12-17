@@ -156,8 +156,24 @@ describe('ArtifactPane', () => {
     expect(get('artifact-pane-error').textContent).toBe('The page could not be shown.');
     expect(get('artifact-pane-error').getAttribute('role')).toBe('alert');
     expect(find('artifact-card-stub')).toBeNull();
-    expect((get('artifact-pane-preview-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((get('artifact-pane-preview-btn') as HTMLButtonElement).disabled).toBe(false);
     expect(find('artifact-publish-stub')).toBeNull();
+  });
+
+  it('keeps Preview selectable after a failure, and tries the drawing again on a click', () => {
+    failWith.note = 'The page could not be shown.';
+    renderPane(entryOf([artifact('v1')]));
+    failWith.note = undefined;
+    act(() => get('artifact-pane-preview-btn').click());
+    expect(find('artifact-card-stub')).not.toBeNull();
+    expect(find('artifact-pane-error')).toBeNull();
+  });
+
+  it('puts the save line and Share on one footer row', () => {
+    renderPane(entryOf([artifact('v1')]));
+    const footer = get('artifact-pane-footer');
+    expect(footer.contains(get('chat-artifact-save-saved'))).toBe(true);
+    expect(footer.contains(get('artifact-publish-stub'))).toBe(true);
   });
 
   it('offers no Share for a web-mirrored version, and Share whether or not it saved, as the card does', () => {
@@ -206,7 +222,7 @@ describe('ArtifactPane', () => {
     renderPane(entryOf([artifact('v1'), artifact('v2')]), { shownId: 'v1', onSelect });
     expect(get('artifact-pane-subline').textContent).toBe('HTML \u00b7 v1 of 2');
     expect(get('artifact-pane-older-banner').textContent).toBe(
-      'Showing v1. A newer version is in this chat. Show latest'
+      'Showing v1. A newer version is in this chat.Show latest'
     );
     expect(get('artifact-pane-older-banner').getAttribute('role')).toBe('status');
     act(() => get('artifact-pane-show-latest-btn').click());
