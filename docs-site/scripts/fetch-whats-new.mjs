@@ -54,7 +54,12 @@ async function main() {
   results.forEach((result, index) => {
     const name = sources[index][0];
     if (result.status === 'rejected') {
-      console.warn(`[whats-new] ${name}: fetch failed, keeping the last snapshot (${result.reason?.message ?? result.reason})`);
+      const reason = String(result.reason?.message ?? result.reason);
+      console.warn(`[whats-new] ${name}: fetch failed, keeping the last snapshot (${reason})`);
+      // stdout, so the runner turns it into a job annotation instead of leaving it buried in the log
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        console.log(`::warning title=whats-new snapshot fallback::${name} fetch failed, kept the committed snapshot (${reason.replace(/\s+/g, ' ')})`);
+      }
       return;
     }
     const { entries, dates, unpublished, floorDate } = result.value;
