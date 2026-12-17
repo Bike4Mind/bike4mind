@@ -71,6 +71,7 @@ The CLI adds its own tools. They belong to no toolset: they are served only when
 | `get_bob_report`, `get_bob_comparison`, `list_bob_reports`, `bob_runs_left` | Read Bob runs, comparisons, recent reports and runs left. | `bob:read` |
 | `discover_lakes` | Find public data lakes. | `datalake:read` |
 | `follow_lake`, `unfollow_lake` | Follow or unfollow a public data lake. | `datalake:write` |
+| `lake_whats_new` | Read what is new in a data lake: files that joined it and finished research runs, newest first. | `datalake:read` |
 | `list_research_configs`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `get_lake_config_history` | Read lake research setup and results. | `datalake:read` |
 | `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `decide_research_proposal`, `undo_lake_change` | Change lake research setup and run it. | `datalake:write` |
 | `list_functions`, `call_function` | List your live functions and call one by id or slug. | `functions:invoke` |
