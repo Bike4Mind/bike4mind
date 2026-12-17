@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatMessage } from '@shared/chat';
-import { clearMatches, paintMatches, scrollRangeIntoView } from './findHighlight';
+import { clearMatches, openToRange, paintMatches, scrollRangeIntoView } from './findHighlight';
 import { isMac } from './platform';
 import type { FindTarget } from './ThreadFindContext';
 import { collectMatches, describeCount, findPattern, stepMatch, threadSegments } from './threadFind';
@@ -144,9 +144,16 @@ export function useThreadFind({
     }
     const followUntil = Date.now() + FOLLOW_REVEAL_MS;
     let frame = 0;
+    // Once per move, so a reader who folds the match away again is not overruled on the next paint.
+    let revealed = false;
     const paint = () => {
       frame = 0;
       const range = paintMatches(root, pattern, scope ? { scope, occurrence } : null);
+      if (range && !revealed) {
+        revealed = true;
+        // The open is a DOM change, so the observer paints again and scrolls to the shown range.
+        if (openToRange(range)) return;
+      }
       if (range && Date.now() < followUntil) {
         revealRef.current();
         scrollRangeIntoView(root, range);

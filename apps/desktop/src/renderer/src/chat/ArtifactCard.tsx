@@ -80,6 +80,7 @@ export const SOURCE_ONLY_NOTE: Record<string, string> = {
 export const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
   invalid: 'This diagram could not be drawn - mermaid could not read its source.',
   'html-labels': 'This kind of diagram renders in the web app.',
+  image: 'This diagram could not be drawn as a picture.',
 };
 
 /**
@@ -183,7 +184,7 @@ function MermaidArtifact({
       maxHeight={640}
       fill={fill}
       testId="chat-artifact-mermaid"
-      onFailure={() => onFailure('invalid')}
+      onFailure={() => onFailure('image')}
     />
   );
 }

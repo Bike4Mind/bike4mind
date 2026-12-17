@@ -52,6 +52,7 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
           bgcolor: 'background.level1',
         }}
         data-testid="chat-markdown-mermaid-drawing"
+        data-find-skip
       >
         <Typography level="body-xs" textColor="text.tertiary">
           Drawing diagram...
@@ -62,7 +63,7 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
 
   if (!result.ok || imageFailed) {
     // An image that will not load is a source mermaid accepted but produced an unusable SVG from.
-    const reason: MermaidFailure = result.ok ? 'invalid' : result.reason;
+    const reason: MermaidFailure = result.ok ? 'image' : result.reason;
     return (
       <Box data-testid="chat-markdown-mermaid-fallback">
         <CodeBlock code={code} language={LANGUAGE} mode={mode} />
@@ -71,6 +72,7 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
           textColor="text.tertiary"
           sx={{ mt: -0.75, mb: 1.5 }}
           data-testid="chat-markdown-mermaid-note"
+          data-find-skip
         >
           {MERMAID_FAILURE_NOTE[reason]}
         </Typography>
@@ -126,7 +128,7 @@ export const MermaidFence = memo(function MermaidFence({ code, mode }: { code: s
           }}
           data-testid="chat-markdown-mermaid-source-summary"
         >
-          <Typography level="body-xs" textColor="inherit">
+          <Typography level="body-xs" textColor="inherit" data-find-skip>
             Source
           </Typography>
           <Box sx={{ display: 'flex', opacity: 0.6 }}>

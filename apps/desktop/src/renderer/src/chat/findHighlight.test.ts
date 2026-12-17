@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, clearMatches, paintMatches, scopeRanges } from './findHighlight';
+import {
+  FIND_CURRENT_HIGHLIGHT,
+  FIND_HIGHLIGHT,
+  clearMatches,
+  openToRange,
+  paintMatches,
+  scopeRanges,
+} from './findHighlight';
 import { findPattern } from './threadFind';
 
 const html = (markup: string) => {
   const root = document.createElement('div');
   root.innerHTML = markup;
   return root;
+};
+
+/** The first 'needle' under `root`, as a range. */
+const scopeRangesIn = (root: Element): Range => {
+  root.setAttribute('data-find-scope', 'r');
+  return scopeRanges(root, findPattern('needle', false)!)[0]!;
 };
 
 describe('scopeRanges', () => {
@@ -23,30 +36,41 @@ describe('scopeRanges', () => {
     expect(scopeRanges(tool!, findPattern('needle', false)!)).toHaveLength(2);
   });
 
-  it('skips the body of a closed details but keeps its summary', () => {
+  it('keeps the body of a closed details in the walk, so its matches hold their place', () => {
     const root = html(
-      '<div data-find-scope="a"><details><summary>needle</summary><pre>needle needle</pre></details></div>'
+      '<div data-find-scope="a"><details><summary>x</summary><pre>needle</pre></details><p>needle</p></div>'
     );
     const ranges = scopeRanges(root.firstElementChild!, findPattern('needle', false)!);
-    expect(ranges).toHaveLength(1);
-    expect(ranges[0]!.startContainer.parentElement?.tagName).toBe('SUMMARY');
+    expect(ranges.map(range => range.startContainer.parentElement?.tagName)).toEqual(['PRE', 'P']);
   });
 
-  it('searches the body of an open details', () => {
+  it('skips drawn chrome marked as not in the data, nested or not', () => {
     const root = html(
-      '<div data-find-scope="a"><details open><summary>needle</summary><pre>needle needle</pre></details></div>'
-    );
-    expect(scopeRanges(root.firstElementChild!, findPattern('needle', false)!)).toHaveLength(3);
-  });
-
-  it('skips a closed details nested inside an open one', () => {
-    const root = html(
-      '<div data-find-scope="a"><details open><summary>x</summary><p>needle</p>' +
-        '<details><summary>y</summary><pre>needle</pre></details></details></div>'
+      '<div data-find-scope="a"><span data-find-skip>needle</span><div data-find-skip><b>needle</b></div>' +
+        '<p>needle</p></div>'
     );
     const ranges = scopeRanges(root.firstElementChild!, findPattern('needle', false)!);
     expect(ranges).toHaveLength(1);
     expect(ranges[0]!.startContainer.parentElement?.tagName).toBe('P');
+  });
+});
+
+describe('openToRange', () => {
+  it('opens every closed details around the range and says so', () => {
+    const root = html(
+      '<details><summary>x</summary><details><summary>y</summary><pre>needle</pre></details></details>'
+    );
+    const [outer, inner] = root.querySelectorAll('details');
+    const range = scopeRangesIn(root);
+
+    expect(openToRange(range)).toBe(true);
+    expect([outer!.open, inner!.open]).toEqual([true, true]);
+    expect(openToRange(range)).toBe(false);
+  });
+
+  it('leaves a range that is already on screen alone', () => {
+    const root = html('<details open><summary>x</summary><pre>needle</pre></details><p>needle</p>');
+    expect(openToRange(scopeRangesIn(root))).toBe(false);
   });
 });
 

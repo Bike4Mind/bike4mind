@@ -12,9 +12,11 @@ export const FIND_CURRENT_HIGHLIGHT = 'chat-find-current';
 
 const SCOPE_ATTRIBUTE = 'data-find-scope';
 
-// Text inside an element matching any entry is skipped: a non-summary child element of a
-// collapsed <details> is not on screen. Add new exclusions as entries here.
-const FIND_REJECT_SELECTOR = ['details:not([open]) > :not(summary)'].join(', ');
+/**
+ * Marks drawn chrome that is not in the message data (a label, a placeholder, a note), so a
+ * scope's painted occurrences stay in step with the ones threadFind counts.
+ */
+export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;
@@ -38,7 +40,8 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
   const document = scope.ownerDocument;
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
     acceptNode: node =>
-      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope && !node.parentElement.closest(FIND_REJECT_SELECTOR)
+      node.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) === scope &&
+      !node.parentElement.closest(`[${FIND_SKIP_ATTRIBUTE}]`)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   });
@@ -73,7 +76,9 @@ export function scopeRanges(scope: Element, pattern: RegExp): Range[] {
 /**
  * Every match drawn under `root`, and the current one by its scope and occurrence. Returns the
  * current range, or null when that scope is not drawn (yet). The occurrence is clamped: a reply's
- * data can hold markdown syntax its drawing does not, so a scope can draw fewer than it counts.
+ * data can hold markdown syntax its drawing does not, and a mermaid fence shows no source while it
+ * is still drawing, so a scope can draw fewer than it counts. Text in a closed <details> body is
+ * walked like any other, so its matches keep their place in the count; see openToRange.
  */
 export function paintMatches(
   root: Element,
@@ -97,6 +102,21 @@ export function paintMatches(
     else api.registry.delete(FIND_CURRENT_HIGHLIGHT);
   }
   return currentRange;
+}
+
+/**
+ * Opens every closed <details> that hides `range`, as a reader's click on its summary would, and
+ * says whether it opened any. A component holding one in state syncs through its onToggle.
+ */
+export function openToRange(range: Range): boolean {
+  let opened = false;
+  for (let node: Node | null = range.startContainer; node; node = node.parentNode) {
+    if (node instanceof HTMLDetailsElement && !node.open) {
+      node.open = true;
+      opened = true;
+    }
+  }
+  return opened;
 }
 
 export function clearMatches() {

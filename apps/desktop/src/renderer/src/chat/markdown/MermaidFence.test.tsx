@@ -4,7 +4,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MermaidResult } from '../mermaidDiagram';
+import { openToRange, paintMatches, scopeRanges } from '../findHighlight';
+import { countOccurrences, findPattern } from '../threadFind';
 import { MermaidFence } from './MermaidFence';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import { ReplyRenderOptionsContext } from './replyRenderOptions';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -127,7 +130,7 @@ describe('MermaidFence', () => {
       one('chat-markdown-mermaid-svg')?.dispatchEvent(new Event('error'));
     });
     expect(one('chat-markdown-mermaid')).toBeNull();
-    expect(one('chat-markdown-mermaid-note')).not.toBeNull();
+    expect(one('chat-markdown-mermaid-note')?.textContent).toBe('This diagram could not be drawn as a picture.');
   });
 
   it('shows a streaming fence as code and does not try to draw it', async () => {
@@ -188,5 +191,58 @@ describe('MermaidFence', () => {
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
     root = createRoot(container);
+  });
+});
+
+describe('find over a reply holding a drawn fence', () => {
+  const REPLY =
+    'The diagram below.\n\n```mermaid\nflowchart TD\n  Source --> diagram\n```\n\nIts Source is the diagram above.';
+
+  const renderReply = () =>
+    act(async () =>
+      root.render(
+        <CssVarsProvider>
+          <div data-find-scope="r">
+            <ReplyMarkdown text={REPLY} />
+          </div>
+        </CssVarsProvider>
+      )
+    );
+  const scope = () => container.querySelector('[data-find-scope="r"]')!;
+
+  it('paints exactly the occurrences the data counts, leaving out the fence chrome', async () => {
+    await renderReply();
+    for (const query of ['source', 'diagram', 'mermaid']) {
+      const pattern = findPattern(query, false)!;
+      expect(scopeRanges(scope(), pattern), query).toHaveLength(countOccurrences(REPLY, pattern));
+    }
+  });
+
+  it('steps from a match in the folded source to the prose after it', async () => {
+    await renderReply();
+    const pattern = findPattern('source', false)!;
+    const details = one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    const inSource = paintMatches(container, pattern, { scope: 'r', occurrence: 0 })!;
+    expect(details.contains(inSource.startContainer)).toBe(true);
+    await act(async () => {
+      expect(openToRange(inSource)).toBe(true);
+    });
+    expect(details.open).toBe(true);
+
+    const inProse = paintMatches(container, pattern, { scope: 'r', occurrence: 1 })!;
+    expect(details.contains(inProse.startContainer)).toBe(false);
+    expect(inProse.startContainer.textContent).toContain('Its Source is');
+  });
+
+  it('does not count the placeholder while the diagram is still drawing', async () => {
+    renderMermaidDiagram.mockReturnValue(new Promise(() => {}));
+    await renderReply();
+    expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+
+    const ranges = scopeRanges(scope(), findPattern('diagram', false)!);
+    expect(ranges).toHaveLength(2);
+    expect(ranges.some(range => one('chat-markdown-mermaid-drawing')!.contains(range.startContainer))).toBe(false);
   });
 });
