@@ -1,18 +1,28 @@
+import Button from '@mui/joy/Button';
 import Snackbar from '@mui/joy/Snackbar';
 import { useCallback, useState } from 'react';
-import type { ChatModelOption } from '@shared/chat';
+import { CHAT_SESSION_EXPORT_FORMAT_NOUNS, type ChatModelOption, type ChatSessionExportFormat } from '@shared/chat';
+import { isMac } from './platform';
 import { formatSessionDebugInfo } from './sessionDebugInfo';
 
-export type SessionCopyKind = 'id' | 'debug';
+export type SessionCopyKind = 'id' | 'debug' | 'markdown';
 
 export type CopyableSession = { id: string; model: string; engine?: string; lastModel?: string };
 
-type CopyNotice = { kind: 'copied' | 'failed'; text: string };
+type CopyNotice = { kind: 'copied' | 'failed'; text: string } | { kind: 'saved'; text: string; path: string };
 
 const COPIED_TEXT: Record<SessionCopyKind, string> = {
   id: 'Session ID copied',
   debug: 'Debug info copied',
+  markdown: 'Markdown copied',
 };
+
+export const revealLabel = (mac: boolean) => (mac ? 'Show in Finder' : 'Show in folder');
+
+/** The file name of a saved path, whichever separator the OS uses. */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
 
 export async function readAppInfo() {
   try {
@@ -24,8 +34,8 @@ export async function readAppInfo() {
 }
 
 /**
- * Copies a session's ID or its debug-info block, for the sidebar row menu, the chat header menu and the
- * Agent View's details menu alike, and owns the one "Copied" toast they all show. `models` is the catalog,
+ * Copies a session's ID, debug-info block or Markdown, and exports it to a file, for the sidebar row menu, the
+ * chat header menu and the Agent View's details menu alike, and owns the one toast they all show. `models` is the catalog,
  * read for the provider of the model that ran when the session names no engine.
  */
 export function useSessionCopy(models: readonly ChatModelOption[]) {
@@ -49,18 +59,40 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
       copyText(
         kind === 'id'
           ? session.id
-          : async () =>
-              formatSessionDebugInfo({
-                sessionId: session.id,
-                model: session.model,
-                ranModel: session.lastModel,
-                engine: session.engine ?? engineOf(session.lastModel || session.model),
-                appInfo: await readAppInfo(),
-              }),
+          : kind === 'markdown'
+            ? () => window.b4m.chat.sessionMarkdown(session.id)
+            : async () =>
+                formatSessionDebugInfo({
+                  sessionId: session.id,
+                  model: session.model,
+                  ranModel: session.lastModel,
+                  engine: session.engine ?? engineOf(session.lastModel || session.model),
+                  appInfo: await readAppInfo(),
+                }),
         COPIED_TEXT[kind]
       ),
     [copyText, engineOf]
   );
+
+  /** A cancelled save dialog says nothing; a saved file offers to be shown, a failed write says so. */
+  const exportSession = useCallback(async (session: { id: string; title: string }, format: ChatSessionExportFormat) => {
+    try {
+      const result = await window.b4m.chat.exportSession(session.id, format);
+      if (result.saved && result.path) {
+        setNotice({ kind: 'saved', text: `Saved "${baseName(result.path)}"`, path: result.path });
+      }
+    } catch {
+      setNotice({
+        kind: 'failed',
+        text: `Could not export "${session.title || 'Untitled'}" as ${CHAT_SESSION_EXPORT_FORMAT_NOUNS[format]}.`,
+      });
+    }
+  }, []);
+
+  const revealSaved = useCallback((path: string) => {
+    setNotice(null);
+    window.b4m.chat.revealExport(path).catch(() => setNotice({ kind: 'failed', text: "Couldn't show the file" }));
+  }, []);
 
   const toast = (
     <Snackbar
@@ -71,11 +103,24 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
       variant="soft"
       color={notice?.kind === 'failed' ? 'danger' : 'success'}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      endDecorator={
+        notice?.kind === 'saved' ? (
+          <Button
+            size="sm"
+            variant="plain"
+            color="success"
+            onClick={() => revealSaved(notice.path)}
+            data-testid="session-export-reveal-btn"
+          >
+            {revealLabel(isMac)}
+          </Button>
+        ) : undefined
+      }
       data-testid="session-copy-toast"
     >
       {notice?.text}
     </Snackbar>
   );
 
-  return { copy, copyText, notifyFailure, engineOf, toast };
+  return { copy, copyText, exportSession, notifyFailure, engineOf, toast };
 }
