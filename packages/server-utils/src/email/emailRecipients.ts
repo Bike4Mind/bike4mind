@@ -218,7 +218,8 @@ const SESSION_ID_CHUNK = 1000;
 /**
  * The given users who own a chat with a completed answer: a quest that finished (`done`) without
  * failing, the same test recordFirstValue applies (apps/client/server/analytics/funnel.ts). Deleted
- * and temporary chats count; the answer was still given.
+ * and temporary chats count; the answer was still given. The quest query is served by the
+ * `sessionId_status_type` index (QuestModel).
  */
 async function userIdsWithCompletedAnswer(userIds: readonly string[]): Promise<Set<string>> {
   const answered = new Set<string>();
