@@ -135,7 +135,8 @@ export function sanitizeFileName(name: string): string {
   const cleaned = last
     .replace(UNSAFE_NAME_CHARACTERS, '_')
     .replace(/^[.\s]+/, '')
-    .trim();
+    // Windows drops trailing dots and spaces, so two names differing only there would collide.
+    .replace(/[.\s]+$/, '');
   if (!cleaned) return 'file';
   if (cleaned.length <= 200) return cleaned;
   const extension = extname(cleaned).slice(0, 20);
@@ -237,18 +238,26 @@ export class FilesService {
   /** The current connection; an account change drops every cache and upload tied to the previous one. */
   private connect(): { scope: string; axios: AxiosInstance } {
     const connection = this.deps.connection();
+    this.enterScope(connection?.scope ?? null);
     if (!connection) throw new FilesError('signed-out');
-    if (connection.scope !== this.scope) {
-      if (this.scope !== null) {
-        this.clearing = this.clearing.then(() => this.clearCaches());
-        this.abortUploads();
-      }
-      this.scope = connection.scope;
-      this.urls.clear();
-      this.previews.clear();
-      this.saved.clear();
-    }
     return connection;
+  }
+
+  /** Called on every sign-in change, so the previous account's copies go then, not at the next Files call. */
+  syncScope(): void {
+    this.enterScope(this.deps.connection()?.scope ?? null);
+  }
+
+  private enterScope(scope: string | null): void {
+    if (scope === this.scope) return;
+    if (this.scope !== null) {
+      this.clearing = this.clearing.then(() => this.clearCaches());
+      this.abortUploads();
+    }
+    this.scope = scope;
+    this.urls.clear();
+    this.previews.clear();
+    this.saved.clear();
   }
 
   private async run<T extends object>(work: () => Promise<T>): Promise<AccountFilesResult<T>> {
@@ -645,9 +654,11 @@ async function uniquePath(folder: string, name: string, taken: Set<string>): Pro
   const stem = name.slice(0, name.length - extension.length);
   for (let n = 1; n < 1000; n++) {
     const candidate = join(folder, n === 1 ? name : `${stem} (${n})${extension}`);
-    if (taken.has(candidate)) continue;
+    // Case-folded, since the default macOS and Windows volumes treat Report.pdf and report.pdf as one file.
+    const key = candidate.toLowerCase();
+    if (taken.has(key)) continue;
     // Claimed before the await, so a concurrent worker in the same batch skips it.
-    taken.add(candidate);
+    taken.add(key);
     try {
       await access(candidate);
     } catch {

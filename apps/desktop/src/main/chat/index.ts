@@ -735,7 +735,8 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
-  registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
+  const filesService = registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
+  onAuthStateChanged(() => filesService.syncScope());
   registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,

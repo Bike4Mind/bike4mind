@@ -197,6 +197,7 @@ describe('FilesService', () => {
     expect(sanitizeFileName('..\\..\\evil.txt')).toBe('evil.txt');
     expect(sanitizeFileName('a\u0000b:c.txt')).toBe('a_b_c.txt');
     expect(sanitizeFileName('..')).toBe('file');
+    expect(sanitizeFileName('notes.txt. .')).toBe('notes.txt');
     const { service } = setup({
       files: {
         x: fileBody('x', { file_name: '../escape.pdf' }),
@@ -213,6 +214,24 @@ describe('FilesService', () => {
     });
     expect((await readdir(folder)).sort()).toEqual(['escape (2).pdf', 'escape.pdf']);
     expect(await readdir(root)).not.toContain('escape.pdf');
+  });
+
+  it('numbers names in one batch that differ only by case', async () => {
+    const { service } = setup({
+      files: { x: fileBody('x', { file_name: 'Report.pdf' }), y: fileBody('y', { file_name: 'report.pdf' }) },
+    });
+    const folder = join(root, 'cased');
+    await mkdir(folder);
+    expect(await service.downloadMany(['x', 'y'], async () => folder)).toMatchObject({ saved: 2, failed: [] });
+    expect((await readdir(folder)).map(name => name.toLowerCase()).sort()).toEqual(['report (2).pdf', 'report.pdf']);
+  });
+
+  it('drops the previous account caches when the sign-in changes, before any Files call', async () => {
+    const { service, media, setScope } = setup();
+    await service.list({});
+    setScope(null);
+    service.syncScope();
+    await vi.waitFor(() => expect(media.clearReusableBucket).toHaveBeenCalledTimes(2));
   });
 
   it('reveals only paths it saved', async () => {

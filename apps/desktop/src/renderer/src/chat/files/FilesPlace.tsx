@@ -411,6 +411,15 @@ export function FilesPlace({
   const openFile = openId ? (byId(openId) ?? null) : null;
   const selectedFiles = files.filter(file => selected.has(file.id));
 
+  // A reload can drop rows (search, refresh, a landed upload), so the count and caps only see listed files.
+  useEffect(() => {
+    setSelected(current => {
+      const listed = new Set(files.map(file => file.id));
+      const kept = [...current].filter(id => listed.has(id));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [files]);
+
   const tick = (ids: string[], on: boolean) => {
     const next = new Set(selected);
     for (const id of ids) {

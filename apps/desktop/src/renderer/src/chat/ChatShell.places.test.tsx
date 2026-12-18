@@ -439,9 +439,9 @@ describe('places on the rail', () => {
 });
 
 describe('the Files place', () => {
-  function dropFile(target: HTMLElement) {
+  function dropFile(target: HTMLElement, types = ['dragenter', 'drop']) {
     const dataTransfer = { types: ['Files'], files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })] };
-    for (const type of ['dragenter', 'drop']) {
+    for (const type of types) {
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
       target.dispatchEvent(event);
@@ -470,8 +470,10 @@ describe('the Files place', () => {
     });
     await mount({ place: 'library' });
     act(() => el('library-filter-image-btn').click());
-    await act(async () => dropFile(el('chat-shell-navigation')));
+    // A drop always clears the overlay, so only a drag that has not dropped yet shows whether drops are on.
+    await act(async () => dropFile(el('chat-shell-navigation'), ['dragenter']));
     expect(find('chat-drop-overlay')).toBeNull();
+    await act(async () => dropFile(el('chat-shell-navigation'), ['drop']));
     expect(upload).not.toHaveBeenCalled();
   });
 });
