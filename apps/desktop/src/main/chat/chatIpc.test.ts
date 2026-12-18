@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { IpcMain } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { markdownToDocx } from './markdownToDocx';
 import { ComposerDraftStore } from './ComposerDraftStore';
 import { registerComposerDraftsIpc, SESSION_ID_MAX_LENGTH } from './composerDraftsIpc';
 import { LocalContextPreference } from './LocalContextPreference';
@@ -23,6 +24,11 @@ import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
 import type { SidebarSectionStore } from './SidebarSectionStore';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
 import { registerSpawnLocationIpc } from './spawnLocationIpc';
+
+vi.mock('./markdownToDocx', async importOriginal => {
+  const actual = await importOriginal<typeof import('./markdownToDocx')>();
+  return { ...actual, markdownToDocx: vi.fn(actual.markdownToDocx) };
+});
 
 describe('composerDraftsIpc', () => {
   type Handler = Parameters<IpcMain['handle']>[1];
@@ -445,6 +451,14 @@ describe('sessionExportIpc', () => {
         await ctx.exportSession(SESSION.id);
       }
       expect(() => ctx.revealExport('/x/reply.md')).toThrow('Not an exported file');
+    });
+
+    it('reports a docx failure and writes nothing when the converter throws', async () => {
+      vi.mocked(markdownToDocx).mockRejectedValueOnce(new Error('bad zip'));
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.docx');
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false, failed: 'docx' });
+      expect(ctx.deps.writeFile).not.toHaveBeenCalled();
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
     });
 
     it('reports the failed format and logs when the write throws', async () => {
