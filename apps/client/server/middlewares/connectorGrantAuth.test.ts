@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { EventEmitter } from 'events';
 import type { Request } from 'express';
 
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
   touchLastUsed: vi.fn(async () => undefined),
+  logUsage: vi.fn(async () => undefined),
   resolveApiKeyAccessTier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
   resolveUntrustedKeyLimits: vi.fn(async (_u: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -25,6 +27,9 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
 vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
   oauthGrantRepository: { touchLastUsed: h.touchLastUsed },
+}));
+vi.mock('@bike4mind/server-utils/managers/apiKeyUsageManager', () => ({
+  ApiKeyUsageManager: { logUsage: h.logUsage },
 }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({ can: () => true }) }));
 
@@ -48,13 +53,16 @@ const request = (authorization?: string) =>
     apiKeyFailureReason?: string;
   };
 
+const response = () => Object.assign(new EventEmitter(), { statusCode: 200 });
+
 const run = async (
   middleware: ReturnType<typeof connectorGrantAuth>,
-  req: Request
+  req: Request,
+  res = response()
 ): Promise<{ error?: unknown; nexted: boolean }> => {
   const next = vi.fn();
   try {
-    await middleware(req, {} as never, next);
+    await middleware(req, res as never, next);
     return { nexted: next.mock.calls.length > 0 };
   } catch (error) {
     return { error, nexted: false };
@@ -142,6 +150,29 @@ describe('connectorGrantAuth', () => {
       nexted: true,
     });
     expect(h.touchLastUsed).not.toHaveBeenCalled();
+  });
+
+  it('logs a usage row under the grant id when the MCP response finishes, and none for a dispatched route', async () => {
+    const res = response();
+    const req = Object.assign(request(`Bearer ${TOKEN}`), {
+      method: 'POST',
+      mcpTool: 'whoami',
+      mcpOutcome: 'ok',
+    }) as Request;
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req, res);
+    expect(h.logUsage).not.toHaveBeenCalled();
+    res.emit('finish');
+    expect(h.logUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ keyId: grant().grantId, userId: 'u1', mcpTool: 'whoami', mcpOutcome: 'ok' })
+    );
+
+    h.logUsage.mockClear();
+    const dispatched = request(`Bearer ${TOKEN}`);
+    markInProcessDispatch(dispatched);
+    const inner = response();
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched, inner);
+    inner.emit('finish');
+    expect(h.logUsage).not.toHaveBeenCalled();
   });
 
   it('still admits the request when recording use fails', async () => {

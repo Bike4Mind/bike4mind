@@ -875,9 +875,16 @@ describe('protocol 2026-07-28', () => {
       createdAt: IMAGE_JOB_DATES.created_at,
       lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
     });
+    const outcomes = () =>
+      mockLogUsage.mock.calls
+        .map(([p]) => p)
+        .filter(p => p.endpoint === '/api/mcp')
+        .map(p => p.mcpOutcome);
+    expect(outcomes()).toEqual(['pending']);
 
     const plain = await modern('tools/call', args, { name: 'generate_image', tasks: false });
     expect(plain.json.result).toMatchObject({ structuredContent: { status: 'pending', job: IMAGE_JOB } });
+    expect(outcomes()).toEqual(['pending', 'pending']);
     expect(innerRoute.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'POST']);
   }, 60_000);
 
@@ -988,6 +995,33 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(mockRegister).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('logs a usage row under the grant id for a connector tool call, with its outcome', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('whoami'), { headers: { authorization: CONNECTOR } });
+    const rows = mockLogUsage.mock.calls.map(([p]) => p).filter(p => p.endpoint === '/api/mcp');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      keyId: '65a0000000000000000000aa',
+      userId: USER_ID,
+      source: 'mcp',
+      mcpTool: 'whoami',
+      mcpOutcome: 'ok',
+    });
+  }, 60_000);
+
+  it('logs a connector step-up refusal as a missing-scope protocol error', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('list_artifacts'), { headers: { authorization: CONNECTOR } });
+    const rows = mockLogUsage.mock.calls.map(([p]) => p).filter(p => p.endpoint === '/api/mcp');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      keyId: '65a0000000000000000000aa',
+      statusCode: 403,
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'missing_scope',
+    });
+  }, 60_000);
+
   it('sends no step-up for a tool gated on a scope no connector may request', async () => {
     mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
     const res = await post(toolCall('admin_about_fixture'), { headers: { authorization: CONNECTOR } });
@@ -1018,6 +1052,12 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(res.status).toBe(200);
     expect(res.headers['www-authenticate']).toBeUndefined();
     expect(mockAcquire).toHaveBeenCalled();
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({
+      mcpTool: 'list_artifacts',
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'missing_scope',
+    });
   }, 60_000);
 
   it('answers a revoked grant with a 401 that sends the client back to sign-in', async () => {

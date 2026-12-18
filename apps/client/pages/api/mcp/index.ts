@@ -48,7 +48,7 @@ import {
 } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
 import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
-import { classifyToolCall, type DispatchFailure } from '@server/mcp/hosted/usageOutcome';
+import { classifyToolCall, traceDispatch, type DispatchTrace } from '@server/mcp/hosted/usageOutcome';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 import { mcpAuthChallenge, mcpInsufficientScopeChallenge } from '@server/auth/mcpConnector/resource';
 
@@ -200,7 +200,7 @@ async function serve(
     Partial<Pick<ToolContext, 'exposureCeiling'>> & { release?: () => Promise<void>; keyless?: boolean }
 ) {
   let server: McpServer | undefined;
-  let lastFailure: DispatchFailure | undefined;
+  const trace: DispatchTrace = {};
   try {
     const signal = AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000);
     const ctx = {
@@ -209,9 +209,7 @@ async function serve(
         signal,
         mcpClient: resolveRequestMcpClient(req),
         logger: req.logger,
-        onFailure: failure => {
-          lastFailure = failure;
-        },
+        onDispatch: (request, answer) => traceDispatch(trace, request, answer),
       }),
       kind: 'http',
       // Transfers are allowed to the configured origin only: the Host header picks links, never where bytes go.
@@ -277,8 +275,9 @@ async function serve(
     if (isToolCall(req) && req.mcpTool) {
       const usage = classifyToolCall(body, {
         args: message(req).params?.arguments,
-        lastFailure,
+        trace,
         liveArtifact: LIVE_ARTIFACT_TOOL_NAMES.has(req.mcpTool),
+        scopeHidden: hiddenTools({ toolsets, scopes }).some(t => t.name === req.mcpTool),
       });
       req.mcpOutcome = usage.outcome;
       req.mcpErrorCause = usage.cause;
