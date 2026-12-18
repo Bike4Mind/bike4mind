@@ -193,7 +193,45 @@ describe('the Files place', () => {
     expect(api.bulkDelete).toHaveBeenCalledExactlyOnceWith(['a', 'b']);
     expect(byTestId('file-row-b')).toBeNull();
     expect(byTestId('files-selection-count')?.textContent).toBe('1 selected');
-    expect(byTestId('files-message')?.textContent).toContain("Deleted 1 files. 1 couldn't be deleted.");
+    expect(byTestId('files-message')?.textContent).toContain("Deleted 1 file. 1 couldn't be deleted.");
+  });
+
+  it('says a shared file was removed from the list, not deleted', async () => {
+    const api = fakeApi([file('a'), file('b')], {
+      bulkDelete: vi.fn<AccountFilesApi['bulkDelete']>(async () => ({
+        ok: true,
+        deleted: [],
+        unshared: ['a', 'b'],
+        notFound: [],
+        failed: [],
+      })),
+    });
+    await mount(api);
+    act(() => byTestId('file-row-check-a')?.querySelector('input')?.click());
+    act(() => byTestId('file-row-check-b')?.querySelector('input')?.click());
+    act(() => byTestId('files-selection-delete-btn')?.click());
+    await act(async () => byTestId('file-delete-confirm-btn')?.click());
+    await flush();
+    expect(byTestId('files-message')?.textContent).toContain('Removed 2 files shared with you');
+    expect(byTestId('files-message')?.textContent).not.toContain('Deleted');
+  });
+
+  it('counts failed downloads and offers no folder when nothing was saved', async () => {
+    const api = fakeApi([file('a'), file('b')], {
+      downloadMany: vi.fn<AccountFilesApi['downloadMany']>(async () => ({
+        ok: true,
+        folder: '/Users/me/Downloads',
+        saved: 0,
+        failed: ['a', 'b'],
+      })),
+    });
+    await mount(api);
+    act(() => byTestId('file-row-check-a')?.querySelector('input')?.click());
+    act(() => byTestId('file-row-check-b')?.querySelector('input')?.click());
+    await act(async () => byTestId('files-selection-download-btn')?.click());
+    await flush();
+    expect(byTestId('files-message')?.textContent).toContain("Couldn't download these files");
+    expect(byTestId('files-message')?.textContent).not.toContain('Show in');
   });
 
   it('ticks with Space, clears with Esc, and takes Mod+F before the chat find', async () => {

@@ -46,6 +46,8 @@ describe('registerFiles', () => {
     expect(() => call(IPC_CHANNELS.accountFilesGet, '../etc')).toThrow();
     expect(() => call(IPC_CHANNELS.accountFilesRename, { id: 'a', fileName: '  ' })).toThrow();
     expect(() => call(IPC_CHANNELS.accountFilesUpload, { source: 'path', path: '/a' })).toThrow();
+    expect(() => call(IPC_CHANNELS.accountFilesUpload, [{ source: 'path', path: 'notes.txt' }])).toThrow();
+    expect(() => call(IPC_CHANNELS.accountFilesUpload, [{ source: 'path', path: '../notes.txt' }])).toThrow();
     expect(() => call(IPC_CHANNELS.accountFilesCancelUpload, 'not-a-uuid')).toThrow();
   });
 
@@ -59,5 +61,11 @@ describe('registerFiles', () => {
       ok: false,
       reason: 'signed-out',
     });
+    for (const path of ['/Users/me/a.txt', 'C:\\Users\\me\\a.txt', '\\\\server\\share\\a.txt']) {
+      await expect(call(IPC_CHANNELS.accountFilesUpload, [{ source: 'path', path }])).resolves.toEqual({
+        ok: false,
+        reason: 'signed-out',
+      });
+    }
   });
 });
