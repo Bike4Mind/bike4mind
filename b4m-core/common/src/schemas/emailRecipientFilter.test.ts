@@ -24,6 +24,11 @@ describe('EmailRecipientFilterSchema', () => {
     }
   );
 
+  it('accepts the logged_in_users segment, but not with an everyone flag', () => {
+    expect(EmailRecipientFilterSchema.safeParse({ segment: 'logged_in_users' }).success).toBe(true);
+    expect(EmailRecipientFilterSchema.safeParse({ segment: 'logged_in_users', allUsers: true }).success).toBe(false);
+  });
+
   it('rejects an unknown segment', () => {
     expect(EmailRecipientFilterSchema.safeParse({ segment: 'everyone' }).success).toBe(false);
   });
@@ -41,6 +46,15 @@ describe('EmailRecipientFilterSchema', () => {
 describe('isInternalOnlyAudience', () => {
   it('is true for the internal_staff segment', () => {
     expect(isInternalOnlyAudience({ segment: 'internal_staff' }, staffDomains)).toBe(true);
+  });
+
+  it('is false for the logged_in_users segment, which reaches people outside the team', () => {
+    expect(isInternalOnlyAudience({ segment: 'logged_in_users' }, staffDomains)).toBe(false);
+    expect(
+      isInternalOnlyAudience({ segment: 'logged_in_users', specificEmails: ['a@staff.example'] }, staffDomains, [
+        'a@staff.example',
+      ])
+    ).toBe(false);
   });
 
   it('is true for specific emails that are all on staff domains', () => {

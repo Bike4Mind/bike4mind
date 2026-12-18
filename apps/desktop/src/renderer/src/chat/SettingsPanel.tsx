@@ -81,6 +81,7 @@ import { notifyScopeSummary, useNotifyScope } from './notifyScopeSetting';
 import { spawnLocationSummary, useSpawnLocation } from './spawnLocationSetting';
 import { SPAWN_LOCATIONS, SPAWN_LOCATION_TEXT, type SpawnLocation } from '@shared/spawnLocation';
 import { useOrchestratorSound } from './orchestrator/chime';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestrator/orchestratorPrefs';
 import { SoundMixControl } from './orchestrator/SoundMixControl';
 import { columnStackSx, contentColumnSx, thinScrollbarSx } from './layout';
 import { useCostDisplayPreference } from './costDisplay';
@@ -902,6 +903,7 @@ function useSettingsEntries(
   const sortByAttention = usePrAttentionSort(state => state.sortByAttention);
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
+  const [showBudgetPrompt, setShowBudgetPrompt] = useState(() => !readSkipBudgetPrompt());
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
   const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
@@ -930,6 +932,26 @@ function useSettingsEntries(
     prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
+    {
+      id: 'orchestration-budget-prompt',
+      icon: <AgentsIcon />,
+      label: 'Ask for a credit budget',
+      summary: showBudgetPrompt ? 'Ask when Orchestrate is turned on' : 'Start without a budget',
+      description: 'Show the credit budget dialog when turning on Orchestrate.',
+      control: (
+        <Switch
+          size="sm"
+          checked={showBudgetPrompt}
+          onChange={event => {
+            setShowBudgetPrompt(event.target.checked);
+            writeSkipBudgetPrompt(!event.target.checked);
+          }}
+          slotProps={{
+            input: { 'aria-label': 'Ask for a credit budget', 'data-testid': 'settings-orchestration-budget-switch' },
+          }}
+        />
+      ),
+    },
     {
       id: 'orchestration-policy',
       icon: null,

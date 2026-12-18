@@ -59,6 +59,7 @@ export const AGENT_FIELD_REDACTION = {
 } as const satisfies Record<keyof AgentView, FieldRedaction>;
 
 export const PARENT_FIELD_REDACTION = {
+  title: 'drop',
   status: 'keep',
   activity: 'drop',
 } as const satisfies Record<keyof ParentView, FieldRedaction>;

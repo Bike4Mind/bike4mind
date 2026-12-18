@@ -18,6 +18,7 @@ import { pseudonymizeUserId } from '@bike4mind/server-utils/analytics/pseudonymi
 import { stableEventId } from '@bike4mind/server-utils/analytics/signupEvents';
 import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
 import { rewardInviterForFirstAnswer } from '@bike4mind/server-utils/referrals/firstAnswerReward';
+import { FIRST_VALUE_LAUNCH_AT, predatesFirstValueLaunch } from '@bike4mind/server-utils/analytics/firstValueLaunch';
 import { Logger } from '@bike4mind/observability';
 
 const logger = new Logger({ metadata: { service: 'funnel' } });
@@ -155,12 +156,11 @@ export type FunnelUser = {
 
 // first_value counts only users who sign up after the funnel ships; no backfill. Without it every
 // pre-existing user (firstValueAt unset) would emit on their next answer.
-export const FIRST_VALUE_LAUNCH_AT = new Date('2026-10-11T00:00:00Z');
+export { FIRST_VALUE_LAUNCH_AT };
 
 /** Whether the account was created on or after launch; a missing or unparseable createdAt is not. */
 function signedUpAfterLaunch(createdAt: Date | string | null | undefined): boolean {
-  const ms = createdAt ? new Date(createdAt).getTime() : NaN;
-  return Number.isFinite(ms) && ms >= FIRST_VALUE_LAUNCH_AT.getTime();
+  return !predatesFirstValueLaunch(createdAt);
 }
 
 export type FunnelEvent = 'credits_granted' | 'email_verified' | 'first_value' | 'signup_completed';
