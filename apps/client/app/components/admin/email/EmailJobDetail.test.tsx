@@ -36,6 +36,7 @@ const m = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   staffCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
+  loggedInCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
 }));
 
 const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsync, isPending: false });
@@ -54,7 +55,7 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useCancelPendingEmails: () => mutation(m.cancelPending),
   useScheduleEmailJob: () => mutation(m.schedule),
   usePreviewRecipients: () => mutation(m.preview),
-  useInternalStaffAudienceCount: () => m.staffCount,
+  useAudienceSegmentCount: (segment: string) => (segment === 'internal_staff' ? m.staffCount : m.loggedInCount),
 }));
 
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
@@ -518,6 +519,7 @@ describe('EmailJobDetail', () => {
       m.send.mockResolvedValue({});
       m.schedule.mockResolvedValue({});
       m.staffCount = { data: { eligibleCount: 4 }, isError: false };
+      m.loggedInCount = { data: { eligibleCount: 812 }, isError: false };
     });
 
     it('preselects no audience on a new campaign and says why Send is disabled', () => {
@@ -547,6 +549,49 @@ describe('EmailJobDetail', () => {
       m.staffCount = { data: undefined, isError: true };
       renderDetail('job1');
       expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (unavailable)');
+    });
+
+    it('labels the active users option with its live count', () => {
+      renderDetail('job1');
+      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (812)');
+    });
+
+    it('says when the active users count is unavailable', () => {
+      m.loggedInCount = { data: undefined, isError: true };
+      renderDetail('job1');
+      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (unavailable)');
+    });
+
+    it('previews the active users segment when it is picked', async () => {
+      renderDetail('job1');
+      fireEvent.click(screen.getByTestId('email-job-audience-logged_in_users'));
+
+      await waitFor(() =>
+        expect(m.preview).toHaveBeenLastCalledWith({
+          recipientFilter: { segment: 'logged_in_users' },
+          category: 'marketing',
+        })
+      );
+    });
+
+    it('asks for the typed recipient count before sending to active users', async () => {
+      m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
+      m.preview.mockResolvedValue(previewResult({ internalOnly: false }));
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
+      expect(m.send).not.toHaveBeenCalled();
+      fireEvent.change(typedInput(), { target: { value: '30' } });
+      fireEvent.click(confirmButton());
+
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(
+          expect.objectContaining({ recipientFilter: { segment: 'logged_in_users' }, confirmRecipientCount: 30 })
+        )
+      );
     });
 
     it('previews the internal staff segment when it is picked', async () => {
