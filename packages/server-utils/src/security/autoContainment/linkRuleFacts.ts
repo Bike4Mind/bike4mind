@@ -161,6 +161,8 @@ export async function loadLinkRuleFacts(
           deviceLinks && spend && account.createdAt
             ? new Set(blockedDevices.map(match => match.blockedUserId).filter(id => !members.has(id))).size
             : null,
+        // Filled by the executor from the detection's stored campaign group.
+        campaign: null,
       };
     })
   );

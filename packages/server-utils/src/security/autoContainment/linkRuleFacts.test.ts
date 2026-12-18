@@ -96,6 +96,7 @@ describe('loadLinkRuleFacts', () => {
       ownedDomainCluster: { domain: 'corp-example.com', accounts: 3, spenders: 2 },
       adminHeldDomain: null,
       bannedSameDevice: 0,
+      campaign: null,
     });
   });
 
@@ -234,6 +235,7 @@ describe('loadLinkRuleFacts', () => {
       ownedDomainCluster: null,
       adminHeldDomain: null,
       bannedSameDevice: null,
+      campaign: null,
     });
     expect(logger.warn).toHaveBeenCalled();
     expect(new Set(vi.mocked(deps.recordFactFailure).mock.calls.map(([fact]) => fact))).toEqual(

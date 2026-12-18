@@ -1,4 +1,4 @@
-import type { LinkRule, LinkRuleFacts } from '@bike4mind/common';
+import { ACCOUNT_CAMPAIGN_AXES, type AccountCampaignGroup, type LinkRule, type LinkRuleFacts } from '@bike4mind/common';
 
 /**
  * Deterministic link rules: account facts that decide a reversible graduated tier (Limit or Hold
@@ -15,9 +15,17 @@ export type LinkRuleDecision = { tier: LinkRuleTier; userIds: string[]; rules: L
 
 export const MIN_DOMAIN_CLUSTER_ACCOUNTS = 3;
 export const MIN_DOMAIN_CLUSTER_SPENDERS = 2;
+export const MIN_CAMPAIGN_DIRECT_MEMBERS = 3;
+/** Every campaign axis: the member's own evidence must link it on affiliation, client and behavior. */
+export const MIN_CAMPAIGN_AXES = ACCOUNT_CAMPAIGN_AXES.length;
 
 /** Order of the rules within a tier; a limit rule always outranks a holdGrant one. */
-export const LINK_RULE_PRECEDENCE: readonly LinkRule[] = ['bannedSameDevice', 'sharedOwnedDomain', 'heldSignupDomain'];
+export const LINK_RULE_PRECEDENCE: readonly LinkRule[] = [
+  'bannedSameDevice',
+  'sharedOwnedDomain',
+  'campaignMember',
+  'heldSignupDomain',
+];
 
 const TIER_RANK: Record<LinkRuleTier, number> = { limit: 0, holdGrant: 1 };
 
@@ -38,6 +46,15 @@ function firingRules(facts: LinkRuleFacts): LinkRuleHit[] {
       rule: 'sharedOwnedDomain',
       tier: facts.creditsSpent > 0 ? 'limit' : 'holdGrant',
       why: `${cluster.accounts} accounts on ${cluster.domain}, ${cluster.spenders} spent credits`,
+    });
+  }
+  const campaign = facts.campaign;
+  if (campaign && campaign.directMembers >= MIN_CAMPAIGN_DIRECT_MEMBERS && campaign.axes >= MIN_CAMPAIGN_AXES) {
+    const spent = facts.creditsSpent > 0;
+    hits.push({
+      rule: 'campaignMember',
+      tier: spent ? 'limit' : 'holdGrant',
+      why: `direct member of a ${campaign.directMembers}-account campaign linked on ${campaign.axes} independent axes, ${spent ? 'spent credits' : 'no spend yet'}`,
     });
   }
   if (facts.adminHeldDomain !== null) {
@@ -80,4 +97,15 @@ export function decideLinkRules(facts: readonly LinkRuleFacts[]): LinkRuleDecisi
     rules: LINK_RULE_PRECEDENCE.filter(rule => hits.some(hit => hit.rule === rule)),
     reason: [...new Set(hits.map(({ why }) => why))].join('; '),
   };
+}
+
+/**
+ * The campaign fact for one account of a detection, from its stored group; null when the detection has no
+ * group or the account is not a listed direct member (a transitive member is never a reason to act on it).
+ */
+export function campaignFactFor(group: AccountCampaignGroup | null, userId: string): LinkRuleFacts['campaign'] {
+  const member = group?.members.find(candidate => candidate.userId === userId);
+  if (!group || member?.membership !== 'direct') return null;
+  const axes = new Set(group.evidence.filter(entry => entry.userIds.includes(userId)).map(entry => entry.axis));
+  return { directMembers: group.totals.direct, axes: axes.size };
 }

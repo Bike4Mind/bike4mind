@@ -1858,7 +1858,7 @@ export const AutoContainmentConfigSchema = z.object({
       enabled: z.boolean().prefault(true).meta({
         title: 'Enabled',
         description:
-          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device) may decide Limit or Hold signup grant, under the settings of those tiers.',
+          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device, coordinated campaign) may decide Limit or Hold signup grant, under the settings of those tiers.',
       }),
     })
     .prefault({})

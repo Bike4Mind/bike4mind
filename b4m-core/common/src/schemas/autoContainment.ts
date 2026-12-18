@@ -17,13 +17,13 @@ export type InterventionTier = (typeof INTERVENTION_TIERS)[number];
 export type GraduatedInterventionTier = Exclude<InterventionTier, 'contain'>;
 
 /** Bumped whenever the wouldAction-to-tier table or a skip rule changes, so graded decisions stay comparable. */
-export const INTERVENTION_POLICY_VERSION = 3;
+export const INTERVENTION_POLICY_VERSION = 4;
 
 /**
  * Deterministic link rules that can decide a graduated tier when the abuse model abstains
  * (apps/workers/src/security/autoContainment/linkRules.ts). Part of the versioned policy table.
  */
-export const LINK_RULES = ['sharedOwnedDomain', 'heldSignupDomain', 'bannedSameDevice'] as const;
+export const LINK_RULES = ['sharedOwnedDomain', 'heldSignupDomain', 'bannedSameDevice', 'campaignMember'] as const;
 export type LinkRule = (typeof LINK_RULES)[number];
 
 export const INTERVENTION_DECIDERS = ['model', 'link_rule'] as const;
@@ -51,6 +51,12 @@ export type LinkRuleFacts = {
   adminHeldDomain: string | null;
   /** Distinct banned accounts on the same uncommon device, outside the detection. */
   bannedSameDevice: number | null;
+  /**
+   * Set only for a direct member of an accountCampaign detection, from the detection's stored group (never
+   * loaded): the group's uncut direct-member count, and the distinct axes of the evidence entries that name
+   * this account. Null for every other account and detector.
+   */
+  campaign: { directMembers: number; axes: number } | null;
 };
 
 export const INTERVENTION_SCOPES = ['ai_spend', 'signup_grant', 'account'] as const;

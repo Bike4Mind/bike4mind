@@ -64,7 +64,11 @@ signup grant is never limited because another account on the detection was.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `bannedSameDevice`  | Same uncommon device as a banned account.                                                                                       | limit if it spent, else holdGrant |
 | `sharedOwnedDomain` | 3+ accounts on one owned mail domain within the strong-link window, 2+ of them spent credits, and no spending member is paying. | limit if it spent, else holdGrant |
+| `campaignMember`    | Direct member of an account campaign with 3+ direct members, its own evidence on all 3 axes.                                    | limit if it spent, else holdGrant |
 | `heldSignupDomain`  | The address's domain (or a parent) was confirmed blocked by an admin, not by automation.                                        | holdGrant                         |
+
+`campaignMember` never acts on a transitive member. Its fact comes from the detection's stored campaign
+group, not a database read.
 
 Decisions record `decidedBy` (`model` or `link_rule`), every rule that fired for the acted accounts in
 `linkRules` (rule-decided rows only), and the model's own

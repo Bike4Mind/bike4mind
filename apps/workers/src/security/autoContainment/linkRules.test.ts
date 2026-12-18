@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { LinkRuleFacts } from '@bike4mind/common';
+import type { AccountCampaignGroup, LinkRuleFacts } from '@bike4mind/common';
 import {
+  campaignFactFor,
   decideLinkRules,
   evaluateLinkRules,
+  MIN_CAMPAIGN_AXES,
+  MIN_CAMPAIGN_DIRECT_MEMBERS,
   MIN_DOMAIN_CLUSTER_ACCOUNTS,
   MIN_DOMAIN_CLUSTER_SPENDERS,
 } from './linkRules';
@@ -15,6 +18,7 @@ const quiet = (over: Partial<LinkRuleFacts> = {}): LinkRuleFacts => ({
   ownedDomainCluster: null,
   adminHeldDomain: null,
   bannedSameDevice: 0,
+  campaign: null,
   ...over,
 });
 const cluster = (accounts: number, spenders: number) => ({ domain: 'example.com', accounts, spenders });
@@ -45,6 +49,30 @@ describe('evaluateLinkRules', () => {
         rule: 'sharedOwnedDomain',
         tier: 'holdGrant',
       });
+    });
+  });
+
+  describe('campaignMember', () => {
+    it('holds the grant of an unspent direct member linked on every axis, and limits one that spent', () => {
+      expect(MIN_CAMPAIGN_DIRECT_MEMBERS).toBe(3);
+      expect(MIN_CAMPAIGN_AXES).toBe(3);
+      expect(deciding(quiet({ campaign: { directMembers: 3, axes: 3 } }))).toEqual({
+        rule: 'campaignMember',
+        tier: 'holdGrant',
+        why: 'direct member of a 3-account campaign linked on 3 independent axes, no spend yet',
+      });
+      expect(deciding(quiet({ creditsSpent: 5, campaign: { directMembers: 4, axes: 3 } }))).toMatchObject({
+        rule: 'campaignMember',
+        tier: 'limit',
+      });
+    });
+
+    it('does not fire below either threshold, with no campaign, or on a paying or partner-domain account', () => {
+      expect(deciding(quiet({ campaign: { directMembers: 5, axes: 2 } }))).toBeNull();
+      expect(deciding(quiet({ campaign: { directMembers: 2, axes: 3 } }))).toBeNull();
+      expect(deciding(quiet({ campaign: null }))).toBeNull();
+      expect(deciding(quiet({ paying: true, campaign: { directMembers: 3, axes: 3 } }))).toBeNull();
+      expect(deciding(quiet({ partnerDomain: true, campaign: { directMembers: 3, axes: 3 } }))).toBeNull();
     });
   });
 
@@ -157,5 +185,52 @@ describe('decideLinkRules', () => {
   it('records every rule that fired for the acted accounts, in precedence order', () => {
     const decided = decideLinkRules([quiet({ creditsSpent: 3, bannedSameDevice: 1, adminHeldDomain: 'held.example' })]);
     expect(decided).toMatchObject({ tier: 'limit', userIds: ['u1'], rules: ['bannedSameDevice', 'heldSignupDomain'] });
+  });
+});
+
+describe('campaignFactFor', () => {
+  const member = (userId: string, membership: 'direct' | 'transitive') => ({
+    userId,
+    membership,
+    linkCount: 2,
+    signedUpAt: new Date(0),
+  });
+  const evidence = (axis: 'affiliation' | 'client' | 'behavior', userIds: string[]) => ({
+    relationship: 'fingerprint' as const,
+    axis,
+    value: null,
+    label: axis,
+    population: userIds.length,
+    userIds,
+  });
+  const group = {
+    members: [member('u1', 'direct'), member('u2', 'direct'), member('u3', 'direct'), member('t1', 'transitive')],
+    evidence: [
+      evidence('affiliation', ['u1', 'u2', 'u3']),
+      evidence('affiliation', ['u1', 'u2']),
+      evidence('client', ['u1', 'u2', 't1']),
+      evidence('behavior', ['u1', 'u3']),
+    ],
+    totals: { direct: 7, transitive: 1, links: 3 },
+  } as unknown as AccountCampaignGroup;
+
+  it('counts the distinct axes of the evidence naming the account, with the uncut direct count', () => {
+    expect(campaignFactFor(group, 'u1')).toEqual({ directMembers: 7, axes: 3 });
+    expect(campaignFactFor(group, 'u2')).toEqual({ directMembers: 7, axes: 2 });
+  });
+
+  it('is null for a transitive member, a non-member, and a detection with no group', () => {
+    expect(campaignFactFor(group, 't1')).toBeNull();
+    expect(campaignFactFor(group, 'stranger')).toBeNull();
+    expect(campaignFactFor(null, 'u1')).toBeNull();
+  });
+
+  it('acts only on the members whose own evidence covers every axis, never on a transitive member', () => {
+    const facts = ['u1', 'u2', 'u3', 't1'].map(userId =>
+      quiet({ userId, creditsSpent: userId === 'u1' ? 9 : 0, campaign: campaignFactFor(group, userId) })
+    );
+    facts[1] = { ...facts[1], campaign: { directMembers: 7, axes: 3 } };
+    expect(decideLinkRules(facts)).toMatchObject({ tier: 'limit', userIds: ['u1'], rules: ['campaignMember'] });
+    expect(decideLinkRules(facts.slice(1))).toMatchObject({ tier: 'holdGrant', userIds: ['u2'] });
   });
 });
