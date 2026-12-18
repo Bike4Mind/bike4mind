@@ -10,12 +10,16 @@ type TextSizeStepperProps = {
   testId: string;
   /** Inside a `role="menu"` with roving focus, the buttons are menu items and stay out of the Tab order. */
   inMenu?: boolean;
+  /** Smaller buttons, for a 32px menu row. */
+  dense?: boolean;
 };
 
-const UNAVAILABLE_SX = { '&[aria-disabled="true"]': { opacity: 0.4, cursor: 'default' } } as const;
+// A button with nothing to do (at a limit, or the percentage at 100%) shows no hover.
+const NO_HOVER_SX = { '&[aria-disabled="true"]:hover': { backgroundColor: 'transparent' } } as const;
+const UNAVAILABLE_SX = { '&[aria-disabled="true"]': { opacity: 0.4, cursor: 'default' }, ...NO_HOVER_SX } as const;
 
 /** Smaller / current percentage (click to reset) / larger, for the account's `textSize` preference. */
-export function TextSizeStepper({ testId, inMenu = false }: TextSizeStepperProps) {
+export function TextSizeStepper({ testId, inMenu = false, dense = false }: TextSizeStepperProps) {
   const { t } = useTranslation();
   const { settings, updatePreferences } = useUserSettings();
   const size = settings.textSize;
@@ -40,47 +44,44 @@ export function TextSizeStepper({ testId, inMenu = false }: TextSizeStepperProps
   const resetLabel = t('textSize.reset', 'Reset to 100%');
 
   return (
-    <MenuPill>
-      <Tooltip title={smallerLabel} disableInteractive>
-        <IconButton
-          {...buttonProps(smaller)}
-          aria-label={smallerLabel}
-          data-testid={`${testId}-smaller-btn`}
-          sx={[menuPillButtonSx(false), UNAVAILABLE_SX]}
-        >
-          <RemoveIcon sx={{ fontSize: '0.9375rem' }} />
-        </IconButton>
-      </Tooltip>
+    <MenuPill dense={dense}>
+      <IconButton
+        {...buttonProps(smaller)}
+        aria-label={smallerLabel}
+        data-testid={`${testId}-smaller-btn`}
+        sx={[menuPillButtonSx(false, dense), UNAVAILABLE_SX]}
+      >
+        <RemoveIcon sx={{ fontSize: dense ? '0.875rem' : '0.9375rem' }} />
+      </IconButton>
       <Tooltip title={reset === null ? '' : resetLabel} disableInteractive>
         <Button
           {...buttonProps(reset)}
           aria-label={reset === null ? `${size}%` : `${size}%, ${resetLabel}`}
           data-testid={`${testId}-reset-btn`}
           sx={[
-            menuPillButtonSx(false),
+            menuPillButtonSx(false, dense),
             {
-              minWidth: '2.75rem',
+              minWidth: dense ? '2.5rem' : '2.75rem',
               px: 0.5,
               fontSize: 'xs',
               fontWeight: 400,
               fontVariantNumeric: 'tabular-nums',
               '&[aria-disabled="true"]': { cursor: 'default' },
             },
+            NO_HOVER_SX,
           ]}
         >
           {size}%
         </Button>
       </Tooltip>
-      <Tooltip title={largerLabel} disableInteractive>
-        <IconButton
-          {...buttonProps(larger)}
-          aria-label={largerLabel}
-          data-testid={`${testId}-larger-btn`}
-          sx={[menuPillButtonSx(false), UNAVAILABLE_SX]}
-        >
-          <AddIcon sx={{ fontSize: '0.9375rem' }} />
-        </IconButton>
-      </Tooltip>
+      <IconButton
+        {...buttonProps(larger)}
+        aria-label={largerLabel}
+        data-testid={`${testId}-larger-btn`}
+        sx={[menuPillButtonSx(false, dense), UNAVAILABLE_SX]}
+      >
+        <AddIcon sx={{ fontSize: dense ? '0.875rem' : '0.9375rem' }} />
+      </IconButton>
     </MenuPill>
   );
 }
