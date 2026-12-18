@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { detectEmailImageType, isEmailImageMime } from './emailAssetImage';
+import { detectEmailImageType, isCompleteEmailImage, isEmailImageMime, type EmailImageMime } from './emailAssetImage';
+import { makeGif, makeJpeg, makePng, makeWebp } from './__fixtures__/emailImages';
 
 const bytes = (...parts: Array<number[] | string>) =>
   Buffer.concat(parts.map(p => (typeof p === 'string' ? Buffer.from(p, 'latin1') : Buffer.from(p))));
@@ -27,6 +28,56 @@ describe('detectEmailImageType', () => {
     ['riff that is not webp', bytes('RIFF', [0x24, 0, 0, 0], 'WAVEfmt ')],
   ])('rejects %s', (_name, buf) => {
     expect(detectEmailImageType(buf)).toBeNull();
+  });
+});
+
+describe('isCompleteEmailImage', () => {
+  const whole: Array<[EmailImageMime, Buffer]> = [
+    ['image/png', makePng()],
+    ['image/jpeg', makeJpeg()],
+    ['image/gif', makeGif()],
+    ['image/webp', makeWebp()],
+  ];
+
+  it.each(whole)('accepts a whole %s', (mime, buf) => {
+    expect(detectEmailImageType(buf)?.mime).toBe(mime);
+    expect(isCompleteEmailImage(buf, mime)).toBe(true);
+  });
+
+  it.each(whole)('rejects a %s cut short at every length that keeps its signature', (mime, buf) => {
+    for (let len = 12; len < buf.length; len++) {
+      const cut = buf.subarray(0, len);
+      if (detectEmailImageType(cut)?.mime !== mime) continue;
+      expect(isCompleteEmailImage(cut, mime), `length ${len}`).toBe(false);
+    }
+  });
+
+  it('rejects a PNG whose image data was altered', () => {
+    const png = makePng();
+    png[png.length - 16] ^= 0xff;
+    expect(isCompleteEmailImage(png, 'image/png')).toBe(false);
+  });
+
+  it('rejects a PNG with no image data chunk', () => {
+    const png = makePng();
+    const withoutData = Buffer.concat([png.subarray(0, 33), png.subarray(png.length - 12)]);
+    expect(isCompleteEmailImage(withoutData, 'image/png')).toBe(false);
+  });
+
+  it('rejects a JPEG with no frame header', () => {
+    const jpeg = makeJpeg();
+    expect(isCompleteEmailImage(Buffer.concat([jpeg.subarray(0, 2), jpeg.subarray(15)]), 'image/jpeg')).toBe(false);
+  });
+
+  it('rejects a GIF with no image block', () => {
+    const gif = makeGif();
+    expect(isCompleteEmailImage(Buffer.concat([gif.subarray(0, 19), Buffer.from([0x3b])]), 'image/gif')).toBe(false);
+  });
+
+  it('rejects a WebP whose RIFF size runs past the file', () => {
+    const webp = makeWebp();
+    webp.writeUInt32LE(40, 4);
+    expect(isCompleteEmailImage(webp, 'image/webp')).toBe(false);
   });
 });
 

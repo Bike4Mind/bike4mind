@@ -85,7 +85,7 @@ Select **Upload image** and choose a file. The upload accepts:
 - PNG, JPEG, GIF and WebP images. SVG and other formats are rejected, because most email clients do not display SVG.
 - Files up to 1 MB.
 
-The server also checks the file contents, so a file whose bytes are not a PNG, JPEG, GIF or WebP image of the type it claims to be is rejected (for example, a text file renamed to `.png`). A rejected upload shows the reason under the button.
+The server also checks the file contents, so a file whose bytes are not a PNG, JPEG, GIF or WebP image of the type it claims to be is rejected (for example, a text file renamed to `.png`), and a file that is cut short or has a damaged structure is rejected too. A rejected upload shows the reason under the button.
 
 After the upload, the editor inserts an image tag at the cursor position in **HTML Content** and refreshes the preview:
 
@@ -108,7 +108,7 @@ Uploaded images are public and permanent. Anyone with the URL can open them, and
 
 #### Checking images before sending
 
-Select **Check images** to check every image in the current **HTML Content**, including unsaved edits. The check reads each `<img>` tag's `src` and every `srcset` entry, and checks up to 50 distinct URLs. An image passes only when its URL uses `https`, is on this deployment's own CDN or app host and port, and answers with a successful response and an image content type. Images hosted anywhere else fail without being fetched.
+Select **Check images** to check every image in the current **HTML Content**, including unsaved edits. The check reads each `<img>` tag's `src` and every `srcset` entry, and checks up to 50 distinct URLs. An image passes only when its URL uses `https`, is on this deployment's own CDN or app host and port, and answers with a successful response and an image content type. Images hosted anywhere else fail without being fetched. The check reads only the response status and content type, not the image data, so it does not catch a damaged image file: look at the preview as well.
 
 The result shows "All N images OK." or the number of problems, then lists each URL with **OK** or the reason it failed:
 

@@ -6,7 +6,7 @@ import { appFileKeyToCdnPath } from '@bike4mind/server-utils/utils/appFileProxy'
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { detectEmailImageType, isEmailImageMime } from '@server/email/emailAssetImage';
+import { detectEmailImageType, isCompleteEmailImage, isEmailImageMime } from '@server/email/emailAssetImage';
 import type { Request, Response } from 'express';
 
 /**
@@ -63,6 +63,9 @@ const handler = adminApi({
     const sniffed = detectEmailImageType(body);
     if (!sniffed || sniffed.mime !== declared) {
       return res.status(400).json({ error: 'File contents do not match a PNG, JPEG, GIF or WebP image' });
+    }
+    if (!isCompleteEmailImage(body, sniffed.mime)) {
+      return res.status(400).json({ error: 'Image file is incomplete or corrupt' });
     }
 
     const month = new Date().toISOString().slice(0, 7);

@@ -18,11 +18,13 @@ vi.mock('@server/middlewares/adminApi', () => ({
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.audit }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getAppFilesStorage: () => ({ upload: h.upload }) }));
 
+import { makeJpeg, makePng } from '@server/email/__fixtures__/emailImages';
+
 const { default: handler, MAX_EMAIL_IMAGE_BYTES } = await import('../assets');
 const run = handler as unknown as (req: Request, res: Response) => Promise<unknown>;
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const PNG = makePng();
+const JPEG = makeJpeg();
 
 const makeRes = () => {
   const res = {} as Response & { statusCode: number; body: Record<string, unknown> };
@@ -110,6 +112,13 @@ describe('POST /api/admin/email/assets', () => {
     expect(h.upload).not.toHaveBeenCalled();
   });
 
+  it('rejects a PNG with a whole signature but cut-short image data', async () => {
+    const { res } = await post('image/png', [PNG.subarray(0, PNG.length - 20)]);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('Image file is incomplete or corrupt');
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
   it('rejects an empty body', async () => {
     const { res } = await post('image/png', []);
     expect(res.statusCode).toBe(400);
@@ -117,7 +126,8 @@ describe('POST /api/admin/email/assets', () => {
   });
 
   it('accepts exactly 1 MiB and 413s one byte over, mid-stream', async () => {
-    const exact = Buffer.concat([PNG, Buffer.alloc(MAX_EMAIL_IMAGE_BYTES - PNG.length)]);
+    const exact = makePng(MAX_EMAIL_IMAGE_BYTES);
+    expect(exact.length).toBe(MAX_EMAIL_IMAGE_BYTES);
     expect((await post('image/png', [exact])).res.statusCode).toBe(200);
 
     vi.clearAllMocks();
