@@ -131,6 +131,46 @@ describe('FilesPane', () => {
     expect(byTestId('file-row-meta-scan')?.textContent).toBe('Still being checked');
   });
 
+  it('lets an attached row that became unavailable be unticked, and dims only unattached ones', async () => {
+    const props = await mount({ attachedIds: new Set(['big']) });
+    expect(byTestId('file-row-check-big')?.querySelector('input')?.disabled).toBe(false);
+    expect(byTestId('file-row-check-scan')?.querySelector('input')?.disabled).toBe(true);
+    act(() => byTestId('file-row-big')?.click());
+    expect(props.onToggle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'big' }));
+  });
+
+  it('drops the previous account rows when the new account fails to load', async () => {
+    const props = await mount();
+    expect(byTestId('file-row-a')).not.toBeNull();
+    const failing = fakeApi([]);
+    vi.mocked(failing.list).mockResolvedValue({ ok: false, reason: 'failed' });
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <FilesPane {...props} api={failing} accountKey="acct-2" />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => {});
+    expect(byTestId('file-row-a')).toBeNull();
+    expect(byTestId('files-pane-error')).not.toBeNull();
+  });
+
+  it('does not keep unfiltered rows behind a failed search', async () => {
+    const api = fakeApi(FILES);
+    await mount({ api });
+    vi.mocked(api.list).mockResolvedValue({ ok: false, reason: 'offline' });
+    const input = byTestId('files-pane-search-input') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'budget');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+    await act(async () => {});
+    expect(byTestId('file-row-a')).toBeNull();
+    expect(byTestId('files-pane-error')?.textContent).toContain("You're offline");
+  });
+
   it('shows the default hint, or the caller note in its place', async () => {
     await mount();
     expect(byTestId('files-pane-footer-note')?.textContent).toBe('Click or drag a file into the chat');

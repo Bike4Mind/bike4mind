@@ -7,9 +7,11 @@ interface Feed {
   loading: boolean;
   failure: AccountFilesFailure | null;
   loaded: boolean;
+  /** The search `files` were listed for. */
+  search: string;
 }
 
-const EMPTY_FEED: Feed = { files: [], nextCursor: null, loading: true, failure: null, loaded: false };
+const EMPTY_FEED: Feed = { files: [], nextCursor: null, loading: true, failure: null, loaded: false, search: '' };
 
 /** One paged, searchable listing of the account's files; shared by the Files place and pane. */
 export function useAccountFilesFeed(api: AccountFilesApi | undefined, search: string, reloadKey: string) {
@@ -32,8 +34,11 @@ export function useAccountFilesFeed(api: AccountFilesApi | undefined, search: st
               loading: false,
               failure: null,
               loaded: true,
+              search,
             }
-          : { ...current, loading: false, failure: result.reason, loaded: true }
+          : current.search === search || cursor
+            ? { ...current, loading: false, failure: result.reason, loaded: true }
+            : { ...EMPTY_FEED, loading: false, failure: result.reason, loaded: true, search }
       );
     },
     [api, search]

@@ -43,7 +43,12 @@ export interface FilesPaneProps {
  * The account's files beside the conversation: ticking a row hands it to the caller, which owns
  * what "attached" means. No rename, delete or upload here; those live in the Files place.
  */
-export function FilesPane({
+export function FilesPane(props: FilesPaneProps) {
+  // Remounted per account, so no row, search or failure of the previous account survives.
+  return <AccountFilesPane key={props.accountKey} {...props} />;
+}
+
+function AccountFilesPane({
   variant,
   api,
   accountKey,
@@ -75,7 +80,7 @@ export function FilesPane({
   // The safety scan wins over the caller's reason, matching the caption B4mFileList shows.
   const pickable = (file: AccountFile) => !safetyCaption(file) && (rowState?.(file).pickable ?? true);
   const toggle = (file: AccountFile) => {
-    if (pickable(file)) onToggle(file);
+    if (pickable(file) || attachedIds.has(file.id)) onToggle(file);
   };
   const rowNote = (file: AccountFile) => {
     const state = rowState?.(file);
@@ -129,6 +134,7 @@ export function FilesPane({
         onActivate={toggle}
         onToggle={toggle}
         rowNote={rowNote}
+        isLocked={file => !pickable(file) && !attachedIds.has(file.id)}
         onRowDragStart={onRowDragStart}
         footer={
           <>

@@ -40,6 +40,8 @@ export interface B4mFileListProps {
   onEscape?: () => void;
   /** A caller's reason a row is unavailable, shown and announced like a safety caption (which wins). */
   rowNote?: (file: AccountFile) => string | undefined;
+  /** A row whose checkbox shows disabled (it can still be unticked while it is selected). */
+  isLocked?: (file: AccountFile) => boolean;
   /** Makes rows draggable; the caller sets the drag data. */
   onRowDragStart?: (event: DragEvent<HTMLDivElement>, file: AccountFile) => void;
   /** Rendered after the last row: the paging sentinel or Load more. */
@@ -135,6 +137,7 @@ export function B4mFileList({
   onRequestMenu,
   onEscape,
   rowNote,
+  isLocked,
   onRowDragStart,
   footer,
   disabled,
@@ -249,7 +252,7 @@ export function B4mFileList({
                 <Checkbox
                   size="sm"
                   checked={ticked}
-                  disabled={disabled}
+                  disabled={disabled || (isLocked?.(file) ?? false)}
                   slotProps={{ input: { tabIndex: -1, 'aria-label': `Select ${file.name}` } }}
                   onClick={event => event.stopPropagation()}
                   onChange={() => onToggle(file)}

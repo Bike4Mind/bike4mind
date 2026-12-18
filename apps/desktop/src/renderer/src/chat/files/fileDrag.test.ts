@@ -21,5 +21,7 @@ describe('fileDrag', () => {
     expect(draggedFileId(transfer({ [FILE_DRAG_TYPE]: '   ' }))).toBeUndefined();
     expect(draggedFileId(transfer({ [FILE_DRAG_TYPE]: 'a b' }))).toBeUndefined();
     expect(draggedFileId(transfer({ [FILE_DRAG_TYPE]: 'x'.repeat(201) }))).toBeUndefined();
+    expect(draggedFileId(transfer({ [FILE_DRAG_TYPE]: 'x'.repeat(65) }))).toBeUndefined();
+    expect(draggedFileId(transfer({ [FILE_DRAG_TYPE]: '../x' }))).toBeUndefined();
   });
 });
