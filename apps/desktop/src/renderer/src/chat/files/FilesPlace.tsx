@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import DialogActions from '@mui/joy/DialogActions';
@@ -19,7 +19,6 @@ import {
   type AccountFile,
   type AccountFilePreview,
   type AccountFilesApi,
-  type AccountFilesFailure,
 } from '@shared/accountFiles';
 import { formatBytes } from '../Attachments';
 import { formatChatDate } from '../formatChatDate';
@@ -31,63 +30,13 @@ import { toAttachmentInputs } from '../useAttachments';
 import { useLoadMoreSentinel } from '../useLoadMoreSentinel';
 import { B4mFileList } from './B4mFileList';
 import { canOpenKind, fileKind, safetyCaption, typeMark } from './fileKind';
+import { useAccountFilesFeed } from './useAccountFilesFeed';
 import { uploadFailureText, uploadStepText, type FileUploads } from './useFileUploads';
 
 /** Ticked rows one message can carry (the composer's limit, see the Files pane). */
 export const MAX_FILES_PER_NEW_CHAT = 10;
 const NARROW_WIDTH = 760;
 const SEARCH_DEBOUNCE_MS = 250;
-
-interface Feed {
-  files: AccountFile[];
-  nextCursor: string | null;
-  loading: boolean;
-  failure: AccountFilesFailure | null;
-  loaded: boolean;
-}
-
-const EMPTY_FEED: Feed = { files: [], nextCursor: null, loading: true, failure: null, loaded: false };
-
-function useAccountFilesFeed(api: AccountFilesApi | undefined, search: string, reloadKey: string) {
-  const [feed, setFeed] = useState<Feed>(EMPTY_FEED);
-  const request = useRef(0);
-
-  const load = useCallback(
-    async (cursor: string | null) => {
-      const token = ++request.current;
-      setFeed(current => ({ ...current, loading: true }));
-      const result = api
-        ? await api.list({ ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) })
-        : ({ ok: false, reason: 'failed' } as const);
-      if (token !== request.current) return;
-      setFeed(current =>
-        result.ok
-          ? {
-              files: cursor ? [...current.files, ...result.files] : result.files,
-              nextCursor: result.nextCursor,
-              loading: false,
-              failure: null,
-              loaded: true,
-            }
-          : { ...current, loading: false, failure: result.reason, loaded: true }
-      );
-    },
-    [api, search]
-  );
-
-  useEffect(() => {
-    void load(null);
-  }, [load, reloadKey]);
-
-  const latest = useRef(feed);
-  latest.current = feed;
-  const loadMore = useCallback(() => {
-    const { loading, nextCursor } = latest.current;
-    if (!loading && nextCursor) void load(nextCursor);
-  }, [load]);
-
-  return { feed, setFeed, loadMore };
-}
 
 function CenteredState({
   title,
