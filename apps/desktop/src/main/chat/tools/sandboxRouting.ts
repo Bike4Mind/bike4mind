@@ -509,25 +509,27 @@ function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
 /** gh options whose value is a jq filter or a Go template, which can read the environment. */
 /** gh's long options whose value is a jq filter or a Go template. */
 const GH_FILTER_LONG = /^--(?:jq|template)(?:=|$)/;
-/**
- * jq (and gojq, which gh runs) reads the environment through the `env` builtin or `$ENV`. A field `.env` or a
- * variable `$env` is not the builtin; `..env` and any other spelling still count. `_TOKEN` is refused anywhere.
- */
-const READS_ENVIRONMENT = /(?<![\w$])(?<![^.]\.)(?<!^\.)env(?!\w)|\$ENV(?!\w)|_TOKEN/i;
+/** Any spelling of `env` or `_TOKEN`: jq (and gojq, which gh runs) reads the environment through `env` and `$ENV`. */
+const READS_ENVIRONMENT = /env|_TOKEN/i;
+/** ANSI-C (`$'...'`) and locale (`$"..."`) quoting, which is refused rather than decoded. */
+const DOLLAR_QUOTE = /\$['"]/;
 
 /**
  * Whether a gh or jq part of the call can read the environment, and so the token: a jq filter, or a gh `--jq` or
- * `--template` value, or the value of a gh short cluster holding `q` or `t` (`-q`, `-cq`, `-qX`), that names `env`,
- * `$ENV` or `_TOKEN`. Words are read as bash hands them over (`'e'nv` is `env`), split as the scan wrote each part;
- * for gh, every word from the first such option on counts, so a filter split across words is still seen.
+ * `--template` value, or the value of a gh short cluster holding `q` or `t` (`-q`, `-cq`, `-qX`), that names `env`
+ * or `_TOKEN` anywhere. Words are read as bash hands them over (`'e'nv` is `env`), split as the scan wrote each part;
+ * for gh, every word from the first such option on counts, so a filter split across words is still seen. A part is
+ * gh or jq when any of its words is, so a wrapper (`command`, `env`, `nice`, ...) or a quoted name (`'gh'`, `g'h'`)
+ * does not hide it. Any `$'...'` or `$"..."` word in the call counts as reading it.
  */
 export function readsEnvironment(scan: ShellScan): boolean {
   return scan.commands.some(entry => {
-    const parsed = programOf(entry.text);
-    if (!parsed) return false;
-    const values = parsed.args.map(wordValue);
-    if (parsed.program === 'jq') return values.some(value => READS_ENVIRONMENT.test(value));
-    return parsed.program === 'gh' && ghFilterTexts(values).some(value => READS_ENVIRONMENT.test(value));
+    const words = entry.text.trim().split(/\s+/).filter(Boolean);
+    if (words.some(word => DOLLAR_QUOTE.test(word))) return true;
+    const values = words.map(wordValue);
+    const names = new Set(values.map(value => basename(value)));
+    if (names.has('jq') && values.some(value => READS_ENVIRONMENT.test(value))) return true;
+    return names.has('gh') && ghFilterTexts(values).some(value => READS_ENVIRONMENT.test(value));
   });
 }
 

@@ -289,7 +289,9 @@ can use. It is never set for a call that has an unread sub-command.
   tools parse as listed (`grep --context` takes its value only as `--context=N`).
 - On both rules, and on the read grant (4.11), no gh or jq part may read the environment
   (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
-  `q` or `t`, whose words as bash hands them over name jq's `env` builtin, `$ENV` or `_TOKEN`.
+  `q` or `t`, whose words as bash hands them over hold `env` or `_TOKEN` in any spelling. A part is
+  gh or jq when any of its words is, so a wrapper or a quoted program name does not hide it, and a
+  `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
   `GH_TOKEN` is set for the whole call, as the launch has one environment: the grammar admits no
   expansion, so no filter can read it, and inside the sandbox the filters reach no network but the
   proxy. A read-only call of this shape takes the read grant first (4.11), where no process gets

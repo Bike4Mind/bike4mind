@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { githubLoginAllowed, githubReadGrant, proxyDeferral } from './sandboxRouting';
+import { githubLoginAllowed, githubReadGrant, proxyDeferral, readsEnvironment } from './sandboxRouting';
 import { scanShell, type ShellScan } from './shellScan';
 
 /** The login rule over a real scan, as shellTools.ts runs it. */
@@ -184,8 +184,8 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.
     expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(true);
     expect(await allowed('gh pr view 12 --json title --jq ".title"')).toBe(true);
-    // A field or variable named env is not jq's env builtin.
-    expect(await allowed("gh api repos/a/b/deployments --jq '.[].environment, .env'")).toBe(true);
+    // Any spelling of env in a filter refuses, even a field name.
+    expect(await allowed("gh api repos/a/b/deployments --jq '.[].environment'")).toBe(false);
   });
 });
 
@@ -251,5 +251,58 @@ describe('githubReadGrant: text filters beside gh', () => {
     "gh pr view 12 --json title | jq -r '$E'NV",
   ])('refuses a filter that reads the environment, split by quotes: %s', async command => {
     expect(await grant(command)).toBe(false);
+  });
+});
+
+describe('readsEnvironment', () => {
+  const scanOf = async (command: string) => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    if (!scan) throw new Error(`no scan for ${command}`);
+    return scan;
+  };
+  const SCOPE = new Set(['bike4mind/bike4mind']);
+  const routes = async (command: string) => {
+    const scan = await scanOf(command);
+    return {
+      reads: readsEnvironment(scan),
+      login: githubLoginAllowed(scan, command),
+      grant: githubReadGrant(scan, command, SCOPE, 'darwin'),
+    };
+  };
+
+  it.each([
+    // ANSI-C and locale quoting is refused, not decoded, whatever it holds.
+    "gh pr view 12 --json title -q $'.title'",
+    "gh pr view 12 --json title --jq $'\\x65nv'",
+    'gh pr view 12 --json title --jq $"env"',
+    "gh pr view 12 --json title | jq $'.title'",
+    "gh pr view 12 --json title | head $'-n1'",
+    // Each wrapper, and a quoted program name, beside a filter that reads the environment.
+    "command gh pr view 12 --json title -q 'e'nv",
+    "env gh pr view 12 --json title -q 'e'nv",
+    "exec gh pr view 12 --json title -q 'e'nv",
+    "nice gh pr view 12 --json title -q 'e'nv",
+    "nice -n 5 gh pr view 12 --json title -q 'e'nv",
+    "nohup gh pr view 12 --json title -q 'e'nv",
+    "time gh pr view 12 --json title -q 'e'nv",
+    "gh pr view 12 --json title | command jq 'e'nv",
+    "gh pr view 12 --json title | env jq 'e'nv",
+    "gh pr view 12 --json title | exec jq 'e'nv",
+    "gh pr view 12 --json title | nice jq 'e'nv",
+    "gh pr view 12 --json title | nohup jq 'e'nv",
+    "gh pr view 12 --json title | time jq 'e'nv",
+    "'gh' pr view 12 --json title -q 'e'nv",
+    '"gh" pr view 12 --json title --jq \'$E\'NV',
+    "g'h' pr view 12 --json title -q 'e'nv",
+    "gh pr view 12 --json title | 'jq' 'e'nv",
+    'gh pr view 12 --json title | "jq" \'e\'nv',
+    "gh pr view 12 --json title | j'q' 'e'nv",
+    "gh pr view 12 --json title | /usr/bin/jq 'e'nv",
+  ])('reads the environment, and gets neither the login nor the read grant: %s', async command => {
+    expect(await routes(command)).toEqual({ reads: true, login: false, grant: false });
+  });
+
+  it('reads nothing for a filter that names no env', async () => {
+    expect(readsEnvironment(await scanOf("gh pr view 12 --json title -q .title | jq -r '.'"))).toBe(false);
   });
 });
