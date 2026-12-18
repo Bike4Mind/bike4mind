@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   facts: vi.fn(),
   assertAi: vi.fn(),
+  findSession: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -33,6 +34,9 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   },
 }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  sessionRepository: { findByIdAndUserId: h.findSession },
+}));
 vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
   getSettingsValue: (name: string) => h.settings[name],
@@ -42,9 +46,12 @@ vi.mock('@server/voice/realtimeCallerMemory', () => ({ callerMemoryFacts: h.fact
 
 await import('../memory');
 
+const SESSION_ID = '0123456789abcdef01234567';
+const onOlderMemory = { preferences: { experimentalFeatures: { enableMementos: true } } };
 const onNewerMemory = { preferences: { experimentalFeatures: { enableMementosV2: true } } };
+const memoryNeverTurnedOn = { preferences: { experimentalFeatures: {} } };
 
-const post = async (body: unknown, user: Record<string, unknown> = {}) => {
+const post = async (body: unknown, user: Record<string, unknown> = onOlderMemory) => {
   const { req, res } = createMocks({ method: 'POST', body: body as Record<string, unknown> });
   Object.assign(req, { user: { id: 'user-1', ...user } });
   try {
@@ -139,10 +146,63 @@ describe('POST /api/voice/realtime/memory', () => {
     expect(body).toEqual({ facts: ['Lives in Lisbon'] });
   });
 
-  it('serves a caller on the older memory when the admin setting is on', async () => {
-    const { body } = await post({});
+  it('serves a caller on the older memory when the admin setting and their own switch are both on', async () => {
+    const { body } = await post({}, onOlderMemory);
 
     expect(body).toEqual({ facts: ['Lives in Lisbon'] });
     expect(h.facts).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns no facts for a caller who has not turned their own memory on, whatever the admin setting', async () => {
+    const { status, body } = await post({}, memoryNeverTurnedOn);
+
+    expect(status).toBe(200);
+    expect(body).toEqual({ facts: [] });
+    expect(h.facts).not.toHaveBeenCalled();
+  });
+
+  describe('in a notebook', () => {
+    it('reads memory in an ordinary notebook of the caller', async () => {
+      h.findSession.mockResolvedValue({ id: SESSION_ID });
+
+      const { body } = await post({ sessionId: SESSION_ID, query: 'my dog' });
+
+      expect(h.findSession).toHaveBeenCalledWith(SESSION_ID, 'user-1');
+      expect(body).toEqual({ facts: ['Lives in Lisbon'] });
+      expect(h.facts).toHaveBeenCalledWith('user-1', 'my dog');
+    });
+
+    it('returns no facts, without reading memory, in a temporary notebook', async () => {
+      h.findSession.mockResolvedValue({ id: SESSION_ID, retentionMode: 'temporary' });
+
+      const { status, body } = await post({ sessionId: SESSION_ID });
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ facts: [] });
+      expect(h.facts).not.toHaveBeenCalled();
+    });
+
+    it("answers 404 for a notebook that is not the caller's", async () => {
+      h.findSession.mockResolvedValue(null);
+
+      const { status } = await post({ sessionId: SESSION_ID });
+
+      expect(status).toBe(404);
+      expect(h.facts).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a notebook id that is not an id', async () => {
+      const { status } = await post({ sessionId: 'nope' });
+
+      expect(status).toBe(404);
+      expect(h.findSession).not.toHaveBeenCalled();
+      expect(h.facts).not.toHaveBeenCalled();
+    });
+
+    it('looks up no notebook when none is named', async () => {
+      await post({});
+
+      expect(h.findSession).not.toHaveBeenCalled();
+    });
   });
 });

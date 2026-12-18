@@ -158,7 +158,7 @@ const clientTools = {
     return outcome.result ?? '';
   },
   search_user_data: (params: Record<string, unknown>): Promise<string> =>
-    lookUpUserData(typeof params.query === 'string' ? params.query : ''),
+    lookUpUserData(typeof params.query === 'string' ? params.query : '', liveSessionId ?? undefined),
 };
 
 /** While held, the agent does not start speaking; a hang-up releases it. */
@@ -260,7 +260,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         sessionId,
       });
       // Out right behind the start request and read while the call connects; nothing waits for it.
-      memory = fetchCallerMemory();
+      memory = fetchCallerMemory(sessionId);
       boot = (await starting).data;
     } catch (err) {
       if (stale()) return;

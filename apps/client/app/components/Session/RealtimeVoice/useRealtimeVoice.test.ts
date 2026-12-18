@@ -162,6 +162,7 @@ describe('useRealtimeVoiceStore', () => {
       const answer = await callbacks().clientTools.search_user_data({ query: 'my dog' });
 
       expect(answer).toContain('Saved memory:\n- Has a dog called Rex');
+      expect(postsTo(MEMORY).at(-1)!.slice(0, 2)).toEqual([MEMORY, { query: 'my dog', sessionId: 'nb-1' }]);
     });
 
     it('fails the tool call the agent sees when it sends no query', async () => {
@@ -194,11 +195,17 @@ describe('useRealtimeVoiceStore', () => {
 
       await store.getState().start('nb-1');
 
-      expect(postsTo(MEMORY)).toEqual([[MEMORY, {}]]);
+      expect(postsTo(MEMORY)).toEqual([[MEMORY, { sessionId: 'nb-1' }]]);
       expect(h.startSession).toHaveBeenCalledTimes(1);
       callbacks().onConnect({ conversationId: 'conv-1' });
       expect(store.getState().phase).toBe('connected');
       expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+    });
+
+    it('asks for it with no notebook when the call starts outside one', async () => {
+      await store.getState().start();
+
+      expect(postsTo(MEMORY)).toEqual([[MEMORY, {}]]);
     });
 
     it('hands it to the agent once the call is connected', async () => {

@@ -20,6 +20,14 @@ describe('fetchCallerMemory', () => {
     expect(h.post).toHaveBeenCalledWith('/api/voice/realtime/memory', {});
   });
 
+  it('names the notebook the call starts in', async () => {
+    h.post.mockResolvedValue({ data: { facts: [] } });
+
+    await fetchCallerMemory('nb-1');
+
+    expect(h.post).toHaveBeenCalledWith('/api/voice/realtime/memory', { sessionId: 'nb-1' });
+  });
+
   it('resolves to [] when the request fails', async () => {
     h.post.mockRejectedValue(new Error('offline'));
 
