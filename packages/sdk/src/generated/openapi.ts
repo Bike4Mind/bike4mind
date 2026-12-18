@@ -249,11 +249,11 @@ export interface paths {
     put?: never;
     /**
      * Add a turn to a session
-     * @description Adds a user message to an existing session (called a "notebook" in the product UI) and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
+     * @description Adds a user message to a session (called a "notebook" in the product UI), or to a new one when `new_session` is true, and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
      *
      *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
      *
-     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key without `ai:chat` `403` (with `required_scopes`); a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the two are indistinguishable on purpose); a body that fails schema validation `422`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
+     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key holding neither `ai:chat` nor `ai:generate` `403` (with `required_scopes`); a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the two are indistinguishable on purpose); a body that fails schema validation, or that sends both or neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with `errorCode: "spend_cap_exceeded"`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
      */
     post: operations['createSessionTurn'];
     delete?: never;
@@ -1861,6 +1861,26 @@ export interface paths {
      * @description Lists a lake's current member files: the same files the Data Lake viewer shows for it, including uploads still awaiting moderation. Deleted and archived files are not listed. Each item is a file summary plus its `ingestion_status` (see Get a data lake file for what each status means); no download URL is included. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`.
      */
     get: operations['listDataLakeFiles'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/data-lakes/{id}/feed': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List what is new in a data lake
+     * @description What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.
+     */
+    get: operations['listDataLakeFeed'];
     put?: never;
     post?: never;
     delete?: never;
@@ -5858,8 +5878,13 @@ export interface components {
      *     }
      */
     createSessionTurnRequest: {
-      /** @description The session (notebook) to add the turn to. It must already exist. */
-      session_id: string;
+      /** @description The session (notebook) to add the turn to. It must already exist. Send exactly one of `session_id` or `new_session`. */
+      session_id?: string;
+      /**
+       * @description Start a new session for this turn instead of adding to one. Send exactly one of `session_id` or `new_session`.
+       * @enum {boolean}
+       */
+      new_session?: true;
       /** @description The user message for this turn. */
       message: string;
       /** @description Model id, as listed by `GET /api/v1/models`. */
@@ -5892,6 +5917,13 @@ export interface components {
        * @enum {string}
        */
       public_lakes?: 'all' | 'followed';
+      /**
+       * @description `fast` runs the turn with no tools. `smart` offers the tools suited to the message. Omitted keeps the web app defaults, except that an MCP key behaves as `fast`.
+       * @enum {string}
+       */
+      tool_mode?: 'fast' | 'smart';
+      /** @description Do not attach the tools the server would otherwise offer on its own for this turn. */
+      skip_auto_offers?: boolean;
       /**
        * @description The sending desktop can handle approved local shell calls.
        * @enum {boolean}
@@ -12865,6 +12897,31 @@ export interface components {
         /** @enum {string} */
         ingestion_status: 'not_ingested' | 'indexing' | 'paused' | 'ready' | 'failed';
       }[];
+      next_cursor: string | null;
+    };
+    listDataLakeFeedResponse200: {
+      data: (
+        | {
+            /** @enum {string} */
+            type: 'file_added';
+            id: string;
+            at: string;
+            file_id: string;
+            file_name: string;
+            mime_type: string | null;
+            source: {
+              host: string | null;
+              found_by_research: boolean;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            type: 'run_finished';
+            id: string;
+            at: string;
+            added_count: number;
+          }
+      )[];
       next_cursor: string | null;
     };
     getDataLakeFileDownloadResponse200: {
@@ -24822,7 +24879,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:chat`, the account is suspended (`errorCode: "account_suspended"`), AI access is turned off for the account, the organization policy does not allow the model for an API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed turn in the stream), or the caller named an `organization_id` it cannot bill (`errorCode: "billing_organization_mismatch"` for an organization-billed key). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key holds neither `ai:chat` nor `ai:generate`, the account is suspended (`errorCode: "account_suspended"`), AI access is turned off for the account, the organization policy does not allow the model for an API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed turn in the stream), or the caller named an `organization_id` it cannot bill (`errorCode: "billing_organization_mismatch"` for an organization-billed key), or an MCP key named a `session_id` it does not own (`errorCode: "notebook_not_owned"`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -24868,7 +24925,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body failed schema validation. */
+      /** @description The body failed schema validation, sent both or neither of `session_id` and `new_session`, or the API key reached its monthly spend cap (`errorCode: "spend_cap_exceeded"`). */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -39087,6 +39144,184 @@ export interface operations {
         };
       };
       /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint or lake. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listDataLakeFeed: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of feed items, newest first. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listDataLakeFeedResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key holds none of `datalake:read`, `datalake:write` or `datalake:query`, or Data Lakes are disabled on this deployment. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No lake with that id or slug is visible to the caller. A lake that exists but is not yours to read is reported as 404 too, so lake ids cannot be probed through this endpoint. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `limit` is out of range (1-50), or `cursor` is malformed or was issued by a different endpoint or lake. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

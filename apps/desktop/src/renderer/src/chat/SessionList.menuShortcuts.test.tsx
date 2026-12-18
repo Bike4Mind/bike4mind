@@ -82,7 +82,14 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onExport={handlers.onExport ?? (() => {})}
           onCopySession={handlers.onCopySession}
           userSections={EMPTY_SIDEBAR_SECTIONS}
-          sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+          sectionActions={{
+            create: () => {},
+            rename: () => {},
+            remove: () => {},
+            move: () => {},
+            moveMany: async () => [],
+            createWith: async () => [],
+          }}
         />
       </CssVarsProvider>
     );
@@ -134,6 +141,19 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('chat-archive-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('A');
     expect(query('chat-delete-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('D');
     expect(query('chat-move-session-btn')?.textContent).toBe('Move to section');
+  });
+
+  it('offers Select with no letter, and every lettered item keeps its letter', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+
+    expect(query('chat-session-select-btn')?.textContent).toBe('Select');
+    expect(query('chat-session-select-btn')?.hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(query('chat-session-select-btn')?.hasAttribute('data-shortcut')).toBe(false);
+    const letters = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [data-shortcut]'), node =>
+      node.getAttribute('data-shortcut')
+    );
+    expect(letters).toEqual(['P', 'R', 'M', 'L', 'O', 'A', 'D']);
   });
 
   it('runs Pin on P, but not with a modifier held', async () => {

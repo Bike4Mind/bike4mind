@@ -190,6 +190,35 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     },
   },
   'history/clear': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 0 } } },
+  'history/searchMessages': {
+    params: { query: 'moon', mode: 'chat', limit: 10 },
+    badParams: { query: 'moon', mode: 'notes' },
+    result: {
+      messages: [
+        {
+          id: 'h1',
+          kind: 'session',
+          sessionId: 's1',
+          title: 'T',
+          snippet: 's',
+          capturedAt: 't',
+          mode: 'chat',
+          archived: false,
+        },
+      ],
+      pages: [],
+    },
+  },
+  'history/messageSearch': {
+    params: undefined,
+    badParams: { extra: 1 },
+    result: { state: { enabled: false, explicit: false, nudgeDismissed: false } },
+  },
+  'history/setMessageSearch': {
+    params: { enabled: true },
+    badParams: { nudgeDismissed: false },
+    result: { state: { enabled: true, explicit: true, nudgeDismissed: false } },
+  },
   'background/list': {
     params: { sessionId: 's1' },
     badParams: { sessionId: '' },
@@ -302,6 +331,11 @@ const notificationSamples: Record<HostNotificationName, { params: unknown; badPa
     badParams: { sessionId: 's1', processes: 'none' },
   },
   'history/changed': { params: { state: { entries: 2 } }, badParams: { state: { entries: -1 } } },
+  'history/indexing': { params: { done: 25, total: 200 }, badParams: { done: 1.5, total: 2 } },
+  'history/messageSearchChanged': {
+    params: { state: { enabled: true, explicit: true, nudgeDismissed: true } },
+    badParams: { state: { enabled: true } },
+  },
   'session/loopChanged': {
     params: { sessionId: 's1', state: loopState },
     badParams: { sessionId: 's1', state: { ...loopState, phase: 'sleeping' } },

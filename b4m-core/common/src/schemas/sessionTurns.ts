@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ModelIdSchema } from './modelId';
 import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 import { CompletionSseErrorEventSchema } from './cliCompletions';
+import { ChatToolModeSchema } from './promptMeta';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
 import { CLIENT_UNLIMITED_HISTORY_VALUE, ChatCompletionInvokeParamsSchema, LLMApiRequestBodySchema } from '../llm';
 import { ChatCompletionCreateInputSchema } from './openai';
@@ -9,8 +10,8 @@ import { ChatCompletionCreateInputSchema } from './openai';
 import { QUEST_OUTCOME_ERROR_CODES } from '../types/entities/SessionTypes';
 
 /**
- * Wire shapes for POST /api/v1/turns (sessionTurns.contract.ts): add a turn to an existing
- * session and stream it back as SSE. Served by the ChatCompletion service
+ * Wire shapes for POST /api/v1/turns (sessionTurns.contract.ts): add a turn to a session, or start
+ * one, and stream it back as SSE. Served by the ChatCompletion service
  * (apps/client/server/chatCompletion/external/turnsRoute.ts), which validates with these exact
  * objects. Deliberately narrower than the web composer's LLMApiRequestBody (llm.ts): the fields a
  * caller needs to pick a model and attach files, nothing else yet. The composer's own extras live in
@@ -50,7 +51,19 @@ export const DesktopShellResultSchema = z.object({
 });
 
 export const SessionTurnRequestSchema = z.object({
-  session_id: z.string().min(1).describe('The session (notebook) to add the turn to. It must already exist.'),
+  session_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'The session (notebook) to add the turn to. It must already exist. Send exactly one of `session_id` or `new_session`.'
+    ),
+  new_session: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Start a new session for this turn instead of adding to one. Send exactly one of `session_id` or `new_session`.'
+    ),
   message: z.string().min(1).describe('The user message for this turn.'),
   model: ModelIdSchema.describe('Model id, as listed by `GET /api/v1/models`.'),
   temperature: z.number().min(0).max(2).optional(),
@@ -99,6 +112,14 @@ export const SessionTurnRequestSchema = z.object({
     .optional()
     .describe('Epoch ms when the client submitted the message, for the turn timing log.'),
   public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
+  tool_mode: ChatToolModeSchema.optional().describe(
+    '`fast` runs the turn with no tools. `smart` offers the tools suited to the message. Omitted keeps the web ' +
+      'app defaults, except that an MCP key behaves as `fast`.'
+  ),
+  skip_auto_offers: z
+    .boolean()
+    .optional()
+    .describe('Do not attach the tools the server would otherwise offer on its own for this turn.'),
   desktop_shell: z.literal(true).optional().describe('The sending desktop can handle approved local shell calls.'),
   desktop_directory: z.literal(true).optional().describe('The sending desktop can show folder access requests.'),
 });

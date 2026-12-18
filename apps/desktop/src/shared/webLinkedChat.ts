@@ -64,9 +64,12 @@ export type NewWebChatRequest = z.infer<typeof newWebChatRequestSchema>;
  * decides: web sync, sign-in, skills and the server's model list are its to check.
  */
 export function draftCanStartOnWeb(
-  draft: Pick<ChatSession, 'mode' | 'orchestrate' | 'grantedDirectories' | 'project' | 'model' | 'generation'>
+  draft: Pick<
+    ChatSession,
+    'mode' | 'orchestrate' | 'grantedDirectories' | 'project' | 'model' | 'generation' | 'temporary'
+  >
 ): boolean {
-  if (draft.mode !== 'chat' || draft.orchestrate || draft.project) return false;
+  if (draft.mode !== 'chat' || draft.orchestrate || draft.project || draft.temporary) return false;
   if (draft.grantedDirectories?.length) return false;
   // A web turn runs on the server's sampling defaults, so overrides set here would be ignored.
   if (draft.generation && Object.keys(draft.generation).length > 0) return false;

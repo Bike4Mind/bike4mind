@@ -4,6 +4,7 @@ import type { ChatMessage, ChatSessionStatus, ChatSessionStatusEvent, ChatSessio
 import { descendantsOf } from './spawnTree';
 import { personasUnder } from './stagePersonas';
 import { describeToolInput } from './toolDetail';
+import { noticePhrase } from './toolPhrases';
 
 /*
  * The needs-you rules, shared by the renderer (which announces while a window is open) and main
@@ -149,9 +150,9 @@ export function needsYouTitle(sessions: readonly ChatSessionSummary[], sessionId
   return `${session.title.trim() || 'Untitled session'} needs you`;
 }
 
-/** What the session is waiting on: its request parked at the approval gate, as the Tavern labels it. */
+/** What the session is waiting on: its request parked at the approval gate, in short. */
 export function needsYouBody(messages: readonly ChatMessage[]): string {
   const call = pendingCallsIn(messages).at(-1);
   if (!call) return 'Waiting for your answer';
-  return `${call.name} ${describeToolInput(call)}`.trim();
+  return noticePhrase(call.name, call.input, describeToolInput(call));
 }

@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.10.0
+
+### Minor Changes
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
 ## 5.9.0
 
 ### Minor Changes

@@ -1068,7 +1068,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
@@ -1930,8 +1930,13 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is
+   * deleted once the user leaves it (and on the next launch or quit). Write-once, at creation.
+   */
+  temporary?: true;
   /**
    * The Studio production this session directs (the Direct button). Every turn offers the production tools and
    * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.

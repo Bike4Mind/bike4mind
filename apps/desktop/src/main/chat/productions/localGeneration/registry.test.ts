@@ -10,8 +10,8 @@ const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): L
 });
 
 describe('local generator registry', () => {
-  it('ships no generators of its own yet', () => {
-    expect(localGenerators).toEqual([]);
+  it('ships the HyperFrames clips generator', () => {
+    expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([['hyperframes-clips', 'clips']]);
   });
 
   it('picks the first generator for the step whose probe is available', async () => {

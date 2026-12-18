@@ -905,7 +905,7 @@ vi.mock('./sandboxRouting', async importOriginal => {
   return {
     ...actual,
     githubReadGrant: (...args: Parameters<typeof actual.githubReadGrant>) =>
-      actual.githubReadGrant(args[0], args[1], args[2], 'darwin'),
+      actual.githubReadGrant(args[0], args[1], args[2], 'darwin', args[4]),
   };
 });
 

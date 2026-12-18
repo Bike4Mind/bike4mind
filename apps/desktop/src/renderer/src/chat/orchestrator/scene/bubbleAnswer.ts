@@ -3,6 +3,7 @@ import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, type ChatQuestion, parseQuestions, RECOMMENDED_SUFFIX } from '@shared/questions';
 import { describeToolInput } from '@shared/toolDetail';
+import { requestPhrase } from '@shared/toolPhrases';
 import { CHAT_ALLOW_LABEL, defaultsToChatApproval } from '../../approvalModes';
 
 /** Longest option face the bubble draws as a button; a longer one needs the full card to read. */
@@ -61,7 +62,7 @@ export function planForCall(call: ChatToolCall | undefined): BubblePlan {
     if ('error' in parsed || parsed.questions.length !== 1) return { kind: 'open' };
     return planForQuestion(parsed.questions[0], { via: 'approval', approvalId });
   }
-  const summary = `${call.name} ${describeToolInput(call)}`.trim();
+  const summary = requestPhrase(call.name, describeToolInput(call));
   const needsCard =
     call.name === REQUEST_DIRECTORY_TOOL_NAME ||
     isMcpConfigToolName(call.name) ||

@@ -1,13 +1,23 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { BrowserPageModel } from '@shared/browserPage';
 import type { ChatSession } from '@shared/chat';
-import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
+import type {
+  LocalHistoryKind,
+  LocalHistoryResult,
+  LocalHistoryState,
+  LocalMessageSearchResult,
+} from '@shared/history';
 import { redact } from '../../shared/redact';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const MAX_ENTRIES = 10_000;
 const MAX_CONTENT_CHARS = 100_000;
 const EMBEDDING_SIZE = 64;
+const CHANGED_DEBOUNCE_MS = 500;
+
+export type HistoryEntryMeta = { mode: string; archived: boolean };
+
+export type MessageSearchOptions = { mode: string; kinds?: readonly LocalHistoryKind[]; limit?: number };
 
 function safeUrl(value: string): string {
   try {
@@ -32,11 +42,14 @@ function safeContent(value: string): string {
 export class LocalHistory {
   private readonly db: DatabaseSync;
   private captureRevision = 0;
+  private changedTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     path: string,
     private readonly scope: () => string | null = () => 'default',
-    private readonly changed: () => void = () => {}
+    private readonly changed: () => void = () => {},
+    /** The app-wide "search message text" preference; pages follow each chat's own switch instead. */
+    private readonly messagesEnabled: () => boolean = () => false
   ) {
     this.db = new DatabaseSync(path);
     try {
@@ -48,6 +61,8 @@ export class LocalHistory {
   }
 
   close(): void {
+    if (this.changedTimer) clearTimeout(this.changedTimer);
+    this.changedTimer = null;
     this.db.close();
   }
 
@@ -60,32 +75,27 @@ export class LocalHistory {
     return this.captureRevision;
   }
 
-  captureSession(session: ChatSession, expectedScope = this.scope(), expectedRevision = this.captureRevision): void {
-    if (
-      !session.historyEnabled ||
-      !expectedScope ||
-      this.scope() !== expectedScope ||
-      expectedRevision !== this.captureRevision
-    )
-      return;
-    const content = safeContent(
-      session.messages
-        .filter(message => !message.system)
-        .map(message => `${message.role === 'user' ? 'User' : 'Assistant'}: ${message.content}`)
-        .join('\n')
-    );
-    this.put(
-      `session:${session.id}`,
-      'session',
-      session.id,
-      safeContent(session.title),
-      '',
-      content,
-      session.updatedAt
-    );
+  /** Captures a batch in one transaction with one prune, so a backfill does not rewrite the index per chat. */
+  captureMany(sessions: readonly ChatSession[], expectedScope: string | null, expectedRevision: number): void {
+    if (!sessions.length || !this.accepts(expectedScope, expectedRevision)) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const session of sessions) this.putSession(session);
+      this.prune();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.notifyChanged();
   }
 
-  capturePage(sessionId: string, model: BrowserPageModel, expectedRevision = this.captureRevision): void {
+  capturePage(
+    sessionId: string,
+    model: BrowserPageModel,
+    expectedRevision = this.captureRevision,
+    meta: HistoryEntryMeta = { mode: '', archived: false }
+  ): void {
     if (!this.scope() || expectedRevision !== this.captureRevision) return;
     const content = safeContent(
       model.blocks
@@ -94,45 +104,50 @@ export class LocalHistory {
     );
     const url = safeUrl(model.url);
     if (!url || !content.trim()) return;
-    this.put(`page:${sessionId}:${url}`, 'page', sessionId, safeContent(model.title), url, content, model.capturedAt);
+    this.put(
+      `page:${sessionId}:${url}`,
+      'page',
+      sessionId,
+      safeContent(model.title),
+      url,
+      content,
+      model.capturedAt,
+      meta
+    );
+    this.prune();
+    this.notifyChanged();
+  }
+
+  /**
+   * The ids among `sessions` whose message row is missing, older than the chat, or written before
+   * rows carried a mode, so a backfill re-reads only those. Once the scope is at MAX_ENTRIES, a
+   * chat older than its oldest row is skipped: prune would drop it right after the write.
+   */
+  staleSessionIds(expectedScope: string | null, sessions: readonly { id: string; updatedAt: string }[]): string[] {
+    if (!expectedScope || this.scope() !== expectedScope) return [];
+    const read = this.db.prepare("SELECT captured_at, mode FROM entries WHERE id = ? AND kind = 'session'");
+    const fill = this.db
+      .prepare('SELECT COUNT(*) AS entries, MIN(captured_at) AS oldest FROM entries WHERE scope = ?')
+      .get(expectedScope) as { entries: number; oldest: string | null };
+    const cutoff = fill.entries >= MAX_ENTRIES ? fill.oldest : null;
+    return sessions
+      .filter(session => {
+        const row = read.get(`${expectedScope}:session:${session.id}`) as
+          { captured_at: string; mode: string } | undefined;
+        if (!row && cutoff !== null && session.updatedAt < cutoff) return false;
+        return !row || row.captured_at !== session.updatedAt || row.mode === '';
+      })
+      .map(session => session.id);
   }
 
   search(query: string, limit = 30): LocalHistoryResult[] {
-    const scope = this.scope();
-    if (!scope || !query.trim()) return [];
-    const resultLimit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 100)) : 30;
-    const match = query
-      .trim()
-      .split(/\s+/)
-      .map(term => `"${term.replaceAll('"', '""')}"`)
-      .join(' AND ');
-    if (!match) return [];
-    const rows = this.db
-      .prepare(
-        `SELECT e.id, e.kind, e.session_id, e.title, e.url, e.captured_at,
-              snippet(entries_fts, 1, '<mark>', '</mark>', '...', 20) AS snippet
-         FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid
-        WHERE entries_fts MATCH ? AND e.scope = ? ORDER BY bm25(entries_fts), e.captured_at DESC LIMIT ?`
-      )
-      .all(match, scope, resultLimit) as Record<string, unknown>[];
-    const lexical = rows.map(toResult);
-    if (lexical.length >= resultLimit) return lexical;
-    const seen = new Set(lexical.map(row => row.id));
-    const queryVector = embedding(query);
-    const semantic = (
-      this.db
-        .prepare(
-          'SELECT id, kind, session_id, title, url, captured_at, content, embedding FROM entries WHERE scope = ? ORDER BY captured_at DESC LIMIT 500'
-        )
-        .all(scope) as Record<string, unknown>[]
-    )
-      .filter(row => !seen.has(String(row.id)))
-      .map(row => ({ row, score: cosine(queryVector, parseEmbedding(String(row.embedding ?? ''))) }))
-      .filter(candidate => candidate.score >= 0.2)
-      .sort((left, right) => right.score - left.score)
-      .slice(0, resultLimit - lexical.length)
-      .map(({ row }) => toResult({ ...row, snippet: snippet(String(row.content ?? ''), query) }));
-    return [...lexical, ...semantic];
+    return this.query(query, limit, null).map(({ mode: _mode, archived: _archived, ...result }) => result);
+  }
+
+  /** Rows of one chat mode, plus pages visited before rows carried a mode, which match every mode. */
+  searchMessages(query: string, options: MessageSearchOptions): LocalMessageSearchResult[] {
+    if (!options.mode) return [];
+    return this.query(query, options.limit ?? 30, { mode: options.mode, kinds: options.kinds ?? ['session', 'page'] });
   }
 
   clear(): LocalHistoryState {
@@ -140,15 +155,26 @@ export class LocalHistory {
     if (!scope) return { entries: 0 };
     this.db.prepare('DELETE FROM entries WHERE scope = ?').run(scope);
     this.captureRevision += 1;
-    this.changed();
+    this.flushChanged();
     return this.state();
   }
 
-  removeSession(sessionId: string, expectedScope = this.scope()): void {
+  removeSession(sessionId: string, expectedScope = this.scope(), kind?: LocalHistoryKind): void {
     if (!expectedScope) return;
-    this.db.prepare('DELETE FROM entries WHERE session_id = ? AND scope = ?').run(sessionId, expectedScope);
+    if (kind)
+      this.db
+        .prepare('DELETE FROM entries WHERE session_id = ? AND scope = ? AND kind = ?')
+        .run(sessionId, expectedScope, kind);
+    else this.db.prepare('DELETE FROM entries WHERE session_id = ? AND scope = ?').run(sessionId, expectedScope);
     this.captureRevision += 1;
-    this.changed();
+    this.flushChanged();
+  }
+
+  /** Forgets every row of one kind in every scope: turning message search off removes what it indexed. */
+  removeKind(kind: LocalHistoryKind): void {
+    this.db.prepare('DELETE FROM entries WHERE kind = ?').run(kind);
+    this.captureRevision += 1;
+    this.flushChanged();
   }
 
   state(): LocalHistoryState {
@@ -160,23 +186,106 @@ export class LocalHistory {
     return { entries: Number(row.count) };
   }
 
+  private accepts(expectedScope: string | null, expectedRevision: number): boolean {
+    return (
+      this.messagesEnabled() &&
+      !!expectedScope &&
+      this.scope() === expectedScope &&
+      expectedRevision === this.captureRevision
+    );
+  }
+
+  private putSession(session: ChatSession): void {
+    const content = safeContent(
+      session.messages
+        .filter(message => !message.system)
+        .map(message => `${message.role === 'user' ? 'User' : 'Assistant'}: ${message.content}`)
+        .join('\n')
+    );
+    const meta = { mode: session.mode, archived: session.archived === true };
+    this.put(
+      `session:${session.id}`,
+      'session',
+      session.id,
+      safeContent(session.title),
+      '',
+      content,
+      session.updatedAt,
+      meta
+    );
+    // A chat's visited pages carry its mode and archive state too, so they filter the same way.
+    this.db
+      .prepare("UPDATE entries SET mode = ?, archived = ? WHERE scope = ? AND session_id = ? AND kind = 'page'")
+      .run(meta.mode, meta.archived ? 1 : 0, this.scope() ?? '', session.id);
+  }
+
+  private query(
+    query: string,
+    limit: number,
+    filter: { mode: string; kinds: readonly LocalHistoryKind[] } | null
+  ): LocalMessageSearchResult[] {
+    const scope = this.scope();
+    if (!scope || !query.trim()) return [];
+    if (filter && !filter.kinds.length) return [];
+    const resultLimit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 100)) : 30;
+    const match = query
+      .trim()
+      .split(/\s+/)
+      .map(term => `"${term.replaceAll('"', '""')}"`)
+      .join(' AND ');
+    if (!match) return [];
+    const where = filter
+      ? ` AND (e.mode = ? OR (e.kind = 'page' AND e.mode = '')) AND e.kind IN (${filter.kinds.map(() => '?').join(', ')})`
+      : '';
+    const whereArgs = filter ? [filter.mode, ...filter.kinds] : [];
+    const rows = this.db
+      .prepare(
+        `SELECT e.id, e.kind, e.session_id, e.title, e.url, e.captured_at, e.mode, e.archived,
+              snippet(entries_fts, 1, '<mark>', '</mark>', '...', 20) AS snippet
+         FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid
+        WHERE entries_fts MATCH ? AND e.scope = ?${where} ORDER BY bm25(entries_fts), e.captured_at DESC LIMIT ?`
+      )
+      .all(match, scope, ...whereArgs, resultLimit) as Record<string, unknown>[];
+    const lexical = rows.map(toResult);
+    if (lexical.length >= resultLimit) return lexical;
+    const seen = new Set(lexical.map(row => row.id));
+    const queryVector = embedding(query);
+    const semantic = (
+      this.db
+        .prepare(
+          `SELECT e.id, e.kind, e.session_id, e.title, e.url, e.captured_at, e.mode, e.archived, e.content, e.embedding
+             FROM entries e WHERE e.scope = ?${where} ORDER BY e.captured_at DESC LIMIT 500`
+        )
+        .all(scope, ...whereArgs) as Record<string, unknown>[]
+    )
+      .filter(row => !seen.has(String(row.id)))
+      .map(row => ({ row, score: cosine(queryVector, parseEmbedding(String(row.embedding ?? ''))) }))
+      .filter(candidate => candidate.score >= 0.2)
+      .sort((left, right) => right.score - left.score)
+      .slice(0, resultLimit - lexical.length)
+      .map(({ row }) => toResult({ ...row, snippet: snippet(String(row.content ?? ''), query) }));
+    return [...lexical, ...semantic];
+  }
+
   private put(
     id: string,
-    kind: string,
+    kind: LocalHistoryKind,
     sessionId: string,
     title: string,
     url: string,
     content: string,
-    at: string
+    at: string,
+    meta: HistoryEntryMeta
   ): void {
     const scope = this.scope();
     if (!scope) return;
     const storedId = `${scope}:${id}`;
     this.db
       .prepare(
-        `INSERT INTO entries(id, kind, session_id, title, url, content, captured_at, embedding, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO entries(id, kind, session_id, title, url, content, captured_at, embedding, scope, mode, archived)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET title=excluded.title, content=excluded.content,
-         captured_at=excluded.captured_at, embedding=excluded.embedding`
+         captured_at=excluded.captured_at, embedding=excluded.embedding, mode=excluded.mode, archived=excluded.archived`
       )
       .run(
         storedId,
@@ -187,13 +296,34 @@ export class LocalHistory {
         content,
         at,
         JSON.stringify(embedding(`${title}\n${content}`)),
-        scope
+        scope,
+        meta.mode,
+        meta.archived ? 1 : 0
       );
+  }
+
+  private prune(): void {
+    const scope = this.scope();
+    if (!scope) return;
     this.db
       .prepare(
         'DELETE FROM entries WHERE rowid IN (SELECT rowid FROM entries WHERE scope = ? ORDER BY captured_at DESC LIMIT -1 OFFSET ?)'
       )
       .run(scope, MAX_ENTRIES);
+  }
+
+  // Trailing: a backfill writes many batches, and each search subscriber re-reads on every signal.
+  private notifyChanged(): void {
+    if (this.changedTimer) clearTimeout(this.changedTimer);
+    this.changedTimer = setTimeout(() => {
+      this.changedTimer = null;
+      this.changed();
+    }, CHANGED_DEBOUNCE_MS);
+  }
+
+  private flushChanged(): void {
+    if (this.changedTimer) clearTimeout(this.changedTimer);
+    this.changedTimer = null;
     this.changed();
   }
 
@@ -207,10 +337,19 @@ export class LocalHistory {
       // Legacy rows have no verified owner. Keep them inaccessible rather than assigning
       // them to whichever account happens to be signed in during migration.
       if (version > 0 && version < 3) this.db.exec("ALTER TABLE entries ADD COLUMN scope TEXT NOT NULL DEFAULT ''");
+      // An empty mode marks a page from before modes. Message rows from before were kept under a
+      // chat's own switch, which no longer governs them: drop them, and the app-wide message search
+      // preference re-indexes from the chats themselves when it is on.
+      if (version > 0 && version < 4) {
+        this.db.exec("ALTER TABLE entries ADD COLUMN mode TEXT NOT NULL DEFAULT ''");
+        this.db.exec('ALTER TABLE entries ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+        this.db.exec("DELETE FROM entries WHERE kind = 'session'");
+      }
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
         title TEXT NOT NULL, url TEXT NOT NULL, content TEXT NOT NULL, captured_at TEXT NOT NULL,
-        embedding TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '');
+        embedding TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT '',
+        archived INTEGER NOT NULL DEFAULT 0);
       CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(title, content, content='entries', content_rowid='rowid');
       CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
         INSERT INTO entries_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content); END;
@@ -239,7 +378,7 @@ export class LocalHistory {
   }
 }
 
-function toResult(row: Record<string, unknown>): LocalHistoryResult {
+function toResult(row: Record<string, unknown>): LocalMessageSearchResult {
   return {
     id: String(row.id),
     kind: row.kind === 'page' ? 'page' : 'session',
@@ -248,6 +387,8 @@ function toResult(row: Record<string, unknown>): LocalHistoryResult {
     ...(row.url ? { url: String(row.url) } : {}),
     snippet: String(row.snippet ?? ''),
     capturedAt: String(row.captured_at),
+    mode: String(row.mode ?? ''),
+    archived: Number(row.archived ?? 0) === 1,
   };
 }
 

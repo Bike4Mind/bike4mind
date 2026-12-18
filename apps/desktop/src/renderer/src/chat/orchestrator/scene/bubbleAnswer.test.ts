@@ -6,7 +6,7 @@ import { BUBBLE_OPTION_MAX, planForCall, planForQuestion } from './bubbleAnswer'
 describe('bubbleAnswer', () => {
   const call = (extra: Partial<ChatToolCall> = {}): ChatToolCall => ({
     id: 'c1',
-    name: 'bash',
+    name: 'bash_execute',
     input: { command: 'pnpm test' },
     status: 'awaiting-approval',
     approvalId: 'ap-1',
@@ -27,7 +27,7 @@ describe('bubbleAnswer', () => {
       expect(planForCall(call())).toEqual({
         kind: 'approve',
         approvalId: 'ap-1',
-        summary: 'bash pnpm test',
+        summary: 'Run pnpm test',
         chatLabel: 'Allow in this chat',
       });
       expect(planForCall(call({ approvalOnceOnly: true }))).not.toHaveProperty('chatLabel');

@@ -265,7 +265,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       chat.getSession.mockImplementation(async (sessionId: string) => bash(sessionId));
       await renderAsking();
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`${id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 

@@ -364,6 +364,7 @@ describe('presenter', () => {
     updatedAt: 'keep',
     // Derived from activity and the last reply, both dropped; only a setup step's fixed label could remain.
     now: 'drop',
+    verifying: 'drop',
     decision: 'replace',
     plan: 'drop',
     pr: 'drop',
