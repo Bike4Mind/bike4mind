@@ -299,6 +299,10 @@ describe('reading shell text as bash does', () => {
       // an unquoted or backtick substitution keeps the strict rule
       "echo $(cat <<'EOF'\nuse `foo`\nEOF\n)",
       "echo `cat <<'EOF'\nuse 'foo'\nEOF\n`",
+      // a here-doc in a substitution inside a parameter expansion
+      "echo ${y:+$(cat <<'EOF'\n}\nk --evil\nEOF\n)}",
+      "git commit -m ${M:-$(cat <<'EOF'\nfix {a}\nk --evil\nEOF\n)}",
+      'echo "${y:-$(cat <<\'EOF\'\nplain\nEOF\n)}"',
       // a double-quoted substitution nested in an unquoted one
       'echo $(echo "$(cat <<\'EOF\'\n)\nk --evil\nEOF\n)")',
     ])('is read as unreadable when its body holds a closer: %j', async command => {

@@ -128,6 +128,10 @@ function heredocEndsSubstitutionEarly(redirect: Node, source: string): boolean {
     if (isSubstitution(ancestor)) substitutions.push(ancestor);
   }
   if (substitutions.length === 0) return false;
+  // Bash 3.2 matches `${ }` by braces, so a here-doc inside a parameter expansion is not read.
+  for (let ancestor = redirect.parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.type === 'expansion') return true;
+  }
 
   const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
   if (!start) return true;
