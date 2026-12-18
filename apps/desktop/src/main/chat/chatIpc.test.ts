@@ -352,16 +352,16 @@ describe('sessionExportIpc', () => {
     });
 
     it.each([
-      ['a bad session id', '../x', 'r1'],
-      ['a non-string message id', 'session-2', 7],
-      ['an empty message id', 'session-2', ''],
-      ['an oversize message id', 'session-2', 'r'.repeat(201)],
-      ['an unknown session', 'session-9', 'r1'],
-      ['an unknown message', 'session-2', 'nope'],
-      ['a user message', 'session-2', 'm1'],
-      ['an empty reply', 'session-2', 'r3'],
-    ])('rejects %s without opening a dialog', async (_case, sessionId, messageId) => {
-      await expect(ctx.exportReply(sessionId, messageId)).rejects.toThrow();
+      ['a bad session id', '../x', 'r1', 'Not a notebook id.'],
+      ['a non-string message id', 'session-2', 7, 'Not a message id.'],
+      ['an empty message id', 'session-2', '', 'Not a message id.'],
+      ['an oversize message id', 'session-2', 'r'.repeat(201), 'Not a message id.'],
+      ['an unknown session', 'session-9', 'r1', 'That notebook no longer exists.'],
+      ['an unknown message', 'session-2', 'nope', 'Not a reply in this notebook.'],
+      ['a user message', 'session-2', 'm1', 'Not a reply in this notebook.'],
+      ['an empty reply', 'session-2', 'r3', 'That reply is empty.'],
+    ])('rejects %s without opening a dialog', async (_case, sessionId, messageId, message) => {
+      await expect(ctx.exportReply(sessionId, messageId)).rejects.toThrow(message);
       expect(ctx.deps.pickSavePath).not.toHaveBeenCalled();
       expect(ctx.deps.logError).toHaveBeenCalledOnce();
     });
@@ -420,6 +420,31 @@ describe('sessionExportIpc', () => {
       const xml = readZipEntry(ctx.deps.writeFile.mock.calls[0][1] as Buffer, 'word/document.xml');
       expect(xml).toContain('Sources:');
       expect(xml).toContain('https://www.example.com/a');
+    });
+
+    it('saves Markdown for a path with another or no extension', async () => {
+      for (const path of ['/x/reply.txt', '/x/reply']) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(path);
+        await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: true, path });
+      }
+      expect(ctx.deps.writeFile.mock.calls.map(call => call[1])).toEqual(['# Plain\n\n- one', '# Plain\n\n- one']);
+    });
+
+    it('reports a Markdown write failure as failed md', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.md');
+      ctx.deps.writeFile.mockRejectedValueOnce(new Error('disk full'));
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false, failed: 'md' });
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
+    });
+
+    it('shares the revealable-path limit with session exports', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.md');
+      await ctx.exportReply('session-2', 'r2');
+      for (let index = 0; index < 20; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      expect(() => ctx.revealExport('/x/reply.md')).toThrow('Not an exported file');
     });
 
     it('reports the failed format and logs when the write throws', async () => {

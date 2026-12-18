@@ -995,11 +995,14 @@ describe('rewind', () => {
       expect(onExportReply).toHaveBeenCalledWith('a1');
     });
 
-    it('offers no Export on a prompt, an empty reply, a streaming reply, or without a handler', () => {
+    it('offers no Export on a prompt, an empty reply, a failed reply, a streaming reply, or without a handler', () => {
       render([user('u1'), { ...reply('a1'), content: '  ' }]);
       expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
 
       render([user('u1'), reply('a1')], { streaming: true });
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), { ...reply('a1'), error: 'Something failed.' }]);
       expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
 
       render([user('u1'), reply('a1')], { exportable: false });
