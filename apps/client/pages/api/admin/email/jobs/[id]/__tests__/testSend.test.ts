@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { BadRequestError } from '@bike4mind/common';
 
@@ -54,7 +54,11 @@ import testSendHandler from '../test-send';
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-const call = async (body: Record<string, unknown> = {}, user: Record<string, unknown> = {}) => {
+const call = async (
+  body: Record<string, unknown> = {},
+  user: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {}
+) => {
   const { req, res } = createMocks({ method: 'POST', query: { id: 'job-1' }, body });
   (req as Record<string, unknown>).user = {
     id: 'admin-1',
@@ -63,6 +67,7 @@ const call = async (body: Record<string, unknown> = {}, user: Record<string, unk
     email: 'me@example.com',
     ...user,
   };
+  Object.assign(req, extra);
   await (testSendHandler as Handler)(req, res);
   return res;
 };
@@ -131,6 +136,39 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
         sender: { actor: 'session', mayBroadSend: true },
       })
     );
+  });
+
+  describe('from an API key, through the real send check', () => {
+    const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+
+    beforeEach(async () => {
+      vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
+      const actual = await vi.importActual<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>(
+        '@bike4mind/server-utils/email/campaignSendSafeguards'
+      );
+      h.assertCampaignSendAllowed.mockImplementation(actual.assertCampaignSendAllowed);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('sends an audience-free test to staff addresses, restricted to staff at dispatch', async () => {
+      const res = await call({ testRecipients: ['me@staff.example'] }, {}, asKey);
+
+      expect(res._getStatusCode()).toBe(200);
+      expect(h.sendToQueue).toHaveBeenCalledExactlyOnceWith(
+        'queue://emailJobQueue',
+        expect.objectContaining({ audienceFreeTest: true, testRecipients: ['me@staff.example'], staffOnly: true })
+      );
+    });
+
+    it('refuses a test to an address outside the staff domains and claims nothing', async () => {
+      await expect(
+        call({ testRecipients: ['me@staff.example', 'x@outside.example'] }, {}, asKey)
+      ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+      expect(h.claimForSending).not.toHaveBeenCalled();
+      expect(h.sendToQueue).not.toHaveBeenCalled();
+    });
   });
 
   it('enqueues nothing while the job is already sending', async () => {
