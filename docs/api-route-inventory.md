@@ -2047,7 +2047,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/voice/realtime/memory` | POST | jwt | - | - | no | - | 2: `components/Session/RealtimeVoice/callerMemory.ts`, `components/Session/RealtimeVoice/userDataLookup.ts` |
+| `/api/voice/realtime/memory` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callerMemory.ts` |
 | `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
 | `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |

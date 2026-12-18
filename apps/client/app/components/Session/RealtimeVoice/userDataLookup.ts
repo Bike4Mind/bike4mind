@@ -1,4 +1,5 @@
 import { api } from '@client/app/contexts/ApiContext';
+import { readCallerMemory } from './callerMemory';
 
 /**
  * A source slower than this is left out of the answer. File search answers in 1.2 to 2 s on a
@@ -43,14 +44,8 @@ const SOURCES: readonly Source[] = [
     key: 'memory',
     name: 'saved memory',
     heading: 'Saved memory:',
-    read: async ({ query, sessionId, signal }) => {
-      const { data } = await api.post<{ facts?: unknown }>(
-        '/api/voice/realtime/memory',
-        sessionId ? { query, sessionId } : { query },
-        { signal }
-      );
-      return (Array.isArray(data?.facts) ? data.facts : []).map(fact => clip(oneLine(fact)));
-    },
+    read: async ({ query, sessionId, signal }) =>
+      (await readCallerMemory({ query, sessionId }, { signal })).map(fact => clip(oneLine(fact))),
   },
   {
     key: 'files',
