@@ -62,7 +62,11 @@ export const statusPillSx = (color?: string) =>
     fontSize: '12px',
     fontWeight: 400,
     fontVariantNumeric: 'tabular-nums',
-    backgroundColor: 'var(--joy-palette-background-panel)',
+    // On a light page the panel fill is nearly the page's own, which leaves the frames looking empty.
+    // Swapped through a variable: a background under the scheme selector would outrank Joy's hover.
+    '--status-pill-bg': 'var(--joy-palette-background-panel)',
+    '[data-joy-color-scheme="light"] &': { '--status-pill-bg': 'var(--joy-palette-common-white)' },
+    backgroundColor: 'var(--status-pill-bg)',
     ...statusItemVars(color),
     // Framed, so a step brighter at rest than the bare meters.
     ...(!color && { '--variant-plainColor': 'var(--joy-palette-text-secondary)' }),
