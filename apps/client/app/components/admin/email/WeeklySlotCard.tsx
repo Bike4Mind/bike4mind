@@ -210,7 +210,7 @@ export function WeeklySlotDialog({ slot, scheduledCampaigns, onClose }: WeeklySl
       title={slot ? 'Change weekly send slot' : 'Set weekly send slot'}
       onClose={() => !saving && onClose()}
       closeDisabled={saving}
-      width={560}
+      width={640}
       anchorTop
       data-testid="email-weekly-slot-dialog"
       footer={
@@ -246,7 +246,7 @@ export function WeeklySlotDialog({ slot, scheduledCampaigns, onClose }: WeeklySl
           sx={{
             display: 'grid',
             gap: 1.5,
-            gridTemplateColumns: { xs: '1fr 1fr', sm: '1fr 1fr 2fr' },
+            gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1.8fr' },
           }}
         >
           <FormControl>
@@ -275,7 +275,7 @@ export function WeeklySlotDialog({ slot, scheduledCampaigns, onClose }: WeeklySl
               slotProps={{ input: { 'data-testid': 'email-weekly-slot-time' } }}
             />
           </FormControl>
-          <FormControl sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}>
+          <FormControl>
             <FormLabel>Time zone</FormLabel>
             <Autocomplete
               options={timeZones}
@@ -382,7 +382,7 @@ function MoveRow({
       aria-label={`${campaign.name}: from ${from} to ${to}`}
       sx={{
         display: 'grid',
-        gridTemplateColumns: { xs: '1fr', sm: '1.3fr 1fr auto 1fr' },
+        gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) auto auto auto' },
         alignItems: 'center',
         gap: { xs: 0.25, sm: 1 },
         px: 1.5,
@@ -391,11 +391,16 @@ function MoveRow({
       }}
     >
       <Typography level="body-sm">{campaign.name}</Typography>
-      <Typography level="body-sm" sx={{ color: 'admin.inkMuted', textDecoration: 'line-through' }}>
+      <Typography
+        level="body-sm"
+        sx={{ color: 'admin.inkMuted', textDecoration: 'line-through', whiteSpace: { sm: 'nowrap' } }}
+      >
         {from}
       </Typography>
       <ArrowForwardRoundedIcon aria-hidden sx={{ fontSize: 18, display: { xs: 'none', sm: 'block' } }} />
-      <Typography level="body-sm">{to}</Typography>
+      <Typography level="body-sm" sx={{ whiteSpace: { sm: 'nowrap' } }}>
+        {to}
+      </Typography>
     </Box>
   );
 }
