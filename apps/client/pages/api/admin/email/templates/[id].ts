@@ -4,6 +4,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { campaignSenderSaveProblem } from '@bike4mind/server-utils/utils/mailer/sender';
 
 // The spread below reaches `BaseRepository.update`, which builds a `$set` -- so these cast
 // before validators run. `isActive` is Boolean-typed (throws `CastError kind='Boolean'` on 2,
@@ -27,6 +28,10 @@ const updateBodySchema = z.object({
   category: z.enum(EmailCategory).optional(),
   variables: z.array(z.string()).optional(),
   isActive: z.boolean().optional(),
+  // An empty string clears the field, so the campaign falls back to the global sender.
+  fromName: z.string().trim().optional(),
+  fromAddress: z.string().trim().optional(),
+  replyTo: z.string().trim().optional(),
 });
 
 const handler = adminApi({
@@ -55,8 +60,28 @@ const handler = adminApi({
     if (!parsedBody.success) {
       throw new BadRequestError('Invalid request body');
     }
-    const { name, slug, description, subject, htmlContent, textContent, variables, isActive, category } =
-      parsedBody.data;
+    const {
+      name,
+      slug,
+      description,
+      subject,
+      htmlContent,
+      textContent,
+      variables,
+      isActive,
+      category,
+      fromName,
+      fromAddress,
+      replyTo,
+    } = parsedBody.data;
+
+    // Checked as the template will stand after the update, so a partial update cannot slip past the domain rule.
+    const senderProblem = await campaignSenderSaveProblem({
+      fromName: fromName ?? existing.fromName,
+      fromAddress: fromAddress ?? existing.fromAddress,
+      replyTo: replyTo ?? existing.replyTo,
+    });
+    if (senderProblem) throw new BadRequestError(senderProblem);
 
     // If slug is being changed, check for conflicts
     if (slug && slug !== existing.slug) {
@@ -77,6 +102,9 @@ const handler = adminApi({
       ...(category !== undefined && { category }),
       ...(variables !== undefined && { variables }),
       ...(isActive !== undefined && { isActive }),
+      ...(fromName !== undefined && { fromName }),
+      ...(fromAddress !== undefined && { fromAddress }),
+      ...(replyTo !== undefined && { replyTo }),
     });
 
     await recordAdminActionFromRequest(req, {

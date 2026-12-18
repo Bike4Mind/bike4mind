@@ -848,6 +848,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // Same add-only rule as tags: a re-publish that omits it keeps the stored image; PATCH clears it.
       ...(shareImageUrl ? { shareImageUrl } : {}),
       visibility: manifest.visibility,
+      // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
+      ...(manifest.visibility !== 'public' && { listedInExplore: false }),
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),
