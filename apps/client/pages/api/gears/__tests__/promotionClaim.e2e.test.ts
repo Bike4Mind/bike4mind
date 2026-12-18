@@ -300,6 +300,19 @@ describe('several bonuses on one campaign', () => {
   const seedSecondBonus = (overrides: Record<string, unknown> = {}) =>
     seedPromotion({ key: 'voice-dec18-extra', reward: { kind: 'credits', amount: 100 }, ...overrides });
 
+  it('lists both bonuses on their shared gear, most actionable first', async () => {
+    await seedPromotion();
+    await seedSecondBonus();
+    const user = await seedReadyRecipient();
+    await claim(user.id);
+
+    const voice = (await promotionsByGear(user.id)).get('voice');
+    expect(voice?.map(p => [p.key, p.state])).toEqual([
+      ['voice-dec18-extra', 'ready'],
+      ['voice-dec18', 'claimed'],
+    ]);
+  });
+
   it('pays each bonus once, independently', async () => {
     await seedPromotion();
     await seedSecondBonus();
@@ -325,7 +338,9 @@ describe('several bonuses on one campaign', () => {
     expect(results.filter(r => r.status === 409 && r.body.error === 'campaign_limit_reached')).toHaveLength(1);
     const earning = await GearPromotionEarning.findOne({ userId: user.id }).lean();
     expect(earning?.credits).toBeLessThanOrEqual(300);
-    expect((await promotionsByGear(user.id, 'voice-dec18-extra')).get('voice')?.state).toMatch(/claimed|limit_reached/);
+    expect((await promotionsByGear(user.id, 'voice-dec18-extra')).get('voice')?.[0]?.state).toMatch(
+      /claimed|limit_reached/
+    );
   });
 
   it('caps the number of claims when the pool sets maxClaims', async () => {
@@ -375,14 +390,14 @@ describe('promotionsByGear', () => {
     await sendTo(user.id);
 
     const listed = await promotionsByGear(user.id);
-    expect(listed.get('voice')).toMatchObject({ key: 'voice-dec18', credits: 250, state: 'not_done' });
+    expect(listed.get('voice')).toMatchObject([{ key: 'voice-dec18', credits: 250, state: 'not_done' }]);
 
     await voiceCall(user.id);
-    expect((await promotionsByGear(user.id)).get('voice')?.state).toBe('ready');
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]?.state).toBe('ready');
 
     await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'ended' });
     expect((await promotionsByGear(user.id)).get('voice')).toBeUndefined();
-    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.state).toBe('ended');
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0]?.state).toBe('ended');
   });
 
   it('marks a followed link as not available for a non-recipient, and never lists it otherwise', async () => {
@@ -390,6 +405,6 @@ describe('promotionsByGear', () => {
     const stranger = await seedUser();
 
     expect((await promotionsByGear(stranger.id)).get('voice')).toBeUndefined();
-    expect((await promotionsByGear(stranger.id, 'voice-dec18')).get('voice')?.state).toBe('not_available');
+    expect((await promotionsByGear(stranger.id, 'voice-dec18')).get('voice')?.[0]?.state).toBe('not_available');
   });
 });

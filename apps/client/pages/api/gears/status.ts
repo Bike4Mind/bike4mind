@@ -48,8 +48,8 @@ export interface GearStatus {
   pendingReason?: GearPendingReason;
   /** With pendingReason 'too_new': the account age the payout waits for (gearRewardMinAccountAgeDays). */
   minAccountAgeDays?: number;
-  /** A gear promotion's bonus on this gear for this user, when one applies. */
-  promotion?: GearPromotionView;
+  /** Gear promotion bonuses on this gear for this user, most actionable first; absent when none apply. */
+  promotions?: GearPromotionView[];
 }
 
 // An invalid key is ignored rather than refused: the page still loads from a mangled link.
@@ -92,8 +92,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMI
       if (rewardEligible && credits > 0 && !alreadyRewarded) gear.claimable = true;
       if (alreadyRewarded) gear.claimed = true;
       if (rewardQueued) gear.rewardQueued = true;
-      const promotion = promotions.get(def.key);
-      if (promotion) gear.promotion = promotion;
+      const gearPromotions = promotions.get(def.key);
+      if (gearPromotions) gear.promotions = gearPromotions;
       return gear;
     });
 

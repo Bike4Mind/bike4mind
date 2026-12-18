@@ -222,15 +222,16 @@ const LISTED_STATES: ReadonlySet<GearPromotionState> = new Set(['ready', 'not_do
 const STATE_PRIORITY: GearPromotionState[] = ['ready', 'not_done', 'queued', 'claimed'];
 
 /**
- * The promotion to show on each gear for this user. A promotion named by `requestedKey` (the
- * `?gear=` landing) is shown in any state, so the page can explain an ended or unavailable
+ * The promotions to show on each gear for this user, most actionable first (several bonuses on
+ * one campaign can share an action, so a gear can carry more than one). A promotion named by
+ * `requestedKey` (the `?gear=` landing) leads its gear's list and is shown in any state, so the page can explain an ended or unavailable
  * bonus; any other shows only while its window is open and the user can still act on it or
  * has claimed it. A draft is never shown.
  */
 export async function promotionsByGear(
   userId: string,
   requestedKey?: string
-): Promise<Map<GearKey, GearPromotionView>> {
+): Promise<Map<GearKey, GearPromotionView[]>> {
   const now = new Date();
   const started = await gearPromotionRepository.listStarted(now);
   const requested =
@@ -240,7 +241,7 @@ export async function promotionsByGear(
   const candidates = [...started, ...(requested && requested.status !== 'draft' ? [requested] : [])].filter(
     p => promotionGearKey(p) !== undefined
   );
-  const byGear = new Map<GearKey, GearPromotionView>();
+  const byGear = new Map<GearKey, GearPromotionView[]>();
   if (candidates.length === 0) return byGear;
 
   const context = await loadPromotionContext(userId, now);
@@ -256,7 +257,7 @@ export async function promotionsByGear(
     .sort((a, b) => rank(a) - rank(b));
   for (const { promotion, state } of shown) {
     const gearKey = promotionGearKey(promotion);
-    if (gearKey && !byGear.has(gearKey)) byGear.set(gearKey, toPromotionView(promotion, state));
+    if (gearKey) byGear.set(gearKey, [...(byGear.get(gearKey) ?? []), toPromotionView(promotion, state)]);
   }
   return byGear;
 }
