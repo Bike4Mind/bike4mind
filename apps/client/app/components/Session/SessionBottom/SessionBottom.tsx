@@ -723,7 +723,12 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
               <CreditBalanceChip session={currentSession} />
             </>
           }
-          sx={aboveBoxSx}
+          // Phones, docked and floating draw the box without side frames (its sx below), so there the
+          // line meets the box's content instead, at its inner padding.
+          sx={[
+            aboveBoxSx,
+            (isCompactLayout || isMobile || isDockedLayout || isFloatingLayout) && { px: isPWA ? '24px' : '12px' },
+          ]}
         />
         <Stack
           className="session-bottom-container"

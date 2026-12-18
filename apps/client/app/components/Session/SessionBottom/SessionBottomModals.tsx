@@ -90,7 +90,7 @@ export function SessionBottomModals({
         >
           <ModalClose />
           <Typography level="title-lg" sx={{ mb: 1 }}>
-            Session Files
+            Files in this chat
           </Typography>
           <FilesSection model={model} />
         </ModalDialog>

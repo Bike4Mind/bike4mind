@@ -15,6 +15,41 @@ const ITEM_GAP = '8px';
 /** Item height: taller on phones so each one is easy to tap. Every item on the line uses it. */
 export const STATUS_ITEM_HEIGHT = { xs: '32px', sm: '24px' };
 
+/**
+ * A framed item for the line's left side (NotebookFilesChip, ResearchModeIndicator): what the user
+ * put into the chat, drawn in the composer box's own fill and border (SessionBottom) to set it apart
+ * from the quiet meters on the right. Same height as every item, so the line never grows. For a
+ * plain Joy Button; `color` (a CSS colour) tints the text and icon only.
+ */
+export const statusPillSx = (color?: string) => {
+  // The panel fill with a touch of the text colour mixed in, so hover stays opaque over the page.
+  const fill = (pct: number) =>
+    pct
+      ? `color-mix(in srgb, var(--joy-palette-background-panel), var(--joy-palette-text-primary) ${pct}%)`
+      : 'var(--joy-palette-background-panel)';
+  return {
+    height: STATUS_ITEM_HEIGHT,
+    minHeight: STATUS_ITEM_HEIGHT,
+    // Icon-only when compact: at least square, so it is as easy to tap as it is tall.
+    minWidth: STATUS_ITEM_HEIGHT,
+    px: '8px',
+    '--Button-gap': '4px',
+    border: '1px solid',
+    borderColor: 'border.solid',
+    borderRadius: '6px',
+    whiteSpace: 'nowrap',
+    fontSize: '12px',
+    fontWeight: 400,
+    fontVariantNumeric: 'tabular-nums',
+    // Resting fill in sx; hover and press through Joy's variables, since a plain &:hover in sx loses.
+    backgroundColor: fill(0),
+    '--variant-plainHoverBg': fill(6),
+    '--variant-plainActiveBg': fill(10),
+    '--variant-plainColor': color ?? 'var(--joy-palette-text-secondary)',
+    '--variant-plainHoverColor': color ?? 'var(--joy-palette-text-primary)',
+  } as const;
+};
+
 const StatusLineCompactContext = createContext(false);
 
 /**
@@ -51,11 +86,13 @@ const ComposerStatusLine: FC<ComposerStatusLineProps> = ({ left, right, sx }) =>
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 1,
-            px: '8px',
-            // 36px tall with the 24px items, 44px on phones. SessionMiddle's scroll-to-bottom button
+            // Flush with the composer box's frame; a caller whose box has no side frame passes its
+            // inner padding instead (SessionBottom).
+            px: 0,
+            // 40px tall with the 24px items, 48px on phones. SessionMiddle's scroll-to-bottom button
             // hangs into this line by its height minus 16px - keep in sync.
             pt: '8px',
-            pb: '4px',
+            pb: '8px',
           },
           ...(Array.isArray(sx) ? sx : [sx]),
         ]}
@@ -76,7 +113,9 @@ const ComposerStatusLine: FC<ComposerStatusLineProps> = ({ left, right, sx }) =>
         >
           {left}
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: ITEM_GAP, flexShrink: 0 }}>{right}</Box>
+        {/* The right side is bare text whose own padding would hold it in from the edge: pull it out
+            by that padding (the items' px 0.75) so the text, like the left frames, meets the edge. */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: ITEM_GAP, flexShrink: 0, mr: '-6px' }}>{right}</Box>
       </Box>
     </StatusLineCompactContext.Provider>
   );
