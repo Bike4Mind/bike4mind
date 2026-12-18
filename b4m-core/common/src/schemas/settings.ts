@@ -444,6 +444,8 @@ export const SettingKeySchema = z.enum([
   'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
+  'campaignSenderDomains',
+  'campaignBlockedSenderDomains',
   'emailSendRatePerSecond',
   'MaxFileSize',
   'AiEditVersionRetention',
@@ -3014,7 +3016,9 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
       { key: 'remoteAccessEnabled', order: 8 },
-      { key: 'emailSendRatePerSecond', order: 9 },
+      { key: 'campaignSenderDomains', order: 9 },
+      { key: 'campaignBlockedSenderDomains', order: 10 },
+      { key: 'emailSendRatePerSecond', order: 11 },
     ],
   },
   REGISTRATION: {
@@ -5331,6 +5335,31 @@ export const settingsMap = {
         message: `Use one line of at most ${MAIL_FROM_SETTING_MAX_LENGTH} characters, or leave it empty.`,
       }),
   },
+  // Read by the campaign sender checks (packages/server-utils/src/utils/mailer/sender.ts, resolveSendingPolicy).
+  campaignSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignSenderDomains',
+    name: 'Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Extra domains an email campaign template may use as its from address, one per line. Each must be a verified sending identity for the mail transport (on Amazon SES, a verified domain identity, and the SES send permission of the stage must also cover it, or every send from it is refused). The domain of the global sender is always allowed. A listed domain does not cover its subdomains.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 9,
+    // Plain strings so one malformed stored entry cannot fail the whole list; the update route
+    // refuses invalid entries and readers filter with partitionDomainList.
+    schema: z.array(z.string()),
+  }),
+  campaignBlockedSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignBlockedSenderDomains',
+    name: 'Blocked Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Domains an email campaign template may never use as its from address, one per line, even when they are listed as campaign sending domains. A domain also blocks every subdomain. A template with a from name but no from address sends from the global sender address, so when that domain is blocked the template sender is ignored and the campaign sends from the global sender unchanged. System emails such as sign-in codes are not affected.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 10,
+    schema: z.array(z.string()),
+  }),
   // Read by the send-rate limiter (packages/server-utils/src/utils/mailer/sendRateLimiter.ts).
   emailSendRatePerSecond: makeNumberSetting({
     key: 'emailSendRatePerSecond',
@@ -5343,7 +5372,7 @@ export const settingsMap = {
       'The most emails the platform hands to the mail provider in any one second, across every worker. Keep it below the provider account sending rate. Campaign batches are paced to the same rate before they are queued. Changes apply within a minute.',
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
-    order: 9,
+    order: 11,
   }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',

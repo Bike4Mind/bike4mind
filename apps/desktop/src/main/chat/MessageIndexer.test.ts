@@ -1,6 +1,7 @@
 import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MESSAGE_SEARCH_DEFAULT } from '@shared/messageSearch';
+import { LocalHistory } from './LocalHistory';
 import { MessageIndexer, type IndexingProgress, type MessageIndexerDeps } from './MessageIndexer';
 import type { MessageSearchPreferenceValue } from './messageSearchPreference';
 
@@ -12,6 +13,7 @@ function harness(options: { summaries?: ChatSessionSummary[]; stored?: MessageSe
   let revision = 0;
   let preference: MessageSearchPreferenceValue = options.stored ?? { messageSearch: true };
   const captured: string[][] = [];
+  const synced: string[][] = [];
   const progress: IndexingProgress[] = [];
   const history = {
     scopeKey: () => scope,
@@ -25,6 +27,10 @@ function harness(options: { summaries?: ChatSessionSummary[]; stored?: MessageSe
     }),
     removeSession: vi.fn(),
     searchMessages: vi.fn(() => []),
+    hasKind: vi.fn(() => false),
+    syncPages: vi.fn((sessions: readonly ChatSession[]) => {
+      synced.push(sessions.map(item => item.id));
+    }),
   };
   const deps: MessageIndexerDeps = {
     history: history as unknown as MessageIndexerDeps['history'],
@@ -48,6 +54,7 @@ function harness(options: { summaries?: ChatSessionSummary[]; stored?: MessageSe
     history,
     deps,
     captured,
+    synced,
     progress,
     moveScope: (next: string | null) => {
       scope = next;
@@ -144,6 +151,29 @@ describe('MessageIndexer', () => {
     expect(h.captured).toEqual([['a']]);
   });
 
+  it('syncs a write onto its page rows instead of capturing it while the preference is off', () => {
+    const h = harness({ stored: {} });
+    h.indexer.written(session('a'), 'acct');
+    vi.advanceTimersByTime(1000);
+    expect(h.synced).toEqual([['a']]);
+    expect(h.history.captureMany).not.toHaveBeenCalled();
+  });
+
+  it('flushes a pending write on dispose instead of dropping it', () => {
+    const h = harness();
+    h.indexer.written(session('a'), 'acct');
+    h.indexer.dispose();
+    expect(h.captured).toEqual([['a']]);
+  });
+
+  it('flushes a pending write as a page sync on dispose while the preference is off', () => {
+    const h = harness({ stored: {} });
+    h.indexer.written(session('a'), 'acct');
+    h.indexer.dispose();
+    expect(h.synced).toEqual([['a']]);
+    expect(h.history.captureMany).not.toHaveBeenCalled();
+  });
+
   it('forgets indexed messages when turned off and backfills when turned on', async () => {
     const h = harness({ summaries: [summary('a', '2026-01-01')] });
     const off = await h.indexer.set({ enabled: false });
@@ -185,5 +215,104 @@ describe('MessageIndexer', () => {
     const h = harness();
     h.indexer.removed('a', 'acct');
     expect(h.history.removeSession).toHaveBeenCalledWith('a', 'acct');
+  });
+
+  it('purges leftover message rows at startup when the preference is off', async () => {
+    const h = harness({ stored: {} });
+    h.history.hasKind.mockReturnValue(true);
+    await h.indexer.start();
+    expect(h.history.removeKind).toHaveBeenCalledTimes(1);
+    expect(h.history.removeKind).toHaveBeenCalledWith('session');
+    expect(h.history.captureMany).not.toHaveBeenCalled();
+  });
+
+  it('does not purge at startup when nothing was left indexed', async () => {
+    const h = harness({ stored: {} });
+    h.history.hasKind.mockReturnValue(false);
+    await h.indexer.start();
+    expect(h.history.removeKind).not.toHaveBeenCalled();
+  });
+
+  it('warns but resolves when the startup purge fails', async () => {
+    const h = harness({ stored: {} });
+    h.history.hasKind.mockReturnValue(true);
+    h.history.removeKind.mockImplementation(() => {
+      throw new Error('disk error');
+    });
+    await expect(h.indexer.start()).resolves.toBeUndefined();
+    expect(h.deps.warn).toHaveBeenCalledWith(expect.stringContaining('could not remove indexed messages'));
+  });
+
+  it('runs the backfill at startup when the preference is on', async () => {
+    const h = harness({ summaries: [summary('a', '2026-01-01')] });
+    await h.indexer.start();
+    expect(h.captured).toEqual([['a']]);
+  });
+
+  it('keeps an archive written while a backfill batch was being read, on the message and its pages', async () => {
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'acct',
+      undefined,
+      () => true
+    );
+    const before = {
+      id: 'a',
+      title: 'Chat a',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      mode: 'chat',
+      messages: [{ id: 'm', role: 'assistant', content: 'the budget lives here', createdAt: 'x' }],
+    } as unknown as ChatSession;
+    history.capturePage(
+      'a',
+      {
+        url: 'https://example.com/a',
+        title: 'Page',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        blocks: [{ id: 'b', kind: 'text', text: 'budget page' }],
+        actions: [],
+        claims: [],
+        truncated: false,
+      },
+      history.revision(),
+      { mode: 'chat', archived: false }
+    );
+    let readStarted = () => {};
+    const reading = new Promise<void>(resolve => {
+      readStarted = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const indexer = new MessageIndexer({
+      history,
+      store: {
+        list: async () => [summary('a', before.updatedAt)],
+        get: async () => {
+          readStarted();
+          await gate;
+          return before;
+        },
+      },
+      preference: { current: () => ({ messageSearch: true }), update: async () => ({ messageSearch: true }) },
+      progress: () => {},
+      stateChanged: () => {},
+      warn: vi.fn(),
+    });
+    const run = indexer.backfill();
+    await reading;
+    // Archiving keeps updatedAt, so the batch's copy is indistinguishable by timestamp alone.
+    indexer.written({ ...before, archived: true }, 'acct');
+    vi.advanceTimersByTime(1000);
+    release();
+    await run;
+    expect(history.searchMessages('budget', { mode: 'chat' }).map(row => [row.kind, row.archived])).toEqual(
+      expect.arrayContaining([
+        ['session', true],
+        ['page', true],
+      ])
+    );
+    history.close();
   });
 });

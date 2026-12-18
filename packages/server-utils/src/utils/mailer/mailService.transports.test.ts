@@ -209,6 +209,34 @@ describe.each(cases)('MailService over $kind', ({ kind, make, resolveSend, rejec
     expect(sentRecipients()).toEqual(['user@test.com']);
   });
 
+  it('keeps a requested From on a configured sending domain and drops one on a blocked domain', async () => {
+    resolveSend('<msg-e>');
+    const lists: Record<string, string[]> = {
+      campaignSenderDomains: ['example.org', 'example.net'],
+      campaignBlockedSenderDomains: ['example.net'],
+    };
+    findSetting.mockImplementation(async ({ settingName }: { settingName: string }) =>
+      lists[settingName] ? { settingName, settingValue: lists[settingName] } : null
+    );
+    const mailer = await createMailService();
+
+    await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'news@example.org' });
+    await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'news@example.net' });
+
+    expect(sentFrom()).toEqual(['news@example.org', 'noreply@example.com']);
+  });
+
+  it('reads only the global sender when no From is requested', async () => {
+    resolveSend('<msg-f>');
+    findSetting.mockResolvedValue(null);
+    const mailer = await createMailService();
+
+    await mailer.sendEmail('user@test.com', { subject: 'Your code', html: '<p>123</p>' });
+
+    expect(sentFrom()).toEqual(['noreply@example.com']);
+    expect(findSetting.mock.calls.map(([query]) => query)).toEqual([{ settingName: 'mailFrom' }]);
+  });
+
   it('joins array recipients', async () => {
     resolveSend('<msg-2>');
     const mailer = await createMailService();

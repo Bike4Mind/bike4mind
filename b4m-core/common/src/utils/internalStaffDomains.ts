@@ -72,6 +72,9 @@ export function isInternalIdentity(
   return isInternalStaffEmail(identity.email, staffDomains);
 }
 
+/** A send outside the staff domains to this many recipients or more must be confirmed by typing the count. */
+export const TYPED_CONFIRM_RECIPIENT_THRESHOLD = 50;
+
 /**
  * User flags that mark an account as staff, a service identity or a test fixture rather than a customer.
  * Not `isInternal` yet: event marks read it (server-utils analytics/lane.ts), reports using this list do not.

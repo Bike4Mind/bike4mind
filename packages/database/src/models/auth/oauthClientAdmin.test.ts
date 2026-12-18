@@ -202,6 +202,18 @@ describe('createOAuthClient', () => {
     expect(await OAuthClientModel.countDocuments()).toBe(1);
   });
 
+  it('is not blocked by a dynamic registration that chose the same name', async () => {
+    await oauthClientRepository.createDynamicConnector({
+      name: 'My App',
+      redirectUris: ['https://elsewhere.example/cb'],
+      verified: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const { client } = await createOAuthClient(base);
+    expect(client.name).toBe('My App');
+    expect(await OAuthClientModel.countDocuments({ name: 'My App' })).toBe(2);
+  });
+
   it.each([
     ['a relative URI', '/callback'],
     ['a non-http scheme', 'javascript:alert(1)'],

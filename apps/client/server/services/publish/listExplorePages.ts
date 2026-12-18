@@ -106,6 +106,25 @@ async function loadBylines(ownerIds: readonly string[]): Promise<Map<string, str
   return new Map(owners.map(owner => [String(owner._id), pickSharedByName(owner) ?? '']));
 }
 
+const OBJECT_ID_HEX = /^[0-9a-f]{24}$/i;
+
+/**
+ * Owners of listed pages whose byline matches `q`. Matches only the name a card shows
+ * (pickSharedByName), so a login or an email that a byline hides can never be searched.
+ */
+async function matchCreatorOwnerIds(listed: Record<string, unknown>, q: string): Promise<string[]> {
+  const ownerIds: unknown[] = await PublishedArtifact.distinct('ownerId', listed);
+  const candidates = ownerIds.filter((id): id is string => typeof id === 'string' && OBJECT_ID_HEX.test(id));
+  if (candidates.length === 0) return [];
+  const owners = await User.find({ _id: { $in: candidates }, name: { $regex: escapeRegex(q), $options: 'i' } })
+    .select('name username')
+    .lean<Array<{ _id: unknown; name?: string; username?: string }>>();
+  const needle = q.toLowerCase();
+  return owners
+    .filter(owner => pickSharedByName(owner)?.toLowerCase().includes(needle))
+    .map(owner => String(owner._id));
+}
+
 function userPublisher(ownerId: string, names: Map<string, string>): ExploreItem['publisher'] {
   return {
     type: 'user',
@@ -211,7 +230,15 @@ export async function listExplorePages(input: {
   if (query.tag) narrowing.push({ tags: normalizePublishTag(query.tag) });
   if (query.q) {
     const pattern = { $regex: escapeRegex(query.q), $options: 'i' };
-    narrowing.push({ $or: [{ title: pattern }, { description: pattern }, { tags: pattern }] });
+    const creatorIds = await matchCreatorOwnerIds(base, query.q);
+    narrowing.push({
+      $or: [
+        { title: pattern },
+        { description: pattern },
+        { tags: pattern },
+        ...(creatorIds.length > 0 ? [{ ownerId: { $in: creatorIds } }] : []),
+      ],
+    });
   }
   const filter = narrowing.length > 0 ? { $and: [base, ...narrowing] } : base;
 

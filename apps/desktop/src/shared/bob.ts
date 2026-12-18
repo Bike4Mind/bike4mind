@@ -121,9 +121,7 @@ export const bobRunReportSchema = z.object({
     url: z.string(),
     date: z.string(),
     model: z.string(),
-    panel: z
-      .object({ label: z.string(), readers: z.array(z.object({ id: z.string(), name: z.string() })) })
-      .nullish(),
+    panel: z.object({ label: z.string(), readers: z.array(z.object({ id: z.string(), name: z.string() })) }).nullish(),
   }),
   wouldAct: z.object({ yes: z.number(), conditional: z.number(), no: z.number(), of: z.number() }),
   personaCards: z.array(z.object({ personaId: z.string(), read: bobPersonaReadSchema })),
@@ -199,6 +197,8 @@ export interface BobFailure {
   retryAfterMs?: number;
   /** The re-check limit that refused the request, when it named one. */
   limit?: BobRecheckLimit;
+  /** The request field the server named as the problem (`url`), so the form shows it there. */
+  field?: string;
 }
 
 export type BobResult<T extends object> = ({ ok: true } & T) | BobFailure;

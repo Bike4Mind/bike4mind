@@ -25,7 +25,15 @@ export type MessageSearchControl = {
 export type MessageIndexerDeps = {
   history: Pick<
     LocalHistory,
-    'scopeKey' | 'revision' | 'captureMany' | 'staleSessionIds' | 'removeKind' | 'removeSession' | 'searchMessages'
+    | 'scopeKey'
+    | 'revision'
+    | 'captureMany'
+    | 'staleSessionIds'
+    | 'removeKind'
+    | 'removeSession'
+    | 'searchMessages'
+    | 'hasKind'
+    | 'syncPages'
   >;
   store: { list(): Promise<ChatSessionSummary[]>; get(id: string): Promise<ChatSession | null> };
   preference: Pick<MessageSearchPreference, 'current' | 'update'>;
@@ -48,6 +56,8 @@ export class MessageIndexer implements MessageSearchControl {
   private openTotal = 0;
   /** The history revision each scope was last backfilled at; a clear or delete since makes it stale. */
   private readonly backfilledScopes = new Map<string, number>();
+  /** Chats the store wrote while a backfill batch was being read; see runBackfill. */
+  private writtenDuringRead: Set<string> | null = null;
 
   constructor(private readonly deps: MessageIndexerDeps) {}
 
@@ -90,8 +100,10 @@ export class MessageIndexer implements MessageSearchControl {
   }
 
   written(session: ChatSession, scope: string | null): void {
-    // A temporary chat is deleted once left, so it never enters the search index.
-    if (session.temporary || !scope || !this.enabled() || scope !== this.deps.history.scopeKey()) return;
+    // A temporary chat is deleted once left, so it never enters the search index. Queued whether
+    // or not message search is on: flush() still needs to sync the chat's mode/archived onto pages.
+    if (session.temporary || !scope || scope !== this.deps.history.scopeKey()) return;
+    this.writtenDuringRead?.add(session.id);
     this.pending.set(session.id, { session, scope });
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), COALESCE_MS);
@@ -138,10 +150,21 @@ export class MessageIndexer implements MessageSearchControl {
     return this.running;
   }
 
+  /** Runs the normal backfill when the preference is on; otherwise finishes a purge missed at quit. */
+  async start(): Promise<void> {
+    if (this.enabled()) return this.backfill();
+    try {
+      if (this.deps.history.hasKind('session')) this.purgeMessages();
+    } catch (error) {
+      this.deps.warn(`CHAT: could not remove indexed messages: ${String(error)}`);
+    }
+  }
+
+  /** Writes what is still pending, so an archive made in the last second before quitting is not lost. */
   dispose(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.pending.clear();
+    this.flush();
   }
 
   private enabledChanged(enabled: boolean): void {
@@ -149,8 +172,11 @@ export class MessageIndexer implements MessageSearchControl {
       void this.backfill();
       return;
     }
-    this.pending.clear();
     this.backfilledScopes.clear();
+    this.purgeMessages();
+  }
+
+  private purgeMessages(): void {
     try {
       this.deps.history.removeKind('session');
     } catch (error) {
@@ -160,12 +186,14 @@ export class MessageIndexer implements MessageSearchControl {
 
   private flush(): void {
     this.timer = null;
+    if (!this.pending.size) return;
     const scope = this.deps.history.scopeKey();
     const sessions = [...this.pending.values()].filter(entry => entry.scope === scope).map(entry => entry.session);
     this.pending.clear();
-    if (!sessions.length || !this.enabled()) return;
+    if (!sessions.length) return;
     try {
-      this.deps.history.captureMany(sessions, scope, this.deps.history.revision());
+      if (this.enabled()) this.deps.history.captureMany(sessions, scope, this.deps.history.revision());
+      else this.deps.history.syncPages(sessions, scope);
     } catch (error) {
       this.deps.warn(`CHAT: could not index conversation history: ${String(error)}`);
     }
@@ -195,11 +223,24 @@ export class MessageIndexer implements MessageSearchControl {
       if (total > 0) this.reportProgress({ done, total });
       for (let start = 0; start < ids.length; start += BATCH_SIZE) {
         const batch = ids.slice(start, start + BATCH_SIZE);
-        const sessions = (await Promise.all(batch.map(id => this.deps.store.get(id)))).filter(
-          (session): session is ChatSession => session !== null
-        );
+        const writtenDuringRead = new Set<string>();
+        this.writtenDuringRead = writtenDuringRead;
+        let sessions: ChatSession[];
+        try {
+          sessions = (await Promise.all(batch.map(id => this.deps.store.get(id)))).filter(
+            (session): session is ChatSession => session !== null
+          );
+        } finally {
+          this.writtenDuringRead = null;
+        }
         if (!current()) return;
-        history.captureMany(sessions, scope, revision);
+        // A chat written mid-read may be older here than its live write, and archiving keeps
+        // updatedAt, so no timestamp tells them apart. The live write indexes it instead.
+        history.captureMany(
+          sessions.filter(session => !writtenDuringRead.has(session.id)),
+          scope,
+          revision
+        );
         done += batch.length;
         if (done < total) this.reportProgress({ done, total });
         await new Promise<void>(resolve => setImmediate(resolve));

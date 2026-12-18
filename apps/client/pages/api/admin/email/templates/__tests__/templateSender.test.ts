@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
   findBySlug: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
-  resolveMailSender: vi.fn(),
+  settings: {} as Record<string, unknown>,
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -36,17 +36,17 @@ vi.mock('@bike4mind/database', () => ({
     update: h.update,
     listTemplates: vi.fn(),
   },
+  // The real sender checks run against these settings.
+  adminSettingsRepository: {
+    findOne: async ({ settingName }: { settingName: string }) =>
+      settingName in h.settings ? { settingName, settingValue: h.settings[settingName] } : null,
+  },
   emailJobRepository: { hasLiveJobForTemplate: vi.fn().mockResolvedValue(false) },
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn(),
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
-vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>()),
-  resolveMailSender: h.resolveMailSender,
-}));
-
 import indexHandler from '../index';
 import idHandler from '../[id]';
 
@@ -67,7 +67,7 @@ const newTemplate = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.resolveMailSender.mockResolvedValue({ from: 'Example <noreply@example.com>', source: 'setting' });
+  h.settings = { mailFrom: 'Example <noreply@example.com>' };
   h.findBySlug.mockResolvedValue(null);
   h.create.mockImplementation(async (data: Record<string, unknown>) => ({ id: 'tpl-1', ...data }));
   h.findById.mockResolvedValue({
@@ -97,14 +97,14 @@ describe('template sender fields', () => {
 
   it('refuses a from address on another domain when creating', async () => {
     await expect(call(indexHandler, 'POST', { ...newTemplate, fromAddress: 'news@attacker.test' })).rejects.toThrow(
-      'The from address must use the sending domain (example.com).'
+      "The from address must use the global sender's domain or one of the Campaign Sending Domains."
     );
     expect(h.create).not.toHaveBeenCalled();
   });
 
   it('refuses a from address on another domain when updating', async () => {
     await expect(call(idHandler, 'PUT', { fromAddress: 'news@attacker.test' })).rejects.toThrow(
-      'The from address must use the sending domain (example.com).'
+      "The from address must use the global sender's domain or one of the Campaign Sending Domains."
     );
     expect(h.update).not.toHaveBeenCalled();
   });
@@ -112,7 +112,35 @@ describe('template sender fields', () => {
   it('checks a partial update against the saved sender', async () => {
     h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromAddress: 'news@old.test' });
 
-    await expect(call(idHandler, 'PUT', { subject: 'New subject' })).rejects.toThrow(/sending domain/);
+    await expect(call(idHandler, 'PUT', { subject: 'New subject' })).rejects.toThrow(/Campaign Sending Domains/);
+  });
+
+  it('accepts a from address on a configured sending domain', async () => {
+    h.settings.campaignSenderDomains = ['example.org'];
+
+    const res = await call(indexHandler, 'POST', { ...newTemplate, fromAddress: 'news@example.org' });
+
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ fromAddress: 'news@example.org' }));
+  });
+
+  it('refuses a from address on a blocked domain even when it is configured', async () => {
+    h.settings.campaignSenderDomains = ['example.org'];
+    h.settings.campaignBlockedSenderDomains = ['example.org'];
+
+    await expect(call(indexHandler, 'POST', { ...newTemplate, fromAddress: 'news@example.org' })).rejects.toThrow(
+      'Campaigns cannot send from example.org; it is a blocked sending domain.'
+    );
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a from name alone when the global sender domain is blocked', async () => {
+    h.settings.campaignBlockedSenderDomains = ['example.com'];
+
+    await expect(call(indexHandler, 'POST', { ...newTemplate, fromName: 'News' })).rejects.toThrow(
+      'Campaigns cannot send from example.com; it is a blocked sending domain.'
+    );
+    expect(h.create).not.toHaveBeenCalled();
   });
 
   it('clears a field with an empty string, so the campaign falls back to the global sender', async () => {
@@ -122,5 +150,44 @@ describe('template sender fields', () => {
     expect(h.update).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'tpl-1', fromAddress: '', replyTo: 'hello@partner.test' })
     );
+  });
+});
+
+describe('template GET resolved sender', () => {
+  const get = async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'tpl-1' } });
+    await (idHandler as unknown as Handler)(req, res);
+    return res._getJSONData();
+  };
+
+  it('returns the template with the sender a campaign will use', async () => {
+    h.findById.mockResolvedValue({
+      id: 'tpl-1',
+      name: 'Newsletter',
+      fromName: 'News',
+      fromAddress: 'news@example.com',
+    });
+
+    expect(await get()).toMatchObject({
+      id: 'tpl-1',
+      fromAddress: 'news@example.com',
+      resolvedSender: { from: '"News" <news@example.com>', source: 'template' },
+    });
+  });
+
+  it('falls back to the global sender when the template sets none', async () => {
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter' });
+
+    expect((await get()).resolvedSender).toEqual({ from: 'Example <noreply@example.com>', source: 'global' });
+  });
+
+  it('reports a saved sender the send would ignore', async () => {
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromAddress: 'news@example.org' });
+
+    expect((await get()).resolvedSender).toEqual({
+      from: 'Example <noreply@example.com>',
+      source: 'global',
+      ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
+    });
   });
 });
