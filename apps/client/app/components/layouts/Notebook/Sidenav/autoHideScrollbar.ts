@@ -26,7 +26,9 @@ export const useAutoHideScrollbar = <T extends HTMLElement>() => {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // An attribute, not state, so scrolling re-renders nothing.
-  const onScrollCapture = useCallback((_event: UIEvent<T>) => {
+  const onScrollCapture = useCallback((event: UIEvent<T>) => {
+    // React capture follows the component tree, so skip scrolls from portaled content.
+    if (!ref.current?.contains(event.target as Node)) return;
     ref.current?.setAttribute(SCROLLING_ATTR, '');
     clearTimeout(timer.current);
     timer.current = setTimeout(() => ref.current?.removeAttribute(SCROLLING_ATTR), SCROLLBAR_HIDE_DELAY_MS);
@@ -39,14 +41,17 @@ export const useAutoHideScrollbar = <T extends HTMLElement>() => {
 
 /**
  * For the element `useAutoHideScrollbar` marks. `&&` outranks the thumb colour a list sets with
- * `utils/scrollbarStyles.ts`, while that file's later `:hover` rule still shows a thumb under the
- * pointer.
+ * `utils/scrollbarStyles.ts`; hovering the element shows the thumb too.
  */
 export const autoHideScrollbarSx = {
   [THUMB_VAR]: 'transparent',
   // Slow fade out, quick fade in.
   transition: `${THUMB_VAR} 0.4s ease`,
   [`&[${SCROLLING_ATTR}]`]: {
+    [THUMB_VAR]: brand[800],
+    transitionDuration: '0.1s',
+  },
+  '&:hover': {
     [THUMB_VAR]: brand[800],
     transitionDuration: '0.1s',
   },
@@ -58,12 +63,13 @@ export const autoHideScrollbarSx = {
   '&& *::-webkit-scrollbar-track': {
     marginTop: '12px',
   },
-  // A transparent right border keeps the thumb off the sidebar's edge, so the gutter is 2px wider
-  // than `scrollbarStyles` sets (`SIDENAV.railPadRight` in `kit/metrics.ts` counts on 6px). `&&&` so a `background` shorthand in a `:hover` rule cannot reset
-  // the clip.
+  // The gutter is 2px wider than `scrollbarStyles` sets, for the transparent border below
+  // (`SIDENAV.railPadRight` in `kit/metrics.ts` counts on 6px).
   '&& *::-webkit-scrollbar': {
     width: { xs: '0px', sm: '6px' },
   },
+  // A transparent right border keeps the thumb off the sidebar's edge. `&&&` so a `background`
+  // shorthand in a `:hover` rule cannot reset the clip.
   '&&& *::-webkit-scrollbar-thumb': {
     borderRight: '2px solid transparent',
     backgroundClip: 'padding-box',

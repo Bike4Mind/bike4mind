@@ -42,6 +42,17 @@ describe('useAutoHideScrollbar', () => {
     expect(shell.hasAttribute('data-scrolling')).toBe(false);
   });
 
+  it('ignores scrolls from outside the shell, such as a portaled panel', () => {
+    render(
+      <>
+        <Shell />
+        <div data-testid="outside" />
+      </>
+    );
+    fireEvent.scroll(screen.getByTestId('outside'));
+    expect(screen.getByTestId('sidenav-scroll-shell').hasAttribute('data-scrolling')).toBe(false);
+  });
+
   it('drops its timer on unmount', () => {
     const { unmount } = render(<Shell />);
     fireEvent.scroll(screen.getByTestId('sidenav-scroll-list'));
