@@ -1,4 +1,10 @@
-import { GearPromotion, GearPromotionCampaign, GearPromotionEarning, VoiceCall } from '@bike4mind/database';
+import {
+  EmailSendAttempt,
+  GearPromotion,
+  GearPromotionCampaign,
+  GearPromotionEarning,
+  VoiceCall,
+} from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 /**
@@ -7,7 +13,9 @@ import { type MigrationFile } from './index';
  * are one per campaign and one per (campaign, person), and a voice call is recorded once per call.
  *
  * Migration rather than autoIndex, as in 20260902000000_ensure-quest-retrieval-index: autoIndex
- * builds are fire-and-forget and fail silently. The collections are new, so the builds are immediate.
+ * builds are fire-and-forget and fail silently. The gear and voice-call collections are new, so their
+ * builds are immediate. EmailSendAttempt gains `{ jobId, recipientId }` for the promotion recipient
+ * check; createIndexes leaves its existing indexes as they are.
  */
 const migration: MigrationFile = {
   id: 20261218112852,
@@ -20,6 +28,7 @@ const migration: MigrationFile = {
       GearPromotionCampaign.createIndexes(),
       GearPromotionEarning.createIndexes(),
       VoiceCall.createIndexes(),
+      EmailSendAttempt.createIndexes(),
     ]);
   },
 

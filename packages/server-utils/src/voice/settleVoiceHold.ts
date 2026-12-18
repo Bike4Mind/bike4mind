@@ -208,15 +208,14 @@ export async function settleVoiceHold(
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
       }
 
-      if (connected && chargedCredits > 0) {
+      // From the first connected signal on either path (an agent ping, a realtime billed response),
+      // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
+      if (hold.voiceConnectedAt && chargedCredits > 0) {
         finishedCall = {
           userId: hold.userId,
           sessionId: hold.id,
           provider: billedCredits !== null ? 'openai' : 'elevenlabs',
-          // A realtime call is billed from the hold's start; an agent call from when it connected.
-          connectedAt: new Date(
-            billedCredits !== null ? hold.voiceSessionStartedAt : (hold.voiceConnectedAt ?? endedAt)
-          ),
+          connectedAt: new Date(hold.voiceConnectedAt),
           endedAt,
           chargedCredits,
           holdStartedAt: new Date(hold.voiceSessionStartedAt),

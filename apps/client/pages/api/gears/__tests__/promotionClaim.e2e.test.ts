@@ -366,6 +366,34 @@ describe('POST /api/gears/claim with a promotion', () => {
       body: { key: 'voice', promotion: 'voice-dec18', queued: true },
     });
   });
+
+  it('reserves a queued bonus once when one user claims it concurrently, and answers queued to all', async () => {
+    await AdminSettings.updateOne({ settingName: 'signupGrantTricklePoolDaily' }, { settingValue: '0' });
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => claim(user.id)));
+
+    expect(results.every(r => r.status === 202 && r.body.queued === true)).toBe(true);
+    expect(await granted()).toBe(250);
+    expect((await GearPromotionEarning.findOne({ userId: user.id }).lean())?.credits).toBe(250);
+  });
+
+  it('refuses a promotion row written without a credits cap, and counts a missing total from zero', async () => {
+    await seedPromotion();
+    // Raw writes skip pre('validate'), as a hand-written or update-written row would.
+    await GearPromotion.collection.updateOne({ key: 'voice-dec18' }, { $unset: { 'pool.maxCredits': '' } });
+    const user = await seedReadyRecipient();
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'pool_exhausted' } });
+    expect(await balanceOf(user.id)).toBe(0);
+
+    await GearPromotion.collection.updateOne(
+      { key: 'voice-dec18' },
+      { $set: { 'pool.maxCredits': 250_000 }, $unset: { granted: '' } }
+    );
+    expect((await claim(user.id)).body.creditsAwarded).toBe(500);
+    expect(await granted()).toBe(250);
+  });
 });
 
 describe('several bonuses on one campaign', () => {

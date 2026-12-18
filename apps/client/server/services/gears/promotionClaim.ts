@@ -7,6 +7,7 @@ import {
 import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/creditRewardAdapters';
 import { evaluateGears, gearTxId, type GearKey } from './catalog';
 import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
+import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
 import type { GearPromotionState } from '@client/lib/gears/promotion';
 import {
   campaignCeiling,
@@ -79,9 +80,10 @@ export async function claimGearPromotion(
     if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
-    if (after === 'claimed' || after === 'queued') {
+    if (after === 'claimed') {
       return { status: 200, body: { key: gearKey, promotion: promotionKey, alreadyClaimed: true } };
     }
+    if (after === 'queued') return { status: 202, body: { key: gearKey, promotion: promotionKey, queued: true } };
     throw err;
   }
 }
@@ -99,6 +101,10 @@ async function payGearAndBonus(
   ceiling: number | null
 ): Promise<ClaimOutcomes> {
   const credits = promotionCredits(promotion);
+  const bonusTxId = gearPromoTxId(promotion.key, userId);
+  // payCreditReward also answers 'queued' for a held row another claim already wrote (a retry after
+  // losing a race sees it committed), and that claim already reserved for it.
+  const [alreadyHeld] = await heldCreditRewardRepository.findByTransactionIds([bonusTxId]);
   // A duplicate insert has already aborted the transaction; throw out of it rather than retry.
   const adapters = buildCreditRewardAdapters({ duplicateTransactionId: 'throw', inTransaction: true });
   const gear =
@@ -117,7 +123,7 @@ async function payGearAndBonus(
       : undefined;
   const bonus = await creditService.payCreditReward(
     {
-      transactionId: gearPromoTxId(promotion.key, userId),
+      transactionId: bonusTxId,
       userId,
       credits,
       source: 'gear_promotion',
@@ -132,8 +138,9 @@ async function payGearAndBonus(
     },
     adapters
   );
-  // A queued bonus is owed, so it holds its share of the pool and the ceiling as a paid one does.
-  if (bonus.outcome === 'paid' || bonus.outcome === 'queued') {
+  // A queued bonus is owed, so it holds its share of the pool and the ceiling as a paid one does,
+  // reserved once: by the claim that wrote its held row.
+  if (bonus.outcome === 'paid' || (bonus.outcome === 'queued' && !alreadyHeld)) {
     if (!(await gearPromotionRepository.reserve(String(promotion._id), credits))) throw new PromotionPoolExhausted();
     const withinCeiling = await gearPromotionEarningRepository.reserve(promotion.campaignRef, userId, credits, ceiling);
     if (!withinCeiling) throw new CampaignLimitReached();

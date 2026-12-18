@@ -70,7 +70,12 @@ export function computePoolMaxCredits(input: {
   return input.amount * Math.max(people, 1);
 }
 
-/** Running totals the claim route reserves against the pool (see reserve). */
+/**
+ * Running totals the claim route reserves against the pool (see reserve), paid and queued bonuses
+ * alike. A queued bonus later voided keeps its reservation (and its share of the per-person
+ * ceiling in GearPromotionEarning): the release job does not give it back, so a void can only
+ * underpay a pool, never overpay it.
+ */
 export interface GearPromotionGranted {
   credits: number;
   claims: number;
@@ -152,9 +157,18 @@ export const GearPromotion: Model<IGearPromotionDocument> =
   (mongoose.models.GearPromotion as mongoose.Model<IGearPromotionDocument>) ||
   model<IGearPromotionDocument>('GearPromotion', GearPromotionSchema);
 
-/** A pool ceiling that is unset (null or missing) does not limit. */
-const withinCeiling = (granted: string, add: number, ceiling: string) => ({
-  $or: [{ $eq: [{ $ifNull: [ceiling, null] }, null] }, { $lte: [{ $add: [granted, add] }, ceiling] }],
+// A missing counter counts from 0. Its own guard, not pre('validate'): that hook runs on save/create
+// only, so a row written by an update or by hand could otherwise skip the cap.
+const fitsUnder = (granted: string, add: number, ceiling: string) => ({
+  $lte: [{ $add: [{ $ifNull: [granted, 0] }, add] }, ceiling],
+});
+/** The credits cap is required: a row without a numeric one reserves nothing. */
+const withinRequiredCeiling = (granted: string, add: number, ceiling: string) => ({
+  $and: [{ $isNumber: ceiling }, fitsUnder(granted, add, ceiling)],
+});
+/** An optional ceiling (the first-N limit) that is unset does not limit. */
+const withinOptionalCeiling = (granted: string, add: number, ceiling: string) => ({
+  $or: [{ $eq: [{ $ifNull: [ceiling, null] }, null] }, fitsUnder(granted, add, ceiling)],
 });
 
 export class GearPromotionRepository extends BaseRepository<IGearPromotionDocument> {
@@ -186,8 +200,8 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
         status: 'active',
         $expr: {
           $and: [
-            withinCeiling('$granted.credits', credits, '$pool.maxCredits'),
-            withinCeiling('$granted.claims', 1, '$pool.maxClaims'),
+            withinRequiredCeiling('$granted.credits', credits, '$pool.maxCredits'),
+            withinOptionalCeiling('$granted.claims', 1, '$pool.maxClaims'),
           ],
         },
       },

@@ -274,12 +274,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       });
     }
     actualCredits = closed.credits;
-    if (closed.total > 0) {
+    // Connected from the first billed response (recordVoiceActivity above), never the hold's start:
+    // a hold closed without a conversation still pays its floor but is not a finished call.
+    if (closed.total > 0 && session.voiceConnectedAt) {
       await recordVoiceCallEnded({
         userId: user.id,
         sessionId,
         provider: 'openai',
-        connectedAt: startedAt,
+        connectedAt: new Date(session.voiceConnectedAt),
         endedAt: new Date(startedAt.getTime() + elapsedMs),
         chargedCredits: closed.total,
         holdStartedAt: startedAt,

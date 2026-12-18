@@ -216,14 +216,24 @@ describe('settleVoiceHold', () => {
       expect(incrementCredits.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
     });
 
-    it('records a swept realtime call from the hold start, since realtime bills from there', async () => {
+    it('records a swept realtime call from its first billed response, not from the hold start', async () => {
       claimVoiceHold.mockResolvedValue({ billedCredits: 100 });
 
-      await settleVoiceHold(HOLD, at(60), 'sweep', at(60));
+      await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(5) }, at(60), 'sweep', at(60));
 
       expect(recordVoiceCall).toHaveBeenCalledWith(
-        expect.objectContaining({ provider: 'openai', connectedAt: STARTED, endedAt: at(60) })
+        expect.objectContaining({ provider: 'openai', connectedAt: at(5), endedAt: at(60) })
       );
+    });
+
+    it('records nothing for a realtime hold that never connected, though it pays its open-time floor', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: 0 });
+
+      const result = await settleVoiceHold(HOLD, at(60), 'end', at(60));
+
+      expect(result).toMatchObject({ settled: true, chargedCredits: realtimeCreditsFloor(600, 60) });
+      expect(realtimeCreditsFloor(600, 60)).toBeGreaterThan(0);
+      expect(recordVoiceCall).not.toHaveBeenCalled();
     });
 
     it('records nothing for a call that never connected or a lost claim', async () => {

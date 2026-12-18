@@ -97,12 +97,15 @@ export const promotionGearKey = (promotion: IGearPromotionDocument): GearKey | u
 export const promotionCredits = (promotion: IGearPromotionDocument): number =>
   promotion.reward?.kind === 'credits' ? promotion.reward.amount : 0;
 
+/** Mirrors GearPromotionRepository.reserve: the credits cap is required, the first-N limit optional. */
 const poolCovers = (promotion: IGearPromotionDocument, credits: number): boolean => {
   const { maxCredits, maxClaims } = promotion.pool ?? {};
-  const granted = promotion.granted ?? { credits: 0, claims: 0 };
+  const grantedCredits = promotion.granted?.credits ?? 0;
+  const grantedClaims = promotion.granted?.claims ?? 0;
   return (
-    (maxCredits == null || granted.credits + credits <= maxCredits) &&
-    (maxClaims == null || granted.claims + 1 <= maxClaims)
+    typeof maxCredits === 'number' &&
+    grantedCredits + credits <= maxCredits &&
+    (maxClaims == null || grantedClaims + 1 <= maxClaims)
   );
 };
 

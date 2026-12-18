@@ -77,6 +77,8 @@ EmailSendAttemptSchema.index({ jobId: 1, isTestEmail: 1 });
 EmailSendAttemptSchema.index({ recipientEmail: 1 });
 EmailSendAttemptSchema.index({ createdAt: -1 });
 EmailSendAttemptSchema.index({ jobId: 1, createdAt: -1 });
+// wasSentToUser: the gear promotion recipient check, run on every Gears status load.
+EmailSendAttemptSchema.index({ jobId: 1, recipientId: 1 });
 
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
