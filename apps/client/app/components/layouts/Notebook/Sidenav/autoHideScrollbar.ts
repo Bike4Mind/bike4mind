@@ -41,17 +41,17 @@ export const useAutoHideScrollbar = <T extends HTMLElement>() => {
 
 /**
  * For the element `useAutoHideScrollbar` marks. `&&` outranks the thumb colour a list sets with
- * `utils/scrollbarStyles.ts`; hovering the element shows the thumb too.
+ * `utils/scrollbarStyles.ts`, while that file's later `:hover` rule still shows the thumb under the
+ * pointer, so it can be grabbed.
+ *
+ * Hovering the sidebar itself deliberately shows nothing: the pointer rests there most of the time,
+ * so the thumb would almost never hide.
  */
 export const autoHideScrollbarSx = {
   [THUMB_VAR]: 'transparent',
   // Slow fade out, quick fade in.
   transition: `${THUMB_VAR} 0.4s ease`,
   [`&[${SCROLLING_ATTR}]`]: {
-    [THUMB_VAR]: brand[800],
-    transitionDuration: '0.1s',
-  },
-  '&:hover': {
     [THUMB_VAR]: brand[800],
     transitionDuration: '0.1s',
   },
