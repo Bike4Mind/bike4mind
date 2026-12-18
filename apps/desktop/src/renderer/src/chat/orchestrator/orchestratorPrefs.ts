@@ -178,8 +178,8 @@ export function readSkipBudgetPrompt(): boolean {
   return readItem(SKIP_BUDGET_PROMPT_KEY) === '1';
 }
 
-export function writeSkipBudgetPrompt(): void {
-  writeItem(SKIP_BUDGET_PROMPT_KEY, '1');
+export function writeSkipBudgetPrompt(skip: boolean): void {
+  writeItem(SKIP_BUDGET_PROMPT_KEY, skip ? '1' : '0');
 }
 
 /** The quest_complete summary whose finale this session last showed; only the latest is kept. */

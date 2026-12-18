@@ -36,7 +36,7 @@ export function OrchestrateBudgetDialog({
   const parsed = parseBudgetCredits(text);
   const invalid = parsed === undefined;
   const start = () => {
-    if (!invalid) onStart(parsed ?? undefined, skipPrompt);
+    if (!invalid) onStart(parsed ?? undefined, parsed === null && skipPrompt);
   };
 
   return (
@@ -68,8 +68,9 @@ export function OrchestrateBudgetDialog({
               </FormHelperText>
             </FormControl>
             <Checkbox
-              label="Don't show this again"
-              checked={skipPrompt}
+              label="Don't show this again. Start without a budget."
+              checked={parsed === null && skipPrompt}
+              disabled={parsed !== null}
               onChange={event => setSkipPrompt(event.target.checked)}
               slotProps={{ input: { 'data-testid': 'orchestrate-budget-skip-prompt' } }}
               sx={{ mt: 2 }}

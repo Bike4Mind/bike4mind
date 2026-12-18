@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inheritancePolicy, type RootPolicy } from '@shared/orchestration';
 import { OrchestratePill } from './OrchestratePill';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestratorPrefs';
 import { createThemedMount, el, query } from './testUtils';
 
 const onChange = vi.fn();
@@ -166,6 +167,9 @@ describe('OrchestratePill', () => {
   it('starts with the budget typed into the dialog, and refuses one that is not whole credits', async () => {
     await themed.render(<OrchestratePill on={false} onChange={onChange} />);
     act(() => el('composer-orchestrate-toggle').click());
+    const skip = el('orchestrate-budget-skip-prompt') as HTMLInputElement;
+    act(() => skip.click());
+    expect(skip.checked).toBe(true);
     const input = el('orchestrate-budget-input') as HTMLInputElement;
     const type = (value: string) =>
       act(() => {
@@ -176,9 +180,12 @@ describe('OrchestratePill', () => {
     type('12.5');
     expect((el('orchestrate-budget-start-btn') as HTMLButtonElement).disabled).toBe(true);
     type('2,500');
+    expect(skip.disabled).toBe(true);
+    expect(skip.checked).toBe(false);
     await act(async () => el('orchestrate-budget-start-btn').click());
 
     expect(onChange).toHaveBeenCalledWith(true, 2500);
+    expect(readSkipBudgetPrompt()).toBe(false);
   });
 
   it('remembers the skip preference after starting and skips the budget prompt on a later launch', async () => {
@@ -194,6 +201,16 @@ describe('OrchestratePill', () => {
     expect(query('orchestrate-budget-dialog')).toBeNull();
     expect(onChange).toHaveBeenCalledTimes(2);
     expect(onChange).toHaveBeenLastCalledWith(true, undefined);
+
+    writeSkipBudgetPrompt(false);
+    act(() => el('composer-orchestrate-toggle').click());
+    const input = el('orchestrate-budget-input') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '2500');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => el('orchestrate-budget-start-btn').click());
+    expect(onChange).toHaveBeenLastCalledWith(true, 2500);
   });
 
   it('discards the checkbox choice when the budget prompt is cancelled', async () => {

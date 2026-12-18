@@ -102,7 +102,7 @@ export function OrchestratePill({
         open={asking}
         onCancel={() => setAsking(false)}
         onStart={(budgetCredits, skipPrompt) => {
-          if (skipPrompt) writeSkipBudgetPrompt();
+          if (skipPrompt) writeSkipBudgetPrompt(true);
           setAsking(false);
           onChange(true, budgetCredits);
         }}
