@@ -443,6 +443,34 @@ describe('resolveSendingPolicy', () => {
     expect(enforceSendingDomain('news@example.org', policy)).toBe('noreply@example.com');
     expect(resolveCampaignSender({ fromName: 'News' }, policy)).toEqual({});
   });
+
+  it('still sends from the global sender, and describes what it sends, when the blocked list cannot be read', () => {
+    const policy = buildSendingPolicy('Example <noreply@example.com>', { blockedUnreadable: true });
+    expect(enforceSendingDomain(undefined, policy)).toBe('Example <noreply@example.com>');
+    expect(enforceSendingDomain('Example <noreply@example.com>', policy)).toBe('Example <noreply@example.com>');
+    for (const fields of [{ fromName: 'News' }, { fromAddress: 'news@example.com', replyTo: 'hi@example.net' }]) {
+      expect(resolveCampaignSender(fields, policy)).toEqual({});
+      expect(describeCampaignSender(fields, policy)).toEqual({
+        from: 'Example <noreply@example.com>',
+        source: 'global',
+        ignoredReason: expect.stringMatching(/could not be read/),
+      });
+    }
+    expect(resolveCampaignSender({ replyTo: 'hi@example.net' }, policy)).toEqual({ replyTo: 'hi@example.net' });
+    expect(describeCampaignSender({ replyTo: 'hi@example.net' }, policy)).toEqual({
+      from: 'Example <noreply@example.com>',
+      replyTo: 'hi@example.net',
+      source: 'global',
+    });
+  });
+});
+
+describe('enforceSendingDomain with an ordinary sender', () => {
+  it('keeps the global sender and a mixed-case address on an allowed domain', () => {
+    const policy = buildSendingPolicy('Example <noreply@example.com>', { allowed: ['example.org'] });
+    expect(enforceSendingDomain('Example <noreply@example.com>', policy)).toBe('Example <noreply@example.com>');
+    expect(enforceSendingDomain('News <News@Example.ORG>', policy)).toBe('News <News@Example.ORG>');
+  });
 });
 
 describe('describeCampaignSender', () => {
