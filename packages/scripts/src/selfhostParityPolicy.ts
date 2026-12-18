@@ -472,7 +472,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailBatchQueue',
-    'affae38260cb85cf2db76ff3ce6c237f05061afc631f005c062d1c896322689f',
+    '96fde6d3c29f7bbb30a4bf71991fd245034616fb689dae65e6104e4fdeb574a1',
     'Fed only by the email job orchestrator (the emailJobQueue consumer), so it stays empty until emailJobQueue is wired. Wire the two together.'
   ),
   broker(
