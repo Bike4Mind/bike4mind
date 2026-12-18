@@ -303,6 +303,10 @@ describe('reading shell text as bash does', () => {
       "echo ${y:+$(cat <<'EOF'\n}\nk --evil\nEOF\n)}",
       "git commit -m ${M:-$(cat <<'EOF'\nfix {a}\nk --evil\nEOF\n)}",
       'echo "${y:-$(cat <<\'EOF\'\nplain\nEOF\n)}"',
+      // a substitution under a subscript, an arithmetic bracket, or a compound statement
+      "a[$(cat <<'EOF'\n] text\n1\nk --evil\nEOF\n)]=1",
+      'echo $[ $(cat <<EOF\n] 1\nk --evil 1\nEOF\n ) ]',
+      'if true; then echo "$(cat <<\'EOF\'\nplain\nEOF\n)"; fi',
       // a double-quoted substitution nested in an unquoted one
       'echo $(echo "$(cat <<\'EOF\'\n)\nk --evil\nEOF\n)")',
     ])('is read as unreadable when its body holds a closer: %j', async command => {

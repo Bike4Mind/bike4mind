@@ -69,6 +69,21 @@ const PLAIN_BACKTICK_TEXT = /^[^\\'"`$()\n]*$/;
 /** Double-quoted content the balance scan models: plain text, with no escape, expansion, backtick or paren. */
 const PLAIN_DOUBLE_QUOTED_TEXT = /^[^\\\\$`()\n]*$/;
 
+/** The node types a here-doc in a substitution may sit under: the commit-message, assignment and pipeline shapes. */
+const READABLE_ANCESTORS = new Set([
+  'command_substitution',
+  'process_substitution',
+  'string',
+  'concatenation',
+  'command',
+  'variable_assignment',
+  'declaration_command',
+  'pipeline',
+  'list',
+  'redirected_statement',
+  'program',
+]);
+
 const PLAIN_DELIMITER = /^[A-Za-z0-9_]+$/;
 
 /**
@@ -128,9 +143,9 @@ function heredocEndsSubstitutionEarly(redirect: Node, source: string): boolean {
     if (isSubstitution(ancestor)) substitutions.push(ancestor);
   }
   if (substitutions.length === 0) return false;
-  // Bash 3.2 matches `${ }` by braces, so a here-doc inside a parameter expansion is not read.
+  // Bash 3.2 matches `${ }`, `$[ ]` and subscripts by their own closers, so only the listed shapes are read.
   for (let ancestor = redirect.parent; ancestor; ancestor = ancestor.parent) {
-    if (ancestor.type === 'expansion') return true;
+    if (!READABLE_ANCESTORS.has(ancestor.type)) return true;
   }
 
   const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
