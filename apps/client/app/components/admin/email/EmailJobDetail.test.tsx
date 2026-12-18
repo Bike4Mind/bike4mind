@@ -41,14 +41,24 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
-  useEmailTemplates: () => ({ data: { data: [{ id: 't1', name: 'Template one', category: 'marketing' }] } }),
+  useEmailTemplates: () => ({
+    data: {
+      data: [
+        { id: 't1', name: 'Template one', category: 'marketing', isActive: true },
+        { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
+      ],
+    },
+  }),
   useEmailTemplate: (id: string) => ({
     data: id
       ? {
           id,
           subject: 'Hi {{userName}}',
           htmlContent: '<p>Hello {{userName}}</p>',
-          resolvedSender: { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
+          resolvedSender:
+            id === 't2'
+              ? { from: '"Promo" <promo@example.com>', source: 'template' }
+              : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
         }
       : undefined,
   }),
@@ -595,6 +605,38 @@ describe('EmailJobDetail', () => {
       await waitFor(() =>
         expect(m.schedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'job1', confirmRecipientCount: 30 }))
       );
+    });
+
+    describe('with an unsaved template change', () => {
+      const pickTemplateTwo = async () => {
+        renderDetail('job1');
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+        const templateSelect = screen.getAllByRole('combobox').find(el => el.textContent?.includes('Template one'));
+        fireEvent.click(templateSelect!);
+        fireEvent.click(await screen.findByRole('option', { name: /Template two/ }));
+        await waitFor(() => expect(screen.getByTestId('email-job-sender-from')).toHaveTextContent('promo@example.com'));
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+      };
+
+      it("confirms Send with the form's template sender, since Send saves the form first", async () => {
+        await pickTemplateTwo();
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"Promo" <promo@example.com>');
+        expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('Same as From');
+      });
+
+      it("confirms Schedule with the saved job's template sender, since Schedule sends the saved job", async () => {
+        await pickTemplateTwo();
+        fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+        expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
+      });
     });
 
     it('sends a test with no typed count', async () => {
