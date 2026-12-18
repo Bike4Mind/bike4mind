@@ -767,6 +767,7 @@ export function registerChat(
             const api = auth.getApiClient();
             return api ? new MediaApiClient(api).listMusicModels() : [];
           },
+          directorModel: () => service.directorModel(),
         },
         line => logger.warn(line)
       ),

@@ -76,12 +76,20 @@ function Harness({
   directApi,
   onDirected,
   lib = library,
+  balance = null,
 }: {
   directApi: ProductionDirectApi;
   onDirected: OnDirected;
   lib?: Library;
+  balance?: number | null;
 }) {
-  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library: lib });
+  const launcher = useDirectLauncher({
+    productionId: ID,
+    onDirected,
+    api: directApi,
+    library: lib,
+    credits: async () => ({ balance, monthlyAllowance: null }),
+  });
   return (
     <>
       <DirectButton launcher={launcher} />
@@ -90,14 +98,19 @@ function Harness({
   );
 }
 
-async function render(directApi: ProductionDirectApi, onDirected = vi.fn(), lib: Library = library) {
+async function render(
+  directApi: ProductionDirectApi,
+  onDirected = vi.fn(),
+  lib: Library = library,
+  balance: number | null = null
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Harness directApi={directApi} onDirected={onDirected} lib={lib} />
+        <Harness directApi={directApi} onDirected={onDirected} lib={lib} balance={balance} />
       </CssVarsProvider>
     );
   });
@@ -240,6 +253,52 @@ describe('DirectButton', () => {
     expect(directApi.start).toHaveBeenCalledWith(
       expect.objectContaining({ modes: { voiceover: 'local' }, voice: 'bf_emma' })
     );
+  });
+
+  describe('the director cost', () => {
+    const ALL_LOCAL = {
+      images: 'local',
+      clips: 'local',
+      voiceover: 'local',
+      music: 'local',
+      soundEffects: 'local',
+    } as const;
+    const available = { available: true };
+    const local = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+
+    it('counts a cloud director when every step runs locally, and says it is not free', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })));
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 808 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain(
+        'runs on Claude Opus 5 and is not free'
+      );
+    });
+
+    it('warns before submit when the balance cannot start the director', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, 761);
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
+        'You have 761 credits, but the director needs about 808 to start'
+      );
+    });
+
+    it('shows a local director at 0 with no warning', async () => {
+      const localDirector = { ...pricing, director: { model: 'qwen3', local: true, holdCredits: 0 } };
+      await render(api(state({ pricing: localDirector, local, modes: ALL_LOCAL })), vi.fn(), library, 0);
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 0 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('on this computer (0 credits)');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
   });
 
   it('offers no local choice when main reports no availability', async () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import DialogActions from '@mui/joy/DialogActions';
@@ -15,6 +15,7 @@ import { directorStepOn, type DirectorSteps } from '@bike4mind/common';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import {
   DIRECT_STEPS,
+  directBalanceWarning,
   directEstimate,
   directShotPlan,
   formatDirectCredits,
@@ -25,6 +26,7 @@ import {
   usableDirectModes,
   type DirectStepModes,
 } from '@shared/directSteps';
+import type { AccountCredits } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
@@ -56,7 +58,9 @@ function StepsPicker({
   disabled,
   voice,
   onVoiceChange,
+  balance,
 }: {
+  balance: number | null;
   state: ProductionDirectState;
   steps: DirectorSteps;
   onChange: (steps: DirectorSteps) => void;
@@ -71,6 +75,8 @@ function StepsPicker({
     () => directEstimate(state.pricing, plan, steps, modes),
     [state.pricing, plan, steps, modes]
   );
+  const director = state.pricing.director;
+  const warning = directBalanceWarning(balance, estimate, director);
   const localNames = DIRECT_STEPS.filter(
     ({ key }) =>
       isDirectLocalStep(key) && runsLocally(modes, key) && (!isOptionalDirectStep(key) || directorStepOn(steps, key))
@@ -152,6 +158,29 @@ function StepsPicker({
           {`Runs locally on this computer (0 credits): ${localNames.join(', ')}`}
         </Typography>
       )}
+      {director && (
+        <Typography level="body-xs" data-testid="studio-production-direct-director-cost">
+          {director.local
+            ? `The director (storyboard and orchestration) runs on ${director.model} on this computer (0 credits).`
+            : `The director (storyboard and orchestration) runs on ${director.model} and is not free: ` +
+              (director.holdCredits === null
+                ? 'its cost could not be priced.'
+                : `each request needs about ${formatDirectCredits(director.holdCredits)} credits available.`)}
+        </Typography>
+      )}
+      {warning && (
+        <Typography
+          level="body-sm"
+          sx={{ color: studioColor('danger') }}
+          data-testid="studio-production-direct-balance-warning"
+        >
+          {warning.kind === 'cannot-start'
+            ? `You have ${formatDirectCredits(warning.balance)} credits, but the director needs about ` +
+              `${formatDirectCredits(warning.needed)} to start. Add credits or pick a cheaper or local chat model.`
+            : `You have ${formatDirectCredits(warning.balance)} credits, less than the estimate; the run may stop ` +
+              'part way.'}
+        </Typography>
+      )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {`Based on about ${plan.shots} shots; the final cost depends on the storyboard and any retries.`}
       </Typography>
@@ -170,7 +199,10 @@ export function useDirectLauncher({
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
   onProjectImported,
+  credits = () => window.b4m.account.getCredits(),
 }: {
+  /** The account balance, to warn before a run it cannot cover. */
+  credits?: () => Promise<AccountCredits>;
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
@@ -189,6 +221,25 @@ export function useDirectLauncher({
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [balance, setBalance] = useState<number | null>(null);
+  const dialogOpen = dialog.status === 'ready';
+  // Read once per open; `credits` is a fresh closure every render.
+  const readCredits = useRef(credits);
+  readCredits.current = credits;
+
+  useEffect(() => {
+    if (!dialogOpen) return;
+    let current = true;
+    void Promise.resolve()
+      .then(() => readCredits.current())
+      .then(
+        read => current && setBalance(read.balance),
+        () => current && setBalance(null)
+      );
+    return () => {
+      current = false;
+    };
+  }, [dialogOpen]);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
@@ -292,6 +343,7 @@ export function useDirectLauncher({
                   disabled={starting}
                   voice={voice}
                   onVoiceChange={setVoice}
+                  balance={balance}
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">

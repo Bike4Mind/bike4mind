@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { directEstimate, estimateDirectCredits, usableDirectModes, type DirectLocalSteps } from './directSteps';
+import {
+  directBalanceWarning,
+  directEstimate,
+  estimateDirectCredits,
+  usableDirectModes,
+  type DirectLocalSteps,
+} from './directSteps';
 
 const plan = { shots: 4, seconds: 20 };
 const base = {
@@ -48,6 +54,61 @@ describe('estimateDirectCredits with local steps', () => {
     const local = directEstimate(pricing, plan, {}, { clips: 'local', music: 'local' });
     expect(local.unavailable.size).toBe(0);
     expect(local.estimate?.partial).toBe(false);
+  });
+});
+
+describe('the director in the estimate', () => {
+  const cloud = { model: 'Claude Opus 5', local: false, holdCredits: 900 };
+
+  it('adds the cloud director to a run whose every step is local, so it is not 0', () => {
+    expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: cloud })).toEqual({
+      credits: 900,
+      partial: false,
+    });
+  });
+
+  it('prices a local director at 0', () => {
+    const local = { model: 'qwen3', local: true, holdCredits: 0 };
+    expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: local })).toEqual({
+      credits: 0,
+      partial: false,
+    });
+  });
+
+  it('calls the estimate partial when the cloud director is unpriced', () => {
+    const unpriced = { ...cloud, holdCredits: null };
+    expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: unpriced })?.partial).toBe(true);
+  });
+
+  it('carries the director from the pricing', () => {
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director: cloud };
+    expect(directEstimate(pricing, plan, {}, ALL_LOCAL).estimate).toEqual({ credits: 900, partial: false });
+  });
+});
+
+describe('directBalanceWarning', () => {
+  const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+
+  it('says a run cannot start when the balance is below the director hold', () => {
+    expect(directBalanceWarning(761, { credits: 808 }, director)).toEqual({
+      kind: 'cannot-start',
+      balance: 761,
+      needed: 808,
+    });
+  });
+
+  it('says a run may run out when the balance covers the start but not the estimate', () => {
+    expect(directBalanceWarning(1000, { credits: 2500 }, director)).toEqual({
+      kind: 'may-run-out',
+      balance: 1000,
+      needed: 2500,
+    });
+  });
+
+  it('warns of nothing when covered, unread, or on a local director', () => {
+    expect(directBalanceWarning(5000, { credits: 2500 }, director)).toBeNull();
+    expect(directBalanceWarning(null, { credits: 2500 }, director)).toBeNull();
+    expect(directBalanceWarning(0, { credits: 0 }, { ...director, local: true, holdCredits: 0 })).toBeNull();
   });
 });
 
