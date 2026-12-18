@@ -263,6 +263,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationBlock,
   isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
@@ -3256,7 +3257,15 @@ export class ChatCompletionProcess {
             // suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
+            // So does a flag below the block floor (see isModerationBlock); it is only logged.
+            if (!isModerationBlock(moderationError)) {
+              logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
+                provider: 'openai',
+                categories: moderationError.categories,
+              });
+            } else if (
+              !(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))
+            ) {
               throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }

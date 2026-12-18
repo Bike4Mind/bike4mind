@@ -131,6 +131,7 @@ vi.mock('../userService/moderationPolicy', async importOriginal => {
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
     moderationEscalationAlert: actual.moderationEscalationAlert,
+    isModerationBlock: actual.isModerationBlock,
     isModerationStrike: actual.isModerationStrike,
     moderationStrikeWarning: actual.moderationStrikeWarning,
   };
@@ -16770,6 +16771,34 @@ describe('prompt moderation', () => {
       expect.objectContaining({ hit: expect.objectContaining({ categories: ['self-harm'], strike: false }) })
     );
     expect((await service.db.quests.findById('q1'))?.reply).toBe('refusal text');
+  });
+
+  it.each([
+    ['continues a turn whose flag is below the block floor', 0.3, false],
+    ['blocks a turn whose flag reaches the block floor', 0.9, true],
+  ] as const)('%s', async (_label, score, blocks) => {
+    const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    enableAdminFlags('ModerationEnabled');
+    vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+      this.checkPrompt = vi
+        .fn()
+        .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: score }));
+    } as never);
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    if (blocks) {
+      expect(completeModel).not.toHaveBeenCalled();
+      expect(applyModerationHit).toHaveBeenCalledTimes(1);
+      expect(await service.db.quests.findById('q1')).toMatchObject({ type: 'error', errorCode: 'content_blocked' });
+    } else {
+      expect(completeModel).toHaveBeenCalledTimes(1);
+      expect(applyModerationHit).not.toHaveBeenCalled();
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        expect.stringContaining('below the block floor'),
+        expect.objectContaining({ provider: 'openai', categories: ['violence'] })
+      );
+    }
   });
 
   it.each([

@@ -35,8 +35,9 @@ export const MODERATION_POLICY = {
   /** The fixed window over which the throttled rate limit is counted. */
   throttleRateWindowMs: 60 * 60 * 1000,
   /**
-   * The lowest backend confidence (0-1) at which a flagged category is a strike. A flag below it
-   * still blocks the prompt; it just does not escalate the account.
+   * The lowest backend confidence (0-1) at which a flagged category is a strike, and at which a chat
+   * flag blocks the prompt. A chat flag below it is let through and logged (see {@link isModerationBlock}),
+   * except severe and welfare labels, which block at any score.
    */
   strikeScoreFloor: 0.7,
 } as const;
@@ -64,6 +65,22 @@ export function isModerationStrike(flag: { categories: string[]; scores?: Record
   return flag.categories.some(
     category =>
       !MODERATION_WELFARE_CATEGORIES.includes(category) &&
+      (flag.scores?.[category] ?? 1) >= MODERATION_POLICY.strikeScoreFloor
+  );
+}
+
+/**
+ * Whether a chat flag blocks the prompt. A provider refusal (no categories) and any
+ * {@link MODERATION_SEVERE_CATEGORIES} or {@link MODERATION_WELFARE_CATEGORIES} label always block;
+ * otherwise a category must reach {@link MODERATION_POLICY.strikeScoreFloor}. A category with no
+ * reported score blocks (fail closed). Pure.
+ */
+export function isModerationBlock(flag: { categories: string[]; scores?: Record<string, number> }): boolean {
+  if (flag.categories.length === 0) return true;
+  return flag.categories.some(
+    category =>
+      MODERATION_SEVERE_CATEGORIES.includes(category) ||
+      MODERATION_WELFARE_CATEGORIES.includes(category) ||
       (flag.scores?.[category] ?? 1) >= MODERATION_POLICY.strikeScoreFloor
   );
 }
