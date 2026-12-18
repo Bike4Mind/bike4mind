@@ -24,12 +24,16 @@ export const CampaignRefSchemaDefinition = {
 /**
  * What a person must do to earn the promotion. A discriminated union so new shapes (all_of,
  * any_of, sequence) are new members with their own evaluator, never a reshape of stored docs.
- * `action` names an entry in PROMOTION_ACTIONS (apps/client/server/services/gears/promotions.ts).
+ * `action` names an entry in PROMOTION_ACTIONS (apps/client/server/services/gears/promotions.ts),
+ * namespaced `<app>.<object>.<event>` (e.g. `b4m.voice.call_completed`) so actions done in other
+ * apps can join the same registry without a rename.
  */
+export const PROMOTION_ACTION_ID_PATTERN = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){2}$/;
+
 export const GearPromotionTriggerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('action'),
-    action: z.string().min(1).max(64),
+    action: z.string().max(96).regex(PROMOTION_ACTION_ID_PATTERN),
     params: z.record(z.string(), z.unknown()).default({}),
   }),
 ]);

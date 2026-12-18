@@ -49,7 +49,7 @@ function minConnectedSeconds(params: PromotionParams): number {
  * server can trust; an action without an entry cannot be promoted.
  */
 const PROMOTION_ACTIONS: Record<string, PromotionAction> = {
-  voice_call: {
+  'b4m.voice.call_completed': {
     gearKey: 'voice',
     // Both voice writers record a charged `voice` usage event (analytics rows, written by the
     // server when it bills the call). The agent path (settleVoiceHold.ts) writes one row per

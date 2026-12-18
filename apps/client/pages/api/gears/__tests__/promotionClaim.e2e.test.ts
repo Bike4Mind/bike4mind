@@ -90,7 +90,7 @@ const seedPromotion = (overrides: Record<string, unknown> = {}) =>
   GearPromotion.create({
     key: 'voice-dec18',
     campaignRef: { channel: 'email', id: JOB_ID },
-    trigger: { kind: 'action', action: 'voice_call', params: { minConnectedSeconds: 30 } },
+    trigger: { kind: 'action', action: 'b4m.voice.call_completed', params: { minConnectedSeconds: 30 } },
     reward: { kind: 'credits', amount: 250 },
     pool: { maxCredits: 250_000 },
     startsAt: new Date(Date.now() - DAY_MS),
@@ -366,6 +366,7 @@ describe('GearPromotion schema', () => {
 
   it('rejects a trigger or reward kind it does not know, and a credits reward without a pool', async () => {
     await expect(seedPromotion({ trigger: { kind: 'telepathy' } })).rejects.toThrow();
+    await expect(seedPromotion({ trigger: { kind: 'action', action: 'voice_call', params: {} } })).rejects.toThrow();
     await expect(seedPromotion({ reward: { kind: 'credits', amount: 0 } })).rejects.toThrow();
     await expect(seedPromotion({ pool: {} })).rejects.toThrow(/pool.maxCredits/);
   });
@@ -374,7 +375,7 @@ describe('GearPromotion schema', () => {
     await seedPromotion();
     await GearPromotion.collection.updateOne(
       { key: 'voice-dec18' },
-      { $set: { trigger: { kind: 'action', action: 'some_future_action', params: {} } } }
+      { $set: { trigger: { kind: 'action', action: 'paintbox.painting.created', params: {} } } }
     );
     const user = await seedReadyRecipient();
 
