@@ -23,6 +23,7 @@ export const EXPLORE_PERIOD_DAYS: Record<ExplorePeriod, number> = { day: 2, week
 export const EXPLORE_REACTION_WEIGHT = 5;
 export const EXPLORE_PAGE_MAX = 48;
 export const EXPLORE_SEARCH_MAX_LENGTH = 100;
+export const EXPLORE_TAG_MAX_LENGTH = 60;
 
 export type ExploreReactionCounts = Record<ExploreReactionType, number>;
 export type ExplorePeriodStats = { views: number; score: number } & ExploreReactionCounts;
@@ -87,7 +88,7 @@ export const ExploreQuerySchema = z.object({
   tab: ExploreTabSchema.default('trending'),
   period: ExplorePeriodSchema.default('day'),
   lens: ExploreReactionTypeSchema.optional(),
-  tag: optionalText(60),
+  tag: optionalText(EXPLORE_TAG_MAX_LENGTH),
   q: optionalText(EXPLORE_SEARCH_MAX_LENGTH),
   limit: z.coerce.number().int().min(1).max(EXPLORE_PAGE_MAX).default(24),
   skip: z.coerce.number().int().min(0).max(10_000).default(0),

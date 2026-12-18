@@ -8,6 +8,7 @@ export const TOOLSETS = {
       'Publish, read, update, share and unpublish Live Artifacts (published pages), and triage their comments.',
   },
   notebooks: { description: 'Search and read notebooks, and list and read their artifacts.' },
+  search_fetch: { description: 'search and fetch over notebooks and artifacts, in the shape ChatGPT connectors call.' },
   generate: { description: 'Generate images. Spends credits; needs the ai:generate scope.' },
   chat: { description: 'Chat with Bike4Mind AI models. Spends credits; needs the ai:chat scope.' },
   skills: {
@@ -67,6 +68,7 @@ export const DEFAULT_TOOLSETS: readonly ToolsetId[] = [
   'lakes',
   'live_artifacts',
   'notebooks',
+  'search_fetch',
   'generate',
   'chat',
   'skills',

@@ -13,6 +13,7 @@ const { db } = vi.hoisted(() => ({
     addOAuthClientOptInScopes: vi.fn(),
     mongoose: { connect: vi.fn(), disconnect: vi.fn() },
     OAuthClientModel: { findOne: vi.fn() },
+    NOT_DYNAMICALLY_REGISTERED: { registrationVerified: { $exists: false } },
   },
 }));
 vi.mock('@bike4mind/database', () => db);
@@ -130,7 +131,10 @@ describe('runSeed', () => {
       name: 'My App',
       clientId: 'b4m_my_app_0011aabb',
     });
-    expect(db.OAuthClientModel.findOne).toHaveBeenCalledWith({ name: 'My App' });
+    expect(db.OAuthClientModel.findOne).toHaveBeenCalledWith({
+      name: 'My App',
+      registrationVerified: { $exists: false },
+    });
     expect(db.mongoose.disconnect).toHaveBeenCalled();
   });
 

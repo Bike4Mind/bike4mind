@@ -46,9 +46,14 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 | `jobs` (always on) | `wait_for_job`, `stop_job`                                            | none                              |
 | `lakes`            | `list_lakes`, `search_lakes`                                          | `datalake:read`, `datalake:query` |
 | `notebooks`        | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read`                  |
+| `search_fetch`     | `search`, `fetch`                                                     | `notebooks:read`                  |
 | `skills`           | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    | `skills:write`                    |
 
-All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+All six are in the default set. `search_lakes`, `search_notebooks` with a query, and `search` spend credits.
+
+`search` and `fetch` are the two-tool shape ChatGPT connectors and deep research call: `search` answers
+`{ results: [{ id, title, url }] }` over notebooks and artifacts, `fetch` takes one of those ids and answers
+`{ id, title, text, url, metadata }`. Both return that bare JSON, not the `{ status, result }` envelope.
 
 The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolsets=` / `--toolsets`, or with `all`;
 `default` leaves them off. `whoami` lists the ones a connection has not enabled under `available_toolsets`.

@@ -92,6 +92,7 @@ describe('buildMcpServer', () => {
     expect(names.filter(n => !TOOL_NAMES.includes(n)).sort()).toMatchInlineSnapshot(`
       [
         "about_bike4mind",
+        "fetch",
         "generate_image",
         "get_artifact",
         "get_live_artifact",
@@ -109,6 +110,7 @@ describe('buildMcpServer', () => {
         "publish_live_artifact",
         "read_notebook",
         "reply_to_live_artifact_comment",
+        "search",
         "search_knowledge_base",
         "search_lakes",
         "search_notebooks",
@@ -216,7 +218,14 @@ describe('resolveSurface', () => {
     const surface = await resolveSurface({ ...STORED_LOGIN, toolsets: 'all' }, new B4mApiClient(BASE));
 
     expect(surface.readOnly).toBe(true);
-    expect([...surface.ctx.toolsets].sort()).toEqual(['about', 'account', 'jobs', 'lakes', 'notebooks']);
+    expect([...surface.ctx.toolsets].sort()).toEqual([
+      'about',
+      'account',
+      'jobs',
+      'lakes',
+      'notebooks',
+      'search_fetch',
+    ]);
     expect(surface.withheld).toEqual(expect.arrayContaining(['chat', 'generate', 'live_artifacts', 'skills']));
   });
 });
@@ -274,7 +283,7 @@ describe('buildStdioMcpServer read-only session', () => {
 describe('package tools for a key holding a scope their routes also accept', () => {
   it.each([
     ['ai:generate', ['generate_image', 'send_message']],
-    ['notebooks:write', ['list_notebooks', 'search_knowledge_base', 'search_notebooks']],
+    ['notebooks:write', ['list_notebooks', 'search', 'search_knowledge_base', 'search_notebooks']],
     ['datalake:query', ['list_lakes', 'search_lakes']],
   ])('lists the package tools for a key that holds only %s', async (scope, tools) => {
     const client = await connect(buildMcpServer(KEYED, surfaceFor([scope])));

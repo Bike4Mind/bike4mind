@@ -873,7 +873,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/explore` | GET | jwt | - | - | no | - | 0 |
+| `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
@@ -1250,6 +1250,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/register` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
 
