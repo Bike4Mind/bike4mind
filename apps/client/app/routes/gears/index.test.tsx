@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { GearStatus } from '@client/app/hooks/useGearsStatus';
+import type { GearPromotionView } from '@client/lib/gears/promotion';
 import { toast } from 'sonner';
 import { AxiosError, type AxiosResponse } from 'axios';
 
@@ -14,19 +15,22 @@ const { state, logEvent } = vi.hoisted(() => ({
     mutate: vi.fn(),
     navigate: vi.fn(),
     isMobile: false,
+    search: {} as { gear?: string },
   },
   logEvent: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => state.navigate,
+  useSearch: () => state.search,
   useRouter: () => ({ state: { location: { href: '/gears' } } }),
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
     select({ location: { pathname: '/gears' } }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: vi.fn().mockResolvedValue({}) } }));
-vi.mock('@client/app/hooks/useGearsStatus', () => ({
+vi.mock('@client/app/hooks/useGearsStatus', async importOriginal => ({
+  claimErrorCode: (await importOriginal<typeof import('@client/app/hooks/useGearsStatus')>()).claimErrorCode,
   useClaimGear: () => ({ mutate: state.mutate, isPending: false }),
 }));
 vi.mock('@client/app/hooks/useVisibleGears', () => ({
@@ -88,6 +92,7 @@ beforeEach(() => {
   state.mutate.mockReset();
   state.navigate.mockReset();
   state.isMobile = false;
+  state.search = {};
   logEvent.mockClear();
 });
 
@@ -138,7 +143,7 @@ describe('GearsPage reward markers', () => {
     renderPage();
     await userEvent.click(screen.getByTestId('gear-claim-projects'));
     expect(state.mutate).toHaveBeenCalledTimes(1);
-    expect(state.mutate.mock.calls[0][0]).toBe('projects');
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'projects', promotions: [] });
     expect(state.navigate).not.toHaveBeenCalled();
   });
 
@@ -228,7 +233,7 @@ describe('GearsPage open card', () => {
     await userEvent.click(screen.getByTestId('gear-card-mementos'));
     const header = screen.getByTestId('gear-detail-mementos');
     await userEvent.click(within(header).getByTestId('gear-claim-mementos'));
-    expect(state.mutate.mock.calls[0][0]).toBe('mementos');
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'mementos', promotions: [] });
     expect(screen.queryByTestId('gear-detail-claim-mementos')).not.toBeInTheDocument();
   });
 
@@ -238,7 +243,7 @@ describe('GearsPage open card', () => {
     await openTab(/Explore Features/);
     await userEvent.click(screen.getByTestId('gear-card-mementos'));
     await userEvent.click(screen.getByTestId('gear-detail-claim-mementos'));
-    expect(state.mutate.mock.calls[0][0]).toBe('mementos');
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'mementos', promotions: [] });
   });
 });
 
@@ -292,5 +297,175 @@ describe('GearsPage pending reward explanations', () => {
       expect(detail.queryByTestId('gear-claim-mementos')).not.toBeInTheDocument();
       expect(detail.queryByTestId('gear-detail-claim-mementos')).not.toBeInTheDocument();
     });
+  });
+});
+
+const promo = (key: string, overrides: Partial<GearPromotionView> = {}): GearPromotionView => ({
+  key,
+  credits: 250,
+  state: 'not_done',
+  endsAt: '2026-12-25T12:00:00.000Z',
+  title: null,
+  blurb: 'Finish a voice call of 30 seconds or more by Dec 25.',
+  ...overrides,
+});
+
+const refusal = (error: string) =>
+  new AxiosError('Conflict', '409', undefined, undefined, { status: 409, data: { error } } as AxiosResponse);
+
+describe('GearsPage campaign bonus landing', () => {
+  it('switches to the bonus gear tab, centres and focuses its card, and shows the banner', async () => {
+    state.search = { gear: 'dec-voice' };
+    state.gears = [...FIXTURE, gear('voice', 'skill', { promotions: [promo('dec-voice')] })];
+    renderPage();
+
+    expect(screen.getByRole('tab', { name: /Explore Features/ })).toHaveAttribute('aria-selected', 'true');
+    const card = screen.getByTestId('gear-card-voice');
+    expect(card).toHaveFocus();
+    expect(card.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+    // The detail view stays closed: the claim lives on the card.
+    expect(screen.queryByTestId('gear-detail-voice')).not.toBeInTheDocument();
+
+    const banner = screen.getByTestId('gears-promotion-banner');
+    expect(banner).toHaveTextContent('Newsletter bonus: +250 credits for voice title');
+    expect(banner).toHaveTextContent(
+      'Finish a voice call of 30 seconds or more by Dec 25, then claim it on the voice title card.'
+    );
+  });
+
+  it('does not jump back to the bonus card after the user changes tab', async () => {
+    state.search = { gear: 'dec-voice' };
+    state.gears = [...FIXTURE, gear('voice', 'skill', { promotions: [promo('dec-voice')] })];
+    renderPage();
+    await openTab(/Generators/);
+    expect(screen.getByRole('tab', { name: /Generators/ })).toHaveAttribute('aria-selected', 'true');
+    await openTab(/Explore Features/);
+    expect(screen.getByTestId('gear-card-voice')).not.toHaveFocus();
+  });
+
+  it('shows no banner and stays on the first tab when the link names no reported bonus', () => {
+    state.search = { gear: 'unknown-promo' };
+    state.gears = [...FIXTURE, gear('voice', 'skill', { promotions: [promo('dec-voice')] })];
+    renderPage();
+    expect(screen.queryByTestId('gears-promotion-banner')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Getting Started/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('still shows an eligible bonus on its card without the link', async () => {
+    state.gears = [gear('voice', 'skill', { promotions: [promo('dec-voice')] })];
+    renderPage();
+    await openTab(/Explore Features/);
+    expect(screen.queryByTestId('gears-promotion-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('gear-promotion-voice-dec-voice')).toHaveTextContent(
+      'Finish a voice call of 30 seconds or more by Dec 25.'
+    );
+  });
+
+  it.each([
+    ['ended', 'This bonus has ended.'],
+    ['exhausted', 'This bonus has been fully claimed.'],
+    ['limit_reached', "You've earned the most this newsletter offers. Thanks for trying it."],
+    [
+      'not_available',
+      "This bonus is only for the account the newsletter was sent to. The voice title gear's own reward is still yours to earn.",
+    ],
+  ] as const)('explains a %s bonus in the banner', (promotionState, body) => {
+    state.search = { gear: 'dec-voice' };
+    state.gears = [gear('voice', 'skill', { promotions: [promo('dec-voice', { state: promotionState })] })];
+    renderPage();
+    expect(screen.getByTestId('gears-promotion-banner')).toHaveTextContent(body);
+  });
+
+  it('counts a ready bonus on an already claimed gear as something to claim on its tab', () => {
+    state.gears = [gear('voice', 'skill', { claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] })];
+    renderPage();
+    expect(screen.getByTestId('gears-tab-claimable-features')).toHaveTextContent('1');
+  });
+});
+
+describe('GearsPage campaign bonus claim', () => {
+  const landOn = (gearOverrides: Partial<GearStatus>) => {
+    state.search = { gear: 'dec-voice' };
+    state.gears = [gear('voice', 'skill', gearOverrides)];
+    renderPage();
+  };
+
+  it('claims the gear and the ready bonus with one button, and announces the total', async () => {
+    landOn({ unlocked: true, claimable: true, promotions: [promo('dec-voice', { state: 'ready' })] });
+    const button = screen.getByTestId('gear-claim-voice');
+    expect(button).toHaveTextContent('Claim 500 credits');
+    await userEvent.click(button);
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'voice', promotions: ['dec-voice'] });
+
+    vi.mocked(toast.success).mockClear();
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 500, queued: false });
+    expect(toast.success).toHaveBeenCalledWith('Reward claimed - 500 credits for voice title');
+  });
+
+  it('calls a claim of the bonus alone a bonus', async () => {
+    landOn({ unlocked: true, claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] });
+    expect(screen.getByTestId('gear-claim-voice')).toHaveTextContent('Claim 250 credits');
+    await userEvent.click(screen.getByTestId('gear-claim-voice'));
+    vi.mocked(toast.success).mockClear();
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 250, queued: false });
+    expect(toast.success).toHaveBeenCalledWith('Bonus claimed - 250 credits for voice title');
+  });
+
+  it('sums the stacked bonuses on the button and reports only what was paid when a later one is refused', async () => {
+    landOn({
+      unlocked: true,
+      claimable: true,
+      promotions: [promo('dec-voice', { state: 'ready' }), promo('dec-voice-long', { state: 'ready', credits: 100 })],
+    });
+    expect(screen.getByTestId('gear-claim-voice')).toHaveTextContent('Claim 600 credits');
+    await userEvent.click(screen.getByTestId('gear-claim-voice'));
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'voice', promotions: ['dec-voice', 'dec-voice-long'] });
+
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    state.mutate.mock.calls[0][1].onSuccess({
+      creditsAwarded: 500,
+      queued: false,
+      laterRefusal: 'campaign_limit_reached',
+    });
+    expect(toast.success).toHaveBeenCalledWith('Reward claimed - 500 credits for voice title');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('tells the user a queued bonus will pay later', async () => {
+    landOn({ unlocked: true, claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] });
+    await userEvent.click(screen.getByTestId('gear-claim-voice'));
+    vi.mocked(toast.success).mockClear();
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 0, queued: true });
+    expect(toast.success).toHaveBeenCalledWith(
+      'Reward queued - 250 credits for voice title pays out as soon as the daily reward budget allows'
+    );
+  });
+
+  it.each([
+    ['promotion_ended', 'This bonus has ended.'],
+    ['pool_exhausted', 'This bonus has been fully claimed.'],
+    ['campaign_limit_reached', "You've earned the most this newsletter offers."],
+    ['not_completed', 'Finish the action first, then claim.'],
+    ['not_eligible', "This bonus isn't available for your account."],
+    ['account_blocked', "This bonus isn't available for your account."],
+    ['something_else', "Couldn't claim the reward. Try again."],
+  ])('explains a %s refusal', async (code, message) => {
+    landOn({ unlocked: true, claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] });
+    await userEvent.click(screen.getByTestId('gear-claim-voice'));
+    vi.mocked(toast.error).mockClear();
+    state.mutate.mock.calls[0][1].onError(refusal(code));
+    expect(toast.error).toHaveBeenCalledWith(message);
+  });
+
+  it('shows the bonus and its claim in the open card on a desktop when the gear itself is already claimed', async () => {
+    state.gears = [gear('voice', 'skill', { claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] })];
+    renderPage();
+    await openTab(/Explore Features/);
+    await userEvent.click(screen.getByTestId('gear-card-voice'));
+    const detail = within(screen.getByTestId('gear-detail-voice'));
+    expect(detail.getByTestId('gear-promotion-voice-dec-voice')).toBeInTheDocument();
+    await userEvent.click(detail.getByTestId('gear-detail-claim-voice'));
+    expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'voice', promotions: ['dec-voice'] });
   });
 });

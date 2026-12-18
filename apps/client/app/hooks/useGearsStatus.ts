@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { isAxiosError } from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import type { GearKey, GearKind, GearPendingReason } from '@client/lib/gears/keys';
+import type { GearPromotionView } from '@client/lib/gears/promotion';
 
 /**
  * Gears - each gear's unlock and reward state (see pages/api/gears/status.ts and server/services/gears/catalog.ts).
@@ -34,6 +36,8 @@ export interface GearStatus {
   intro: string;
   cta: string;
   ctaAction: string;
+  /** Campaign bonuses on this gear for this user, most actionable first (see lib/gears/promotion.ts). */
+  promotions?: GearPromotionView[];
 }
 
 export interface GearsStatusResponse {
@@ -41,7 +45,14 @@ export interface GearsStatusResponse {
   totalUnlocked: number;
 }
 
-export function useGearsStatus() {
+/** Every gears/status query, with or without a `?gear=` landing key: invalidate and patch by this prefix. */
+export const GEARS_STATUS_QUERY_KEY = ['gears', 'status'] as const;
+
+/**
+ * @param promotionKey The `?gear=` key a campaign link landed with. The status then reports that
+ *   promotion in any state, so it is cached apart from the plain status the sidenav reads.
+ */
+export function useGearsStatus(promotionKey?: string) {
   const queryClient = useQueryClient();
   const emailVerified = useUser(state => state.currentUser?.emailVerified);
   const previousEmailVerified = useRef(emailVerified);
@@ -49,12 +60,16 @@ export function useGearsStatus() {
     if (previousEmailVerified.current === emailVerified) return;
     previousEmailVerified.current = emailVerified;
     // Verification in another tab or by an admin arrives through the user subscription.
-    void queryClient.invalidateQueries({ queryKey: ['gears', 'status'] }, { cancelRefetch: false });
+    void queryClient.invalidateQueries({ queryKey: GEARS_STATUS_QUERY_KEY }, { cancelRefetch: false });
   }, [emailVerified, queryClient]);
 
   return useQuery<GearsStatusResponse>({
-    queryKey: ['gears', 'status'],
-    queryFn: async () => (await api.get<GearsStatusResponse>('/api/gears/status')).data,
+    queryKey: promotionKey ? [...GEARS_STATUS_QUERY_KEY, { gear: promotionKey }] : GEARS_STATUS_QUERY_KEY,
+    queryFn: async () =>
+      (promotionKey
+        ? await api.get<GearsStatusResponse>('/api/gears/status', { params: { gear: promotionKey } })
+        : await api.get<GearsStatusResponse>('/api/gears/status')
+      ).data,
     // Unlocks only move forward and creations invalidate explicitly (or are
     // picked up on the next visit) - keep the nav from refetching on every mount.
     staleTime: 5 * 60_000,
@@ -65,6 +80,8 @@ export function useGearsStatus() {
 
 export interface ClaimGearResponse {
   key: GearKey;
+  /** Set with a promotion claim (see server/services/gears/promotionClaim.ts). */
+  promotion?: string;
   /** Set only on the response that actually paid - see pages/api/gears/claim.ts. */
   creditsAwarded?: number;
   alreadyClaimed?: boolean;
@@ -72,23 +89,90 @@ export interface ClaimGearResponse {
   queued?: boolean;
 }
 
+export interface ClaimGearRequest {
+  key: GearKey;
+  /** Ready promotion bonuses on the gear, claimed one request each, in this order. */
+  promotions?: string[];
+}
+
+export interface ClaimGearOutcome {
+  /** Credits paid by every request that went through. */
+  creditsAwarded: number;
+  /** Some of the claim was queued for the reward budget rather than paid. */
+  queued: boolean;
+  /** The error code of a bonus refused after an earlier request already paid. */
+  laterRefusal?: string;
+}
+
+const postClaim = async (key: GearKey, promotion?: string) =>
+  (await api.post<ClaimGearResponse>('/api/gears/claim', promotion ? { key, promotion } : { key })).data;
+
+const errorCode = (error: unknown): string | undefined => {
+  if (!isAxiosError(error)) return undefined;
+  const data: unknown = error.response?.data;
+  return data && typeof data === 'object' && 'error' in data && typeof data.error === 'string' ? data.error : undefined;
+};
+
 /**
- * Claim one gear's reward. The card flips at once and the status is then
- * refetched to confirm; the balance itself updates through the user
- * subscription, so nothing here touches it.
+ * Claim a gear's reward and every ready bonus on it. One request per bonus, in order: the first
+ * carries the gear's own reward too (the engine pays a claimable gear with its bonus), and each
+ * is idempotent. A refusal on the first request throws; one after something was paid is reported
+ * in `laterRefusal` instead, so the caller can still announce what was paid.
+ */
+async function claimGearAndBonuses({ key, promotions = [] }: ClaimGearRequest): Promise<ClaimGearOutcome> {
+  if (promotions.length === 0) {
+    const result = await postClaim(key);
+    return { creditsAwarded: result.creditsAwarded ?? 0, queued: !!result.queued };
+  }
+  const outcome: ClaimGearOutcome = { creditsAwarded: 0, queued: false };
+  for (const [index, promotion] of promotions.entries()) {
+    try {
+      const result = await postClaim(key, promotion);
+      outcome.creditsAwarded += result.creditsAwarded ?? 0;
+      outcome.queued ||= !!result.queued;
+    } catch (error) {
+      if (index === 0) throw error;
+      outcome.laterRefusal = errorCode(error) ?? 'unknown';
+      break;
+    }
+  }
+  return outcome;
+}
+
+/** The error code a claim was refused with, e.g. `promotion_ended`, or undefined for a network failure. */
+export const claimErrorCode = errorCode;
+
+/**
+ * Claim one gear's reward, with any ready bonuses on it. The card flips at once and the status
+ * is then refetched to confirm; the balance itself updates through the user subscription, so
+ * nothing here touches it.
  */
 export function useClaimGear() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (key: GearKey) => (await api.post<ClaimGearResponse>('/api/gears/claim', { key })).data,
-    onSuccess: (_data, key) => {
-      queryClient.setQueryData<GearsStatusResponse>(
-        ['gears', 'status'],
-        prev => prev && { ...prev, gears: prev.gears.map(g => (g.key === key ? { ...g, claimable: false } : g)) }
+    mutationFn: claimGearAndBonuses,
+    onSuccess: (outcome, { key, promotions = [] }) => {
+      // A refused later bonus keeps its ready state until the refetch says otherwise.
+      const settled = new Set(outcome.laterRefusal ? promotions.slice(0, -1) : promotions);
+      queryClient.setQueriesData<GearsStatusResponse>(
+        { queryKey: GEARS_STATUS_QUERY_KEY },
+        prev =>
+          prev && {
+            ...prev,
+            gears: prev.gears.map(g =>
+              g.key === key
+                ? {
+                    ...g,
+                    claimable: false,
+                    promotions: g.promotions?.map(p => (settled.has(p.key) ? { ...p, state: 'claimed' as const } : p)),
+                  }
+                : g
+            ),
+          }
       );
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['gears', 'status'] });
+      void queryClient.invalidateQueries({ queryKey: GEARS_STATUS_QUERY_KEY });
     },
   });
 }

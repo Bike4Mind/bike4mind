@@ -79,6 +79,10 @@ describe('buildRedirectTo', () => {
     expect(buildRedirectTo('/admin', '?emergency_access=1')).toBe('/admin?emergency_access=1');
   });
 
+  it('keeps a campaign link to a Gears bonus through sign-in', () => {
+    expect(buildRedirectTo('/gears', '?gear=dec-voice')).toBe('/gears?gear=dec-voice');
+  });
+
   it('handles pathname with no search', () => {
     expect(buildRedirectTo('/quests')).toBe('/quests');
   });
