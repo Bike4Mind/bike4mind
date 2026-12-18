@@ -27,7 +27,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
-import { realPx } from '@client/app/utils/pxToRem';
+import { realPx, scaledPx } from '@client/app/utils/pxToRem';
 import { useHelpPanel, type HelpPanelTab } from '@client/app/hooks/useHelpPanel';
 import { useHelpIndex, searchEntries, getEntryBySlug } from '@client/app/hooks/useHelpIndex';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
@@ -48,6 +48,7 @@ import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import type { HelpIndexEntry } from '@bike4mind/scripts/help/types';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 
+// Design px: read through scaledPx, since the panel's width and height are screen px.
 const MIN_PANEL_WIDTH = 320;
 const MAX_PANEL_WIDTH = 1200;
 const MIN_CHAT_HEIGHT = 300;
@@ -257,7 +258,7 @@ const HelpPanel: React.FC = () => {
       if (!isResizing.current) return;
 
       const newWidth = window.innerWidth - e.clientX;
-      if (newWidth >= MIN_PANEL_WIDTH && newWidth <= MAX_PANEL_WIDTH) {
+      if (newWidth >= scaledPx(MIN_PANEL_WIDTH) && newWidth <= scaledPx(MAX_PANEL_WIDTH)) {
         setPanelWidth(newWidth);
       }
     };
@@ -297,7 +298,7 @@ const HelpPanel: React.FC = () => {
         if (!parent) return;
         const parentRect = parent.getBoundingClientRect();
         const newHeight = parentRect.bottom - ev.clientY;
-        const clamped = Math.max(MIN_CHAT_HEIGHT, Math.min(MAX_CHAT_HEIGHT, newHeight));
+        const clamped = Math.max(scaledPx(MIN_CHAT_HEIGHT), Math.min(scaledPx(MAX_CHAT_HEIGHT), newHeight));
         setChatHeight(clamped);
       };
 
@@ -541,11 +542,11 @@ const HelpPanel: React.FC = () => {
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
             e.stopPropagation();
-            setPanelWidth(Math.min(MAX_PANEL_WIDTH, panelWidth + step));
+            setPanelWidth(Math.min(scaledPx(MAX_PANEL_WIDTH), panelWidth + step));
           } else if (e.key === 'ArrowRight') {
             e.preventDefault();
             e.stopPropagation();
-            setPanelWidth(Math.max(MIN_PANEL_WIDTH, panelWidth - step));
+            setPanelWidth(Math.max(scaledPx(MIN_PANEL_WIDTH), panelWidth - step));
           }
         }}
         tabIndex={0}
@@ -553,8 +554,8 @@ const HelpPanel: React.FC = () => {
         aria-label="Resize help panel. Use left/right arrow keys when focused."
         aria-orientation="vertical"
         aria-valuenow={panelWidth}
-        aria-valuemin={MIN_PANEL_WIDTH}
-        aria-valuemax={MAX_PANEL_WIDTH}
+        aria-valuemin={Math.round(scaledPx(MIN_PANEL_WIDTH))}
+        aria-valuemax={Math.round(scaledPx(MAX_PANEL_WIDTH))}
         sx={{
           position: 'absolute',
           left: 0,

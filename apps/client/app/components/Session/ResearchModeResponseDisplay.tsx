@@ -37,6 +37,7 @@ import { toast } from 'sonner';
 import type { ResearchModeConfiguration } from '../../types/ResearchMode';
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { ComparisonTurnActions } from './PromptReplies';
+import { scaledPx } from '@client/app/utils/pxToRem';
 import ResearchCompareModal, { type CompareLayout } from './ResearchCompareModal';
 import ResearchResultCard, {
   ResultName,
@@ -107,7 +108,7 @@ function usePaneLayout(anchorRef: React.RefObject<HTMLDivElement | null>, widen:
       const column = anchor.getBoundingClientRect();
       let next: PaneLayout = { width: column.width, offset: 0, widened: false };
       if (pane) {
-        const target = Math.floor(Math.min(pane.clientWidth - 2 * PANE_GUTTER_PX, maxWidth));
+        const target = Math.floor(Math.min(pane.clientWidth - 2 * scaledPx(PANE_GUTTER_PX), maxWidth));
         if (target > column.width) {
           const paneLeft = pane.getBoundingClientRect().left + pane.clientLeft;
           const left = paneLeft + (pane.clientWidth - target) / 2;
@@ -199,9 +200,10 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
   const pane = usePaneLayout(
     anchorRef,
     viewMode === 'grid' && count > 1,
-    count * MAX_GRID_COLUMN_PX + (count - 1) * GRID_GAP_PX
+    scaledPx(count * MAX_GRID_COLUMN_PX + (count - 1) * GRID_GAP_PX)
   );
-  const columns = gridColumnCount(count, pane.width);
+  // gridColumnCount works in design px, and the columns grow with the text size.
+  const columns = gridColumnCount(count, pane.width / scaledPx(1));
   const loadingConfigId = pending && pending.questId === quest.id ? pending.configId : undefined;
   const selectedEntry = entries.find(entry => entry.configId === selectedConfigId);
 

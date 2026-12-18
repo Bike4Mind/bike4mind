@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
+import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
 
 /** Categorical colors for slices and bars whose categories carry no meaning of their own. */
 export const CATEGORY_COLORS = ['#e8c1a0', '#f47560', '#f1e15b', '#e8a838', '#61cdbb', '#97e3d5'] as const;
@@ -28,6 +29,8 @@ export interface ChartStyle {
   gridDash?: string;
   surface: string;
   cursorStroke: string;
+  /** A design px size (an axis width, a label offset) in screen px at the current text size. */
+  px: (designPx: number) => number;
 }
 
 /** Axis, grid and label styles for the Joy-themed recharts charts. Admin charts pass `adminChartStyle` instead. */
@@ -36,13 +39,16 @@ export function useChartStyle({
   fontSize = 11,
 }: { tickColor?: 'primary' | 'tertiary'; fontSize?: number } = {}): ChartStyle {
   const theme = useTheme();
+  const scale = useRootFontScale();
+  const px = (designPx: number) => Math.round(designPx * scale);
   return {
-    tick: { fill: theme.palette.text[tickColor], fontSize },
+    tick: { fill: theme.palette.text[tickColor], fontSize: px(fontSize) },
     tickLine: { stroke: '#777777' },
-    axisLabel: { fill: theme.palette.text.primary, fontSize },
+    axisLabel: { fill: theme.palette.text.primary, fontSize: px(fontSize) },
     gridStroke: theme.palette.divider,
     surface: theme.palette.background.surface,
     cursorStroke: theme.palette.text.tertiary,
+    px,
   };
 }
 
