@@ -253,6 +253,17 @@ export const EMAIL_MIRROR_TIMEOUT_MS = 5_000;
  * it can never break email delivery.
  */
 export async function postEmailMirrorToSlack(payload: EmailMirrorPayload): Promise<void> {
+  await postToEmailAuditChannel(buildEmailMirrorMessage(payload), 'Error mirroring outbound email to Slack:');
+}
+
+/**
+ * Posts one message to the email-audit channel (`SlackEmailAuditWebhookUrl`). Best-effort: unconfigured
+ * is silent and a failure is logged and swallowed, so it can never break a send.
+ */
+export async function postToEmailAuditChannel(
+  text: string,
+  errorPrefix = 'Error posting to the email-audit Slack channel:'
+): Promise<void> {
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
     const slackWebhookUrl = getSettingsValue('SlackEmailAuditWebhookUrl', settings);
@@ -260,20 +271,20 @@ export async function postEmailMirrorToSlack(payload: EmailMirrorPayload): Promi
     // Unconfigured is the expected default - stay silent (debug only) so we don't
     // spam error logs on every email when the mirror channel isn't set up yet.
     if (!slackWebhookUrl) {
-      Logger.debug('[email-mirror] SlackEmailAuditWebhookUrl not configured — skipping mirror');
+      Logger.debug('[email-mirror] SlackEmailAuditWebhookUrl not configured - skipping post');
       return;
     }
 
     const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
-      { text: buildEmailMirrorMessage(payload) },
+      { text },
       // Bounded because MailService.sendEmail awaits this inside a request that has already done
       // its real work; a hung webhook must not push the route past the Lambda timeout.
       { headers: { 'Content-Type': 'application/json' }, timeout: EMAIL_MIRROR_TIMEOUT_MS }
     );
   } catch (error) {
-    Logger.error('Error mirroring outbound email to Slack:', error);
+    Logger.error(errorPrefix, error);
   }
 }
 

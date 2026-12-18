@@ -157,6 +157,22 @@ describe('Direct main half', () => {
     expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' });
   });
 
+  it('saves the chosen voice on start and returns it in the state', async () => {
+    const saveVoice = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readVoice: async () => 'bf_emma',
+      saveVoice,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ voice: 'bf_emma' });
+    await direct.start({ id: ID, brief: 'x', voice: 'am_adam' });
+    expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
+  });
+
   it('saves every step on the cloud and warns when the local check fails', async () => {
     const saveModes = vi.fn(async () => undefined);
     const warn = vi.fn();

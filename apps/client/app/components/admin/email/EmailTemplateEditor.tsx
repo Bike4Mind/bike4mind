@@ -35,18 +35,13 @@ import {
   useCreateEmailTemplate,
   useUpdateEmailTemplate,
 } from '@client/app/hooks/data/emailMarketing';
-import { EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
-const CATEGORY_OPTIONS = [
-  { value: EmailCategory.MARKETING, label: 'Marketing' },
-  { value: EmailCategory.PRODUCT_UPDATE, label: 'Product Update' },
-  { value: EmailCategory.NEWSLETTER, label: 'Newsletter' },
-  { value: EmailCategory.ANNOUNCEMENT, label: 'Announcement' },
-  { value: EmailCategory.TRANSACTIONAL, label: 'Transactional' },
-];
+// The same names the recipient sees on the unsubscribe page.
+const CATEGORY_OPTIONS = Object.values(EmailCategory).map(value => ({ value, label: EMAIL_CATEGORY_LABELS[value] }));
 
 const AVAILABLE_VARIABLES = [
   { variable: '{{userName}}', description: 'Recipient full name' },

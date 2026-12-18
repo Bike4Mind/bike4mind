@@ -1535,6 +1535,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };
@@ -3444,6 +3446,7 @@ export function ChatShell({
                     ? { onClick: () => void addFolder(), disabled: opening || openFailed }
                     : null
                 }
+                dictation={{ signedIn: auth?.status === 'signed-in' && !auth.reauthRequired }}
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}
