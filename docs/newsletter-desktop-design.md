@@ -1,0 +1,299 @@
+# Newsletter Composer in Bike4Mind Desktop - Design
+
+Status: proposed. No product code in this document's PR.
+
+## Goal
+
+An admin composes the weekly product newsletter from Bike4Mind Desktop with the model of their
+choice, sees exactly what will be sent, sends a test to internal staff, and hands the campaign to
+the admin console, where a person makes the real send. The web chat gets the same tools without
+local file or shell access.
+
+Hard rules this design keeps:
+
+- An AI or agent may draft, preview and send tests to internal staff only. The real send to an
+  audience is always a person clicking Send in the admin console, with the typed recipient count.
+- Nothing in the flow lists or exports recipient addresses.
+- What Desktop previews, what the web chat previews and what the admin console previews come out
+  of the same server-side render.
+
+## Where things stand
+
+Merged on `main`:
+
+- Audiences: internal staff and active users (#10689, #10698), send safeguards and typed-count
+  confirmation (`assertCampaignSendAllowed`, `packages/server-utils/src/email/campaignSendSafeguards.ts`).
+- Plain-text part, one-click unsubscribe, sender per campaign (#10690).
+- Audience-free test send and one Slack summary per run (#10706).
+
+In flight, and assumed by this design:
+
+- #10708: admin permissions `email:manage` / `email:send`, the confined `email-campaigns:write` key
+  scope, and an explicit sender actor (`CampaignSendActor = 'session' | 'apiKey' | 'mcp' | 'chat'`).
+  Any non-session actor may only send to internal staff (`internal_only_for_agents`).
+- #10711: one shared campaign render (`packages/server-utils/src/email/renderCampaign.ts`) for the
+  preview and the worker, a template `preheader`, job variables and a computed offer end.
+- #10716: `POST /api/admin/email/assets` (png/jpeg/gif/webp, 1 MiB, magic bytes, permanent CDN URL)
+  and `POST /api/admin/email/image-preflight`.
+- #10709: bounce and complaint suppression. #10734: admin preview CSP fix.
+- Separately designed: weekly send slot, re-subscribe, and gear promotions (a draft-only promotion
+  record on top of the existing gears catalog).
+
+Today the issue is written as JSON by a model following a newsletter skill, rendered to email HTML
+by scripts in a private tooling repository, and pasted into the admin Email tab by a person.
+
+## What Desktop already gives us
+
+Read from `apps/desktop/src` (`D/` below):
+
+- **Auth.** OAuth device flow; the user's own JWT is sent as `Authorization: Bearer`
+  (`b4m-core/client-auth/src/AuthenticatedApiClient.ts`), tokens in an OS-keychain-encrypted vault
+  (`D/main/auth/tokenVault.ts`). No API key. Every request carries `X-B4M-Client: b4m-desktop/<version>`
+  (`D/main/auth/AuthService.ts`), which the server already reads (`resolveClientSurface`,
+  `b4m-core/common/src/types/analytics.ts`). The model never sees the token: tools run in the main
+  process.
+- **Consequence.** Under #10708, `campaignSenderOf(req)` classifies a Desktop call as `session`, the
+  same as a person clicking in the admin console. A Desktop tool calling the send route would pass
+  the human-only gate. This design closes that (see Actor model).
+- **Tools.** Desktop runs its own agent loop (`D/main/chat/ChatService.ts`) with a local registry
+  (`D/main/chat/tools/registry.ts`): file read/write, grep, glob, shell (through which `gh` runs),
+  media, productions and more. It is an MCP client for servers the user configures, but it does not
+  call the hosted `/api/mcp`. Write, shell and cost-bearing tools go through `ApprovalGate`
+  (`D/main/chat/tools/ApprovalGate.ts`, `permissions/decideCall.ts`); reads are ungated.
+- **Skills.** `D/main/chat/skills/SkillCatalog.ts` loads project and global skill folders and
+  server-synced account skills from `/api/skills` (`accountSkills.ts`), cached per account. No skill
+  ships inside the app bundle today.
+- **HTML preview.** `D/renderer/src/chat/HtmlArtifactFrame.tsx` renders HTML in an iframe with
+  `sandbox="allow-scripts"` from the `b4m-artifact://` protocol under a `default-src 'none'` CSP.
+- **Drafting precedent.** #10138 (open, behind a flag) keeps marketing drafts as server-side Studio
+  compositions with a Needs review state, and keeps a local JSON file when a save fails.
+- **Admin gating.** None client-side; `DesktopUser` has no role. Admin rights apply only on the
+  server through the user's JWT.
+
+The hosted MCP server (`b4m-core/mcp-server`) defines each tool once (`defineTool`, `src/tool.ts`)
+over an `ApiTransport` seam (`src/transport/types.ts`): `stdio.ts` calls the HTTP API with a key, the
+hosted route dispatches in-process (`apps/client/server/mcp/hosted/inProcessTransport.ts`). There is
+no admin toolset today, and `MCP_ROUTE_SCOPES` (`apps/client/pages/api/mcp/index.ts`) excludes
+`admin:*`.
+
+## Decisions
+
+### 1. The renderer becomes a shared server-side service
+
+Recommendation: port the private renderer to TypeScript in this repository and call it from every
+surface through one route. Desktop, web chat and admin then render byte for byte the same email,
+and the issue format is validated once.
+
+What moves:
+
+| From the private tooling | To | Notes |
+| --- | --- | --- |
+| Issue shape (README, hand-written checks) | `b4m-core/common/src/schemas/newsletterIssue.ts` | Zod `NewsletterIssueSchema`; required: layout, subject, title, CTA label and URL, footer entity. Errors vs warnings kept as `problems[]` with a severity. |
+| `render.mjs` (pure string building, no npm deps) | `packages/server-utils/src/email/newsletter/renderNewsletterIssue.ts` (+ `layouts/`, `markdown.ts`, `utm.ts`) | `renderNewsletterIssue(issue, options) -> { subject, preheader, html, text, problems }`. Pure; no file system. |
+| `logos.mjs` | `.../newsletter/logos.ts` | Logo keys resolve to uploaded asset URLs, not repo paths. |
+| `export-campaign.mjs` checks | `.../newsletter/campaignReadiness.ts` | Unfilled `[LABEL: ...]` slots, unknown tokens, relative links or images, missing unsubscribe token, empty subject, size over ~100 KB. Token mapping to the campaign variables (`unsubscribeUrl`, `userFirstName`) happens in the renderer, so no post-processing step remains. |
+| Image size sniffing (`build.mjs`) | the assets route from #10716 | The upload returns `{ url, width, height }`; the issue carries the dimensions. |
+| Themes | `.../newsletter/themes.ts` | The Bike4Mind theme ships. Other product themes are data in the same registry; whether they live in this public repo is an owner call. |
+
+What does not move: the issue JSONs, source digests, editorial brief and owner questions, the
+gallery, the direct-SES send script and anything with recipient lists. They stay private or are
+retired. The private scripts then call the shared route (or are deleted) so there is one renderer.
+
+Layering with #10711: `renderNewsletterIssue` produces the template (subject, preheader, HTML, text
+with `{{unsubscribeUrl}}` and friends). `renderCampaign` then does the per-recipient substitution,
+tracking and unsubscribe links at preview and send time. Offer end stays a computed job variable
+(`offerEndsAt`), never a literal filled at export time.
+
+Images: the issue may only reference absolute `https` URLs on the email-assets CDN prefix. Relative
+paths are a render error, and the image preflight from #10716 runs before a draft is saved.
+
+### 2. Actor model: every agent call is internal-only, Desktop included
+
+`campaignSenderOf(req)` from #10708 grows to derive the actor from the request, not from the tool's
+good behaviour:
+
+| Request | Actor | Source of truth |
+| --- | --- | --- |
+| API key | `apiKey` | `req.apiKeyInfo` (as today) |
+| Hosted MCP in-process dispatch | `mcp` | `markInProcessDispatch(req)` / `b4m-mcp/` user agent |
+| Web chat tool dispatch | `chat` | set by the chat tool adapter, never by the client |
+| `X-B4M-Client: b4m-desktop/*` | `desktop` (new) | the client header, already parsed by `resolveClientSurface` |
+| Anything else | `session` | a person in the web admin console |
+
+`desktop` is treated like the other agent actors: internal-only sends, masked audience samples,
+redacted attempts (`campaignRedaction.ts`), and `assertMayChangeLiveCampaignContent` refuses it.
+Desktop has no human Send button by design, so this costs nothing, and it means a Desktop tool can
+never reach a broad send even if a model asks for one. Dropping the header only makes the request
+look like the admin console, which needs the same person's own rights; the rule protects against
+agents, not against an admin.
+
+Two in-flight gaps this design closes in the same PR:
+
+- `MCP_ROUTE_SCOPES` admits `email-campaigns:write` through an explicit family rule (the scope stays
+  confined: a key holding it holds nothing else).
+- The #10716 assets route is `jwtOnly`. It accepts the confined scope too, so the hosted MCP tool can
+  upload images. Desktop and web chat already use a JWT or in-process dispatch.
+
+### 3. One toolset, three adapters
+
+The tools are defined once as an `email` toolset in `b4m-core/mcp-server/src/toolsets/email/`
+(opt-in, not in `DEFAULT_TOOLSETS`), each over a new `OPERATIONS` entry. Adapters:
+
+- **Hosted MCP**: as every other toolset, gated by `email-campaigns:write`.
+- **Desktop**: registers the same tool definitions in its registry with an `ApiTransport` built on its
+  `AuthenticatedApiClient` (so `X-B4M-Client` is sent and the actor is `desktop`).
+- **Web chat**: the admin-assistant tool registry (`apps/client/server/adminAssistant/`) wraps the same
+  definitions with the in-process transport and the `chat` actor.
+
+| Tool | What it does | Route | Admin permission | Desktop approval |
+| --- | --- | --- | --- | --- |
+| `newsletter_render` | Issue JSON in; subject, preheader, HTML, text and `problems[]` out. No write. | `POST /api/admin/email/newsletter/render` (new) | read (`EMAIL_CAMPAIGNS_READ`) | none |
+| `newsletter_save_draft` | Render, run the image preflight, upsert the template (keyed by issue id) and create or update a draft campaign with a named audience segment. Refuses a campaign that is not a draft. | `POST /api/admin/email/newsletter/draft` (new) | manage (`EMAIL_CAMPAIGNS_MANAGE`) | yes |
+| `campaign_preview` | Exact render for the caller or a sample recipient, through `renderCampaign`. | `GET jobs/:id/preview-for-user` | read | none |
+| `campaign_audience_count` | Count only for the campaign's audience; no addresses. | `POST jobs/preview-recipients` (counts and masked samples) | manage | none |
+| `campaign_test_send` | Audience-free test to the caller or listed staff addresses. | `POST jobs/:id/test-send` | manage; internal-only by actor | yes |
+| `campaign_list`, `campaign_get` | Status, counts, admin URL. Redacted for agents. | `GET jobs`, `GET jobs/:id`, `summary` | read | none |
+| `email_upload_image` | Upload a local or generated image; returns URL and size. Permanent. | `POST /api/admin/email/assets` (#10716) | manage | yes |
+| `gear_promotion_draft` | Create a draft gear promotion linked to the campaign. Drafts only; activation is a person in admin. | the gear promotions admin route | the gears admin permission | yes |
+| `campaign_handoff` | Return the admin console URL for the campaign's send step. No server call beyond a read. | `GET jobs/:id` | read | none |
+
+There is no send, start or schedule tool on any surface. Every tool description states that and
+names the hand-off.
+
+Visibility: the tools are only offered to a user who holds `email:manage` (or full admin). Desktop
+learns this from one call at sign-in and on account switch (the existing `/api/v1/me` response gains
+the caller's admin permissions, or a small `GET /api/admin/email/capabilities`); a 403 hides the
+toolset rather than failing a turn.
+
+### 4. How the skill and design language ship
+
+The current skill and design-language document carry private material (audience sizes, the postal
+address, cross-entity rules, internal notes). They cannot ship in the public app bundle.
+
+Recommendation: publish them as an **account skill shared with the Bike4Mind organization**
+through `/api/skills`, which Desktop already syncs per account (`accountSkills.ts`) and the web chat
+can read. The private tooling repository keeps the source and publishes updates. The skill is
+`/newsletter`, and its references (design language, the issue JSON example) travel with it; if
+account skills cannot carry reference files, the design language becomes a second skill the first one
+loads by name.
+
+What the skill keeps: gathering sources, choosing the pieces, the fact-check and avoid-list rules,
+the takes. What it loses: rendering, exporting and sending steps (now tools), and private facts that
+belong in data (the postal address and footer entity move to the campaign sender settings, so the
+renderer fills them and no prompt carries them).
+
+The tool descriptions carry the non-negotiable rules (schema, internal-only tests, no send), so a
+model without the skill still cannot do the wrong thing.
+
+### 5. End-to-end flow in Desktop
+
+The flow is chat-first: no new Desktop window. One new UI piece, the newsletter card, shows the
+preview and the campaign state in the transcript.
+
+**Step 1. Start.** The admin opens Desktop in a folder with the product repositories and types
+`/newsletter`. The model reads merged PRs, release notes and local notes with ungated read tools and
+`gh` through the shell (gated as today).
+
+```
+You:  /newsletter  this week, lead with voice mode
+B4M:  Gathered 14 merged PRs and 2 release notes since Dec 11.
+      Lead: Voice mode (3 PRs, CONFIRMED). Cross-promos: 2. News: 2.
+      Writing newsletters/2026-12-18/issue.json ...
+      [Approval] Write newsletters/2026-12-18/issue.json   [Allow] [Deny]
+```
+
+**Step 2. Render and preview.** The model calls `newsletter_render`; the card shows the exact HTML
+in the sandboxed artifact frame, the subject and preheader, and the problems.
+
+```
++-- Newsletter: "Talk to Bike4Mind" ----------------------------+
+| Subject   Talk to Bike4Mind, hands free                       |
+| Preheader Voice mode is here, plus two fixes you asked for    |
+| [ Email | Plain text ]              Desktop width  v          |
+| +---------------------------------------------------------+   |
+| |  (rendered email, sandboxed)                            |   |
+| +---------------------------------------------------------+   |
+| ! 2 problems: [LABEL: hero alt] unfilled; image not hosted     |
+| Not saved yet                                                  |
++----------------------------------------------------------------+
+```
+
+**Step 3. Images.** Local or generated images are uploaded with `email_upload_image` (approval card
+names the file and says the upload is permanent). The issue JSON gets the CDN URL and size.
+
+**Step 4. Save the draft.** `newsletter_save_draft` (approval card) creates or updates the template
+and a draft campaign for the chosen audience. The card switches to the saved state.
+
+```
+| Draft saved   Campaign "Weekly 2026-12-18"   Audience Active users (about N) |
+| Rendered by the server, matches what admin will send.                         |
+| [Send me a test]   [Open in admin to send]                                    |
+```
+
+**Step 5. Test.** "Send me a test" (or the model calling `campaign_test_send`, approval card) sends
+to the admin's own address or listed staff addresses. A non-staff address is refused by the server
+with `internal_only_for_agents`, and the card says why.
+
+```
+| Test sent to you at 10:42. Check your inbox, then open in admin to send.      |
+```
+
+**Step 6. Optional gear promotion.** `gear_promotion_draft` attaches a draft promotion; the card
+shows "Gear promotion: draft, activate in admin".
+
+**Step 7. Hand off.** "Open in admin to send" opens the campaign's send step in the browser. There
+the person previews, sees the count and types it to send. Desktop shows the campaign status on the
+card when it is reopened (`campaign_get`).
+
+```
+| Sent by a person in admin: N delivered, M bounced        [Open in admin]      |
+```
+
+If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lost.
+
+### 6. What the web chat gets
+
+- The same tools through the admin-assistant surface, offered only to admins with `email:manage`.
+- The same skill from `/api/skills`.
+- No local reads, file writes or shell: sources come from the chat itself, attached files, the
+  data lake and the web tools available to that surface. Note: the admin-assistant gate denies other
+  built-in tools today, so a composing turn there is narrower than a normal chat. The first version
+  accepts that; widening it is a later decision.
+- Preview: the tool result renders as an HTML artifact in the chat, plus a link to the admin preview.
+  The same hand-off link to admin for the real send.
+
+## Build plan
+
+| # | PR | Depends on |
+| --- | --- | --- |
+| 1 | Shared newsletter renderer: Zod issue schema, `renderNewsletterIssue`, readiness checks, ported tests with a sanitized sample issue, `POST /api/admin/email/newsletter/render` | #10711 |
+| 2 | Agent actors: `desktop`, `mcp` and `chat` derived in `campaignSenderOf`; the MCP route admits the confined scope; the assets route accepts it | #10708, #10716 |
+| 3 | Save draft route: render, image preflight, template upsert by issue id, draft campaign with a named audience | 1 |
+| 4 | `email` MCP toolset: render, save draft, preview, audience count, test send, list and get, upload image, hand-off | 2, 3 |
+| 5 | Desktop: register the email toolset over the authenticated client, permission-based visibility, approval rules | 4 |
+| 6 | Desktop: newsletter card (preview, problems, saved state, test, hand-off) | 5 |
+| 7 | Web chat: email tools on the admin-assistant surface, HTML artifact preview | 4 |
+| 8 | Gear promotion draft tool | 4, gear promotions |
+| 9 | Private tooling: retire the local renderer and export, publish the skill and design language as an organization skill | 1 |
+
+## Testing
+
+- Renderer: the ported unit tests, plus a golden test that the sanitized sample issue renders the
+  same HTML as the private script did (normalised whitespace), and a parity test that
+  `renderNewsletterIssue` then `renderCampaign` equals the worker output for one recipient.
+- Actors: route tests that a request with `X-B4M-Client: b4m-desktop/*`, an in-process MCP dispatch
+  and a chat dispatch each get `internal_only_for_agents` on a non-internal send, and that the admin
+  console still can send. `campaignSendGate.repo.test.ts` keeps covering every queue producer.
+- MCP: `mcpOperationScopeGate.test.ts` runs every new operation through its real middleware.
+- Desktop: tool registration and approval tests per `apps/desktop` conventions; card tests with
+  `data-testid`; a preview-stage walkthrough for evidence.
+- Never assert or log recipient addresses in any test fixture beyond staff test addresses.
+
+## Open questions
+
+1. Treat every `b4m-desktop` request on the admin email routes as an agent (internal-only)?
+   Recommended: yes, with the hand-off as the only path to a real send.
+2. Ship the skill as an organization account skill rather than bundled? Recommended: yes; the
+   content is private.
+3. Other product themes in the public renderer? Recommended: ship the Bike4Mind theme only, and add
+   others when they send from this platform.
