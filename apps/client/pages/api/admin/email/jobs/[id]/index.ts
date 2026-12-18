@@ -1,4 +1,4 @@
-import { emailJobRepository } from '@bike4mind/database';
+import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
   EmailJobOverallStatus,
@@ -23,6 +23,11 @@ import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-uti
 // The recipient filter is the shared EmailRecipientFilterSchema, which also checks the addresses.
 const updateBodySchema = z.object({
   name: z.string().optional(),
+  templateId: z
+    .string()
+    .regex(/^[a-f0-9]{24}$/i)
+    .optional(),
+  // '' clears the override, so the template's own subject is sent.
   subject: z.string().optional(),
   variables: emailJobVariablesSchema.optional(),
   computedVariables: emailComputedVariablesSchema.optional(),
@@ -70,7 +75,7 @@ const handler = adminApi({
     if (!parsedBody.success) {
       throw new BadRequestError('Invalid request body');
     }
-    const { name, subject, variables, computedVariables, recipientFilter, isTestMode, testEmailAddresses } =
+    const { name, templateId, subject, variables, computedVariables, recipientFilter, isTestMode, testEmailAddresses } =
       parsedBody.data;
     // A partial update is checked against the stored half it leaves in place.
     const conflicts = findEmailVariableKeyConflicts(
@@ -81,19 +86,27 @@ const handler = adminApi({
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
     }
 
+    const changesTemplate = templateId !== undefined && templateId !== existing.templateId;
+    // The template's category decides who may receive it, so a new template changes the send target too.
     const changesSendTarget =
-      recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
+      changesTemplate || recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
     if (changesSendTarget && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       throw new BadRequestError(
         existing.status === EmailJobStatus.SCHEDULED
-          ? 'Cancel the schedule to change the audience or test mode of a scheduled campaign'
-          : 'Cannot change the audience or test mode while the campaign is being queued'
+          ? 'Cancel the schedule to change the template, audience or test mode of a scheduled campaign'
+          : 'Cannot change the template, audience or test mode while the campaign is being queued'
       );
+    }
+
+    const template = changesTemplate ? await emailTemplateRepository.findById(templateId) : null;
+    if (changesTemplate && !template) {
+      throw new NotFoundError('Template not found');
     }
 
     const updated = await emailJobRepository.update({
       id,
       ...(name !== undefined && { name }),
+      ...(template && { templateId: template.id, category: template.category }),
       ...(subject !== undefined && { subject }),
       ...(variables !== undefined && { variables }),
       ...(computedVariables !== undefined && { computedVariables }),

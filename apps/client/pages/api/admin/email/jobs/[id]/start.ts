@@ -39,7 +39,7 @@ const handler = adminApi({
 
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   const job = await withTransaction(async () => {
-    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId });
+    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId, startedAt: new Date() });
     if (!claimed) return null;
 
     await recordAdminActionFromRequest(req, {

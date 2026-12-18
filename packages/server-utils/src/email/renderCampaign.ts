@@ -81,7 +81,7 @@ export function buildCampaignVariables(params: {
 
 /**
  * Substitutes variables into the subject, HTML and text, with no tracking. {{unsubscribeUrl}} and
- * {{preferencesUrl}} go in last, so a job variable of either name still wins.
+ * {{preferencesUrl}} go in first, so a variable of either name (or a value containing one) cannot replace them.
  */
 export function personalizeCampaignContent(params: {
   template: CampaignTemplate;
@@ -94,13 +94,13 @@ export function personalizeCampaignContent(params: {
   // Function replacers, not string replacements: a string replacement expands `$&`, `$1`, etc. in the
   // value, splicing raw template text into the output (and, in HTML, past escapeHtml).
   const substitute = (source: string, encode: (value: string) => string) => {
-    let out = source;
+    const encodedUrl = encode(unsubscribeUrl);
+    let out = source.replace(/{{unsubscribeUrl}}|{{preferencesUrl}}/g, () => encodedUrl);
     for (const [key, value] of Object.entries(variables)) {
       const encoded = encode(value);
       out = out.replace(new RegExp(`{{${escapeRegex(key)}}}`, 'g'), () => encoded);
     }
-    const encodedUrl = encode(unsubscribeUrl);
-    return out.replace(/{{unsubscribeUrl}}|{{preferencesUrl}}/g, () => encodedUrl);
+    return out;
   };
   const asIs = (value: string) => value;
 
@@ -112,10 +112,11 @@ export function personalizeCampaignContent(params: {
 
   if (!template.preheader?.trim()) return { subject, preheader: '', html: body, text: bodyText };
 
-  const preheaderDiv = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${substitute(template.preheader.trim(), escapeHtml)}</div>`;
+  // The preheader is plain text, so the author's own text is escaped too, not just the variable values.
+  const preheader = substitute(template.preheader.trim(), asIs);
+  const preheaderDiv = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${escapeHtml(preheader)}</div>`;
   const bodyTag = /<body[^>]*>/i;
   const html = bodyTag.test(body) ? body.replace(bodyTag, tag => tag + preheaderDiv) : preheaderDiv + body;
-  const preheader = substitute(template.preheader.trim(), asIs);
   const text = `${preheader}\n\n${bodyText}`;
 
   return { subject, preheader, html, text };
@@ -176,7 +177,7 @@ export async function renderCampaignForRecipient(params: {
   trackingToken: string;
   baseUrl: string;
   now?: Date;
-  /** The send's claim time (job.lastSentAt); the preview leaves it unset to show a send starting now. */
+  /** The send's claim time (job.startedAt, set by every send, start and scheduler claim); the preview leaves it unset. */
   sendStartedAt?: Date | null;
 }): Promise<RenderedCampaign> {
   const { job, template, email, trackingToken, baseUrl } = params;

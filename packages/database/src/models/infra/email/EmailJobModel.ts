@@ -231,7 +231,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOneAndUpdate(
       { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
-      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
+      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler', startedAt: new Date() } },
       { returnDocument: 'after', runValidators: true }
     );
     return doc ? doc.toJSON() : null;

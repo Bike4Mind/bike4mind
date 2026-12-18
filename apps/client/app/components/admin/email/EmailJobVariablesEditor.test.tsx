@@ -85,8 +85,31 @@ describe('job variable helpers', () => {
       computedVariables: [{ key: 'ends', kind: 'offerEndsAt' as const, offsetHours: 48 }],
     };
     const value = jobVariablesFromJob(job);
-    expect(value).toEqual({ rows: [{ key: 'promoCode', value: 'SAVE10' }], offerEnds: { key: 'ends', hours: '48' } });
+    expect(value).toEqual({
+      rows: [{ key: 'promoCode', value: 'SAVE10' }],
+      offerEnds: { key: 'ends', hours: '48' },
+      otherComputed: [],
+    });
     expect(jobVariablesToPayload({ ...value, rows: [...value.rows, { key: '', value: '' }] })).toEqual(job);
     expect(jobVariablesToPayload({ rows: [], offerEnds: null })).toEqual({ variables: {}, computedVariables: [] });
+  });
+
+  it('saves back the computed rules past the one it shows', () => {
+    const computedVariables = [
+      { key: 'ends', kind: 'offerEndsAt' as const, offsetHours: 48 },
+      { key: 'lastCall', kind: 'offerEndsAt' as const, offsetHours: 72 },
+    ];
+    const value = jobVariablesFromJob({ variables: {}, computedVariables });
+    expect(value.offerEnds).toEqual({ key: 'ends', hours: '48' });
+    expect(jobVariablesToPayload(value).computedVariables).toEqual(computedVariables);
+    expect(jobVariablesErrors({ ...value, rows: [{ key: 'lastCall', value: 'x' }] }).rows).toEqual([
+      'Key is already used',
+    ]);
+  });
+
+  it.each(['userName', 'unsubscribeUrl', 'preferencesUrl', 'date'])('rejects the reserved key %j', key => {
+    const errors = jobVariablesErrors({ rows: [{ key, value: 'x' }], offerEnds: { key, hours: '1' } });
+    expect(errors.rows).toEqual(['This name is filled in for each recipient']);
+    expect(errors.offerKey).toBe('This name is filled in for each recipient');
   });
 });

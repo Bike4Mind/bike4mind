@@ -324,7 +324,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           id: jobId,
           name: formData.name,
           templateId: formData.templateId,
-          subject: formData.subject || undefined,
+          subject: formData.subject,
           ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
@@ -382,7 +382,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           id: jobId,
           name: formData.name,
           templateId: formData.templateId,
-          subject: formData.subject || undefined,
+          subject: formData.subject,
           ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
@@ -730,6 +730,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     }}
                     placeholder="Leave blank to use template subject"
                     disabled={!canEdit}
+                    slotProps={{ input: { 'data-testid': 'email-job-subject-input' } }}
                   />
                 </FormControl>
 

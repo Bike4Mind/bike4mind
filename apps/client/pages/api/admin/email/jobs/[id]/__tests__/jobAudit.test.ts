@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   cancelPendingAttempts: vi.fn(),
   sendToQueue: vi.fn(),
   reconcile: vi.fn(),
+  findTemplate: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -41,6 +42,7 @@ vi.mock('@bike4mind/database', () => ({
     claimForStart: h.claimForStart,
   },
   emailSendAttemptRepository: { cancelPendingAttempts: h.cancelPendingAttempts },
+  emailTemplateRepository: { findById: h.findTemplate },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
@@ -112,7 +114,7 @@ describe('POST /api/admin/email/jobs/:id/start', () => {
       target: { kind: 'settings', id: 'job-1', displayName: 'Launch' },
     });
     expect(h.audit.mock.calls[0][1].details).not.toHaveProperty('subject');
-    expect(h.claimForStart).toHaveBeenCalledWith('job-1', { startedBy: 'admin-1' });
+    expect(h.claimForStart).toHaveBeenCalledWith('job-1', { startedBy: 'admin-1', startedAt: expect.any(Date) });
     expect(h.claimForStart.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
     expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.sendToQueue.mock.invocationCallOrder[0]);
   });
@@ -164,6 +166,9 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       details: { userIdCount: 2, testMode: false },
     });
     expect(h.audit.mock.calls[0][1].details).not.toHaveProperty('subject');
+    const claimUpdates = h.claimForSending.mock.calls[0][1];
+    expect(claimUpdates.startedAt).toBeInstanceOf(Date);
+    expect(claimUpdates.startedAt).toEqual(claimUpdates.lastSentAt);
     expect(h.claimForSending.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
     expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.sendToQueue.mock.invocationCallOrder[0]);
   });
@@ -327,6 +332,39 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       details: { updatedFields: ['name', 'subject'] },
     });
     expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+  });
+
+  it('clears a stored subject override when sent an empty subject', async () => {
+    await call(updateHandler, 'PUT', { subject: '' });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: '' });
+  });
+
+  it('changes the template and takes its category', async () => {
+    const templateId = 'a'.repeat(24);
+    h.findTemplate.mockResolvedValue({ id: templateId, category: 'marketing' });
+
+    await call(updateHandler, 'PUT', { templateId });
+
+    expect(h.findTemplate).toHaveBeenCalledWith(templateId);
+    expect(h.update.mock.calls[0][0]).toMatchObject({ templateId, category: 'marketing' });
+  });
+
+  it('answers 404 for a missing template, and rejects a malformed id, without saving', async () => {
+    h.findTemplate.mockResolvedValue(null);
+    await expect(call(updateHandler, 'PUT', { templateId: 'b'.repeat(24) })).rejects.toThrow('Template not found');
+    await expect(call(updateHandler, 'PUT', { templateId: 'tpl-2' })).rejects.toThrow('Invalid request body');
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a template change on a scheduled campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
+
+    await expect(call(updateHandler, 'PUT', { templateId: 'c'.repeat(24) })).rejects.toThrow(
+      'Cancel the schedule to change the template'
+    );
+    expect(h.findTemplate).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it('saves variables and computed variables', async () => {

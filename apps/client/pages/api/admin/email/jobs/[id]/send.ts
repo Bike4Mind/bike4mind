@@ -71,8 +71,10 @@ const handler = adminApi({
   // The test-mode check throws inside it so the claim rolls back with the transaction.
   const job = await withTransaction(async () => {
     // Atomically claim the job for sending (prevents duplicate sends from concurrent requests)
+    const claimedAt = new Date();
     const claimed = await emailJobRepository.claimForSending(id, {
-      lastSentAt: new Date(),
+      lastSentAt: claimedAt,
+      startedAt: claimedAt,
       lastSentBy: actingUserId,
       startedBy: actingUserId,
     });

@@ -4,6 +4,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import {
   EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
   EMAIL_VARIABLE_KEY_PATTERN,
+  RESERVED_EMAIL_VARIABLE_KEYS,
   type EmailComputedVariable,
 } from '@bike4mind/common';
 
@@ -21,6 +22,8 @@ export interface OfferEndsRow {
 export interface JobVariablesValue {
   rows: JobVariableRow[];
   offerEnds: OfferEndsRow | null;
+  /** Computed rules past the one the editor shows (the API allows more); saved back unchanged. */
+  otherComputed?: EmailComputedVariable[];
 }
 
 const isBlank = (row: JobVariableRow) => !row.key.trim() && !row.value;
@@ -28,6 +31,7 @@ const isBlank = (row: JobVariableRow) => !row.key.trim() && !row.value;
 function keyError(key: string, takenKeys: string[]): string | null {
   if (!key) return 'Key is required';
   if (!EMAIL_VARIABLE_KEY_PATTERN.test(key)) return 'Use a letter, then letters, digits or underscores (at most 64)';
+  if (RESERVED_EMAIL_VARIABLE_KEYS.includes(key)) return 'This name is filled in for each recipient';
   if (takenKeys.includes(key)) return 'Key is already used';
   return null;
 }
@@ -43,8 +47,11 @@ function hoursError(hours: string): string | null {
 /** Per-row key errors (blank rows are dropped on save, so they carry none) and the offer-ends errors. */
 export function jobVariablesErrors(value: JobVariablesValue) {
   const rowKeys = value.rows.map(r => r.key.trim());
-  const rows = value.rows.map((row, i) => (isBlank(row) ? null : keyError(rowKeys[i], rowKeys.slice(0, i))));
-  const offerKey = value.offerEnds ? keyError(value.offerEnds.key.trim(), rowKeys) : null;
+  const otherKeys = (value.otherComputed ?? []).map(rule => rule.key);
+  const rows = value.rows.map((row, i) =>
+    isBlank(row) ? null : keyError(rowKeys[i], [...otherKeys, ...rowKeys.slice(0, i)])
+  );
+  const offerKey = value.offerEnds ? keyError(value.offerEnds.key.trim(), [...rowKeys, ...otherKeys]) : null;
   const offerHours = value.offerEnds ? hoursError(value.offerEnds.hours.trim()) : null;
   return { rows, offerKey, offerHours, any: rows.some(Boolean) || Boolean(offerKey || offerHours) };
 }
@@ -57,6 +64,7 @@ export function jobVariablesFromJob(job: {
   return {
     rows: Object.entries(job.variables ?? {}).map(([key, value]) => ({ key, value })),
     offerEnds: offer ? { key: offer.key, hours: String(offer.offsetHours) } : null,
+    otherComputed: job.computedVariables?.filter(rule => rule !== offer) ?? [],
   };
 }
 
@@ -71,7 +79,7 @@ export function jobVariablesToPayload(value: JobVariablesValue): {
   const computedVariables: EmailComputedVariable[] = value.offerEnds
     ? [{ key: value.offerEnds.key.trim(), kind: 'offerEndsAt', offsetHours: Number(value.offerEnds.hours.trim()) }]
     : [];
-  return { variables, computedVariables };
+  return { variables, computedVariables: [...computedVariables, ...(value.otherComputed ?? [])] };
 }
 
 interface EmailJobVariablesEditorProps {

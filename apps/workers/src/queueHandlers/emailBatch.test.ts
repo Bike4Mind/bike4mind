@@ -246,7 +246,8 @@ describe('emailBatch delivery through the event bus', () => {
       variables: {},
       subject: 'Ends {{ends}}',
       computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }],
-      lastSentAt: new Date('2026-03-01T10:15:00Z'),
+      startedAt: new Date('2026-03-01T10:15:00Z'),
+      lastSentAt: new Date('2026-02-01T08:00:00Z'),
     });
 
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });

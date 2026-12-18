@@ -140,7 +140,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
  */
 async function processAttempt(
   attempt: IEmailSendAttemptDocument,
-  job: Parameters<typeof renderCampaignForRecipient>[0]['job'] & { lastSentAt?: Date | null },
+  job: Parameters<typeof renderCampaignForRecipient>[0]['job'] & { startedAt?: Date | null },
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void }
@@ -166,7 +166,7 @@ async function processAttempt(
     email: emailForPersonalization,
     trackingToken: attempt.trackingToken,
     baseUrl: requireEnv('APP_URL', process.env.APP_URL),
-    sendStartedAt: job.lastSentAt,
+    sendStartedAt: job.startedAt,
   });
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;

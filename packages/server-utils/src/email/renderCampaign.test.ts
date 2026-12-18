@@ -58,9 +58,15 @@ describe('renderCampaignEmail', () => {
     expect(out.html).not.toContain('#unsubscribe"');
   });
 
-  it('lets a job variable named unsubscribeUrl win', () => {
-    const out = render(template('hi', '<p>{{unsubscribeUrl}}</p>'), { unsubscribeUrl: 'custom' });
-    expect(out.html).toContain('<p>custom</p>');
+  it('keeps the real unsubscribe link over a stored job variable of that name, or one that injects it', () => {
+    const out = render(template('{{promo}}', '<p>{{unsubscribeUrl}}</p><p>{{preferencesUrl}}</p>'), {
+      unsubscribeUrl: 'custom',
+      preferencesUrl: 'custom',
+      promo: '{{unsubscribeUrl}}',
+    });
+    expect(out.html).not.toContain('custom');
+    expect(out.html).toContain('<p>https://app.example.com/email/unsubscribe#token=');
+    expect(out.subject).toBe('{{unsubscribeUrl}}');
   });
 
   it('adds the open pixel before </body> and wraps only http(s) links', () => {
@@ -143,6 +149,12 @@ describe('preheader', () => {
     const out = render(withPreheader('<body></body>', 'Hi {{userName}}'), { userName: '<b>&$&' });
     expect(out.html).toContain(hidden('Hi &lt;b&gt;&amp;$&amp;'));
     expect(out.text.split('\n')[0]).toBe('Hi <b>&$&');
+  });
+
+  it('HTML-escapes the author-typed preheader text too', () => {
+    const out = render(withPreheader('<body></body>', '<i>Sale</i> & more'), {});
+    expect(out.html).toContain(hidden('&lt;i&gt;Sale&lt;/i&gt; &amp; more'));
+    expect(out.preheader).toBe('<i>Sale</i> & more');
   });
 
   it.each(['', '   '])('adds nothing for an empty preheader %j', preheader => {

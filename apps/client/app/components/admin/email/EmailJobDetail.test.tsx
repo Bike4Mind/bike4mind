@@ -415,6 +415,18 @@ describe('EmailJobDetail', () => {
       expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled();
     });
 
+    it('clears a stored subject override on save', async () => {
+      m.job = { ...m.job, subject: 'Old override' };
+      m.update.mockResolvedValue({});
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      fireEvent.change(screen.getByTestId('email-job-subject-input'), { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(m.update).toHaveBeenCalled());
+      expect(m.update.mock.calls[0][0]).toHaveProperty('subject', '');
+    });
+
     it('shows a failed save as an action error', async () => {
       m.update.mockRejectedValueOnce(badRequest('Template not found'));
       renderDetail('job1');

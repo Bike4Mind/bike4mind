@@ -145,6 +145,7 @@ describe('EmailJobRepository scheduling claims', () => {
     const claimed = await emailJobRepository.claimScheduledForQueue(scheduled.id, scheduled.updatedAt);
     expect(claimed?.status).toBe(EmailJobStatus.QUEUED);
     expect(claimed?.startedBy).toBe('scheduler');
+    expect(claimed?.startedAt).toBeInstanceOf(Date);
   });
 
   it('transitionStatus with expectedUpdatedAt matches only an unwritten job', async () => {
