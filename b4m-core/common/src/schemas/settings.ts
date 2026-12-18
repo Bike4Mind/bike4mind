@@ -5352,7 +5352,7 @@ export const settingsMap = {
     name: 'Blocked Campaign Sending Domains',
     defaultValue: [],
     description:
-      'Domains an email campaign template may never use as its from address, one per line, even when they are listed as campaign sending domains or are the domain of the global sender. A domain also blocks every subdomain. System emails such as sign-in codes are not affected.',
+      'Domains an email campaign template may never use as its from address, one per line, even when they are listed as campaign sending domains. A domain also blocks every subdomain. A template with a from name but no from address sends from the global sender address, so when that domain is blocked the template sender is ignored and the campaign sends from the global sender unchanged. System emails such as sign-in codes are not affected.',
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 10,

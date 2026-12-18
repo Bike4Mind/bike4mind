@@ -108,12 +108,14 @@ export interface SendingPolicy {
   allowedDomains: ReadonlySet<string>;
   /** The campaignBlockedSenderDomains setting; a domain also blocks its subdomains, and wins over allowedDomains. */
   blockedDomains: ReadonlySet<string>;
+  /** The blocked list could not be read, so every domain counts as blocked. */
+  blockedUnreadable?: boolean;
 }
 
 /** A policy from already-read values; invalid list entries are dropped. */
 export function buildSendingPolicy(
   sendingFrom: string,
-  { allowed, blocked }: { allowed?: unknown; blocked?: unknown } = {}
+  { allowed, blocked, blockedUnreadable }: { allowed?: unknown; blocked?: unknown; blockedUnreadable?: boolean } = {}
 ): SendingPolicy {
   const globalAddress = addressOf(sendingFrom);
   const globalDomain = globalAddress ? emailDomainOf(globalAddress) : null;
@@ -121,43 +123,57 @@ export function buildSendingPolicy(
     sendingFrom,
     allowedDomains: new Set([...(globalDomain ? [globalDomain] : []), ...partitionDomainList(allowed).valid]),
     blockedDomains: new Set(partitionDomainList(blocked).valid),
+    ...(blockedUnreadable && { blockedUnreadable }),
   };
 }
 
-const settingValueOf = async (settingName: string): Promise<unknown> =>
-  (await adminSettingsRepository.findOne({ settingName }))?.settingValue;
+/** A setting's value, or `failed` when it cannot be read (logged). */
+const readSetting = async (settingName: string): Promise<{ value?: unknown; failed?: true }> => {
+  try {
+    return { value: (await adminSettingsRepository.findOne({ settingName }))?.settingValue };
+  } catch (error) {
+    Logger.warn(`Could not read the ${settingName} setting: ${error instanceof Error ? error.message : String(error)}`);
+    return { failed: true };
+  }
+};
 
 /**
- * The sending policy as the admin settings stand now. When the domain lists cannot be read, only the global
- * sender's domain is allowed, the one domain the stage is known to send from.
+ * The sending policy as the admin settings stand now. Each list is read on its own: an unreadable allowed list
+ * leaves only the global sender's domain, and an unreadable blocked list blocks every domain.
  */
 export async function resolveSendingPolicy(): Promise<SendingPolicy> {
-  const [{ from }, lists] = await Promise.all([
+  const [{ from }, allowed, blocked] = await Promise.all([
     resolveMailSender(),
-    Promise.all([settingValueOf('campaignSenderDomains'), settingValueOf('campaignBlockedSenderDomains')]).then(
-      ([allowed, blocked]) => ({ allowed, blocked }),
-      error => {
-        Logger.warn(
-          `Could not read the campaign sending domain settings, allowing only the global sender's domain: ${error instanceof Error ? error.message : String(error)}`
-        );
-        return {};
-      }
-    ),
+    readSetting('campaignSenderDomains'),
+    readSetting('campaignBlockedSenderDomains'),
   ]);
-  return buildSendingPolicy(from, lists);
+  return buildSendingPolicy(from, {
+    allowed: allowed.value,
+    blocked: blocked.value,
+    blockedUnreadable: blocked.failed,
+  });
+}
+
+function blockedDomainProblem(domain: string, policy: SendingPolicy): string | undefined {
+  if (policy.blockedUnreadable) return 'The blocked campaign sending domains could not be read; try again later.';
+  if (isDomainInDomains(domain, policy.blockedDomains)) {
+    return `Campaigns cannot send from ${domain}; it is a blocked sending domain.`;
+  }
+  return undefined;
 }
 
 /** Why a from address cannot be used under the policy, or undefined when it can. */
 function sendingDomainProblem(address: string, policy: SendingPolicy): string | undefined {
   const domain = emailDomainOf(address) ?? '';
-  if (isDomainInDomains(domain, policy.blockedDomains)) {
-    return `Campaigns cannot send from ${domain}; it is a blocked sending domain.`;
-  }
+  // The header carries the raw address, so it must already be in the form the lists are matched in.
+  if (domain !== domainOf(address)) return 'Enter the from address as one plain address.';
+  const blocked = blockedDomainProblem(domain, policy);
+  if (blocked) return blocked;
   if (policy.allowedDomains.has(domain)) return undefined;
   if (policy.allowedDomains.size === 0) {
     return 'The global sender is not configured, so a campaign cannot set its own address.';
   }
-  return `The from address must use a verified sending domain (${[...policy.allowedDomains].join(', ')}).`;
+  return "The from address must use the global sender's domain or one of the Campaign Sending Domains.";
 }
 
 /**
@@ -176,6 +192,11 @@ export function campaignSenderProblem(fields: CampaignSenderFields, policy: Send
   if (fromAddress) {
     if (parseMailSender(fromAddress) !== fromAddress) return 'Enter the from address as one plain address.';
     const problem = sendingDomainProblem(fromAddress, policy);
+    if (problem) return problem;
+  } else if (fromName) {
+    // A name alone is sent with the global address, so the template is held to that domain's block.
+    const globalAddress = addressOf(policy.sendingFrom);
+    const problem = globalAddress && blockedDomainProblem(emailDomainOf(globalAddress) ?? '', policy);
     if (problem) return problem;
   }
   if (replyTo && parseMailSender(replyTo) !== replyTo) return 'Enter the reply-to as one plain address.';
@@ -216,13 +237,16 @@ export function enforceSendingDomain(requested: string | undefined, policy: Send
   if (requested === undefined) return policy.sendingFrom;
   const address = parseMailSender(requested);
   if (address && !sendingDomainProblem(address, policy)) return requested;
-  Logger.warn('A requested From is not one mailbox on an allowed sending domain; sending from the global sender instead.');
+  Logger.warn(
+    'A requested From is not one mailbox on an allowed sending domain; sending from the global sender instead.'
+  );
   return policy.sendingFrom;
 }
 
 /** campaignSenderProblem against the settings as they stand now, for the template save routes. */
 export async function campaignSenderSaveProblem(fields: CampaignSenderFields): Promise<string | undefined> {
-  const policy = fields.fromAddress?.trim() ? await resolveSendingPolicy() : buildSendingPolicy('');
+  const policy =
+    fields.fromAddress?.trim() || fields.fromName?.trim() ? await resolveSendingPolicy() : buildSendingPolicy('');
   return campaignSenderProblem(fields, policy);
 }
 

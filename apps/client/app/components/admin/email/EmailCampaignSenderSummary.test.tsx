@@ -31,12 +31,12 @@ describe('EmailCampaignSenderSummary', () => {
     renderSummary({
       from: 'noreply@example.com',
       source: 'global',
-      ignoredReason: 'The from address must use a verified sending domain (example.com).',
+      ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
     });
     expect(screen.getByTestId('email-job-sender-from').textContent).toBe('noreply@example.com');
     expect(screen.getByTestId('email-job-sender-replyto').textContent).toBe('Same as From');
     expect(screen.getByTestId('email-job-sender-global-chip')).toBeTruthy();
-    expect(screen.getByTestId('email-job-sender-ignored').textContent).toContain('verified sending domain');
+    expect(screen.getByTestId('email-job-sender-ignored').textContent).toContain('Campaign Sending Domains');
   });
 
   it('says when no global sender is configured', () => {

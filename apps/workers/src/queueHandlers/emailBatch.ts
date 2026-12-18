@@ -78,7 +78,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
-      // Read once per record: the global sender is an admin setting, and the template's fields fall back to it.
+      // Read once per record: the global sender and the campaign domain lists are admin settings.
       const sender = resolveCampaignSender(template, await resolveSendingPolicy());
 
       // Fetch all attempts upfront for efficiency
