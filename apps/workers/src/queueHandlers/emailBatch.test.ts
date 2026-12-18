@@ -67,6 +67,10 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
   resolveSendingPolicy,
 }));
 
+// The run summary has its own tests; here it only has to be the one Slack post a run makes.
+const mockPostSummary = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -202,8 +206,10 @@ describe('emailBatch delivery through the event bus', () => {
         subject: 'Hi Ada Lovelace',
         body: expect.stringContaining('Hello Ada Lovelace'),
         ref: { kind: 'emailAttempt', attemptId: 'attempt-1' },
+        mirror: false,
       })
     );
+    expect(mockPostSummary).toHaveBeenCalledTimes(1);
     expect(sendMocks.publish.mock.calls[0][0].body).toContain('/api/email/track/open/tok-1');
     expect(sendMocks.publish.mock.calls[0][0].text).toBe('Hello Ada Lovelace');
     expect(sendMocks.publish.mock.calls[0][0].headers).toEqual({

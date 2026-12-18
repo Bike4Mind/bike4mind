@@ -29,6 +29,7 @@ const m = vi.hoisted(() => ({
   job: undefined as Record<string, unknown> | undefined,
   preview: vi.fn(),
   send: vi.fn(),
+  testSend: vi.fn(),
   schedule: vi.fn(),
   cancel: vi.fn(),
   cancelPending: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useCreateEmailJob: () => mutation(m.create),
   useUpdateEmailJob: () => mutation(m.update),
   useSendEmailJob: () => mutation(m.send),
+  useTestSendEmailJob: () => mutation(m.testSend),
   useCancelEmailJob: () => mutation(m.cancel),
   useCancelPendingEmails: () => mutation(m.cancelPending),
   useScheduleEmailJob: () => mutation(m.schedule),
@@ -500,6 +502,40 @@ describe('EmailJobDetail', () => {
     }
     return found;
   };
+
+  describe('send me a test', () => {
+    beforeEach(() => {
+      m.update.mockResolvedValue({});
+      m.testSend.mockResolvedValue({ success: true, testRecipients: ['me@example.com'] });
+      m.staffCount = { data: { eligibleCount: 4 }, isError: false };
+    });
+
+    it('sends an audience-free test of a draft with no audience and says where it went', async () => {
+      m.job = { ...draftJob(), recipientFilter: {} };
+      renderDetail('job1');
+
+      expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
+      const button = screen.getByTestId('email-job-send-me-test-btn');
+      expect(button).not.toBeDisabled();
+      fireEvent.click(button);
+
+      await waitFor(() => expect(m.testSend).toHaveBeenCalledWith({ id: 'job1' }));
+      expect(m.update).toHaveBeenCalled();
+      expect(m.send).not.toHaveBeenCalled();
+      expect(await screen.findByTestId('email-job-test-sent-notice')).toHaveTextContent('Test sent to me@example.com');
+    });
+
+    it('shows the server error when the test send is refused', async () => {
+      m.job = { ...draftJob(), recipientFilter: {} };
+      m.testSend.mockRejectedValue(badRequest('Job is currently being sent.'));
+      renderDetail('job1');
+
+      fireEvent.click(screen.getByTestId('email-job-send-me-test-btn'));
+
+      expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Job is currently being sent.');
+      expect(screen.queryByTestId('email-job-test-sent-notice')).toBeNull();
+    });
+  });
 
   describe('audience and send confirmation', () => {
     const typedInput = () => screen.getByTestId('email-job-send-confirm-dialog-typed-input');

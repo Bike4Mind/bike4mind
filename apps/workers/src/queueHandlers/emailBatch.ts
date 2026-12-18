@@ -219,7 +219,8 @@ async function processAttempt(
           headers: campaignUnsubscribeHeaders(requireEnv('APP_URL', process.env.APP_URL), attempt.trackingToken),
           ...sender,
         },
-        { ref: { kind: 'emailAttempt', attemptId: attempt.id } }
+        // One summary per campaign run replaces the per-recipient email-audit copy (reconcileEmailJob).
+        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false }
       );
       if (!result) throw new Error('Mailer returned false');
       accepted = { at: new Date(), queued: 'queued' in result };

@@ -64,6 +64,7 @@ apps/client/pages/api/admin/email/jobs/[id]/schedule.ts
 apps/client/pages/api/admin/email/jobs/[id]/send.ts
 apps/client/pages/api/admin/email/jobs/[id]/start.ts
 apps/client/pages/api/admin/email/jobs/[id]/summary.ts
+apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
 apps/client/pages/api/admin/email/templates/[id].ts

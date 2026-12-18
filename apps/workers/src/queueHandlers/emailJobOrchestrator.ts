@@ -21,6 +21,8 @@ const JobStartPayload = z.object({
   testMode: z.boolean().optional(),
   testRecipients: z.array(z.string()).optional(),
   testSubjectIndicator: z.boolean().optional(),
+  // Test send that ignores the audience: each test address is rendered as itself (see /test-send).
+  audienceFreeTest: z.boolean().optional(),
   triggeredBy: z.string().optional(),
   // Recipient filter override (uses current form state instead of stale job data)
   recipientFilter: EmailRecipientFilterSchema.optional(),
@@ -47,6 +49,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     testMode,
     testRecipients,
     testSubjectIndicator,
+    audienceFreeTest,
     triggeredBy,
     recipientFilter: payloadRecipientFilter,
   } = payload;
@@ -91,8 +94,14 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // An empty list makes the internal_staff segment throw, which fails the job loudly below.
     const staffDomains = configuredInternalStaffDomains();
 
+    // Option 0: Audience-free test - every test address gets one email rendered with its own details
+    // (a matching user or subscriber, else values derived from the address); no real recipient is read.
+    if (testMode && audienceFreeTest) {
+      recipients = await buildAudienceFreeTestRecipients(testRecipients ?? [], staffDomains);
+      logger.info(`Audience-free test: sending ${recipients.length} email(s)`);
+    }
     // Option 1: Test mode with test recipients - redirect all emails to test addresses
-    if (testMode && testRecipients?.length) {
+    else if (testMode && testRecipients?.length) {
       // Build the real recipient list first to get "originalRecipient" info
       const realRecipients = userIds?.length
         ? await resolveRecipientsForUserIds(userIds)
@@ -222,6 +231,16 @@ export function buildTestRecipients(realRecipients: Recipient[], testRecipients:
   }
 
   return recipients;
+}
+
+export async function buildAudienceFreeTestRecipients(
+  testRecipients: string[],
+  staffDomains: readonly string[]
+): Promise<Recipient[]> {
+  const specificEmails = dedupeTestRecipients(testRecipients);
+  if (specificEmails.length === 0) return [];
+  const recipients = await resolveRecipientsFromFilter({ specificEmails }, { staffDomains });
+  return recipients.map(recipient => ({ ...recipient, isTestEmail: true }));
 }
 
 async function createSendAttempts(

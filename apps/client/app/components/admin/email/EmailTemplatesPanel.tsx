@@ -11,7 +11,7 @@ import {
   useCloneEmailTemplate,
   useEmailJobs,
 } from '@client/app/hooks/data/emailMarketing';
-import { EmailCategory, IEmailTemplateDocument } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, IEmailTemplateDocument } from '@bike4mind/common';
 import {
   AdminDialog,
   AdminDialogFooter,
@@ -23,14 +23,6 @@ import {
 } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import EmailTemplateEditor from './EmailTemplateEditor';
-
-const CATEGORY_LABELS: Record<EmailCategory, string> = {
-  [EmailCategory.MARKETING]: 'Marketing',
-  [EmailCategory.PRODUCT_UPDATE]: 'Product Update',
-  [EmailCategory.NEWSLETTER]: 'Newsletter',
-  [EmailCategory.ANNOUNCEMENT]: 'Announcement',
-  [EmailCategory.TRANSACTIONAL]: 'Transactional',
-};
 
 const infoColumns: DataColumn<IEmailTemplateDocument>[] = [
   {
@@ -55,7 +47,7 @@ const infoColumns: DataColumn<IEmailTemplateDocument>[] = [
     width: '15%',
     render: template => (
       <Chip size="sm" variant="soft">
-        {CATEGORY_LABELS[template.category] || template.category}
+        {EMAIL_CATEGORY_LABELS[template.category] || template.category}
       </Chip>
     ),
   },
