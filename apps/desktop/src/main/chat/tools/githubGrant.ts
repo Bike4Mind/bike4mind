@@ -57,6 +57,8 @@ export type GitHubDecision = {
 };
 
 export const GITHUB_API_HOST = 'api.github.com';
+/** The host git fetches GitHub repositories from over smart HTTP. */
+export const GITHUB_GIT_HOST = 'github.com';
 
 /**
  * Characters a path segment may hold as sent; anything else (`%` escapes and `:` included) is not read, so the
@@ -81,6 +83,29 @@ export function classifyGitHubRequest(request: GitHubRequest, grant: GitHubGrant
   if (request.method !== 'GET' && request.method !== 'HEAD') return decide(grant, 'method', target.text);
   const [first, owner, name] = target.segments;
   if (first !== 'repos' || owner === undefined || name === undefined) return decide(grant, 'endpoint', target.text);
+  return decide(grant, inScope(scope, owner, name) ? 'read' : 'out-of-scope', target.text);
+}
+
+/**
+ * A git smart-HTTP request to github.com from a read-grant call's git (githubGit.ts): only the two upload-pack
+ * requests of a fetch of an in-scope repository are reads. `request.host` is not read; the caller names github.com.
+ * Pushes (receive-pack), LFS and anything else are `endpoint`, so they go out without the login.
+ */
+export function classifyGitHubGitRequest(
+  request: Pick<GitHubRequest, 'method' | 'target'>,
+  grant: GitHubGrant,
+  scope: GitHubScope
+): GitHubDecision {
+  const target = canonicalTarget(request.target);
+  if (!target) return { attach: false, reason: grant === 'read' ? 'unparseable' : 'no-grant' };
+  const [owner, name, ...rest] = target.segments;
+  const service = rest.join('/');
+  const advertisement = service === 'info/refs' && target.text === `${target.path}?service=git-upload-pack`;
+  const pack = service === 'git-upload-pack' && target.text === target.path;
+  if (owner === undefined || name === undefined || (!advertisement && !pack)) {
+    return decide(grant, 'endpoint', target.text);
+  }
+  if (request.method !== (advertisement ? 'GET' : 'POST')) return decide(grant, 'method', target.text);
   return decide(grant, inScope(scope, owner, name) ? 'read' : 'out-of-scope', target.text);
 }
 
@@ -332,4 +357,25 @@ export function pathShape(host: string, target: string): string {
   });
   const shown = segments.slice(0, MAX_SHAPE_SEGMENTS);
   return `/${shown.join('/')}${segments.length > shown.length ? '/...' : ''}`;
+}
+
+/** git's smart-HTTP and LFS path words, which the log keeps after `/{owner}/{repo}`. */
+const GIT_PATH_NAMES: ReadonlySet<string> = new Set([
+  'info',
+  'refs',
+  'git-upload-pack',
+  'git-receive-pack',
+  'lfs',
+  'objects',
+  'batch',
+  'locks',
+]);
+
+/** A github.com git request's path for the approval log: `/{owner}/{repo}/info/refs`. */
+export function gitPathShape(target: string): string {
+  const canonical = canonicalTarget(target);
+  if (!canonical || canonical.segments.length < 2) return '{unread}';
+  const rest = canonical.segments.slice(2, MAX_SHAPE_SEGMENTS).map(word => (GIT_PATH_NAMES.has(word) ? word : '{x}'));
+  const more = canonical.segments.length > MAX_SHAPE_SEGMENTS ? '/...' : '';
+  return `/${['{owner}', '{repo}', ...rest].join('/')}${more}`;
 }

@@ -4,6 +4,7 @@ import {
   internalStaffEmailRegex,
   parseInternalOrgDisplayNames,
   isInternalIdentity,
+  isInternalStaffEmail,
 } from '../utils/internalStaffDomains';
 
 describe('parseInternalStaffDomains', () => {
@@ -124,5 +125,28 @@ describe('parseInternalOrgDisplayNames', () => {
     expect(parseInternalOrgDisplayNames(undefined)).toEqual({});
     expect(parseInternalOrgDisplayNames('')).toEqual({});
     expect(parseInternalOrgDisplayNames('  ,  ')).toEqual({});
+  });
+});
+
+describe('isInternalStaffEmail', () => {
+  const staffDomains = ['staff.example', 'sister.example'];
+
+  it('matches an address on any staff domain, ignoring case', () => {
+    expect(isInternalStaffEmail('ann@staff.example', staffDomains)).toBe(true);
+    expect(isInternalStaffEmail('Bob@SISTER.example', staffDomains)).toBe(true);
+  });
+
+  it('matches the domain whole, not a suffix or a subdomain lookalike', () => {
+    expect(isInternalStaffEmail('ann@notstaff.example', staffDomains)).toBe(false);
+    expect(isInternalStaffEmail('ann@staff.example.evil', staffDomains)).toBe(false);
+  });
+
+  it('matches nothing when no domains are configured', () => {
+    expect(isInternalStaffEmail('ann@staff.example', [])).toBe(false);
+  });
+
+  it('is false for a missing address', () => {
+    expect(isInternalStaffEmail(undefined, staffDomains)).toBe(false);
+    expect(isInternalStaffEmail(null, staffDomains)).toBe(false);
   });
 });
