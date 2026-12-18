@@ -258,12 +258,10 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   // Auto-fetch recipients when template and recipient type are set
   useEffect(() => {
-    if (!formData.templateId) return;
+    // No audience yet: nothing to preview, and the picker offers no way back to "none" once one is picked.
+    if (!formData.templateId || !formData.recipientType) return;
 
-    if (!formData.recipientType) {
-      setRecipientPreviewData(null);
-      setSelectedPreviewRecipient(null);
-    } else if (formData.recipientType === 'specific_emails') {
+    if (formData.recipientType === 'specific_emails') {
       // For specific_emails, use debounced value to prevent excessive API calls
       const validEmails = debouncedSpecificEmails.split(/[\n,]+/).filter(e => e.trim() && e.includes('@'));
       if (validEmails.length > 0) {

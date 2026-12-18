@@ -32,8 +32,9 @@ afterEach(async () => {
 });
 
 // Raw inserts: the segment query only reads these fields, and the full User schema needs many more.
-const seedUsers = (users: Array<Record<string, unknown>>) =>
-  User.collection.insertMany(users.map(user => ({ deletedAt: null, ...user })));
+// `username` is unique, so each seed gets its own.
+const seedUsers = (users: Array<{ email: string } & Record<string, unknown>>) =>
+  User.collection.insertMany(users.map(user => ({ deletedAt: null, username: user.email.toLowerCase(), ...user })));
 
 const emailsOf = (recipients: Array<{ email: string }>) => recipients.map(r => r.email.toLowerCase()).sort();
 

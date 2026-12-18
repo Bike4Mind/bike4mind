@@ -229,6 +229,7 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       all: false,
       allUsers: true,
       allSubscribers: false,
+      segment: null,
       userIdCount: 1,
       subscriberIdCount: 0,
       specificEmailCount: 2,
