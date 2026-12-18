@@ -154,3 +154,11 @@ describe('GeneralSettingsTab delete account', () => {
     expect(screen.getByTestId('settings-danger-zone').textContent).not.toContain('Download your data');
   });
 });
+
+describe('GeneralSettingsTab switch names', () => {
+  it('names the splash cards and auto-collapse switches after their titles', () => {
+    renderTab();
+    expect(screen.getByRole('switch', { name: 'Splash Screen Cards' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Auto-collapse Long Content' })).toBeTruthy();
+  });
+});

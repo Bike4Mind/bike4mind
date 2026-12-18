@@ -337,6 +337,7 @@ const GeneralSettingsTab = () => {
                 </Typography>
               </Box>
               <Switch
+                slotProps={{ input: { 'aria-label': 'Splash Screen Cards' } }}
                 checked={settings.showSplashCards}
                 onChange={e => updatePreferences({ showSplashCards: e.target.checked })}
               />
@@ -366,6 +367,7 @@ const GeneralSettingsTab = () => {
                 </Typography>
               </Box>
               <Switch
+                slotProps={{ input: { 'aria-label': 'Auto-collapse Long Content' } }}
                 checked={settings.autoCollapseContent}
                 onChange={e => updatePreferences({ autoCollapseContent: e.target.checked })}
               />
