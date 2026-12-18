@@ -331,7 +331,15 @@ export interface IEmailPreferences {
  */
 export interface IEmailPreferencesDocument extends IEmailPreferences, IMongoDocument {}
 
-export type ClearGlobalUnsubscribeResult = { ok: true } | { ok: false; reason: 'suppressed' };
+/**
+ * The email link asking to re-subscribe: its send attempt and when that email was sent. A link may only undo an
+ * unsubscribe its email predates when that same link made it (pages/api/email/unsubscribe.ts).
+ */
+export type ResubscribeLink = { attemptId: string; sentAt: Date };
+
+export type ResubscribeResult = { ok: true } | { ok: false; reason: 'stale_link' };
+
+export type ClearGlobalUnsubscribeResult = { ok: true } | { ok: false; reason: 'suppressed' | 'stale_link' };
 
 /** What the preference surfaces (unsubscribe page, Settings, admin) read about one address. */
 export interface EmailPreferencesView {
@@ -368,12 +376,13 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
   /** `viaAttemptId` names the send attempt whose email link made this unsubscribe, if any. */
   unsubscribeFromCategory: (email: string, category: EmailCategory, viaAttemptId?: string) => Promise<void>;
   globalUnsubscribe: (email: string, viaAttemptId?: string) => Promise<void>;
-  resubscribeToCategory: (email: string, category: EmailCategory) => Promise<void>;
+  /** With `link`, refuses (stale_link) when a later unsubscribe that link did not make is on the row. */
+  resubscribeToCategory: (email: string, category: EmailCategory, link?: ResubscribeLink) => Promise<ResubscribeResult>;
   /**
    * Clears a reader's own "unsubscribe from all". Refuses a suppressed address (bounce or complaint):
    * re-subscribing must never undo a suppression.
    */
-  clearGlobalUnsubscribe: (email: string) => Promise<ClearGlobalUnsubscribeResult>;
+  clearGlobalUnsubscribe: (email: string, link?: ResubscribeLink) => Promise<ClearGlobalUnsubscribeResult>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

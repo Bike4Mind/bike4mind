@@ -85,4 +85,57 @@ describe('EmailPreferencesRepository re-subscribe', () => {
     expect(prefs?.unsubscribedViaAttemptId).toBeUndefined();
     expect(prefs?.unsubscribedAt).toBeInstanceOf(Date);
   });
+
+  describe('through an email link', () => {
+    const SENT_AT = new Date('2026-03-01T00:00:00Z');
+    const link = { attemptId: 'attempt-1', sentAt: SENT_AT };
+    const optOut = async (at: Date, via?: string) => {
+      await repo.unsubscribeFromCategory('reader@example.com', EmailCategory.NEWSLETTER, via);
+      await repo.globalUnsubscribe('reader@example.com', via);
+      await EmailPreferences.updateOne({ email: 'reader@example.com' }, { $set: { unsubscribedAt: at } });
+    };
+
+    it('refuses both re-subscribes when an unsubscribe made elsewhere lands after the email, and changes nothing', async () => {
+      // The intervening unsubscribe is already on the row when the conditional write runs.
+      await optOut(new Date('2026-04-01T00:00:00Z'));
+
+      expect(await repo.resubscribeToCategory('reader@example.com', EmailCategory.NEWSLETTER, link)).toEqual({
+        ok: false,
+        reason: 'stale_link',
+      });
+      expect(await repo.clearGlobalUnsubscribe('reader@example.com', link)).toEqual({
+        ok: false,
+        reason: 'stale_link',
+      });
+      const prefs = await repo.findByEmail('reader@example.com');
+      expect(prefs?.unsubscribedCategories).toEqual([EmailCategory.NEWSLETTER]);
+      expect(prefs?.globalUnsubscribe).toBe(true);
+    });
+
+    it('lets the link undo an unsubscribe it made itself, though its email is older', async () => {
+      await optOut(new Date('2026-04-01T00:00:00Z'), 'attempt-1');
+
+      expect(await repo.resubscribeToCategory('reader@example.com', EmailCategory.NEWSLETTER, link)).toEqual({
+        ok: true,
+      });
+      expect(await repo.clearGlobalUnsubscribe('reader@example.com', link)).toEqual({ ok: true });
+      const prefs = await repo.findByEmail('reader@example.com');
+      expect(prefs?.unsubscribedCategories).toEqual([]);
+      expect(prefs?.globalUnsubscribe).toBe(false);
+    });
+
+    it('lets a link from an email sent after the unsubscribe through', async () => {
+      await optOut(new Date('2026-02-01T00:00:00Z'), 'attempt-0');
+
+      expect(await repo.clearGlobalUnsubscribe('reader@example.com', link)).toEqual({ ok: true });
+    });
+
+    it('still reports a suppression, not a stale link, for a suppressed address', async () => {
+      await suppress('reader@example.com', 'bounce');
+      expect(await repo.clearGlobalUnsubscribe('reader@example.com', link)).toEqual({
+        ok: false,
+        reason: 'suppressed',
+      });
+    });
+  });
 });

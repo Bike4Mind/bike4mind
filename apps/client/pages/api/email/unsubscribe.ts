@@ -4,6 +4,7 @@ import {
   EMAIL_CATEGORY_LABELS,
   EmailCategory,
   type IEmailSendAttemptDocument,
+  type ResubscribeLink,
   toEmailPreferencesView,
 } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -34,16 +35,13 @@ const STALE_LINK_MESSAGE =
   'This link is from an email older than your latest unsubscribe. Use a newer email, or sign in and change it in Settings.';
 
 /**
- * The tracking token outlives its email (forwards, logged pixel and click URLs), so it may only make an address
- * more sendable when its email is newer than the latest unsubscribe, or when this same link made that unsubscribe.
+ * The tracking token outlives its email (forwards, logged pixel and click URLs), so a re-subscribe through it is
+ * conditional on the link's standing, checked inside the preference write (EmailPreferencesModel linkMayResubscribe).
  */
-const assertLinkMayResubscribe = async (attempt: IEmailSendAttemptDocument): Promise<void> => {
-  const prefs = await emailPreferencesRepository.findByEmail(attempt.recipientEmail);
-  if (!prefs?.unsubscribedAt) return;
-  if (prefs.unsubscribedViaAttemptId === attempt.id) return;
-  if (attempt.createdAt > prefs.unsubscribedAt) return;
-  throw new ForbiddenError(STALE_LINK_MESSAGE);
-};
+const linkOf = (attempt: IEmailSendAttemptDocument): ResubscribeLink => ({
+  attemptId: attempt.id,
+  sentAt: attempt.createdAt,
+});
 
 /** Request header carrying the email's tracking token; the unsubscribe page reads it from its link. */
 const UNSUBSCRIBE_TOKEN_HEADER = 'x-unsubscribe-token';
@@ -102,14 +100,18 @@ const handler = baseApi({ auth: false })
     }
 
     if (category && action === 'resubscribe') {
-      await assertLinkMayResubscribe(attempt);
-      await emailPreferencesRepository.resubscribeToCategory(attempt.recipientEmail, category);
+      const resubscribed = await emailPreferencesRepository.resubscribeToCategory(
+        attempt.recipientEmail,
+        category,
+        linkOf(attempt)
+      );
+      if (!resubscribed.ok) throw new ForbiddenError(STALE_LINK_MESSAGE);
       return res.json({ success: true, message: `You're re-subscribed to ${EMAIL_CATEGORY_LABELS[category]}.` });
     }
 
     if (globalUnsubscribe === false && !category) {
-      await assertLinkMayResubscribe(attempt);
-      const cleared = await emailPreferencesRepository.clearGlobalUnsubscribe(attempt.recipientEmail);
+      const cleared = await emailPreferencesRepository.clearGlobalUnsubscribe(attempt.recipientEmail, linkOf(attempt));
+      if (!cleared.ok && cleared.reason === 'stale_link') throw new ForbiddenError(STALE_LINK_MESSAGE);
       if (!cleared.ok) throw new ConflictError(SUPPRESSED_ADDRESS_MESSAGE);
       return res.json({ success: true, message: "You're subscribed again. Choose which emails you get below." });
     }

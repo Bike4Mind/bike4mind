@@ -2,6 +2,8 @@ import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   ClearGlobalUnsubscribeResult,
+  ResubscribeLink,
+  ResubscribeResult,
   IEmailPreferencesDocument,
   IEmailPreferencesRepository,
   EmailCategory,
@@ -49,6 +51,21 @@ const unsubscribeStamp = (viaAttemptId: string | undefined) =>
   viaAttemptId
     ? { $set: { unsubscribedAt: new Date(), unsubscribedViaAttemptId: viaAttemptId } }
     : { $set: { unsubscribedAt: new Date() }, $unset: { unsubscribedViaAttemptId: 1 } };
+
+/**
+ * Filter clause letting an email link re-subscribe only when its email is newer than the latest unsubscribe, or that
+ * same link made it. It sits in the update filter, so an unsubscribe landing just before the write still wins.
+ */
+const linkMayResubscribe = (link: ResubscribeLink | undefined) =>
+  link
+    ? {
+        $or: [
+          { unsubscribedAt: { $exists: false } },
+          { unsubscribedAt: { $lt: link.sentAt } },
+          { unsubscribedViaAttemptId: link.attemptId },
+        ],
+      }
+    : {};
 
 export class EmailPreferencesRepository
   extends BaseRepository<IEmailPreferencesDocument>
@@ -134,25 +151,36 @@ export class EmailPreferencesRepository
     );
   }
 
-  async resubscribeToCategory(email: string, category: EmailCategory): Promise<void> {
-    await this.model.updateOne(
-      { email: email.toLowerCase() },
+  async resubscribeToCategory(
+    email: string,
+    category: EmailCategory,
+    link?: ResubscribeLink
+  ): Promise<ResubscribeResult> {
+    const normalizedEmail = email.toLowerCase();
+    const result = await this.model.updateOne(
+      { email: normalizedEmail, ...linkMayResubscribe(link) },
       { $pull: { unsubscribedCategories: category } },
       { runValidators: true }
     );
+    if (result.matchedCount > 0 || !link) return { ok: true };
+    // No row means nothing to undo; a row the filter skipped has a later unsubscribe this link did not make.
+    return (await this.model.exists({ email: normalizedEmail })) ? { ok: false, reason: 'stale_link' } : { ok: true };
   }
 
-  async clearGlobalUnsubscribe(email: string): Promise<ClearGlobalUnsubscribeResult> {
+  async clearGlobalUnsubscribe(email: string, link?: ResubscribeLink): Promise<ClearGlobalUnsubscribeResult> {
     const normalizedEmail = email.toLowerCase();
-    // The suppressedAt guard is in the filter, so a suppression that lands between read and write still wins.
+    // The suppressedAt and link guards are in the filter, so a suppression or unsubscribe that lands between read
+    // and write still wins.
     const result = await this.model.updateOne(
-      { email: normalizedEmail, suppressedAt: { $exists: false } },
+      { email: normalizedEmail, suppressedAt: { $exists: false }, ...linkMayResubscribe(link) },
       { $set: { globalUnsubscribe: false } },
       { runValidators: true }
     );
     if (result.matchedCount > 0) return { ok: true };
-    const suppressed = await this.model.exists({ email: normalizedEmail, suppressedAt: { $exists: true } });
-    return suppressed ? { ok: false, reason: 'suppressed' } : { ok: true };
+    const row = await this.model.findOne({ email: normalizedEmail }).select('suppressedAt').lean();
+    if (!row) return { ok: true };
+    if (row.suppressedAt) return { ok: false, reason: 'suppressed' };
+    return link ? { ok: false, reason: 'stale_link' } : { ok: true };
   }
 }
 
