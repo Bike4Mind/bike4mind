@@ -465,8 +465,12 @@ Keys and tokens are read from the environment and never printed.
 calls per day by tool, the republish-after-comment rate, confirmation approve and decline rates,
 error rate by tool and cause (missing-scope errors split out), and p95 latency per tool. It reads
 `ApiKeyUsageLog`, `Annotation` and `McpConfirmation` with `MONGODB_URI` (use a read-only user) and
-leaves out the keys the smoke run used. `--print-query` prints the pipelines without connecting;
-`--help` lists the window and output flags.
+leaves out the keys the smoke run used. It counts calls made with an API key and through a connector,
+and leaves out `tasks/*` polling. A week the window covers only in part is marked `partial`. The
+republish-after-comment rate counts comments on any page its owner published or edited through MCP
+in the last 90 days (the log's retention); comments less than 7 days old are still inside their
+answer window, so they are reported as `notYetDue` and left out of the rate. `--print-query` prints
+the pipelines without connecting; `--help` lists the window and output flags.
 
 ```bash
 MONGODB_URI=<read-only uri> pnpm --filter @bike4mind/scripts report:mcp-usage --days 28

@@ -30,6 +30,9 @@ const WINDOW = {
   excludeMcpClients: [SMOKE_MCP_CLIENT],
 };
 const at = (iso: string) => new Date(iso);
+// Late enough that every comment's 7-day answer window has closed, unless a test says otherwise.
+const NOW = at('2027-01-01T00:00:00Z');
+const collect = (window = WINDOW, now = NOW) => collectMcpUsage(window, now);
 
 const call = (fields: Record<string, unknown>) =>
   ApiKeyUsageLog.collection.insertOne({
@@ -80,10 +83,10 @@ describe('collectMcpUsage', () => {
     // Outside the window.
     await call({ userId: 'erin', mcpTool: 'whoami', timestamp: at('2026-11-01T10:00:00Z') });
 
-    const report = await collectMcpUsage(WINDOW);
+    const report = await collect();
     expect(report.weeklyActiveUsers).toEqual([
-      { week: '2026-12-07', users: 2 },
-      { week: '2026-12-14', users: 1 },
+      { week: '2026-12-07', users: 2, partial: false },
+      { week: '2026-12-14', users: 1, partial: false },
     ]);
     expect(report.callsPerDayByTool).toEqual([
       { day: '2026-12-08', tool: 'list_live_artifacts', calls: 1 },
@@ -99,7 +102,7 @@ describe('collectMcpUsage', () => {
     await confirmation('declined', { credentialKeyId: 'k-smoke' });
     await call({ mcpTool: 'whoami', mcpOutcome: 'ok' });
 
-    const report = await collectMcpUsage(WINDOW);
+    const report = await collect();
     expect(report.excludedKeys).toBe(1);
     expect(report.callsPerDayByTool).toEqual([{ day: '2026-12-08', tool: 'whoami', calls: 1 }]);
     expect(report.confirmations.declined).toBe(0);
@@ -113,7 +116,7 @@ describe('collectMcpUsage', () => {
     await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'needs_confirmation' });
     await call({ mcpOutcome: 'protocol_error', mcpErrorCause: 'rate_limited' });
 
-    const { errorsByTool } = await collectMcpUsage(WINDOW);
+    const { errorsByTool } = await collect();
     expect(errorsByTool).toEqual(
       expect.arrayContaining([
         {
@@ -132,7 +135,7 @@ describe('collectMcpUsage', () => {
 
   it('computes nearest-rank p95 latency per tool', async () => {
     for (let ms = 1; ms <= 20; ms++) await call({ mcpTool: 'whoami', mcpOutcome: 'ok', responseTime: ms * 10 });
-    const { p95LatencyByTool } = await collectMcpUsage(WINDOW);
+    const { p95LatencyByTool } = await collect();
     expect(p95LatencyByTool).toEqual([{ tool: 'whoami', calls: 20, p95Ms: 190 }]);
   });
 
@@ -142,7 +145,7 @@ describe('collectMcpUsage', () => {
     await confirmation('declined');
     await confirmation('expired');
     await confirmation('withdrawn');
-    const { confirmations } = await collectMcpUsage(WINDOW);
+    const { confirmations } = await collect();
     expect(confirmations).toMatchObject({ approved: 2, declined: 1, expired: 1, withdrawn: 1 });
     expect(confirmations.approveRate).toBeCloseTo(2 / 3);
     expect(confirmations.declineRate).toBeCloseTo(1 / 3);
@@ -169,7 +172,114 @@ describe('collectMcpUsage', () => {
       timestamp: at('2026-12-20T10:00:00Z'),
     });
 
-    const { republishAfterComment } = await collectMcpUsage(WINDOW);
-    expect(republishAfterComment).toEqual({ comments: 2, followedByRepublish: 1, rate: 0.5 });
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 2, followedByRepublish: 1, rate: 0.5, notYetDue: 0 });
+  });
+
+  it('counts an ignored comment on a page published before the window', async () => {
+    const before = at('2026-12-01T10:00:00Z');
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1', timestamp: before });
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page2', timestamp: before });
+    await comment({ publicId: 'page1' });
+    await comment({ publicId: 'page2' });
+    await call({
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'page1',
+      timestamp: at('2026-12-10T10:00:00Z'),
+    });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 2, followedByRepublish: 1, rate: 0.5, notYetDue: 0 });
+  });
+
+  it("takes no ownership from another user's failed call on the page, so their comment still counts", async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    await call({
+      userId: 'carol',
+      keyId: 'k-carol',
+      mcpTool: 'get_live_artifact',
+      mcpOutcome: 'tool_error',
+      mcpErrorCause: 'not_found',
+      mcpPage: 'page1',
+    });
+    await comment({ publicId: 'page1', authorId: 'carol' });
+    await call({
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'page1',
+      timestamp: at('2026-12-10T10:00:00Z'),
+    });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 1, rate: 1, notYetDue: 0 });
+  });
+
+  it("does not count a non-owner's republish after the window as the owner's answer", async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    await comment({ publicId: 'page1', createdAt: at('2026-12-18T10:00:00Z') });
+    await call({
+      userId: 'carol',
+      keyId: 'k-carol',
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'page1',
+      timestamp: at('2026-12-22T10:00:00Z'),
+    });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 0, rate: 0, notYetDue: 0 });
+  });
+
+  it('leaves comments on a smoke-run page out of the rate', async () => {
+    await call({
+      keyId: 'k-smoke',
+      mcpClient: SMOKE_MCP_CLIENT,
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'smoke-page',
+    });
+    await comment({ publicId: 'smoke-page' });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 0, followedByRepublish: 0, rate: 0, notYetDue: 0 });
+  });
+
+  it('counts a comment whose answer window is still open as notYetDue, not as unanswered', async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    await comment({ publicId: 'page1', createdAt: at('2026-12-17T10:00:00Z') });
+
+    const { republishAfterComment } = await collect(WINDOW, at('2026-12-18T12:00:00Z'));
+    expect(republishAfterComment).toEqual({ comments: 0, followedByRepublish: 0, rate: 0, notYetDue: 1 });
+  });
+
+  it('includes a row exactly at from and leaves out one exactly at to', async () => {
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: WINDOW.from });
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: WINDOW.to });
+
+    const { callsPerDayByTool } = await collect();
+    expect(callsPerDayByTool).toEqual([{ day: '2026-12-07', tool: 'whoami', calls: 1 }]);
+  });
+
+  it('leaves tasks/* polling out of the tool tables and weekly users', async () => {
+    await call({ mcpTool: 'generate_image', mcpOutcome: 'pending' });
+    await call({ userId: 'bob', keyId: 'k-bob', mcpTool: 'tasks/get' });
+
+    const report = await collect();
+    expect(report.callsPerDayByTool).toEqual([{ day: '2026-12-08', tool: 'generate_image', calls: 1 }]);
+    expect(report.p95LatencyByTool.map(r => r.tool)).toEqual(['generate_image']);
+    expect(report.errorsByTool.map(r => r.tool)).toEqual(['generate_image']);
+    expect(report.weeklyActiveUsers).toEqual([{ week: '2026-12-07', users: 1, partial: false }]);
+  });
+
+  it('marks a week the window covers only in part', async () => {
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: at('2026-12-09T10:00:00Z') });
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: at('2026-12-15T10:00:00Z') });
+
+    const { weeklyActiveUsers } = await collect({ ...WINDOW, from: at('2026-12-09T00:00:00Z') });
+    expect(weeklyActiveUsers).toEqual([
+      { week: '2026-12-07', users: 1, partial: true },
+      { week: '2026-12-14', users: 1, partial: false },
+    ]);
   });
 });

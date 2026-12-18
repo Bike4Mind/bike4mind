@@ -13,8 +13,11 @@ Usage: MONGODB_URI=<read-only uri> pnpm --filter @bike4mind/scripts report:mcp-u
   --print-query     Print the aggregation pipelines and exit; needs no database.
   --help            This text.
 
-Weekly active users, calls per day and latency count hosted /mcp tool calls only. Confirmation rates
-cover at most about a week: McpConfirmation rows are purged 7 days after they expire.`;
+Weekly active users, calls per day and latency count hosted /mcp tool calls, by API key or connector,
+and leave out tasks/* polling. A week the window covers only in part is marked partial. The
+republish-after-comment rate leaves out comments less than 7 days old, whose answer window is still
+open, and counts them as notYetDue. Confirmation rates cover at most about a week: McpConfirmation
+rows are purged 7 days after they expire.`;
 
 export interface ReportArgs {
   help: boolean;
@@ -28,7 +31,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function utcDate(flag: string, value: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`--${flag} must be YYYY-MM-DD, got "${value}"`);
   const date = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) throw new Error(`--${flag} is not a real date: "${value}"`);
+  // Date rolls 2026-02-30 over to March, so round-trip the value to catch a day that does not exist.
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new Error(`--${flag} is not a real date: "${value}"`);
+  }
   return date;
 }
 

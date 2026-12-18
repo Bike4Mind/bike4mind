@@ -19,6 +19,10 @@ export interface MetricsWindow {
 }
 
 const ERROR_OUTCOMES = ['tool_error', 'protocol_error'];
+// Outcomes only the page's owner can reach: the live-artifact tools refuse anyone else before either.
+const OWNER_OUTCOMES = ['ok', 'needs_confirmation'];
+// tasks/get and tasks/cancel poll a job a tool started; they are not tool calls.
+const NOT_TASK_POLL = { $not: { $regex: '^tasks/' } };
 // An owner's approve is final even when the approved action then fails or is still running.
 const APPROVED_STATUSES = ['approved', 'executing', 'failed'];
 
@@ -37,8 +41,14 @@ const day = { $dateToString: { format: '%Y-%m-%d', date: '$timestamp', timezone:
 
 export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
   const rows = hostedRows(window, excludeKeyIds);
-  const calls = { $match: { ...rows, $or: [{ mcpTool: { $exists: true } }, { mcpOutcome: { $exists: true } }] } };
-  const toolRuns = { $match: { ...rows, mcpTool: { $exists: true } } };
+  const calls = {
+    $match: {
+      ...rows,
+      mcpTool: NOT_TASK_POLL,
+      $or: [{ mcpTool: { $exists: true } }, { mcpOutcome: { $exists: true } }],
+    },
+  };
+  const toolRuns = { $match: { ...rows, mcpTool: { $exists: true, ...NOT_TASK_POLL } } };
   return {
     excludedKeys: {
       collection: 'apikeyusagelogs',
@@ -134,7 +144,7 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
             ...rows,
             mcpTool: 'publish_live_artifact',
             mcpPage: { $exists: true },
-            mcpOutcome: { $in: ['ok', 'needs_confirmation'] },
+            mcpOutcome: { $in: OWNER_OUTCOMES },
             // A comment near the end of the window can still be answered up to REPUBLISH_WINDOW_DAYS later.
             timestamp: { $gte: window.from, $lt: addDays(window.to, REPUBLISH_WINDOW_DAYS) },
           },
@@ -142,10 +152,19 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
         { $project: { _id: 0, page: '$mcpPage', userId: 1, timestamp: 1 } },
       ] satisfies PipelineStage[],
     },
+    // Ownership from every owner-only outcome before the window ends, not just inside it: a page published before
+    // `from` whose comments go unanswered still counts. Bounded only by the collection's 90-day TTL.
     mcpPages: {
       collection: 'apikeyusagelogs',
       pipeline: [
-        { $match: { ...rows, mcpPage: { $exists: true } } },
+        {
+          $match: {
+            ...rows,
+            timestamp: { $lt: window.to },
+            mcpPage: { $exists: true },
+            mcpOutcome: { $in: OWNER_OUTCOMES },
+          },
+        },
         { $group: { _id: { page: '$mcpPage', owner: '$userId' } } },
         { $project: { _id: 0, page: '$_id.page', owner: '$_id.owner' } },
       ] satisfies PipelineStage[],
@@ -224,23 +243,30 @@ export function confirmationRates(rows: { _id: string; count: number }[]) {
 }
 
 /**
- * Of the comments other people left on pages a hosted MCP call touched, the share the page's MCP user answered
- * with a publish_live_artifact on that page within REPUBLISH_WINDOW_DAYS.
+ * Of the comments other people left on pages their owner works on through hosted MCP, the share the owner answered
+ * with a publish_live_artifact on that page within REPUBLISH_WINDOW_DAYS. A comment whose answer window is still
+ * open at `now` is left out of the rate and counted in `notYetDue`.
  */
 export function republishAfterComment(
   pages: { page: string; owner: string }[],
   comments: { page: string; authorId: string; createdAt: Date }[],
-  republishes: { page: string; userId: string; timestamp: Date }[]
+  republishes: { page: string; userId: string; timestamp: Date }[],
+  now: Date
 ) {
   const owners = new Map<string, Set<string>>();
   for (const { page, owner } of pages) owners.set(page, (owners.get(page) ?? new Set()).add(owner));
   let commentsCounted = 0;
   let followedByRepublish = 0;
+  let notYetDue = 0;
   for (const c of comments) {
     const pageOwners = owners.get(c.page);
     if (!pageOwners || pageOwners.has(c.authorId)) continue;
-    commentsCounted++;
     const deadline = addDays(c.createdAt, REPUBLISH_WINDOW_DAYS);
+    if (deadline > now) {
+      notYetDue++;
+      continue;
+    }
+    commentsCounted++;
     const answered = republishes.some(
       r => r.page === c.page && pageOwners.has(r.userId) && r.timestamp > c.createdAt && r.timestamp <= deadline
     );
@@ -250,10 +276,22 @@ export function republishAfterComment(
     comments: commentsCounted,
     followedByRepublish,
     rate: commentsCounted ? followedByRepublish / commentsCounted : 0,
+    notYetDue,
   };
 }
 
-export async function collectMcpUsage(window: MetricsWindow) {
+/** Marks a week the window covers only part of, so a short first or last week is not read as a drop in users. */
+export function flagPartialWeeks(
+  weeks: { week: string; users: number }[],
+  { from, to }: Pick<MetricsWindow, 'from' | 'to'>
+) {
+  return weeks.map(w => {
+    const start = new Date(`${w.week}T00:00:00Z`);
+    return { ...w, partial: start < from || addDays(start, 7) > to };
+  });
+}
+
+export async function collectMcpUsage(window: MetricsWindow, now = new Date()) {
   const usage = <T>(pipeline: PipelineStage[]) => ApiKeyUsageLog.aggregate<T>(pipeline).option({ maxTimeMS: 60_000 });
   const excludeKeyIds = window.excludeMcpClients.length
     ? (await usage<{ _id: string }>(buildQueries(window, []).excludedKeys.pipeline)).map(r => r._id)
@@ -278,9 +316,9 @@ export async function collectMcpUsage(window: MetricsWindow) {
   return {
     window: { from: window.from.toISOString(), to: window.to.toISOString() },
     excludedKeys: excludeKeyIds.length,
-    weeklyActiveUsers: weekly,
+    weeklyActiveUsers: flagPartialWeeks(weekly, window),
     callsPerDayByTool: perDay,
-    republishAfterComment: republishAfterComment(pages, comments, republishes),
+    republishAfterComment: republishAfterComment(pages, comments, republishes, now),
     confirmations: confirmationRates(confirmations),
     errorsByTool: rollUpErrors(errors),
     p95LatencyByTool: latency,

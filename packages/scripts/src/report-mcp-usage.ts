@@ -6,17 +6,20 @@
  */
 
 import { HELP_TEXT, parseReportArgs } from './mcpUsage/reportArgs';
-import { buildQueries, collectMcpUsage, type McpUsageReport } from './mcpUsage/mcpUsageMetrics';
+import { buildQueries, collectMcpUsage, REPUBLISH_WINDOW_DAYS, type McpUsageReport } from './mcpUsage/mcpUsageMetrics';
 
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
 
 function printReport(r: McpUsageReport) {
   console.log(`Hosted MCP usage, ${r.window.from} to ${r.window.to} (${r.excludedKeys} smoke key(s) left out)\n`);
-  console.log('1. Weekly active MCP users');
+  console.log('1. Weekly active MCP users (partial: the window covers only part of the week)');
   console.table(r.weeklyActiveUsers);
   console.log('2. Calls per day by tool');
   console.table(r.callsPerDayByTool);
-  console.log(`3. Republish-after-comment rate: ${pct(r.republishAfterComment.rate)}`);
+  console.log(
+    `3. Republish-after-comment rate: ${pct(r.republishAfterComment.rate)} ` +
+      `(comments under ${REPUBLISH_WINDOW_DAYS} days old are notYetDue, not counted)`
+  );
   console.table([r.republishAfterComment]);
   const c = r.confirmations;
   console.log(`4. Confirmations: approve ${pct(c.approveRate)}, decline ${pct(c.declineRate)} (last ~7 days only)`);
