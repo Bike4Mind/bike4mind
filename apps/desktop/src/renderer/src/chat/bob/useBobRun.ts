@@ -50,17 +50,23 @@ export function useBobRun(api: BobApi, runId: string): BobRunState {
       }));
     });
     const fail = (error: string) => live && setHeld(current => (current.run ? current : { runId, error }));
-    bob.read(runId).then(result => {
-      if (!live) return;
-      if (!result.ok) return fail(result.error);
-      // A pushed change that landed first is newer than this read.
-      setHeld(current => (current.run ? current : { runId, run: result.run }));
-      if (result.run.status !== 'reading') return;
-      bob.watch(runId).then(
-        watched => !watched.ok && live && setHeld(current => ({ ...current, stopped: { reason: 'failed', error: watched.error } })),
-        (error: unknown) => fail(messageOf(error))
-      );
-    }, (error: unknown) => fail(messageOf(error)));
+    const stop = (error: string) => live && setHeld(current => ({ ...current, stopped: { reason: 'failed', error } }));
+    bob.read(runId).then(
+      result => {
+        if (!live) return;
+        if (!result.ok) return fail(result.error);
+        // A pushed change that landed first is newer than this read.
+        setHeld(current => (current.run ? current : { runId, run: result.run }));
+        if (result.run.status !== 'reading') return;
+        bob.watch(runId).then(
+          watched => {
+            if (!watched.ok) stop(watched.error);
+          },
+          (error: unknown) => stop(messageOf(error))
+        );
+      },
+      (error: unknown) => fail(messageOf(error))
+    );
     return () => {
       live = false;
       unsubscribe();

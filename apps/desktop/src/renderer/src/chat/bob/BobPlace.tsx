@@ -8,11 +8,11 @@ import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
-import Link from '@mui/joy/Link';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { BobApi, BobFailure, BobQuota, BobRun } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
+import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobReportPlaceholder } from './BobReportPlaceholder';
 import { readOpenRun, writeOpenRun } from './runMemory';
@@ -298,9 +298,9 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
             {guide && (
               <>
                 {' '}
-                <Link href={guide.href} target="_blank" rel="noreferrer" data-testid="bob-run-failed-guide">
+                <ExternalLink href={guide.href} testId="bob-run-failed-guide">
                   {guide.label}
-                </Link>
+                </ExternalLink>
               </>
             )}
           </>

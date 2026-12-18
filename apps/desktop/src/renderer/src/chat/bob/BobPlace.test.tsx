@@ -122,7 +122,11 @@ describe('the Bob place', () => {
 
   it("shows a refusal in Bob's words and stays on the start screen", async () => {
     const { api } = fakeApi({
-      start: vi.fn(async () => ({ ok: false as const, kind: 'refused' as const, error: 'You have used your 10 runs today.' })),
+      start: vi.fn(async () => ({
+        ok: false as const,
+        kind: 'refused' as const,
+        error: 'You have used your 10 runs today.',
+      })),
     });
     await mount(<BobMain api={api} accountKey="a" />);
     await start();
@@ -217,9 +221,24 @@ describe('the Bob place', () => {
     expect(byTestId('bob-reading')).not.toBeNull();
   });
 
+  it('offers Check again when following the read cannot start', async () => {
+    window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
+    const { api } = fakeApi({
+      watch: vi.fn<BobApi['watch']>(async () => {
+        throw new Error('The bridge went away.');
+      }),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    expect(byTestId('bob-reading')).not.toBeNull();
+    expect(byTestId('bob-reading-stopped')?.textContent).toContain('The bridge went away.');
+  });
+
   it('does not watch a run that has already settled', async () => {
     window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
-    const { api } = fakeApi({ read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })) });
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
     await mount(<BobMain api={api} accountKey="a" />);
     await flush();
     expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
