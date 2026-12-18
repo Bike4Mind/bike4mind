@@ -234,7 +234,7 @@ describe('account-type and activity window params', () => {
   });
 
   it('drops invalid values and counts each window once', () => {
-    expect(usersViewFromSearch({ internal: 'maybe', lastActiveFrom: '2026-01-01' })).toMatchObject({
+    expect(usersViewFromSearch({ page: 1, internal: 'maybe', lastActiveFrom: '2026-01-01' })).toMatchObject({
       isInternal: undefined,
       lastActiveFrom: undefined,
     });
