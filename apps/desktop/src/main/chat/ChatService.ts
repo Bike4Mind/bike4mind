@@ -2914,7 +2914,8 @@ export class ChatService {
     if (serverRun && policy.budgetCredits === undefined) {
       return {
         ok: false,
-        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
       };
     }
     if (serverRun) {
