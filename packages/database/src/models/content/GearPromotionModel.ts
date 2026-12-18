@@ -1,5 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
+import { z } from 'zod';
 import BaseRepository from '@bike4mind/db-core';
 
 export type GearPromotionStatus = 'draft' | 'active' | 'paused' | 'ended';
@@ -15,32 +16,60 @@ export interface CampaignRef {
   id: string;
 }
 
+export const CampaignRefSchemaDefinition = {
+  channel: { type: String, required: true, enum: [...CAMPAIGN_CHANNELS] },
+  id: { type: String, required: true },
+};
+
 /**
- * GearPromotion - a time-boxed credit bonus on top of one gear, earned by recipients of one
- * campaign (on any channel, see CampaignRef) who complete the gear's action inside the window. Paid once per person
- * (ledger transactionId `gear-promo:<key>:<userId>`) and never past `poolCredits` in total.
- *
- * `grantedCredits` is the running total reserved by claims; the claim route raises it in the
- * same transaction as the payout (see reserveCredits), so a rollback hands it back.
- * Eligibility and the action checks live in apps/client/server/services/gears/promotions.ts.
+ * What a person must do to earn the promotion. A discriminated union so new shapes (all_of,
+ * any_of, sequence) are new members with their own evaluator, never a reshape of stored docs.
+ * `action` names an entry in PROMOTION_ACTIONS (apps/client/server/services/gears/promotions.ts).
+ */
+export const GearPromotionTriggerSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('action'),
+    action: z.string().min(1).max(64),
+    params: z.record(z.string(), z.unknown()).default({}),
+  }),
+]);
+export type GearPromotionTrigger = z.infer<typeof GearPromotionTriggerSchema>;
+
+/** What the promotion pays. Non-credit rewards (an unlock, a badge) are future members. */
+export const GearPromotionRewardSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('credits'), amount: z.number().int().min(1).max(1_000_000) }),
+]);
+export type GearPromotionReward = z.infer<typeof GearPromotionRewardSchema>;
+
+/** Ceilings on everything the promotion pays out. A credits reward requires `maxCredits`. */
+export interface GearPromotionPool {
+  maxCredits?: number | null;
+  maxClaims?: number | null;
+}
+
+/** Running totals the claim route reserves against the pool (see reserve). */
+export interface GearPromotionGranted {
+  credits: number;
+  claims: number;
+}
+
+/**
+ * GearPromotion - one bonus on a campaign: a trigger, a reward, a window and a pool, earned once
+ * per person (ledger transactionId `gear-promo:<key>:<userId>`) by the campaign's recipients.
+ * A campaign can carry several; its optional per-person ceiling is GearPromotionCampaign.
+ * Eligibility and the evaluators live in apps/client/server/services/gears/promotions.ts.
  */
 export interface IGearPromotionDocument extends Document {
   id: string;
   /** Slug carried in the campaign link (`/gears?gear=<key>`); immutable once active. */
   key: string;
-  /** The promoted gear's GearKey. Only gears with a promotion action can be promoted. */
-  gearKey: string;
-  /** Bonus paid to each person. */
-  credits: number;
-  /** Ceiling on the sum of all bonuses paid or queued. */
-  poolCredits: number;
-  grantedCredits: number;
+  campaignRef: CampaignRef;
+  trigger: GearPromotionTrigger;
+  reward: GearPromotionReward;
+  pool: GearPromotionPool;
+  granted: GearPromotionGranted;
   startsAt: Date;
   endsAt: Date;
-  /** The campaign whose recipients can earn it. */
-  campaignRef: CampaignRef;
-  /** Per-action knobs, e.g. `{ minConnectedSeconds: 30 }` for voice. */
-  params: Record<string, unknown>;
   status: GearPromotionStatus;
   title?: string | null;
   /** Card and banner text, e.g. "Finish a voice call of 30 seconds or more by Dec 25." */
@@ -54,23 +83,20 @@ export interface IGearPromotionDocument extends Document {
 const GearPromotionSchema = new Schema(
   {
     key: { type: String, required: true, maxlength: 64, match: /^[a-z0-9][a-z0-9-]*$/ },
-    gearKey: { type: String, required: true, maxlength: 64 },
-    credits: { type: Number, required: true, min: 1, max: 1_000_000 },
-    poolCredits: { type: Number, required: true, min: 1, max: 100_000_000 },
-    grantedCredits: { type: Number, required: true, default: 0, min: 0 },
+    campaignRef: { type: new Schema(CampaignRefSchemaDefinition, { _id: false }), required: true },
+    // Validated by the zod unions in pre('validate'), so a new member needs no schema change here.
+    trigger: { type: Schema.Types.Mixed, required: true },
+    reward: { type: Schema.Types.Mixed, required: true },
+    pool: {
+      maxCredits: { type: Number, default: null, min: 1, max: 100_000_000 },
+      maxClaims: { type: Number, default: null, min: 1 },
+    },
+    granted: {
+      credits: { type: Number, required: true, default: 0, min: 0 },
+      claims: { type: Number, required: true, default: 0, min: 0 },
+    },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
-    campaignRef: {
-      type: new Schema(
-        {
-          channel: { type: String, required: true, enum: [...CAMPAIGN_CHANNELS] },
-          id: { type: String, required: true },
-        },
-        { _id: false }
-      ),
-      required: true,
-    },
-    params: { type: Schema.Types.Mixed, default: {} },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
     blurb: { type: String, default: null, maxlength: 200 },
@@ -85,6 +111,16 @@ const GearPromotionSchema = new Schema(
   }
 );
 
+GearPromotionSchema.pre('validate', function () {
+  this.set('trigger', GearPromotionTriggerSchema.parse(this.get('trigger')));
+  const reward = GearPromotionRewardSchema.parse(this.get('reward'));
+  this.set('reward', reward);
+  if (reward.kind === 'credits' && !this.get('pool.maxCredits')) {
+    throw new Error('A credits reward needs pool.maxCredits');
+  }
+  if (this.get('endsAt') <= this.get('startsAt')) throw new Error('endsAt must be after startsAt');
+});
+
 GearPromotionSchema.index({ key: 1 }, { unique: true });
 GearPromotionSchema.index({ status: 1, startsAt: 1, endsAt: 1 });
 GearPromotionSchema.index({ 'campaignRef.channel': 1, 'campaignRef.id': 1 });
@@ -92,6 +128,11 @@ GearPromotionSchema.index({ 'campaignRef.channel': 1, 'campaignRef.id': 1 });
 export const GearPromotion: Model<IGearPromotionDocument> =
   (mongoose.models.GearPromotion as mongoose.Model<IGearPromotionDocument>) ||
   model<IGearPromotionDocument>('GearPromotion', GearPromotionSchema);
+
+/** A pool ceiling that is unset (null or missing) does not limit. */
+const withinCeiling = (granted: string, add: number, ceiling: string) => ({
+  $or: [{ $eq: [{ $ifNull: [ceiling, null] }, null] }, { $lte: [{ $add: [granted, add] }, ceiling] }],
+});
 
 export class GearPromotionRepository extends BaseRepository<IGearPromotionDocument> {
   constructor(m: Model<IGearPromotionDocument>) {
@@ -111,14 +152,23 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
   }
 
   /**
-   * Adds `credits` to the promotion's running total unless that would pass its pool. Returns
-   * false when the pool cannot cover it. Run it inside the payout's transaction so a rollback
-   * releases the reservation.
+   * Reserves one claim worth `credits` against the pool, unless that would pass any of its
+   * ceilings. Returns false when the pool cannot cover it. Run it inside the payout's
+   * transaction so a rollback releases the reservation.
    */
-  async reserveCredits(id: string, credits: number): Promise<boolean> {
+  async reserve(id: string, credits: number): Promise<boolean> {
     const updated = await this.model.findOneAndUpdate(
-      { _id: id, status: 'active', $expr: { $lte: [{ $add: ['$grantedCredits', credits] }, '$poolCredits'] } },
-      { $inc: { grantedCredits: credits } },
+      {
+        _id: id,
+        status: 'active',
+        $expr: {
+          $and: [
+            withinCeiling('$granted.credits', credits, '$pool.maxCredits'),
+            withinCeiling('$granted.claims', 1, '$pool.maxClaims'),
+          ],
+        },
+      },
+      { $inc: { 'granted.credits': credits, 'granted.claims': 1 } },
       { new: true, projection: { _id: 1 }, runValidators: true }
     );
     return updated !== null;

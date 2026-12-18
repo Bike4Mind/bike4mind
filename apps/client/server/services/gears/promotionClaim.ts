@@ -6,7 +6,16 @@ import {
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/creditRewardAdapters';
 import { evaluateGears, gearTxId, type GearKey } from './catalog';
-import { evaluatePromotion, gearPromoTxId, loadPromotionContext } from './promotions';
+import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
+import type { GearPromotionState } from '@client/lib/gears/promotion';
+import {
+  campaignCeiling,
+  evaluatePromotion,
+  gearPromoTxId,
+  loadPromotionContext,
+  promotionCredits,
+  promotionGearKey,
+} from './promotions';
 
 export interface PromotionClaimResponse {
   status: number;
@@ -14,11 +23,13 @@ export interface PromotionClaimResponse {
 }
 
 class PromotionPoolExhausted extends Error {}
+class CampaignLimitReached extends Error {}
 
-/** Answers for every state but `ready`, which pays. */
-const REFUSALS: Record<string, PromotionClaimResponse> = {
+/** Answers for the states that refuse a claim. */
+const REFUSALS: Record<Exclude<GearPromotionState, 'ready' | 'claimed' | 'queued'>, PromotionClaimResponse> = {
   ended: { status: 409, body: { error: 'promotion_ended' } },
   exhausted: { status: 409, body: { error: 'pool_exhausted' } },
+  limit_reached: { status: 409, body: { error: 'campaign_limit_reached' } },
   not_done: { status: 409, body: { error: 'not_completed' } },
   // Generic on purpose: the answer must not tell a caller whether an address was on the campaign.
   not_available: { status: 403, body: { error: 'not_eligible' } },
@@ -28,9 +39,10 @@ const REFUSALS: Record<string, PromotionClaimResponse> = {
  * POST /api/gears/claim with a `promotion`: pays one gear promotion's bonus, and the gear's own
  * reward too when that is claimable, so the card's one button settles both.
  *
- * Everything moves in one transaction: the gear reward, the bonus, and the promotion's pool
- * reservation. The reservation is a conditional increment, so concurrent claims can never
- * reserve past `poolCredits`; one that cannot fit rolls the whole claim back. The bonus is
+ * Everything moves in one transaction: the gear reward, the bonus, the promotion's pool
+ * reservation and the person's campaign earnings. Both reservations are conditional
+ * increments, so concurrent claims never pass the pool or the campaign's per-person ceiling;
+ * one that cannot fit rolls the whole claim back. The bonus is
  * once per person by its ledger transactionId `gear-promo:<key>:<userId>`.
  */
 export async function claimGearPromotion(
@@ -39,7 +51,7 @@ export async function claimGearPromotion(
   promotionKey: string
 ): Promise<PromotionClaimResponse> {
   const promotion = await gearPromotionRepository.findByKey(promotionKey);
-  if (!promotion || promotion.status === 'draft' || promotion.gearKey !== gearKey) {
+  if (!promotion || promotion.status === 'draft' || promotionGearKey(promotion) !== gearKey) {
     return { status: 404, body: { error: 'Promotion not found' } };
   }
   const state = await evaluatePromotion(promotion, await loadPromotionContext(userId));
@@ -48,19 +60,23 @@ export async function claimGearPromotion(
   if (state === 'queued') return { status: 202, body: { key: gearKey, promotion: promotionKey, queued: true } };
   if (state !== 'ready') return REFUSALS[state];
 
-  const {
-    evaluations: [gear],
-  } = await evaluateGears(userId, [gearKey]);
+  const [
+    {
+      evaluations: [gear],
+    },
+    ceiling,
+  ] = await Promise.all([evaluateGears(userId, [gearKey]), campaignCeiling(promotion.campaignRef)]);
   const gearCredits =
     gear && gear.unlocked && gear.rewardEligible && !gear.alreadyRewarded && gear.credits > 0 ? gear.credits : 0;
 
   try {
     const outcomes = await userService.refundBudgetOnFailure(() =>
-      withTransaction(() => payGearAndBonus(userId, gearKey, gearCredits, promotion))
+      withTransaction(() => payGearAndBonus(userId, gearKey, gearCredits, promotion, ceiling))
     );
     return respond(gearKey, promotionKey, outcomes);
   } catch (err) {
     if (err instanceof PromotionPoolExhausted) return REFUSALS.exhausted;
+    if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
     if (after === 'claimed' || after === 'queued') {
@@ -79,8 +95,10 @@ async function payGearAndBonus(
   userId: string,
   gearKey: GearKey,
   gearCredits: number,
-  promotion: IGearPromotionDocument
+  promotion: IGearPromotionDocument,
+  ceiling: number | null
 ): Promise<ClaimOutcomes> {
+  const credits = promotionCredits(promotion);
   // A duplicate insert has already aborted the transaction; throw out of it rather than retry.
   const adapters = buildCreditRewardAdapters({ duplicateTransactionId: 'throw', inTransaction: true });
   const gear =
@@ -101,7 +119,7 @@ async function payGearAndBonus(
     {
       transactionId: gearPromoTxId(promotion.key, userId),
       userId,
-      credits: promotion.credits,
+      credits,
       source: 'gear_promotion',
       reason: `gear promotion: ${promotion.key}`,
       description: `Gear promotion bonus: ${promotion.key}`,
@@ -114,10 +132,11 @@ async function payGearAndBonus(
     },
     adapters
   );
-  // A queued bonus is owed, so it holds its share of the pool as a paid one does.
+  // A queued bonus is owed, so it holds its share of the pool and the ceiling as a paid one does.
   if (bonus.outcome === 'paid' || bonus.outcome === 'queued') {
-    const reserved = await gearPromotionRepository.reserveCredits(String(promotion._id), promotion.credits);
-    if (!reserved) throw new PromotionPoolExhausted();
+    if (!(await gearPromotionRepository.reserve(String(promotion._id), credits))) throw new PromotionPoolExhausted();
+    const withinCeiling = await gearPromotionEarningRepository.reserve(promotion.campaignRef, userId, credits, ceiling);
+    if (!withinCeiling) throw new CampaignLimitReached();
   }
   return { gear, bonus };
 }

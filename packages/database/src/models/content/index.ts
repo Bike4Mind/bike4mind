@@ -48,6 +48,8 @@ export * from './TavernWorldModel';
 export * from './GearStampModel';
 export * from './GearOverrideModel';
 export * from './GearPromotionModel';
+export * from './GearPromotionCampaignModel';
+export * from './GearPromotionEarningModel';
 export * from './purgeOwnerPublishedArtifacts';
 export * from './recordPublishedArtifactView';
 export * from './listSearchListedPublishedArtifacts';

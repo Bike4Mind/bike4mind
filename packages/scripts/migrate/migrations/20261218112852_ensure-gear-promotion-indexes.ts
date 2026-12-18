@@ -1,12 +1,13 @@
-import { GearPromotion } from '@bike4mind/database';
+import { GearPromotion, GearPromotionCampaign, GearPromotionEarning } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 /**
- * Build the gear_promotions indexes, the unique `key` index above all: it is what keeps two
- * promotions from sharing the slug a campaign link carries.
+ * Build the gear promotion indexes. The unique ones carry correctness: `key` keeps two promotions
+ * from sharing the slug a campaign link carries, and the campaign and per-person earnings rows
+ * are one per campaign and one per (campaign, person).
  *
  * Migration rather than autoIndex, as in 20260902000000_ensure-quest-retrieval-index: autoIndex
- * builds are fire-and-forget and fail silently. The collection is new, so the build is immediate.
+ * builds are fire-and-forget and fail silently. The collections are new, so the builds are immediate.
  */
 const migration: MigrationFile = {
   id: 20261218112852,
@@ -14,11 +15,15 @@ const migration: MigrationFile = {
   rerunSafe: 'createIndexes is a no-op for indexes that already exist.',
 
   up: async () => {
-    await GearPromotion.createIndexes();
+    await Promise.all([
+      GearPromotion.createIndexes(),
+      GearPromotionCampaign.createIndexes(),
+      GearPromotionEarning.createIndexes(),
+    ]);
   },
 
   down: async () => {
-    // Indexes are additive; dropping the unique key index would allow duplicate promotion keys.
+    // Indexes are additive; dropping the unique ones would allow duplicate keys and earnings rows.
   },
 };
 

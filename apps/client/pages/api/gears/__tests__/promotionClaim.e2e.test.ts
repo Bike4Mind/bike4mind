@@ -15,6 +15,8 @@ import {
   UsageEvent,
   EmailSendAttempt,
   GearPromotion,
+  GearPromotionCampaign,
+  GearPromotionEarning,
 } from '@bike4mind/database';
 import { promotionsByGear } from '@server/services/gears/promotions';
 
@@ -59,7 +61,11 @@ afterAll(async () => {
 beforeEach(async () => {
   // dropDatabase removes the unique transactionId index that stops a second payout.
   await CreditTransaction.createIndexes();
-  await GearPromotion.createIndexes();
+  await Promise.all([
+    GearPromotion.createIndexes(),
+    GearPromotionCampaign.createIndexes(),
+    GearPromotionEarning.createIndexes(),
+  ]);
   await AdminSettings.create({ settingName: 'signupGrantTricklePoolDaily', settingValue: '1000000000' });
 });
 
@@ -83,13 +89,12 @@ const seedUser = async (email = `user-${randomUUID()}@example.com`) =>
 const seedPromotion = (overrides: Record<string, unknown> = {}) =>
   GearPromotion.create({
     key: 'voice-dec18',
-    gearKey: 'voice',
-    credits: 250,
-    poolCredits: 250_000,
+    campaignRef: { channel: 'email', id: JOB_ID },
+    trigger: { kind: 'action', action: 'voice_call', params: { minConnectedSeconds: 30 } },
+    reward: { kind: 'credits', amount: 250 },
+    pool: { maxCredits: 250_000 },
     startsAt: new Date(Date.now() - DAY_MS),
     endsAt: new Date(Date.now() + 6 * DAY_MS),
-    campaignRef: { channel: 'email', id: JOB_ID },
-    params: { minConnectedSeconds: 30 },
     status: 'active',
     ...overrides,
   });
@@ -136,7 +141,7 @@ const claim = async (userId: string, body: Record<string, unknown> = { key: 'voi
 };
 
 const balanceOf = async (userId: string) => (await User.findById(userId).lean())?.currentCredits;
-const granted = async () => (await GearPromotion.findOne({ key: 'voice-dec18' }).lean())?.grantedCredits;
+const granted = async (key = 'voice-dec18') => (await GearPromotion.findOne({ key }).lean())?.granted.credits;
 const bonusRows = (userId: string) =>
   CreditTransaction.countDocuments({ transactionId: `gear-promo:voice-dec18:${userId}` });
 
@@ -184,7 +189,7 @@ describe('POST /api/gears/claim with a promotion', () => {
   });
 
   it('never reserves past the pool, even under concurrent claims', async () => {
-    await seedPromotion({ poolCredits: 500 });
+    await seedPromotion({ pool: { maxCredits: 500 } });
     const users = await Promise.all(Array.from({ length: 4 }, () => seedReadyRecipient()));
 
     const results = await Promise.all(users.map(user => claim(user.id)));
@@ -290,11 +295,71 @@ describe('POST /api/gears/claim with a promotion', () => {
   });
 });
 
-describe('GearPromotion campaignRef', () => {
+describe('several bonuses on one campaign', () => {
+  // A second bonus on the same campaign and action, standing in for a secondary bonus.
+  const seedSecondBonus = (overrides: Record<string, unknown> = {}) =>
+    seedPromotion({ key: 'voice-dec18-extra', reward: { kind: 'credits', amount: 100 }, ...overrides });
+
+  it('pays each bonus once, independently', async () => {
+    await seedPromotion();
+    await seedSecondBonus();
+    const user = await seedReadyRecipient();
+
+    expect((await claim(user.id)).body.creditsAwarded).toBe(500);
+    expect((await claim(user.id, { key: 'voice', promotion: 'voice-dec18-extra' })).body.creditsAwarded).toBe(100);
+    expect(await balanceOf(user.id)).toBe(600);
+    expect(await granted('voice-dec18-extra')).toBe(100);
+  });
+
+  it("holds each person to the campaign's ceiling across its bonuses, even under concurrent claims", async () => {
+    await seedPromotion();
+    await seedSecondBonus();
+    await GearPromotionCampaign.create({ campaignRef: { channel: 'email', id: JOB_ID }, perPersonMaxCredits: 300 });
+    const user = await seedReadyRecipient();
+
+    const results = await Promise.all([
+      claim(user.id),
+      claim(user.id, { key: 'voice', promotion: 'voice-dec18-extra' }),
+    ]);
+
+    expect(results.filter(r => r.status === 409 && r.body.error === 'campaign_limit_reached')).toHaveLength(1);
+    const earning = await GearPromotionEarning.findOne({ userId: user.id }).lean();
+    expect(earning?.credits).toBeLessThanOrEqual(300);
+    expect((await promotionsByGear(user.id, 'voice-dec18-extra')).get('voice')?.state).toMatch(/claimed|limit_reached/);
+  });
+
+  it('caps the number of claims when the pool sets maxClaims', async () => {
+    await seedPromotion({ pool: { maxCredits: 250_000, maxClaims: 1 } });
+    const [first, second] = await Promise.all([seedReadyRecipient(), seedReadyRecipient()]);
+
+    expect((await claim(first.id)).body.creditsAwarded).toBe(500);
+    expect(await claim(second.id)).toEqual({ status: 409, body: { error: 'pool_exhausted' } });
+  });
+});
+
+describe('GearPromotion schema', () => {
   it('accepts only channels that have a recipient lookup', async () => {
     await expect(seedPromotion({ campaignRef: { channel: 'carrier-pigeon', id: 'x' } })).rejects.toThrow(
       /campaignRef.channel/
     );
+  });
+
+  it('rejects a trigger or reward kind it does not know, and a credits reward without a pool', async () => {
+    await expect(seedPromotion({ trigger: { kind: 'telepathy' } })).rejects.toThrow();
+    await expect(seedPromotion({ reward: { kind: 'credits', amount: 0 } })).rejects.toThrow();
+    await expect(seedPromotion({ pool: {} })).rejects.toThrow(/pool.maxCredits/);
+  });
+
+  it('shows a stored promotion whose action this code does not run as not available', async () => {
+    await seedPromotion();
+    await GearPromotion.collection.updateOne(
+      { key: 'voice-dec18' },
+      { $set: { trigger: { kind: 'action', action: 'some_future_action', params: {} } } }
+    );
+    const user = await seedReadyRecipient();
+
+    expect((await promotionsByGear(user.id, 'voice-dec18')).size).toBe(0);
+    expect((await claim(user.id)).status).toBe(404);
   });
 });
 

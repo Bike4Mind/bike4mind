@@ -10,13 +10,15 @@ import {
   type CampaignRef,
   type IGearPromotionDocument,
 } from '@bike4mind/database/models/content/GearPromotionModel';
+import { gearPromotionCampaignRepository } from '@bike4mind/database/models/content/GearPromotionCampaignModel';
+import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
 import { isRewardRecipientBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
 import type { GearPromotionState, GearPromotionView } from '@client/lib/gears/promotion';
 import { accountAgeInDays, loadGearMinAccountAgeDays, type GearKey } from './catalog';
 
 /**
- * Gear promotions: a time-boxed bonus on top of one gear, for the recipients of one campaign
- * who complete the gear's action inside the window. Shared by GET /api/gears/status
+ * Gear promotions: time-boxed bonuses for the recipients of one campaign who complete an action
+ * inside the bonus's window. A campaign can carry several, each shown on its action's gear. Shared by GET /api/gears/status
  * and POST /api/gears/claim, so the state a user sees and the payout it allows are decided by
  * the same code. The model is packages/database/src/models/content/GearPromotionModel.ts.
  *
@@ -31,6 +33,8 @@ export const DEFAULT_MIN_CONNECTED_SECONDS = 30;
 type PromotionParams = Record<string, unknown>;
 
 interface PromotionAction {
+  /** The gear whose card shows the bonus, and whose own reward the claim also settles. */
+  gearKey: GearKey;
   /** Whether the user completed the action, verifiably and server-side, inside [from, to). */
   completedBetween(userId: string, from: Date, to: Date, params: PromotionParams): Promise<boolean>;
 }
@@ -41,11 +45,12 @@ function minConnectedSeconds(params: PromotionParams): number {
 }
 
 /**
- * The actions a promotion can reward, keyed by the gear they belong to. A gear without an entry
- * cannot be promoted: each needs a completion check the server can trust.
+ * The actions a `{ kind: 'action' }` trigger can name, by id. Each needs a completion check the
+ * server can trust; an action without an entry cannot be promoted.
  */
-const PROMOTION_ACTIONS: Partial<Record<GearKey, PromotionAction>> = {
-  voice: {
+const PROMOTION_ACTIONS: Record<string, PromotionAction> = {
+  voice_call: {
+    gearKey: 'voice',
     // Both voice writers record a charged `voice` usage event (analytics rows, written by the
     // server when it bills the call). The agent path (settleVoiceHold.ts) writes one row per
     // call with `units` = connected seconds. The realtime path (websocket/voiceSessionEnded.ts)
@@ -86,7 +91,39 @@ const CAMPAIGN_RECIPIENTS: Record<CampaignChannel, CampaignRecipients> = {
 export const isCampaignRecipient = (campaignRef: CampaignRef, userId: string): Promise<boolean> =>
   CAMPAIGN_RECIPIENTS[campaignRef.channel].wasDeliveredTo(campaignRef.id, userId);
 
-export const isPromotableGear = (key: string): key is GearKey => Object.hasOwn(PROMOTION_ACTIONS, key);
+export const isPromotionAction = (action: string): boolean => Object.hasOwn(PROMOTION_ACTIONS, action);
+
+/**
+ * The action this code can evaluate and pay for the promotion, or undefined for a trigger or
+ * reward kind it does not know (a doc written by newer code), which then shows as unavailable.
+ */
+function resolvePromotion(promotion: IGearPromotionDocument): PromotionAction | undefined {
+  const { trigger, reward } = promotion;
+  if (trigger?.kind !== 'action' || reward?.kind !== 'credits') return undefined;
+  return isPromotionAction(trigger.action) ? PROMOTION_ACTIONS[trigger.action] : undefined;
+}
+
+/** The gear a promotion is shown on and claimed through, when this code can run it. */
+export const promotionGearKey = (promotion: IGearPromotionDocument): GearKey | undefined =>
+  resolvePromotion(promotion)?.gearKey;
+
+/** Credits the promotion pays one person; 0 for a reward kind that is not credits. */
+export const promotionCredits = (promotion: IGearPromotionDocument): number =>
+  promotion.reward?.kind === 'credits' ? promotion.reward.amount : 0;
+
+const poolCovers = (promotion: IGearPromotionDocument, credits: number): boolean => {
+  const { maxCredits, maxClaims } = promotion.pool ?? {};
+  const granted = promotion.granted ?? { credits: 0, claims: 0 };
+  return (
+    (maxCredits == null || granted.credits + credits <= maxCredits) &&
+    (maxClaims == null || granted.claims + 1 <= maxClaims)
+  );
+};
+
+/** The campaign's per-person ceiling, or null when it has none. */
+export async function campaignCeiling(campaignRef: CampaignRef): Promise<number | null> {
+  return (await gearPromotionCampaignRepository.findByCampaign(campaignRef))?.perPersonMaxCredits ?? null;
+}
 
 type RecipientAccount = RewardPartyFields &
   InternalActorFields & {
@@ -155,18 +192,25 @@ export async function evaluatePromotion(
   if (held) return 'not_available';
 
   if (promotion.status !== 'active' || now < promotion.startsAt || now >= promotion.endsAt) return 'ended';
-  const action = isPromotableGear(promotion.gearKey) ? PROMOTION_ACTIONS[promotion.gearKey] : undefined;
+  const action = resolvePromotion(promotion);
   if (!context.accountEligible || !action) return 'not_available';
   if (!(await isCampaignRecipient(promotion.campaignRef, userId))) return 'not_available';
-  if (promotion.grantedCredits + promotion.credits > promotion.poolCredits) return 'exhausted';
+  const credits = promotionCredits(promotion);
+  if (!poolCovers(promotion, credits)) return 'exhausted';
+  const ceiling = await campaignCeiling(promotion.campaignRef);
+  if (ceiling !== null) {
+    const earned = await gearPromotionEarningRepository.creditsEarned(promotion.campaignRef, userId);
+    if (earned + credits > ceiling) return 'limit_reached';
+  }
 
-  const done = await action.completedBetween(userId, promotion.startsAt, now, promotion.params ?? {});
+  const params = promotion.trigger.kind === 'action' ? promotion.trigger.params : {};
+  const done = await action.completedBetween(userId, promotion.startsAt, now, params ?? {});
   return done ? 'ready' : 'not_done';
 }
 
 export const toPromotionView = (promotion: IGearPromotionDocument, state: GearPromotionState): GearPromotionView => ({
   key: promotion.key,
-  credits: promotion.credits,
+  credits: promotionCredits(promotion),
   state,
   endsAt: new Date(promotion.endsAt).toISOString(),
   title: promotion.title ?? null,
@@ -193,8 +237,8 @@ export async function promotionsByGear(
     requestedKey && !started.some(p => p.key === requestedKey)
       ? await gearPromotionRepository.findByKey(requestedKey)
       : null;
-  const candidates = [...started, ...(requested && requested.status !== 'draft' ? [requested] : [])].filter(p =>
-    isPromotableGear(p.gearKey)
+  const candidates = [...started, ...(requested && requested.status !== 'draft' ? [requested] : [])].filter(
+    p => promotionGearKey(p) !== undefined
   );
   const byGear = new Map<GearKey, GearPromotionView>();
   if (candidates.length === 0) return byGear;
@@ -211,8 +255,8 @@ export async function promotionsByGear(
     )
     .sort((a, b) => rank(a) - rank(b));
   for (const { promotion, state } of shown) {
-    const gearKey = promotion.gearKey as GearKey;
-    if (!byGear.has(gearKey)) byGear.set(gearKey, toPromotionView(promotion, state));
+    const gearKey = promotionGearKey(promotion);
+    if (gearKey && !byGear.has(gearKey)) byGear.set(gearKey, toPromotionView(promotion, state));
   }
   return byGear;
 }

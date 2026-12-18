@@ -14,6 +14,8 @@ export const GEAR_PROMOTION_STATES = [
   'ended',
   /** The promotion's pool cannot cover another bonus. */
   'exhausted',
+  /** This person has earned the campaign's per-person ceiling from its other bonuses. */
+  'limit_reached',
   /** Not for this account: not a recipient of the campaign, staff, or refused by the reward gates. */
   'not_available',
 ] as const;
