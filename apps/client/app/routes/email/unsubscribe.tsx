@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { isAxiosError } from 'axios';
-import { Box, Button, Card, CircularProgress, Divider, Sheet, Stack, Typography, Alert } from '@mui/joy';
+import { Box, Button, Card, Chip, CircularProgress, Divider, Sheet, Stack, Typography, Alert } from '@mui/joy';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
-import { EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_DESCRIPTIONS, EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getServerErrorField } from '@client/app/utils/error';
 import { EMAIL_UNSUBSCRIBE_PATH, getEmailLinkToken } from '@client/app/utils/emailLinkToken';
@@ -15,23 +15,15 @@ interface PreferencesData {
     globalUnsubscribe: boolean;
   };
   categories: EmailCategory[];
+  /** The category the email with this link was sent under; absent when its campaign is gone. */
+  category?: EmailCategory;
 }
 
-const CATEGORY_LABELS: Record<EmailCategory, string> = {
-  [EmailCategory.MARKETING]: 'Marketing',
-  [EmailCategory.PRODUCT_UPDATE]: 'Product Updates',
-  [EmailCategory.NEWSLETTER]: 'Newsletter',
-  [EmailCategory.ANNOUNCEMENT]: 'Announcements',
-  [EmailCategory.TRANSACTIONAL]: 'Transactional',
-};
-
-const CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
-  [EmailCategory.MARKETING]: 'Promotional offers and special deals',
-  [EmailCategory.PRODUCT_UPDATE]: 'New features and improvements',
-  [EmailCategory.NEWSLETTER]: 'Weekly digest and curated content',
-  [EmailCategory.ANNOUNCEMENT]: 'Important announcements about the service',
-  [EmailCategory.TRANSACTIONAL]: 'Account-related notifications (password resets, etc.)',
-};
+/** The email's own category first, so the list opens on what the reader came to stop; the rest keep their order. */
+const listedCategories = (data: PreferencesData) =>
+  data.categories
+    .filter(category => category !== EmailCategory.TRANSACTIONAL)
+    .sort((a, b) => Number(b === data.category) - Number(a === data.category));
 
 /** The link's token goes to the API in a header (pages/api/email/unsubscribe.ts), never the API URL. */
 const tokenHeader = (token: string) => ({ headers: { 'x-unsubscribe-token': token } });
@@ -177,10 +169,10 @@ export default function UnsubscribePage() {
             You&apos;re Unsubscribed
           </Typography>
           <Typography level="body-md" sx={{ color: 'neutral.600' }}>
-            {data.email} has been unsubscribed from all marketing emails.
+            {data.email} has been unsubscribed from every email category.
           </Typography>
           <Typography level="body-sm" sx={{ color: 'neutral.500', mt: 2 }}>
-            You may still receive important transactional emails about your account.
+            {EMAIL_CATEGORY_LABELS[EmailCategory.TRANSACTIONAL]} about your account still arrive.
           </Typography>
         </Card>
       </Box>
@@ -224,9 +216,8 @@ export default function UnsubscribePage() {
 
         <Sheet variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
           <Stack divider={<Divider />}>
-            {data?.categories
-              .filter(cat => cat !== EmailCategory.TRANSACTIONAL)
-              .map(category => {
+            {data &&
+              listedCategories(data).map(category => {
                 const isUnsubscribed = data.preferences.unsubscribedCategories.includes(category);
                 return (
                   <Box
@@ -240,9 +231,22 @@ export default function UnsubscribePage() {
                     }}
                   >
                     <Box>
-                      <Typography level="title-sm">{CATEGORY_LABELS[category]}</Typography>
+                      <Typography
+                        level="title-sm"
+                        // A div, not the default p: the chip renders a div, which a p cannot hold.
+                        component="div"
+                        endDecorator={
+                          category === data.category ? (
+                            <Chip size="sm" variant="soft" color="primary" data-testid="unsubscribe-this-email-chip">
+                              This email
+                            </Chip>
+                          ) : undefined
+                        }
+                      >
+                        {EMAIL_CATEGORY_LABELS[category]}
+                      </Typography>
                       <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
-                        {CATEGORY_DESCRIPTIONS[category]}
+                        {EMAIL_CATEGORY_DESCRIPTIONS[category]}
                       </Typography>
                     </Box>
                     {isUnsubscribed ? (
@@ -271,7 +275,7 @@ export default function UnsubscribePage() {
 
         <Box sx={{ textAlign: 'center' }}>
           <Typography level="body-sm" sx={{ color: 'neutral.600', mb: 2 }}>
-            Want to stop receiving all marketing emails?
+            Want to stop all of these emails?
           </Typography>
           <Button
             variant="outlined"
@@ -285,7 +289,8 @@ export default function UnsubscribePage() {
         </Box>
 
         <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 3, textAlign: 'center' }}>
-          Note: Transactional emails (password resets, account notifications) cannot be disabled.
+          {EMAIL_CATEGORY_LABELS[EmailCategory.TRANSACTIONAL]} (
+          {EMAIL_CATEGORY_DESCRIPTIONS[EmailCategory.TRANSACTIONAL].toLowerCase()}) are always sent.
         </Typography>
       </Card>
     </Box>
