@@ -82,6 +82,12 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
+    compareStart: vi.fn(),
+    compareRead: vi.fn(),
+    compareCandidates: vi.fn<BobApi['compareCandidates']>(async () => ({ ok: true, candidates: [] })),
+    compareWatch: vi.fn(),
+    compareUnwatch: vi.fn(async () => {}),
+    onComparisonChanged: vi.fn(() => () => {}),
     ...overrides,
   };
   const push = (event: BobRunChangedEvent) => act(async () => listeners.forEach(listener => listener(event)));

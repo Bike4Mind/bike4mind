@@ -1,11 +1,12 @@
 import { ipcMain } from 'electron';
 import type { AuthState } from '@shared/auth';
-import type { BobRunChangedEvent } from '@shared/bob';
+import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { currentBillingPayer } from '../account/billingPayer';
 import { onAuthStateChanged, type AuthService } from '../auth';
 import { appWindows } from '../windows';
 import { BobApiClient } from './BobApiClient';
+import { BobComparisonPoller } from './BobComparisonPoller';
 import { BobRunPoller } from './BobRunPoller';
 import { BobService } from './BobService';
 
@@ -22,6 +23,11 @@ export function registerBob(auth: AuthService): BobService {
       for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.bobRunChanged, event);
     },
   });
+  const comparisonPoller = new BobComparisonPoller({
+    send: (event: BobComparisonChangedEvent) => {
+      for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.bobComparisonChanged, event);
+    },
+  });
   const service = new BobService({
     client: () => {
       const api = auth.getSessionBoundApiClient();
@@ -30,6 +36,7 @@ export function registerBob(auth: AuthService): BobService {
     scopeKey: () => bobScopeKeyOf(auth.getState()),
     payer: currentBillingPayer,
     poller,
+    comparisonPoller,
   });
 
   let scope = bobScopeKeyOf(auth.getState());
@@ -50,5 +57,10 @@ export function registerBob(auth: AuthService): BobService {
   ipcMain.handle(IPC_CHANNELS.bobRecheck, (_event, raw: unknown) => service.recheck(raw));
   ipcMain.handle(IPC_CHANNELS.bobWatch, (_event, raw: unknown) => service.watch(raw));
   ipcMain.handle(IPC_CHANNELS.bobUnwatch, (_event, raw: unknown) => service.unwatch(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareStart, (_event, raw: unknown) => service.compareStart(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareRead, (_event, raw: unknown) => service.compareRead(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareCandidates, (_event, raw: unknown) => service.compareCandidates(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareWatch, (_event, raw: unknown) => service.compareWatch(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareUnwatch, (_event, raw: unknown) => service.compareUnwatch(raw));
   return service;
 }

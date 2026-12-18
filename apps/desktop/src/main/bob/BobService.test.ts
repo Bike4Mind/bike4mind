@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BobApiError, type BobApiClient } from './BobApiClient';
+import type { BobComparisonPoller } from './BobComparisonPoller';
 import type { BobRunPoller } from './BobRunPoller';
 import { BobService } from './BobService';
 
@@ -7,14 +8,16 @@ const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
 
 function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null, scope: { key: string | null }) {
   const poller = { watch: vi.fn(async () => undefined), unwatch: vi.fn(), stopAll: vi.fn() };
+  const comparisonPoller = { watch: vi.fn(async () => undefined), unwatch: vi.fn(), stopAll: vi.fn() };
   const payer = vi.fn(async () => ({ organization_id: 'org1' as string | null }));
   const service = new BobService({
     client: () => client as unknown as BobApiClient | null,
     scopeKey: () => scope.key,
     payer,
     poller: poller as unknown as BobRunPoller,
+    comparisonPoller: comparisonPoller as unknown as BobComparisonPoller,
   });
-  return { service, poller, payer };
+  return { service, poller, comparisonPoller, payer };
 }
 
 describe('BobService', () => {
@@ -70,8 +73,69 @@ describe('BobService', () => {
   });
 
   it('stops every poll on a scope change', () => {
-    const { service, poller } = serviceWith({}, { key: 'srv|u1' });
+    const { service, poller, comparisonPoller } = serviceWith({}, { key: 'srv|u1' });
     service.scopeChanged('account-switched');
     expect(poller.stopAll).toHaveBeenCalledWith('account-switched');
+    expect(comparisonPoller.stopAll).toHaveBeenCalledWith('account-switched');
+  });
+
+  it('starts a comparison under three distinct minted ids, billed to the selected account', async () => {
+    const startComparison = vi.fn().mockResolvedValue(undefined);
+    const { service, comparisonPoller } = serviceWith({ startComparison }, { key: 'srv|u1' });
+    const result = await service.compareStart({ you: ' acme.io ', them: 'rival.io' });
+    if (!result.ok) throw new Error(result.error);
+    const sent = startComparison.mock.calls[0][0];
+    expect(sent).toMatchObject({
+      comparisonId: result.comparisonId,
+      you: { url: 'acme.io' },
+      them: { url: 'rival.io' },
+      organizationId: 'org1',
+    });
+    expect(new Set([sent.comparisonId, sent.you.runId, sent.them.runId]).size).toBe(3);
+    expect(comparisonPoller.watch).not.toHaveBeenCalled();
+  });
+
+  it('answers a refused comparison as a result, never throwing', async () => {
+    const startComparison = vi.fn().mockRejectedValue(new BobApiError('refused', 'Not enough credits.'));
+    const { service } = serviceWith({ startComparison }, { key: 'srv|u1' });
+    expect(await service.compareStart({ you: 'acme.io', them: 'rival.io' })).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: 'Not enough credits.',
+    });
+    expect(await serviceWith(null, { key: null }).service.compareStart({ you: 'a.io', them: 'b.io' })).toMatchObject({
+      kind: 'signed-out',
+    });
+  });
+
+  it('rejects comparison payloads that fail validation before any request', async () => {
+    const startComparison = vi.fn();
+    const getComparison = vi.fn();
+    const getCompareCandidates = vi.fn();
+    const { service, comparisonPoller } = serviceWith(
+      { startComparison, getComparison, getCompareCandidates },
+      { key: 'srv|u1' }
+    );
+    expect((await service.compareStart({ you: 'acme.io' })).ok).toBe(false);
+    expect((await service.compareStart({ you: 'acme.io', them: '  ' })).ok).toBe(false);
+    expect((await service.compareStart({ you: 'a.io', them: 'b.io', organizationId: 'x' })).ok).toBe(false);
+    expect((await service.compareRead('nope')).ok).toBe(false);
+    expect((await service.compareCandidates({ runId: RUN_ID })).ok).toBe(false);
+    expect((await service.compareWatch(42)).ok).toBe(false);
+    service.compareUnwatch('nope');
+    expect(startComparison).not.toHaveBeenCalled();
+    expect(getComparison).not.toHaveBeenCalled();
+    expect(getCompareCandidates).not.toHaveBeenCalled();
+    expect(comparisonPoller.watch).not.toHaveBeenCalled();
+    expect(comparisonPoller.unwatch).not.toHaveBeenCalled();
+  });
+
+  it('watches and unwatches a comparison on its own poller', async () => {
+    const { service, poller, comparisonPoller } = serviceWith({}, { key: 'srv|u1' });
+    expect(await service.compareWatch(RUN_ID)).toEqual({ ok: true });
+    service.compareUnwatch(RUN_ID);
+    expect(comparisonPoller.watch).toHaveBeenCalledWith(RUN_ID, expect.anything());
+    expect(comparisonPoller.unwatch).toHaveBeenCalledWith(RUN_ID);
+    expect(poller.watch).not.toHaveBeenCalled();
   });
 });

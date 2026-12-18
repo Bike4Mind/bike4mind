@@ -7,11 +7,15 @@ import {
   type AuthenticatedApiClient,
 } from '@bike4mind/client-auth';
 import {
+  bobCompareCandidateSchema,
+  bobComparisonSchema,
   bobFullRunSchema,
   bobQuotaSchema,
   bobRecheckLimitSchema,
   bobRecheckSchema,
   bobRunSchema,
+  type BobCompareCandidate,
+  type BobComparison,
   type BobFailure,
   type BobFailureKind,
   type BobFullRun,
@@ -148,6 +152,50 @@ export class BobApiClient {
     const known = SCREENSHOT_TYPES.find(type => type === mimeType);
     if (!known) throw new BobApiError('failed', 'The screenshot is not an image this app shows.');
     return { bytes: new Uint8Array(response.data), mimeType: known };
+  }
+
+  /** POST bob-compare: start a read of each site, linked as one comparison. */
+  async startComparison(args: {
+    comparisonId: string;
+    you: { url: string; runId: string };
+    them: { url: string; runId: string };
+    organizationId?: BobOrganizationId;
+  }): Promise<void> {
+    const { organizationId, ...ids } = args;
+    const body = { ...ids, ...bobOrganizationField(organizationId) };
+    const response = await this.call('Starting the comparison', () =>
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-compare`, body, { timeout: TIMEOUT_MS.start })
+    );
+    throwBobRefusal(response);
+  }
+
+  async getComparison(comparisonId: string, signal?: AbortSignal): Promise<BobComparison> {
+    const response = await this.call('Reading the comparison', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-compare`, {
+        params: { id: comparisonId, view: 'agent' },
+        timeout: TIMEOUT_MS.read,
+        signal,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ comparison: bobComparisonSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the comparison in a shape this app does not read.');
+    }
+    return parsed.data.comparison;
+  }
+
+  /** GET bob-run?compare=<runId>: the caller's other runs to compare this one with. */
+  async getCompareCandidates(runId: string): Promise<BobCompareCandidate[]> {
+    const response = await this.call('Finding your other runs', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params: { compare: runId }, timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ candidates: z.array(bobCompareCandidateSchema) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the other runs in a shape this app does not read.');
+    }
+    return parsed.data.candidates;
   }
 
   /** GET bob-run?id= without a view: the full run the report view draws. */

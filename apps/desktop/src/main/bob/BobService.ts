@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
+  bobCompareStartRequestSchema,
   bobRecheckRequestSchema,
   bobRunIdSchema,
   bobScreenshotRequestSchema,
   bobStartRequestSchema,
   type BobAvailability,
+  type BobCompareCandidate,
+  type BobComparison,
   type BobFailure,
   type BobFullRun,
   type BobQuota,
@@ -15,6 +18,7 @@ import {
   type BobScreenshot,
 } from '@shared/bob';
 import { toBobError, type BobApiClient } from './BobApiClient';
+import type { BobComparisonPoller } from './BobComparisonPoller';
 import type { BobRunPoller } from './BobRunPoller';
 
 export interface BobServiceDeps {
@@ -24,6 +28,7 @@ export interface BobServiceDeps {
   scopeKey: () => string | null;
   payer: () => Promise<BillingPayer>;
   poller: BobRunPoller;
+  comparisonPoller: BobComparisonPoller;
 }
 
 const SIGNED_OUT: BobFailure = {
@@ -159,9 +164,69 @@ export class BobService {
     if (runId.success) this.deps.poller.unwatch(runId.data);
   }
 
+  /** Mints the comparison and both run ids, then starts both reads. Like start, the view owns the poll. */
+  async compareStart(raw: unknown): Promise<BobResult<{ comparisonId: string }>> {
+    const request = bobCompareStartRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    const comparisonId = randomUUID();
+    try {
+      const { organization_id } = await this.deps.payer();
+      await client.startComparison({
+        comparisonId,
+        you: { url: request.data.you, runId: randomUUID() },
+        them: { url: request.data.them, runId: randomUUID() },
+        organizationId: organization_id,
+      });
+    } catch (error) {
+      return failureOf(error, 'Starting the comparison');
+    }
+    return { ok: true, comparisonId };
+  }
+
+  async compareRead(raw: unknown): Promise<BobResult<{ comparison: BobComparison }>> {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, comparison: await client.getComparison(comparisonId.data) };
+    } catch (error) {
+      return failureOf(error, 'Reading the comparison');
+    }
+  }
+
+  async compareCandidates(raw: unknown): Promise<BobResult<{ candidates: BobCompareCandidate[] }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, candidates: await client.getCompareCandidates(runId.data) };
+    } catch (error) {
+      return failureOf(error, 'Finding your other runs');
+    }
+  }
+
+  async compareWatch(raw: unknown): Promise<BobResult<object>> {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    void this.deps.comparisonPoller.watch(comparisonId.data, client);
+    return { ok: true };
+  }
+
+  compareUnwatch(raw: unknown): void {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (comparisonId.success) this.deps.comparisonPoller.unwatch(comparisonId.data);
+  }
+
   /** Sign-out or an account switch: stop every poll and forget the probe. */
   scopeChanged(reason: 'signed-out' | 'account-switched'): void {
     this.availabilityCache = null;
     this.deps.poller.stopAll(reason);
+    this.deps.comparisonPoller.stopAll(reason);
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -9,19 +9,22 @@ import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
+import Tab from '@mui/joy/Tab';
+import TabList from '@mui/joy/TabList';
+import Tabs from '@mui/joy/Tabs';
 import Typography from '@mui/joy/Typography';
-import type { BobApi, BobFailure, BobQuota, BobRun } from '@shared/bob';
+import type { BobApi, BobFailure, BobRun } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
+import { BobComparePicker, BobCompareStart, BobCompareView, BobRunPair } from './BobCompare';
 import { BobReportPlaceholder } from './BobReportPlaceholder';
 import { readOpenRun, writeOpenRun } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
+import { quotaLine, useBobQuota } from './useBobQuota';
 import { useBobRun, type BobRunStop } from './useBobRun';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 const STOP_LINES: Partial<Record<BobRunStop['reason'], string>> = {
   'timed-out': 'Bob is taking longer than usual. The read goes on; check again in a moment.',
@@ -62,40 +65,56 @@ function CenteredState({
   );
 }
 
-function quotaLine(quota: BobQuota): string {
-  if (quota.left > 0) return `${quota.left} of ${quota.limit} reads left today.`;
-  const next = quota.nextSlotAt ? new Date(quota.nextSlotAt) : null;
-  return next && !Number.isNaN(next.getTime())
-    ? `No reads left today. The next one frees up at ${timeFormat.format(next)}.`
-    : 'No reads left today.';
+function BobStart({
+  api,
+  onStarted,
+  onCompareStarted,
+}: {
+  api: BobApi;
+  onStarted: (runId: string) => void;
+  onCompareStarted: (comparisonId: string) => void;
+}) {
+  const [mode, setMode] = useState<'read' | 'compare'>('read');
+  return (
+    <Stack spacing={2.5} sx={{ maxWidth: '32rem', mx: 'auto', mt: 10, width: '100%' }}>
+      <Tabs
+        value={mode}
+        onChange={(_event, value) => value && setMode(value as 'read' | 'compare')}
+        sx={{ bgcolor: 'transparent' }}
+      >
+        <TabList size="sm" disableUnderline>
+          <Tab value="read" data-testid="bob-mode-read-tab">
+            Read a site
+          </Tab>
+          <Tab value="compare" data-testid="bob-mode-compare-tab">
+            Compare two sites
+          </Tab>
+        </TabList>
+      </Tabs>
+      {mode === 'read' ? (
+        <BobReadStart api={api} onStarted={onStarted} />
+      ) : (
+        <Stack spacing={2.5}>
+          <Stack spacing={0.5}>
+            <Typography level="h3">Have Bob compare two sites</Typography>
+            <Typography level="body-sm" textColor="text.tertiary">
+              Bob reads your site and a competitor's side by side, then writes up where each one loses visitors.
+            </Typography>
+          </Stack>
+          <BobCompareStart api={api} onStarted={onCompareStarted} />
+        </Stack>
+      )}
+    </Stack>
+  );
 }
 
-function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
+function BobReadStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
   const [url, setUrl] = useState('');
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<BobFailure | null>(null);
-  const [quota, setQuota] = useState<BobQuota | null>(null);
-  const [quotaError, setQuotaError] = useState<string | null>(null);
-  const latest = useRef(api);
-  latest.current = api;
-
-  // Read again whenever the payer changes: the quota is the selected account's.
-  useEffect(() => {
-    let live = true;
-    latest.current.quota().then(
-      result => {
-        if (!live) return;
-        setQuota(result.ok ? result.quota : null);
-        setQuotaError(result.ok ? null : result.error);
-      },
-      (error: unknown) => live && setQuotaError(messageOf(error))
-    );
-    return () => {
-      live = false;
-    };
-  }, [payer?.id]);
+  const { quota, quotaError } = useBobQuota(api, payer?.id);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -121,7 +140,7 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
   const formError = failure && !urlError ? failure : null;
 
   return (
-    <Stack spacing={2.5} sx={{ maxWidth: '32rem', mx: 'auto', mt: 10, width: '100%' }} data-testid="bob-start">
+    <Stack spacing={2.5} sx={{ width: '100%' }} data-testid="bob-start">
       <Stack spacing={0.5}>
         <Typography level="h3">Have Bob read a site</Typography>
         <Typography level="body-sm" textColor="text.tertiary">
@@ -252,7 +271,17 @@ function BobReadingProgress({
   );
 }
 
-function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; onStartOver: () => void }) {
+function BobRunView({
+  api,
+  runId,
+  onStartOver,
+  onCompareWith,
+}: {
+  api: BobApi;
+  runId: string;
+  onStartOver: () => void;
+  onCompareWith: (otherRunId: string) => void;
+}) {
   const { run, error, stopped, retry } = useBobRun(api, runId);
   const startOver = (
     <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-start-over-btn">
@@ -286,7 +315,16 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
       </Stack>
     );
   }
-  if (run.status === 'ok') return <BobReportPlaceholder run={run} onStartOver={onStartOver} />;
+  if (run.status === 'ok') {
+    return (
+      <Stack spacing={2}>
+        <BobReportPlaceholder run={run} onStartOver={onStartOver} />
+        <Box sx={{ maxWidth: '48rem', mx: 'auto', width: '100%' }}>
+          <BobComparePicker api={api} runId={runId} onPick={candidate => onCompareWith(candidate.runId)} />
+        </Box>
+      </Stack>
+    );
+  }
   if (run.status === 'failed') {
     const guide = run.errorGuide && /^https?:\/\//.test(run.errorGuide.href) ? run.errorGuide : null;
     return (
@@ -313,24 +351,34 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
   return <BobReadingProgress run={run} stopped={stopped} onRetry={retry} />;
 }
 
+const COMPARE_PREFIX = 'compare:';
+
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
-  const [runId, setRunId] = useState<string | null>(() => readOpenRun(accountKey));
+  const [openId, setOpenId] = useState<string | null>(() => readOpenRun(accountKey));
+  const [pairWith, setPairWith] = useState<string | null>(null);
   const open = useCallback(
     (next: string | null) => {
       writeOpenRun(accountKey, next);
-      setRunId(next);
+      setOpenId(next);
+      setPairWith(null);
     },
     [accountKey]
   );
+  const comparisonId = openId?.startsWith(COMPARE_PREFIX) ? openId.slice(COMPARE_PREFIX.length) : null;
+  const runId = openId && !comparisonId ? openId : null;
+  let body: ReactNode;
+  if (comparisonId) {
+    body = <BobCompareView api={api} comparisonId={comparisonId} onStartOver={() => open(null)} />;
+  } else if (runId && pairWith) {
+    body = <BobRunPair api={api} runId={runId} otherRunId={pairWith} onBack={() => setPairWith(null)} />;
+  } else if (runId) {
+    body = <BobRunView api={api} runId={runId} onStartOver={() => open(null)} onCompareWith={setPairWith} />;
+  } else {
+    body = <BobStart api={api} onStarted={open} onCompareStarted={id => open(`${COMPARE_PREFIX}${id}`)} />;
+  }
   return (
     <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
-        {runId ? (
-          <BobRunView api={api} runId={runId} onStartOver={() => open(null)} />
-        ) : (
-          <BobStart api={api} onStarted={open} />
-        )}
-      </Box>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>{body}</Box>
     </Stack>
   );
 }
