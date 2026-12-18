@@ -5,12 +5,35 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertCampaignSendAllowed,
+  ConfirmRecipientCountSchema,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
+
+  const confirmResult = ConfirmRecipientCountSchema.safeParse(req.body?.confirmRecipientCount);
+  if (!confirmResult.success) {
+    throw new BadRequestError('confirmRecipientCount must be a whole number');
+  }
+
+  const existingJob = await emailJobRepository.findById(id);
+  if (!existingJob) {
+    throw new NotFoundError('Job not found');
+  }
+
+  // The orchestrator sends a started job to its stored filter, never in test mode.
+  const sendCheck = await assertCampaignSendAllowed({
+    jobId: id,
+    category: existingJob.category,
+    filter: existingJob.recipientFilter,
+    testMode: false,
+    confirmRecipientCount: confirmResult.data,
+  });
 
   const actingUserId = req.user.id;
 
@@ -23,14 +46,17 @@ const handler = adminApi({
       action: 'email.job.started',
       target: { kind: 'settings', id, displayName: claimed.name },
       summary: `started email job ${claimed.name}`,
-      details: { templateId: claimed.templateId },
+      details: {
+        templateId: claimed.templateId,
+        recipientCount: sendCheck.recipientCount,
+        internalOnly: sendCheck.internalOnly,
+      },
     });
 
     return claimed;
   });
   if (!job) {
-    const existingJob = await emailJobRepository.findById(id);
-    if (!existingJob) {
+    if (!(await emailJobRepository.findById(id))) {
       throw new NotFoundError('Job not found');
     }
     throw new BadRequestError('Job has already been started');

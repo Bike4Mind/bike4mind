@@ -7,6 +7,7 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailRecipientFilter,
 } from '@bike4mind/common';
 import { PaginatedResponse } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -163,15 +164,7 @@ interface CreateJobData {
   templateId: string;
   subject?: string;
   variables?: Record<string, string>;
-  recipientFilter?: {
-    all?: boolean;
-    allUsers?: boolean;
-    allSubscribers?: boolean;
-    userIds?: string[];
-    subscriberIds?: string[];
-    specificEmails?: string[];
-    tags?: string[];
-  };
+  recipientFilter?: EmailRecipientFilter;
   isTestMode?: boolean;
   testEmailAddresses?: string[];
 }
@@ -239,9 +232,18 @@ export const useScheduleEmailJob = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id, scheduledAt }: { id: string; scheduledAt: Date }) => {
+    mutationFn: async ({
+      id,
+      scheduledAt,
+      confirmRecipientCount,
+    }: {
+      id: string;
+      scheduledAt: Date;
+      confirmRecipientCount?: number;
+    }) => {
       const response = await api.post(`/api/admin/email/jobs/${id}/schedule`, {
         scheduledAt: scheduledAt.toISOString(),
+        confirmRecipientCount,
       });
       return response.data;
     },
@@ -269,22 +271,15 @@ export const useCloneEmailJob = () => {
 
 // ================== SEND (REUSABLE CAMPAIGNS) ==================
 
-interface RecipientFilter {
-  allUsers?: boolean;
-  allSubscribers?: boolean;
-  userIds?: string[];
-  subscriberIds?: string[];
-  specificEmails?: string[];
-  all?: boolean;
-}
-
 interface SendJobParams {
   id: string;
   userIds?: string[];
   testMode?: boolean;
   testRecipients?: string[];
   testSubjectIndicator?: boolean;
-  recipientFilter?: RecipientFilter;
+  recipientFilter?: EmailRecipientFilter;
+  /** The recipient count the admin typed; required for a send outside the staff domains. */
+  confirmRecipientCount?: number;
 }
 
 export const useSendEmailJob = () => {
@@ -550,11 +545,13 @@ interface RecipientPreviewResponse {
   excludedCount: number;
   recipients: PreviewRecipient[];
   hasMore: boolean;
+  /** Every address is on a staff domain, so a send skips the typed recipient-count confirmation. */
+  internalOnly: boolean;
 }
 
 interface PreviewRecipientsParams {
   recipientFilter?: CreateJobData['recipientFilter'];
-  category?: string;
+  category: string;
 }
 
 export const usePreviewRecipients = () => {
@@ -566,6 +563,23 @@ export const usePreviewRecipients = () => {
       });
       return response.data;
     },
+  });
+};
+
+/** Live count of the internal staff segment, for the audience picker. */
+export const useInternalStaffAudienceCount = (category?: string) => {
+  return useQuery<RecipientPreviewResponse, Error>({
+    queryKey: ['email-audience-count', 'internal_staff', category ?? null],
+    // The preview drops the category's unsubscribes, so it needs one (a template) to count.
+    enabled: Boolean(category),
+    queryFn: async () => {
+      const response = await api.post('/api/admin/email/jobs/preview-recipients', {
+        recipientFilter: { segment: 'internal_staff' },
+        category,
+      });
+      return response.data;
+    },
+    retry: false,
   });
 };
 
