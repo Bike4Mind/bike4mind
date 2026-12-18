@@ -138,6 +138,11 @@ const api: DesktopApi = {
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryMedia, ref),
     locate: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryLocate, ref),
   },
+  dictation: {
+    requestAccess: () => ipcRenderer.invoke(IPC_CHANNELS.dictationRequestAccess),
+    openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.dictationOpenSettings),
+    transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
+  },
   bob: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
