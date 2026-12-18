@@ -1285,7 +1285,7 @@ export function MessageThread({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean>;
   /** Drop the last reply and run its prompt again; absent, there is no Regenerate. */
   onRegenerate?: () => void;
-  /** Save a finished reply to a file; absent, replies have no Export. Keep it stable: every turn is memoized. */
+  /** Save a finished reply to a file; absent, replies have no Export. Keep it stable: AssistantTurn is memoized. */
   onExportReply?: (messageId: string) => void;
   /** Mod+F opens a find bar over this thread. Only one thread on screen should take it. */
   findable?: boolean;

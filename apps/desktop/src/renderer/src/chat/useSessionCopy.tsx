@@ -106,7 +106,7 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
       if (!result.failed) return;
       failed = result.failed;
     } catch {
-      // A rejected call never reached the save dialog, so no format was picked.
+      // The handler rejects before a file is picked (bad ids, a missing reply), so name the default format.
     }
     setNotice({ kind: 'failed', text: `Could not export the reply as ${CHAT_SESSION_EXPORT_FORMAT_NOUNS[failed]}.` });
   }, []);
