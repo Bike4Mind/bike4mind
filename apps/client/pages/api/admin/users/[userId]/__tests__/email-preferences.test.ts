@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   resubscribeToCategory: vi.fn(),
   unsubscribeFromCategory: vi.fn(),
   globalUnsubscribe: vi.fn(),
+  inTransaction: false,
+  writesInTransaction: [] as boolean[],
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -39,6 +41,18 @@ vi.mock('@server/middlewares/adminApi', () => ({
       post: (fn: Handler) => ((h.handlers.POST = gated('POST', fn)), chain),
     };
     return chain;
+  },
+}));
+// Records whether each write ran inside the transaction callback; a thrown callback rejects, as the real one does.
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => {
+    h.inTransaction = true;
+    try {
+      return await fn();
+    } finally {
+      h.inTransaction = false;
+    }
   },
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
@@ -93,6 +107,11 @@ describe('/api/admin/users/[userId]/email-preferences', () => {
       globalUnsubscribe: true,
     });
     h.clearGlobalUnsubscribe.mockResolvedValue({ ok: true });
+    h.writesInTransaction = [];
+    const track = () => (h.writesInTransaction.push(h.inTransaction), Promise.resolve());
+    h.resubscribeToCategory.mockImplementation(track);
+    h.unsubscribeFromCategory.mockImplementation(track);
+    vi.mocked(recordAdminActionFromRequest).mockImplementation(async () => (track(), null));
   });
 
   it('is JWT-only, and gates GET on support:read and POST on users:moderate', () => {
@@ -161,5 +180,22 @@ describe('/api/admin/users/[userId]/email-preferences', () => {
         { id: 'admin-2', adminPermissions: ['support:read'] }
       )
     ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it('POST runs the preference writes and the audit entry in one transaction', async () => {
+    await call('POST', {
+      action: 'resubscribe',
+      categories: ['newsletter', 'marketing'],
+      global: false,
+      reason: REASON,
+    });
+    expect(h.writesInTransaction).toEqual([true, true, true]);
+  });
+
+  it('POST fails when the audit write fails, so the transaction rolls the reset back', async () => {
+    vi.mocked(recordAdminActionFromRequest).mockRejectedValueOnce(new Error('audit down'));
+    await expect(
+      call('POST', { action: 'resubscribe', categories: ['newsletter'], global: false, reason: REASON })
+    ).rejects.toThrow('audit down');
   });
 });

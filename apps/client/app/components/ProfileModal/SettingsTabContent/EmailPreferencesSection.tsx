@@ -6,6 +6,7 @@ import { cardSurfaceSx, mutedTextColor } from '@client/app/components/ProfileMod
 import { useEmailPreferences, useUpdateEmailPreferences } from '@client/app/hooks/data/emailPreferences';
 import { usePublicConfig } from '@client/app/hooks/data/settings';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
+import { useUser } from '@client/app/contexts/UserContext';
 
 /** Same order as the unsubscribe page (apps/client/app/routes/email/unsubscribe.tsx). */
 const CAMPAIGN_CATEGORIES = [
@@ -59,12 +60,14 @@ const PreferenceRow = ({ category, checked, disabled, onChange, caption }: RowPr
 
 /**
  * The signed-in user's campaign email categories, each a switch that saves at once. Account emails show
- * as always on. A suppressed address (bounce or complaint) is read-only here. Hidden while impersonating:
+ * as always on. A suppressed address (bounce or complaint) is read-only here. An unverified address asks to be
+ * verified first, since the API refuses it (pages/api/email/preferences.ts). Hidden while impersonating:
  * admins use the user profile's Email preferences card instead.
  */
 const EmailPreferencesSection = () => {
   const impersonating = useAccessToken(s => s.impersonating);
-  const preferences = useEmailPreferences(!impersonating);
+  const emailVerified = useUser(s => s.currentUser?.emailVerified === true);
+  const preferences = useEmailPreferences(!impersonating && emailVerified);
   const update = useUpdateEmailPreferences();
   const { data: publicConfig } = usePublicConfig();
 
@@ -81,7 +84,11 @@ const EmailPreferencesSection = () => {
         prefs ? `Choose which emails Bike4Mind sends to ${prefs.email}.` : 'Choose which emails Bike4Mind sends you.'
       }
     >
-      {preferences.isPending ? (
+      {!emailVerified ? (
+        <Typography level="body-sm" data-testid="settings-email-prefs-unverified">
+          Verify your email to manage email preferences.
+        </Typography>
+      ) : preferences.isPending ? (
         <CircularProgress size="sm" data-testid="settings-email-prefs-loading" />
       ) : preferences.isError || !prefs ? (
         <Typography level="body-sm" color="danger" data-testid="settings-email-prefs-error">

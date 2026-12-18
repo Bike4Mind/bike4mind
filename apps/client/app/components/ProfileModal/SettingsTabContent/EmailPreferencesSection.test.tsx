@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   enabledArg: undefined as boolean | undefined,
   mutate: vi.fn(),
   impersonating: false,
+  emailVerified: true,
 }));
 
 vi.mock('@client/app/hooks/data/emailPreferences', () => ({
@@ -31,6 +32,11 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
   useAccessToken: (select: (s: { impersonating: boolean }) => unknown) => select({ impersonating: h.impersonating }),
 }));
 
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: (select: (s: { currentUser: { emailVerified: boolean } }) => unknown) =>
+    select({ currentUser: { emailVerified: h.emailVerified } }),
+}));
+
 import EmailPreferencesSection from './EmailPreferencesSection';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -46,6 +52,7 @@ describe('EmailPreferencesSection', () => {
     vi.clearAllMocks();
     h.status = 'success';
     h.impersonating = false;
+    h.emailVerified = true;
     h.data = { email: 'me@example.com', unsubscribedCategories: ['marketing' as never], globalUnsubscribe: false };
   });
 
@@ -113,5 +120,15 @@ describe('EmailPreferencesSection', () => {
     const { container } = render(<EmailPreferencesSection />, { wrapper: TestWrapper });
     expect(container).toBeEmptyDOMElement();
     expect(h.enabledArg).toBe(false);
+  });
+
+  it('asks an unverified account to verify its email instead of loading the switches', () => {
+    h.emailVerified = false;
+    render(<EmailPreferencesSection />, { wrapper: TestWrapper });
+    expect(h.enabledArg).toBe(false);
+    expect(screen.getByTestId('settings-email-prefs-unverified').textContent).toBe(
+      'Verify your email to manage email preferences.'
+    );
+    expect(screen.queryByTestId('settings-email-prefs-list')).toBeNull();
   });
 });

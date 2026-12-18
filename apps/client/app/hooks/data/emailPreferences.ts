@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { isAxiosError } from 'axios';
 import type { EmailCategory, EmailPreferencesView } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
+import { getServerErrorField } from '@client/app/utils/error';
 
 export const EMAIL_PREFERENCES_KEY = ['email-preferences'] as const;
 
@@ -50,9 +52,11 @@ export function useUpdateEmailPreferences() {
       if (previous) queryClient.setQueryData(EMAIL_PREFERENCES_KEY, applyChange(previous, change));
       return { previous };
     },
-    onError: (_error, _change, context) => {
+    onError: (error, _change, context) => {
       if (context?.previous) queryClient.setQueryData(EMAIL_PREFERENCES_KEY, context.previous);
-      toast.error(SAVE_ERROR);
+      // A 409 is a suppression that landed after load; retrying will not help, so show the server's reason.
+      const conflict = isAxiosError(error) && error.response?.status === 409 ? getServerErrorField(error) : undefined;
+      toast.error(conflict || SAVE_ERROR);
     },
     // Only the last of overlapping saves refetches, so an earlier response cannot undo a later toggle.
     onSettled: () => {

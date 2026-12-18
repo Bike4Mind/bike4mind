@@ -26,6 +26,7 @@ const EmailPreferencesSchema = new Schema<IEmailPreferencesDocument, IEmailPrefe
     globalUnsubscribe: { type: Boolean, default: false },
     unsubscribeToken: { type: String, required: true, unique: true },
     unsubscribedAt: { type: Date },
+    unsubscribedViaAttemptId: { type: String },
     suppressedAt: { type: Date },
     suppressionReason: { type: String, enum: ['bounce', 'complaint'] satisfies EmailSuppressionReason[] },
   },
@@ -42,6 +43,12 @@ const EmailPreferencesSchema = new Schema<IEmailPreferencesDocument, IEmailPrefe
 
 // Indexes (email and unsubscribeToken unique indexes are defined inline in the schema)
 // userId and subscriberId sparse indexes are also defined inline
+
+/** Records when, and through which email link (if any), the latest unsubscribe was made. */
+const unsubscribeStamp = (viaAttemptId: string | undefined) =>
+  viaAttemptId
+    ? { $set: { unsubscribedAt: new Date(), unsubscribedViaAttemptId: viaAttemptId } }
+    : { $set: { unsubscribedAt: new Date() }, $unset: { unsubscribedViaAttemptId: 1 } };
 
 export class EmailPreferencesRepository
   extends BaseRepository<IEmailPreferencesDocument>
@@ -94,27 +101,26 @@ export class EmailPreferencesRepository
     return rows.map(row => String(row.email));
   }
 
-  async unsubscribeFromCategory(email: string, category: EmailCategory): Promise<void> {
+  async unsubscribeFromCategory(email: string, category: EmailCategory, viaAttemptId?: string): Promise<void> {
+    const stamp = unsubscribeStamp(viaAttemptId);
     await this.model.findOneAndUpdate(
       { email: email.toLowerCase() },
       {
+        ...stamp,
         $addToSet: { unsubscribedCategories: category },
-        $set: { unsubscribedAt: new Date() },
+        // Upserts skip validators, and unsubscribeToken is unique and not sparse: a missing one collides.
+        $setOnInsert: { unsubscribeToken: randomUUID() },
       },
       { upsert: true, setDefaultsOnInsert: true }
     );
   }
 
-  async globalUnsubscribe(email: string): Promise<void> {
+  async globalUnsubscribe(email: string, viaAttemptId?: string): Promise<void> {
     const normalizedEmail = email.toLowerCase();
+    const stamp = unsubscribeStamp(viaAttemptId);
     await this.model.findOneAndUpdate(
       { email: normalizedEmail },
-      {
-        $set: {
-          globalUnsubscribe: true,
-          unsubscribedAt: new Date(),
-        },
-      },
+      { ...stamp, $set: { ...stamp.$set, globalUnsubscribe: true } },
       {
         upsert: true,
         setDefaultsOnInsert: true,

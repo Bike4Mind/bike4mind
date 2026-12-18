@@ -1,6 +1,7 @@
 import { adminApi } from '@server/middlewares/adminApi';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { emailPreferencesRepository } from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
+import { withTransaction } from '@bike4mind/db-core';
 import {
   EmailCategory,
   type EmailPreferencesView,
@@ -62,27 +63,30 @@ const handler = adminApi({
     if (body.categories.length === 0 && !body.global) throw new BadRequestError('Nothing to change');
 
     const email = user.email;
-    if (body.action === 'resubscribe') {
-      if (body.global) {
-        const cleared = await emailPreferencesRepository.clearGlobalUnsubscribe(email);
-        if (!cleared.ok) throw new ConflictError('This address is suppressed after a bounce or complaint');
+    // One transaction, so a failed write leaves neither a partial reset nor an unaudited one.
+    await withTransaction(async () => {
+      if (body.action === 'resubscribe') {
+        if (body.global) {
+          const cleared = await emailPreferencesRepository.clearGlobalUnsubscribe(email);
+          if (!cleared.ok) throw new ConflictError('This address is suppressed after a bounce or complaint');
+        }
+        for (const category of body.categories) {
+          await emailPreferencesRepository.resubscribeToCategory(email, category);
+        }
+      } else {
+        for (const category of body.categories) {
+          await emailPreferencesRepository.unsubscribeFromCategory(email, category);
+        }
+        if (body.global) await emailPreferencesRepository.globalUnsubscribe(email);
       }
-      for (const category of body.categories) {
-        await emailPreferencesRepository.resubscribeToCategory(email, category);
-      }
-    } else {
-      for (const category of body.categories) {
-        await emailPreferencesRepository.unsubscribeFromCategory(email, category);
-      }
-      if (body.global) await emailPreferencesRepository.globalUnsubscribe(email);
-    }
 
-    const changed = [...(body.global ? ['all'] : []), ...body.categories].join(', ');
-    await recordAdminActionFromRequest(req, {
-      action: body.action === 'resubscribe' ? 'user.email_preferences.reset' : 'user.email_preferences.restored',
-      target: { kind: 'user', id: user.id, displayName: user.email ?? user.username },
-      summary: `${body.action === 'resubscribe' ? 're-subscribed' : 'unsubscribed'} email: ${changed}`,
-      reason,
+      const changed = [...(body.global ? ['all'] : []), ...body.categories].join(', ');
+      await recordAdminActionFromRequest(req, {
+        action: body.action === 'resubscribe' ? 'user.email_preferences.reset' : 'user.email_preferences.restored',
+        target: { kind: 'user', id: user.id, displayName: user.email ?? user.username },
+        summary: `${body.action === 'resubscribe' ? 're-subscribed' : 'unsubscribed'} email: ${changed}`,
+        reason,
+      });
     });
 
     return res.json({ data: await viewFor(email) });

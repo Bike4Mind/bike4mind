@@ -33,10 +33,11 @@ import handler from '../preferences';
 const run = async (
   method: 'GET' | 'PATCH',
   body?: Record<string, unknown>,
-  email: string | null = 'me@example.com'
+  email: string | null = 'me@example.com',
+  emailVerified = true
 ) => {
   const { req, res } = createMocks({ method, body });
-  Object.assign(req, { user: { id: 'user-1', email } });
+  Object.assign(req, { user: { id: 'user-1', email, emailVerified } });
   await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
   return res;
 };
@@ -87,5 +88,16 @@ describe('/api/email/preferences', () => {
 
   it('GET refuses an account with no email address', async () => {
     await expect(run('GET', undefined, null)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it.each([
+    ['GET', undefined],
+    ['PATCH', { globalUnsubscribe: false }],
+    ['PATCH', { category: 'newsletter', subscribed: true }],
+  ] as const)('%s %o refuses an account whose email is unverified', async (method, body) => {
+    await expect(run(method, body, 'me@example.com', false)).rejects.toMatchObject({ statusCode: 403 });
+    expect(mocks.findOrCreate).not.toHaveBeenCalled();
+    expect(mocks.clearGlobalUnsubscribe).not.toHaveBeenCalled();
+    expect(mocks.resubscribeToCategory).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { emailPreferencesRepository } from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
 import { EmailCategory, toEmailPreferencesView } from '@bike4mind/common';
-import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 
 const PatchBodySchema = z.union([
@@ -20,9 +20,16 @@ const PatchBodySchema = z.union([
 const SUPPRESSED_ADDRESS_MESSAGE =
   'Emails to this address were stopped after a delivery problem. Contact support to get emails again.';
 
-const requireEmail = (email: string | undefined | null): string => {
-  if (!email) throw new BadRequestError('Your account has no email address');
-  return email;
+const UNVERIFIED_EMAIL_MESSAGE = 'Verify your email to manage email preferences.';
+
+/**
+ * Preferences are keyed by address and shared with subscriber rows, so only an owner who verified the address
+ * may read or change them (as in server-utils email/emailRecipients.ts isLoggedInUsersAudienceMember).
+ */
+const requireVerifiedEmail = (user: { email?: string | null; emailVerified?: boolean }): string => {
+  if (!user.email) throw new BadRequestError('Your account has no email address');
+  if (user.emailVerified !== true) throw new ForbiddenError(UNVERIFIED_EMAIL_MESSAGE);
+  return user.email;
 };
 
 /**
@@ -33,12 +40,12 @@ const requireEmail = (email: string | undefined | null): string => {
  */
 const handler = baseApi({ auth: 'jwtOnly' })
   .get(async (req, res) => {
-    const email = requireEmail(req.user!.email);
+    const email = requireVerifiedEmail(req.user!);
     const prefs = await emailPreferencesRepository.findOrCreate(email, req.user!.id);
     return res.json({ data: toEmailPreferencesView(prefs) });
   })
   .patch(async (req, res) => {
-    const email = requireEmail(req.user!.email);
+    const email = requireVerifiedEmail(req.user!);
     const body = PatchBodySchema.parse(req.body ?? {});
 
     if ('globalUnsubscribe' in body) {

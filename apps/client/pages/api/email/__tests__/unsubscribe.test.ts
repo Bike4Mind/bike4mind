@@ -5,6 +5,7 @@ const { mocks } = vi.hoisted(() => ({
   mocks: {
     findByTrackingToken: vi.fn(),
     findOrCreate: vi.fn(),
+    findByEmail: vi.fn(),
     globalUnsubscribe: vi.fn(),
     unsubscribeFromCategory: vi.fn(),
     resubscribeToCategory: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@bike4mind/database', () => ({
   emailSendAttemptRepository: { findByTrackingToken: mocks.findByTrackingToken },
   emailPreferencesRepository: {
     findOrCreate: mocks.findOrCreate,
+    findByEmail: mocks.findByEmail,
     globalUnsubscribe: mocks.globalUnsubscribe,
     unsubscribeFromCategory: mocks.unsubscribeFromCategory,
     resubscribeToCategory: mocks.resubscribeToCategory,
@@ -41,6 +43,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 import handler from '../unsubscribe';
+
+const SENT_AT = new Date('2026-03-01T00:00:00Z');
+const ATTEMPT = { id: 'attempt-1', recipientEmail: 'person@example.com', createdAt: SENT_AT };
+const TOKEN = { 'x-unsubscribe-token': 'tok' };
 
 const run = async (
   method: 'GET' | 'POST',
@@ -57,7 +63,8 @@ const run = async (
 };
 
 beforeEach(() => {
-  mocks.findByTrackingToken.mockReset().mockResolvedValue({ recipientEmail: 'person@example.com' });
+  mocks.findByTrackingToken.mockReset().mockResolvedValue(ATTEMPT);
+  mocks.findByEmail.mockReset().mockResolvedValue(null);
   mocks.findOrCreate.mockReset().mockResolvedValue({ unsubscribedCategories: [], globalUnsubscribe: false });
   mocks.globalUnsubscribe.mockReset().mockResolvedValue(undefined);
   mocks.unsubscribeFromCategory.mockReset().mockResolvedValue(undefined);
@@ -77,7 +84,7 @@ describe('/api/email/unsubscribe', () => {
   it('POST reads the tracking token from the x-unsubscribe-token header', async () => {
     const res = await run('POST', { headers: { 'x-unsubscribe-token': 'tok' } });
     expect(res._getStatusCode()).toBe(200);
-    expect(mocks.globalUnsubscribe).toHaveBeenCalledWith('person@example.com');
+    expect(mocks.globalUnsubscribe).toHaveBeenCalledWith('person@example.com', 'attempt-1');
   });
 
   it.each(['GET', 'POST'] as const)('%s ignores a ?token= query parameter', async method => {
@@ -86,7 +93,7 @@ describe('/api/email/unsubscribe', () => {
   });
 
   it("GET names the category this email was sent under, from the attempt's campaign", async () => {
-    mocks.findByTrackingToken.mockResolvedValue({ recipientEmail: 'person@example.com', jobId: 'job-1' });
+    mocks.findByTrackingToken.mockResolvedValue({ ...ATTEMPT, jobId: 'job-1' });
     const res = await run('GET', { headers: { 'x-unsubscribe-token': 'tok' } });
     expect(mocks.findJobById).toHaveBeenCalledWith('job-1');
     expect(res._getJSONData().category).toBe('newsletter');
@@ -100,7 +107,7 @@ describe('/api/email/unsubscribe', () => {
 
   it('POST names the category by its label in the confirmation', async () => {
     const res = await run('POST', { headers: { 'x-unsubscribe-token': 'tok' }, body: { category: 'product_update' } });
-    expect(mocks.unsubscribeFromCategory).toHaveBeenCalledWith('person@example.com', 'product_update');
+    expect(mocks.unsubscribeFromCategory).toHaveBeenCalledWith('person@example.com', 'product_update', 'attempt-1');
     expect(res._getJSONData().message).toBe('You have been unsubscribed from Product updates.');
   });
 
@@ -142,5 +149,45 @@ describe('/api/email/unsubscribe', () => {
       globalUnsubscribe: true,
       suppression: { reason: 'complaint', at: at.toISOString() },
     });
+  });
+
+  describe('re-subscribing through an email link', () => {
+    const resubscribeBodies = [{ category: 'newsletter', action: 'resubscribe' }, { globalUnsubscribe: false }];
+    const optedOutAt = (at: Date, viaAttemptId?: string) =>
+      mocks.findByEmail.mockResolvedValue({
+        email: 'person@example.com',
+        unsubscribedCategories: ['newsletter'],
+        globalUnsubscribe: true,
+        unsubscribedAt: at,
+        ...(viaAttemptId && { unsubscribedViaAttemptId: viaAttemptId }),
+      });
+
+    it.each(resubscribeBodies)('refuses %o from an email older than a later unsubscribe', async body => {
+      optedOutAt(new Date('2026-04-01T00:00:00Z'), 'attempt-2');
+      await expect(run('POST', { headers: TOKEN, body })).rejects.toMatchObject({ statusCode: 403 });
+      expect(mocks.resubscribeToCategory).not.toHaveBeenCalled();
+      expect(mocks.clearGlobalUnsubscribe).not.toHaveBeenCalled();
+    });
+
+    it.each(resubscribeBodies)('lets %o undo an unsubscribe this same link made', async body => {
+      optedOutAt(new Date('2026-04-01T00:00:00Z'), 'attempt-1');
+      const res = await run('POST', { headers: TOKEN, body });
+      expect(res._getStatusCode()).toBe(200);
+    });
+
+    it.each(resubscribeBodies)('lets %o from an email sent after the unsubscribe through', async body => {
+      optedOutAt(new Date('2026-02-01T00:00:00Z'));
+      const res = await run('POST', { headers: TOKEN, body });
+      expect(res._getStatusCode()).toBe(200);
+    });
+  });
+
+  it.each([
+    { globalUnsubscribe: true, category: 'newsletter', action: 'resubscribe' },
+    { globalUnsubscribe: false, category: 'newsletter' },
+  ])('POST rejects the contradictory body %o', async body => {
+    await expect(run('POST', { headers: TOKEN, body })).rejects.toThrow();
+    expect(mocks.globalUnsubscribe).not.toHaveBeenCalled();
+    expect(mocks.unsubscribeFromCategory).not.toHaveBeenCalled();
   });
 });

@@ -58,4 +58,31 @@ describe('EmailPreferencesRepository re-subscribe', () => {
       expect(await repo.findGloballyUnsubscribedEmails(['stopped@example.com'])).toEqual(['stopped@example.com']);
     }
   );
+
+  it('unsubscribeFromCategory gives each new address its own unsubscribe token', async () => {
+    await EmailPreferences.init();
+    await repo.unsubscribeFromCategory('first@example.com', EmailCategory.NEWSLETTER);
+    await repo.unsubscribeFromCategory('second@example.com', EmailCategory.NEWSLETTER);
+
+    const [first, second] = await Promise.all([
+      repo.findByEmail('first@example.com'),
+      repo.findByEmail('second@example.com'),
+    ]);
+    expect(first?.unsubscribeToken).toBeTruthy();
+    expect(second?.unsubscribeToken).toBeTruthy();
+    expect(first?.unsubscribeToken).not.toBe(second?.unsubscribeToken);
+  });
+
+  it('records which email link made the latest unsubscribe, and forgets it on any other unsubscribe', async () => {
+    await repo.globalUnsubscribe('reader@example.com', 'attempt-1');
+    expect((await repo.findByEmail('reader@example.com'))?.unsubscribedViaAttemptId).toBe('attempt-1');
+
+    await repo.unsubscribeFromCategory('reader@example.com', EmailCategory.NEWSLETTER, 'attempt-2');
+    expect((await repo.findByEmail('reader@example.com'))?.unsubscribedViaAttemptId).toBe('attempt-2');
+
+    await repo.unsubscribeFromCategory('reader@example.com', EmailCategory.MARKETING);
+    const prefs = await repo.findByEmail('reader@example.com');
+    expect(prefs?.unsubscribedViaAttemptId).toBeUndefined();
+    expect(prefs?.unsubscribedAt).toBeInstanceOf(Date);
+  });
 });

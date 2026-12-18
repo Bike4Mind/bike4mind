@@ -315,6 +315,11 @@ export interface IEmailPreferences {
   unsubscribeToken: string;
 
   unsubscribedAt?: Date;
+  /**
+   * The send attempt whose email link made the latest unsubscribe; unset when it came from anywhere else.
+   * That link may undo it even though its email is older than unsubscribedAt (pages/api/email/unsubscribe.ts).
+   */
+  unsubscribedViaAttemptId?: string;
 
   // Set by SES feedback alongside globalUnsubscribe, so suppression is told apart from a reader's choice.
   suppressedAt?: Date;
@@ -360,8 +365,9 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
   findByEmail: (email: string) => Promise<IEmailPreferencesDocument | null>;
   findByUnsubscribeToken: (token: string) => Promise<IEmailPreferencesDocument | null>;
   findOrCreate: (email: string, userId?: string, subscriberId?: string) => Promise<IEmailPreferencesDocument>;
-  unsubscribeFromCategory: (email: string, category: EmailCategory) => Promise<void>;
-  globalUnsubscribe: (email: string) => Promise<void>;
+  /** `viaAttemptId` names the send attempt whose email link made this unsubscribe, if any. */
+  unsubscribeFromCategory: (email: string, category: EmailCategory, viaAttemptId?: string) => Promise<void>;
+  globalUnsubscribe: (email: string, viaAttemptId?: string) => Promise<void>;
   resubscribeToCategory: (email: string, category: EmailCategory) => Promise<void>;
   /**
    * Clears a reader's own "unsubscribe from all". Refuses a suppressed address (bounce or complaint):
