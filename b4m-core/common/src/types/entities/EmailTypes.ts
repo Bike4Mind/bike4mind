@@ -166,6 +166,9 @@ export interface IEmailJob {
   // Audit
   createdBy: string;
   startedBy?: string; // Who triggered the campaign (user ID or 'scheduler' for automated)
+
+  /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
+  webVersionToken?: string;
 }
 
 /**
@@ -178,6 +181,8 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
  */
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
+  findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
+  ensureWebVersionToken: (id: string) => Promise<string | null>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;

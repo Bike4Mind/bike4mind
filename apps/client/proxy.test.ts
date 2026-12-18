@@ -269,6 +269,16 @@ describe('proxy CSP header', () => {
     expect(response.headers.get('X-Frame-Options')).toBeNull();
   });
 
+  it('leaves CSP, framing and Referrer-Policy on a campaign web version to its handler', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(response.headers.get('Content-Security-Policy')).toBeNull();
+    expect(response.headers.get('X-Frame-Options')).toBeNull();
+    expect(response.headers.get('Referrer-Policy')).toBeNull();
+    expect(
+      proxy(makeRequest('https://app.bike4mind.com/email/unsubscribe')).headers.get('Content-Security-Policy')
+    ).not.toBeNull();
+  });
+
   it('does NOT clobber Referrer-Policy on /embed/ routes (the URL carries the ?k= key)', () => {
     const embed = proxy(makeRequest('https://app.bike4mind.com/embed/chat?k=b4m_live_x'));
     expect(embed.headers.get('Referrer-Policy')).toBeNull();

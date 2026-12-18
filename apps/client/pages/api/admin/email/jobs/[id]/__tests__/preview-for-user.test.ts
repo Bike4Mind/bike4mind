@@ -91,6 +91,17 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
     expect((await call({ userId: USER_ID })).preheader).toBe('');
   });
 
+  it("links {{webVersionUrl}} to the job's web version", async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv' });
+    h.findTemplate.mockResolvedValue({ subject: 'S', htmlContent: '<body><a href="{{webVersionUrl}}">W</a></body>' });
+
+    const body = await call({ userId: USER_ID });
+
+    expect(body.html).toContain(
+      `/api/email/track/click/preview-token?url=${encodeURIComponent('https://app.example.com/email/view/AbCdEfGhIjKlMnOpQrStUv')}`
+    );
+  });
+
   it('uses the job subject override, as the send does', async () => {
     h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', subject: 'Issue 1 for {{userFirstName}}' });
     const body = await call({ userId: USER_ID });

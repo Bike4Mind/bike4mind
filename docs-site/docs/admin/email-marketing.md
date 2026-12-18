@@ -66,6 +66,7 @@ Click a variable chip under **Available Variables** to copy it to your clipboard
 | `{{date}}` | Current date |
 | `{{unsubscribeUrl}}` | Unsubscribe link (the editor marks it as required for marketing emails) |
 | `{{preferencesUrl}}` | Link to the email preferences page, where the recipient picks which categories to get. It is the same page as `{{unsubscribeUrl}}`. |
+| `{{webVersionUrl}}` | Link to the web version of the campaign (see [Web version](#web-version)) |
 
 The template preview fills these with sample values. Each recipient's own values are filled in when the campaign is sent, so these names cannot be used as campaign variables (see [Content](#content)).
 
@@ -186,6 +187,12 @@ A saved campaign also shows:
 
 - **Email Status Summary**: Total, Sent, Failed, Pending and Processing counts (plus Cancelled once any email is cancelled), unique **Opened** and **Clicked** counts, and an **Exclude Test Emails** checkbox.
 - **Activity History**: each email attempt, searchable by email or subject and filterable by status and date. By default it shows the last 30 days and excludes test emails. You can open an attempt to see the email that was sent.
+
+#### Web version
+
+Each campaign has a web version: a public page with a link that cannot be guessed, which you add to a template with `{{webVersionUrl}}` (for example, a "View in your browser" link). The page opens once the campaign has been sent to at least one real recipient; before that, and for test-mode sends only, the link shows a "not found" page. The link does not expire.
+
+The web version shows the campaign without anyone's personal details: the recipient name variables read "there", the recipient email variables are empty, and the unsubscribe and preferences links open the email preferences in the app's profile settings, where a signed-in reader manages their own. Search engines are asked not to index the page.
 
 ## Related Articles
 

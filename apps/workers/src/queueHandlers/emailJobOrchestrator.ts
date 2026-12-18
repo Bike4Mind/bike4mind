@@ -98,6 +98,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   });
 
   try {
+    // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
+    if (!job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
+
     // 4. Build recipient list based on payload options
     let recipients: Recipient[];
 

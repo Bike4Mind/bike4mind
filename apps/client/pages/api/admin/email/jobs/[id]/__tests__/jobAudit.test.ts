@@ -286,6 +286,14 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
 
     expect(h.create.mock.calls[0][0]).toMatchObject({ variables: { promo: 'X' }, computedVariables });
   });
+
+  it("leaves the source job's web version token behind, so the copy gets its own", async () => {
+    h.findById.mockResolvedValue({ ...draftJob, webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv' });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).not.toHaveProperty('webVersionToken');
+  });
 });
 
 describe('POST /api/admin/email/jobs/:id/schedule', () => {

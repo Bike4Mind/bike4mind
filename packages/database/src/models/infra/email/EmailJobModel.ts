@@ -1,4 +1,5 @@
 import '../../../registerMongoosePlugins';
+import { randomBytes } from 'node:crypto';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   IEmailJobDocument,
@@ -13,6 +14,9 @@ import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
 
 export interface IEmailJobModel extends Model<IEmailJobDocument> {}
+
+/** 128 random bits, base64url: the key of a campaign's public web version page. */
+export const generateWebVersionToken = () => randomBytes(16).toString('base64url');
 
 const EmailRecipientFilterSchema = new Schema(
   {
@@ -83,6 +87,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     // Audit
     createdBy: { type: String, required: true },
     startedBy: { type: String },
+    webVersionToken: { type: String, unique: true, sparse: true },
   },
   {
     timestamps: true,
@@ -101,6 +106,12 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     },
   }
 );
+
+// Not a schema default: Mongoose applies defaults when it loads an older job without one, which would
+// hand every read a different, never-stored token. Older jobs get theirs from ensureWebVersionToken.
+EmailJobSchema.pre('validate', function () {
+  if (this.isNew && !this.webVersionToken) this.webVersionToken = generateWebVersionToken();
+});
 
 // Indexes
 EmailJobSchema.index({ status: 1 });
@@ -124,6 +135,22 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       ],
     });
     return live !== null;
+  }
+
+  async findByWebVersionToken(token: string): Promise<IEmailJobDocument | null> {
+    const result = await this.model.findOne({ webVersionToken: token });
+    return result?.toJSON() ?? null;
+  }
+
+  /** The job's web version token, written first if the job predates it; null when the job is gone. */
+  async ensureWebVersionToken(id: string): Promise<string | null> {
+    await this.model.updateOne(
+      { _id: id, webVersionToken: { $exists: false } },
+      { $set: { webVersionToken: generateWebVersionToken() } },
+      { runValidators: true }
+    );
+    const job = await this.model.findById(id, { webVersionToken: 1 }).lean();
+    return job?.webVersionToken ?? null;
   }
 
   async findByStatus(status: EmailJobStatus): Promise<IEmailJobDocument[]> {

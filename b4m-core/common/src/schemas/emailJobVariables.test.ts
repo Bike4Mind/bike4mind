@@ -15,7 +15,7 @@ describe('emailJobVariablesSchema', () => {
     expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);
   });
 
-  it.each(['userName', 'userEmail', 'appName', 'date', 'unsubscribeUrl', 'preferencesUrl'])(
+  it.each(['userName', 'userEmail', 'appName', 'date', 'unsubscribeUrl', 'preferencesUrl', 'webVersionUrl'])(
     'rejects the reserved key %j',
     key => {
       expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);

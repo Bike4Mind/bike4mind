@@ -13,6 +13,7 @@ import {
 import type { NextRequest } from 'next/server';
 import { allowsUsercontentRequest } from '@bike4mind/server-utils/utils/usercontentRequest';
 import { HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
+import { CAMPAIGN_WEB_VERSION_PATH } from '@bike4mind/server-utils/email/campaignWebVersion';
 import { redactTokenPath } from './server/middlewares/requestLogUrl';
 
 // Blocks path traversal and null-byte injection before reaching the ISR cache layer (#7190)
@@ -22,6 +23,7 @@ const BACKSLASH_PATTERN = /\\/;
 // Must match the filenames scripts/copy-pdf-worker.mjs writes: versioned and legacy unversioned.
 const PDF_WORKER_PATH = /^\/pdf\.worker(-\d+\.\d+\.\d+)?\.min\.mjs$/;
 const SIGNED_FILE_CONTENT_PATH = /^\/api\/files\/[^/]+\/content$/;
+const EMAIL_WEB_VERSION_PREFIX = `${CAMPAIGN_WEB_VERSION_PATH}/`;
 
 // Stamped by the router's viewer-request function on every request it forwards; must stay in
 // sync with ORIGIN_VERIFY_HEADER in infra/router.ts. ORIGIN_VERIFY_SECRET is set only on
@@ -277,12 +279,15 @@ export function proxy(request: NextRequest) {
   // The global CSP would clobber that, and `X-Frame-Options: SAMEORIGIN` would block
   // the external framing the feature exists for. Middleware matches the PRE-rewrite
   // path, hence `/embed/` here; `/api/embed/*` is already covered by the `/api/` line.
+  // `/email/view/*` (a campaign's web version) rewrites to /api/email/view, which sets a CSP for
+  // untrusted email HTML and its own Referrer-Policy (webVersionPageHeaders).
   if (
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/p/') &&
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
-    !pathname.startsWith('/embed/')
+    !pathname.startsWith('/embed/') &&
+    !pathname.startsWith(EMAIL_WEB_VERSION_PREFIX)
   ) {
     response.headers.set('Content-Security-Policy', cspHeader);
     response.headers.set('X-Frame-Options', 'SAMEORIGIN');
@@ -302,7 +307,12 @@ export function proxy(request: NextRequest) {
   // A verified-hop landing carries a single-use token in its query until the page takes it off the
   // URL at bootstrap (visitBeacon.ts). `strict-origin` keeps it out of the Referer of everything the
   // page requests before then, same-origin requests included, which the default would send in full.
-  if (!pathname.startsWith('/a/') && !pathname.startsWith('/embed/') && !SIGNED_FILE_CONTENT_PATH.test(pathname)) {
+  if (
+    !pathname.startsWith('/a/') &&
+    !pathname.startsWith('/embed/') &&
+    !pathname.startsWith(EMAIL_WEB_VERSION_PREFIX) &&
+    !SIGNED_FILE_CONTENT_PATH.test(pathname)
+  ) {
     response.headers.set(
       'Referrer-Policy',
       request.nextUrl.searchParams.has(HOP_PARAM) ? 'strict-origin' : 'strict-origin-when-cross-origin'
