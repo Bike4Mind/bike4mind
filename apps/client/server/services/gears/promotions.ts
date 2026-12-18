@@ -14,6 +14,7 @@ import { gearPromotionCampaignRepository } from '@bike4mind/database/models/cont
 import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
 import { isRewardRecipientBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
 import type { GearPromotionState, GearPromotionView } from '@client/lib/gears/promotion';
+import { z } from 'zod';
 import { accountAgeInDays, loadGearMinAccountAgeDays, type GearKey } from './catalog';
 
 /**
@@ -35,6 +36,8 @@ type PromotionParams = Record<string, unknown>;
 interface PromotionAction {
   /** The gear whose card shows the bonus, and whose own reward the claim also settles. */
   gearKey: GearKey;
+  /** The trigger params this action accepts, checked when an admin writes a promotion (promotionAdmin.ts). */
+  paramsSchema: z.ZodType<PromotionParams>;
   /** Whether the user completed the action, verifiably and server-side, inside [from, to). */
   completedBetween(userId: string, from: Date, to: Date, params: PromotionParams): Promise<boolean>;
 }
@@ -51,6 +54,7 @@ function minConnectedSeconds(params: PromotionParams): number {
 const PROMOTION_ACTIONS: Record<string, PromotionAction> = {
   'b4m.voice.call_completed': {
     gearKey: 'voice',
+    paramsSchema: z.strictObject({ minConnectedSeconds: z.number().int().min(1).max(3600).optional() }),
     // A finished call, from the row both voice paths write when the call's hold settles
     // (VoiceCallModel.ts). Anchored to the call's end: an open call has no row yet, the call must
     // end inside the window, and only connected time inside the window counts toward the minimum.
@@ -78,6 +82,14 @@ export const isCampaignRecipient = (campaignRef: CampaignRef, userId: string): P
   CAMPAIGN_RECIPIENTS[campaignRef.channel].wasDeliveredTo(campaignRef.id, userId);
 
 export const isPromotionAction = (action: string): boolean => Object.hasOwn(PROMOTION_ACTIONS, action);
+
+/** The actions an admin can attach a bonus to, with the gear each shows on and its params' schema. */
+export const promotionActionEntries = (): {
+  action: string;
+  gearKey: GearKey;
+  paramsSchema: z.ZodType<PromotionParams>;
+}[] =>
+  Object.entries(PROMOTION_ACTIONS).map(([action, { gearKey, paramsSchema }]) => ({ action, gearKey, paramsSchema }));
 
 /**
  * The action this code can evaluate and pay for the promotion, or undefined for a trigger or

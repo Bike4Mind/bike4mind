@@ -84,6 +84,12 @@ export const heldCreditRewardRepository = {
       { upsert: true }
     );
   },
+  /** Rewards still held whose ledger transactionId starts with `prefix` (one gear promotion's queue). */
+  async countHeldWithTransactionPrefix(prefix: string): Promise<number> {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return HeldCreditRewardModel.countDocuments({ transactionId: new RegExp(`^${escaped}`), status: 'held' });
+  },
+
   async findByTransactionIds(transactionIds: string[]): Promise<HeldCreditReward[]> {
     if (transactionIds.length === 0) return [];
     const rows = await HeldCreditRewardModel.find({ transactionId: { $in: transactionIds } }).lean();

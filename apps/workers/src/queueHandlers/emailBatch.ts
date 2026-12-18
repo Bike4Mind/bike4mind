@@ -23,6 +23,7 @@ import {
   campaignUnsubscribePageUrl,
 } from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
+import { gearLinkVariables, resolveUnknownGearLinks } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -82,6 +83,11 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       // Read once per record: the global sender and the campaign domain lists are admin settings.
       const sender = resolveCampaignSender(template, await resolveSendingPolicy());
 
+      // Once per batch: the links to the campaign's bonuses ({{gearLink}}, {{gearLink:<key>}}). Without
+      // APP_URL nothing renders anyway (renderTemplate requires it per attempt).
+      const appUrl = process.env.APP_URL;
+      const gearLinks = appUrl ? await gearLinkVariables({ channel: 'email', id: jobId }, appUrl) : {};
+
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
 
@@ -107,7 +113,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, gearLinks))
         );
 
         for (const result of results) {
@@ -154,7 +160,8 @@ async function processAttempt(
   job: { variables?: Record<string, string> },
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
-  logger: { error: (msg: string) => void; info: (msg: string) => void }
+  logger: { error: (msg: string) => void; info: (msg: string) => void },
+  gearLinks: Record<string, string> = {}
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -174,6 +181,7 @@ async function processAttempt(
   const rendered = renderTemplate(
     template,
     {
+      ...gearLinks,
       ...Object.fromEntries(Object.entries(job.variables || {}).map(([k, v]) => [k, v])),
       recipientEmail: emailForPersonalization,
       userEmail: emailForPersonalization,
@@ -343,7 +351,7 @@ export function renderTemplate(
       const encoded = encode(value);
       out = out.replace(new RegExp(`{{${key}}}`, 'g'), () => encoded);
     }
-    return out.replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
+    return resolveUnknownGearLinks(out, baseUrl, encode).replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
   };
   const asIs = (value: string) => value;
 

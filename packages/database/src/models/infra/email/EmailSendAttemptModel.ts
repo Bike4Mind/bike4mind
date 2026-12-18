@@ -146,6 +146,21 @@ export class EmailSendAttemptRepository
     return sent !== null;
   }
 
+  /** Signed-in users the job's real email reached (wasSentToUser's rule): who can earn its gear promotions. */
+  async countDeliveredUsers(jobId: string): Promise<number> {
+    return this.model.countDocuments({
+      jobId,
+      recipientType: 'user',
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+    });
+  }
+
+  /** Real recipients of the job who clicked a link matching `linkPattern` at least once. */
+  async countClickersOfLink(jobId: string, linkPattern: RegExp): Promise<number> {
+    return this.model.countDocuments({ jobId, isTestEmail: { $ne: true }, clickedLinks: linkPattern });
+  }
+
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
     const result = await this.model.findOne({ trackingToken: token });
     return result?.toJSON() ?? null;
