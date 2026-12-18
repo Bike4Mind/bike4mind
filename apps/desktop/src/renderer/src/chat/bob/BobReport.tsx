@@ -130,7 +130,17 @@ function FindingShot({
   );
 }
 
-function Section({ title, note, children, testId }: { title: string; note?: string; children: ReactNode; testId: string }) {
+function Section({
+  title,
+  note,
+  children,
+  testId,
+}: {
+  title: string;
+  note?: string;
+  children: ReactNode;
+  testId: string;
+}) {
   return (
     <Stack spacing={1} component="section" data-testid={testId}>
       <Typography level="title-md" component="h2">
@@ -241,14 +251,11 @@ function PanelSection({ report, readerName }: { report: BobRunReport; readerName
   );
 }
 
-type RowState =
-  | { status: 'pending' }
-  | { status: 'refused'; message: string; waitMs?: number };
+type RowState = { status: 'pending' } | { status: 'refused'; message: string; waitMs?: number };
 
 function refusalWords(failure: BobFailure): { message: string; waitMs?: number } {
   // Bob's cooldown and window refusals already say how long to wait; the others say it here.
-  const sayWait =
-    failure.retryAfterMs !== undefined && (failure.limit === 'busy' || failure.limit === 'crawl-delay');
+  const sayWait = failure.retryAfterMs !== undefined && (failure.limit === 'busy' || failure.limit === 'crawl-delay');
   return { message: failure.error, ...(sayWait ? { waitMs: failure.retryAfterMs } : {}) };
 }
 
@@ -275,7 +282,13 @@ const CheckRow = memo(function CheckRow({
   const pending = row?.status === 'pending';
   return (
     <Box
-      sx={{ py: 1, borderBottom: '1px solid', borderColor: 'divider', ...offscreenSx, containIntrinsicSize: 'auto 4rem' }}
+      sx={{
+        py: 1,
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+        ...offscreenSx,
+        containIntrinsicSize: 'auto 4rem',
+      }}
       data-testid={`bob-report-check-${check.id}`}
     >
       <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -308,9 +321,7 @@ const CheckRow = memo(function CheckRow({
               role="status"
               data-testid={`bob-report-recheck-refused-${check.id}`}
             >
-              {row.waitMs !== undefined
-                ? `${row.message} Try again in ${Math.ceil(row.waitMs / 1000)}s.`
-                : row.message}
+              {row.waitMs !== undefined ? `${row.message} Try again in ${Math.ceil(row.waitMs / 1000)}s.` : row.message}
             </Typography>
           )}
         </Stack>
@@ -348,12 +359,14 @@ function MachineReadSection({
 
   useEffect(() => {
     live.current = true;
+    setLatest({});
     api.rechecks(runId).then(
       result => {
         if (!live.current || !result.ok) return;
         const byCheck: Record<string, BobRecheck> = {};
         for (const recheck of result.rechecks) byCheck[recheck.checkId] = recheck;
-        setLatest(byCheck);
+        // A recheck finished while history loaded is newer than the snapshot.
+        setLatest(previous => ({ ...byCheck, ...previous }));
       },
       () => undefined
     );
@@ -653,10 +666,7 @@ export function BobReport({
   }
 
   return (
-    <Box
-      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}
-      data-testid="bob-report"
-    >
+    <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }} data-testid="bob-report">
       {body}
     </Box>
   );

@@ -67,7 +67,13 @@ function fullRun(extra: Partial<BobFullRun> = {}): BobFullRun {
         url: 'https://acme.io',
         date: '2026-12-17',
         model: 'm',
-        panel: { label: 'Shoppers', readers: [{ id: 'p1', name: 'Ana' }, { id: 'p2', name: 'Ben' }] },
+        panel: {
+          label: 'Shoppers',
+          readers: [
+            { id: 'p1', name: 'Ana' },
+            { id: 'p2', name: 'Ben' },
+          ],
+        },
       },
       wouldAct: { yes: 1, conditional: 0, no: 1, of: 2 },
       personaCards: [
@@ -247,8 +253,36 @@ describe('BobReport', () => {
     const perRun = 'Re-check limit: this run already holds 50 re-checks; start a new run to read the site again.';
     expect(await recheckRefusedWith({ ok: false, kind: 'refused', error: perRun, limit: 'per-run' })).toBe(perRun);
     act(() => root?.unmount());
-    const browser = "This check loads the page in a real browser, which only a full run does, so it can't be re-checked on its own.";
+    const browser =
+      "This check loads the page in a real browser, which only a full run does, so it can't be re-checked on its own.";
     expect(await recheckRefusedWith({ ok: false, kind: 'refused', error: browser })).toBe(browser);
+  });
+
+  it('keeps an inline re-check that finishes before the history load', async () => {
+    let settleHistory: (value: Awaited<ReturnType<BobReportApi['rechecks']>>) => void = () => {};
+    const rechecks = vi.fn<BobReportApi['rechecks']>(() => new Promise(resolve => (settleHistory = resolve)));
+    const api = fakeApi({ rechecks });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
+    await flush();
+    expect(byTestId('bob-report-recheck-result-t1.robots')?.textContent).toContain('now pass');
+    await act(async () => settleHistory({ ok: true, rechecks: [recheckOf('t1.robots', 'fail')] }));
+    expect(byTestId('bob-report-recheck-result-t1.robots')?.textContent).toContain('now pass');
+    expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
+  });
+
+  it('lets an inline re-check replace an older history entry', async () => {
+    const api = fakeApi({
+      rechecks: vi.fn(async () => ({ ok: true as const, rechecks: [recheckOf('t1.robots', 'fail')] })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    expect(byTestId('bob-report-check-fixes-btn')).not.toBeNull();
+    await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
+    await flush();
+    expect(byTestId('bob-report-recheck-result-t1.robots')?.textContent).toContain('now pass');
+    expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
   });
 
   it('checks every fix under one batch id', async () => {
