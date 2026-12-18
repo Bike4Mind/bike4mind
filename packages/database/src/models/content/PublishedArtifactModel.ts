@@ -1,6 +1,10 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
-import type { ExploreStats, PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
+import type {
+  ExploreReactionCounts,
+  ExploreStats,
+  PublishedArtifact as PublishedArtifactData,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -61,6 +65,8 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
   reviewedReportCount?: number;
   /** Written by runExploreScores; absent until the page is first scored. */
   exploreStats?: ExploreStats;
+  /** All-time Explore reactions by type; kept by the reactions route and recomputed by runExploreScores. */
+  reactionCounts?: ExploreReactionCounts;
   softDelete(deletedBy?: string): Promise<IPublishedArtifactDocument>;
   restore(): Promise<IPublishedArtifactDocument>;
 }
@@ -156,6 +162,16 @@ const ExplorePeriodStatsSubSchema = new Schema(
     useful: { type: Number, default: 0 },
     beautiful: { type: Number, default: 0 },
     mindblown: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
+const ReactionCountsSubSchema = new Schema(
+  {
+    hot: { type: Number, default: 0, min: 0 },
+    useful: { type: Number, default: 0, min: 0 },
+    beautiful: { type: Number, default: 0, min: 0 },
+    mindblown: { type: Number, default: 0, min: 0 },
   },
   { _id: false }
 );
@@ -271,6 +287,7 @@ const PublishedArtifactSchema = new Schema(
      *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
     listedInExplore: { type: Boolean, default: false },
     exploreStats: { type: ExploreStatsSubSchema, default: undefined },
+    reactionCounts: { type: ReactionCountsSubSchema, default: undefined },
 
     /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
     agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },

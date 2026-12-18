@@ -3,6 +3,7 @@ import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
 import { PublishedArtifact, type IPublishedArtifactDocument } from './PublishedArtifactModel';
+import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 import { PublishedArtifactReport } from './PublishedArtifactReportModel';
 import { PublishedArtifactViewAuditModel } from './PublishedArtifactViewAuditModel';
 
@@ -141,6 +142,8 @@ async function purgeMatchingPublishedArtifacts(
       { $set: { status: 'actioned', resolvedBy: deletedBy, resolvedAt: now } }
     ),
     PublishedArtifactViewAuditModel.deleteMany({ publicId: { $in: publicIds } }),
+    // Explore reactions only mean something on a listed page; a deleted page is never listed again.
+    PublishedArtifactReaction.deleteMany({ publicId: { $in: publicIds } }),
   ]);
 
   const live = await PublishedArtifact.find({ $and: [filter, { deletedAt: null }] })
