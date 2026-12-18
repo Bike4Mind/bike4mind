@@ -582,9 +582,11 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     )}
                     <Tooltip
                       title={
-                        systemType === 'user'
-                          ? 'From your system prompt settings, sent with every chat'
-                          : "From your organization's system prompt, sent with every chat"
+                        systemType === 'duplicate'
+                          ? "In your organization's system prompt and your own, sent with every chat"
+                          : systemType === 'user'
+                            ? 'From your system prompt settings, sent with every chat'
+                            : "From your organization's system prompt, sent with every chat"
                       }
                       placement="top"
                       arrow
@@ -651,7 +653,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                   </Box>
                   <Box sx={ROW_END_SX}>
                     {autoDetected && (
-                      <Tooltip title="It has no file type, so it is read as plain text" placement="top" arrow>
+                      <Tooltip title="Read as plain text" placement="top" arrow>
                         <Chip
                           size="sm"
                           variant="soft"
