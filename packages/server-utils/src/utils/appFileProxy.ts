@@ -67,6 +67,9 @@ export function resolveProxyTarget(cdnPath: string): ProxyTarget | null {
   if (cdnPath.startsWith('app-config/')) {
     return { bucket: 'appFiles', key: cdnPath };
   }
+  if (cdnPath.startsWith('email-assets/')) {
+    return { bucket: 'appFiles', key: cdnPath };
+  }
   // Not an allowlisted prefix - block.
   return null;
 }

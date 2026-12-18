@@ -1,3 +1,4 @@
+import { EMAIL_ASSETS_PREFIX } from '../utils/emailAssetsPrefix';
 import { MAIL_BODY_PREFIX } from '../utils/mailer/mailBodyStore';
 import { TEXT_EDIT_BACKUP_PREFIX } from '../utils/textEditBackupPrefix';
 
@@ -34,6 +35,8 @@ export const UNTRACKED_APP_FILE_PREFIXES = [
   'bob-screenshots/',
   // Mail bodies too large for an email.send event (mailBodyStore.ts).
   MAIL_BODY_PREFIX,
+  // Email template images from pages/api/admin/email/assets.ts.
+  EMAIL_ASSETS_PREFIX,
 ] as const;
 
 export const isUntrackedAppFileKey = (key: string): boolean =>

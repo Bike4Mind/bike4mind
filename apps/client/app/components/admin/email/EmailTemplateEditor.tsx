@@ -38,6 +38,8 @@ import {
 import { EMAIL_CATEGORY_LABELS, EmailCategory, PREHEADER_MAX_LENGTH } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import EmailImageUploadButton from './EmailImageUploadButton';
+import EmailImagePreflightPanel from './EmailImagePreflightPanel';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
 // The same names the recipient sees on the unsubscribe page.
@@ -139,6 +141,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [previewWidth, setPreviewWidth] = useState(50); // percentage
   const isResizing = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const htmlContentRef = useRef<HTMLTextAreaElement>(null);
 
   const handleMouseDown = useCallback(() => {
     isResizing.current = true;
@@ -224,7 +227,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   };
 
   const handleFieldChange = (field: keyof TemplateFormData, value: any) => {
-    setFormData({ ...formData, [field]: value });
+    setFormData(prev => ({ ...prev, [field]: value }));
     setHasUnsavedChanges(true);
   };
 
@@ -260,9 +263,9 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     }
   };
 
-  const updatePreview = () => {
+  const updatePreview = (source: string = formData.htmlContent) => {
     // Variable replacement for preview
-    let html = formData.htmlContent;
+    let html = source;
     html = html.replace(/{{userName}}/g, 'John Doe');
     html = html.replace(/{{userFirstName}}/g, 'John');
     html = html.replace(/{{userEmail}}/g, 'john@example.com');
@@ -271,6 +274,24 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
     html = html.replace(/{{webVersionUrl}}/g, '#web-version');
     setPreviewHtml(html);
+  };
+
+  // Runs after an awaited upload from an earlier render, so it must not read that render's formData:
+  // the controlled textarea holds the latest HTML, and the updater keeps fields edited meanwhile.
+  const handleImageUploaded = (url: string) => {
+    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const textarea = htmlContentRef.current;
+    if (!textarea) {
+      setFormData(prev => ({ ...prev, htmlContent: prev.htmlContent + tag }));
+      setHasUnsavedChanges(true);
+      return;
+    }
+    const current = textarea.value;
+    const caret = textarea.selectionStart ?? current.length;
+    const next = current.slice(0, caret) + tag + current.slice(caret);
+    setFormData(prev => ({ ...prev, htmlContent: next }));
+    setHasUnsavedChanges(true);
+    updatePreview(next);
   };
 
   const handleSave = async () => {
@@ -550,7 +571,16 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 minRows={15}
                 placeholder="<html><body>Your email content here...</body></html>"
                 sx={{ fontFamily: 'monospace', fontSize: 'sm' }}
+                slotProps={{ textarea: { ref: htmlContentRef } }}
               />
+              <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <EmailImageUploadButton onUploaded={handleImageUploaded} />
+                <EmailImagePreflightPanel html={formData.htmlContent} />
+              </Stack>
+              <FormHelperText>
+                Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
+                own CDN or app host pass.
+              </FormHelperText>
             </FormControl>
 
             <FormControl>
@@ -730,7 +760,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               variant="outlined"
               color="neutral"
               startDecorator={<RefreshIcon />}
-              onClick={updatePreview}
+              onClick={() => updatePreview()}
             >
               Refresh Preview
             </Button>
