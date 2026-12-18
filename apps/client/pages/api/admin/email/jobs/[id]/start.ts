@@ -1,5 +1,5 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -63,9 +63,17 @@ const handler = adminApi({
   }
 
   // Send to job queue
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+    });
+  } catch (error) {
+    // The claim committed QUEUED before the enqueue; hand it back to DRAFT so /start and /send accept it again.
+    await emailJobRepository
+      .transitionStatus(id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, job.updatedAt)
+      .catch(() => undefined);
+    throw error;
+  }
 
   return res.json({ success: true, message: 'Job queued for processing' });
 });

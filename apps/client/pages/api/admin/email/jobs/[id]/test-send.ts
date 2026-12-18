@@ -55,9 +55,9 @@ const handler = adminApi({
   });
 
   const actingUserId = req.user.id;
+  // startedAt anchors computed variables (offerEndsAt) for this run, as in send.ts.
+  const claimedAt = new Date();
   const job = await withTransaction(async () => {
-    // startedAt anchors computed variables (offerEndsAt) for this run, as in send.ts.
-    const claimedAt = new Date();
     const claimed = await emailJobRepository.claimForSending(id, {
       lastSentAt: claimedAt,
       startedAt: claimedAt,
@@ -86,14 +86,20 @@ const handler = adminApi({
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
 
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-    testMode: true,
-    audienceFreeTest: true,
-    testRecipients,
-    testSubjectIndicator: true,
-    triggeredBy: req.user.name || req.user.email,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+      testMode: true,
+      audienceFreeTest: true,
+      testRecipients,
+      testSubjectIndicator: true,
+      triggeredBy: req.user.name || req.user.email,
+    });
+  } catch (error) {
+    // Same release as send.ts: the committed claim would otherwise leave the job SENDING for good.
+    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
+    throw error;
+  }
 
   return res.json({
     success: true,

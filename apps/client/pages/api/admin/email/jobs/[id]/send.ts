@@ -66,12 +66,12 @@ const handler = adminApi({
   });
 
   const actingUserId = req.user.id;
+  const claimedAt = new Date();
 
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   // The test-mode check throws inside it so the claim rolls back with the transaction.
   const job = await withTransaction(async () => {
     // Atomically claim the job for sending (prevents duplicate sends from concurrent requests)
-    const claimedAt = new Date();
     const claimed = await emailJobRepository.claimForSending(id, {
       lastSentAt: claimedAt,
       startedAt: claimedAt,
@@ -123,17 +123,24 @@ const handler = adminApi({
 
   // Queue the job for processing
   // The orchestrator will handle the actual sending
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-    // Send options
-    userIds,
-    testMode: testMode || false,
-    testRecipients: testMode ? getTestRecipients(testRecipients, job.testEmailAddresses) : testRecipients || [],
-    testSubjectIndicator: testSubjectIndicator !== false, // Default to true
-    triggeredBy: req.user.name || req.user.email,
-    // Pass recipient filter from form to ensure we use current state, not stale job data
-    recipientFilter: recipientFilter || undefined,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+      // Send options
+      userIds,
+      testMode: testMode || false,
+      testRecipients: testMode ? getTestRecipients(testRecipients, job.testEmailAddresses) : testRecipients || [],
+      testSubjectIndicator: testSubjectIndicator !== false, // Default to true
+      triggeredBy: req.user.name || req.user.email,
+      // Pass recipient filter from form to ensure we use current state, not stale job data
+      recipientFilter: recipientFilter || undefined,
+    });
+  } catch (error) {
+    // The claim committed before the enqueue; without this release the job stays SENDING and /send,
+    // /start and the scheduler all refuse it.
+    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
+    throw error;
+  }
 
   return res.json({
     success: true,

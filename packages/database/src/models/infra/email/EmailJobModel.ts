@@ -201,6 +201,30 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
+   * Undoes a `claimForSending` whose enqueue failed, restoring the fields it overwrote so /send, /start
+   * and the scheduler can claim the job again. Matches only while that claim (keyed by its lastSentAt)
+   * still holds; returns whether it matched.
+   */
+  async releaseSendingClaim(
+    id: string,
+    claimedAt: Date,
+    previous: Pick<IEmailJob, 'overallStatus' | 'lastSentAt' | 'lastSentBy' | 'startedAt' | 'startedBy'>
+  ): Promise<boolean> {
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, ''> = {};
+    for (const key of ['overallStatus', 'lastSentAt', 'lastSentBy', 'startedAt', 'startedBy'] as const) {
+      if (previous[key] === undefined) $unset[key] = '';
+      else $set[key] = previous[key];
+    }
+    const result = await this.model.updateOne(
+      { _id: id, overallStatus: EmailJobOverallStatus.SENDING, lastSentAt: claimedAt },
+      { $set, ...(Object.keys($unset).length > 0 && { $unset }) },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /**
    * Atomically move a DRAFT job to QUEUED.
    * Returns the updated doc, or null if the job is missing, was already started, or a manual send has
    * claimed it (`claimForSending` leaves `status` alone).
