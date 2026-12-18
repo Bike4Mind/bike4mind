@@ -50,6 +50,45 @@ function heredocBodyMisread(redirect: Node, source: string): boolean {
   return false;
 }
 
+/** Whether `node` is a backtick command substitution rather than `$( )`. */
+function backtickSubstitution(node: Node): boolean {
+  return node.text.startsWith('`');
+}
+
+/** Whether a command substitution sits directly inside a double-quoted string, as in `"$(cat <<'EOF' ... )"`. */
+function directlyDoubleQuoted(substitution: Node): boolean {
+  return substitution.parent?.type === 'string';
+}
+
+/** Text in a double-quoted substitution's here-doc body that bash 3.2 reads as quoting, escaping or an expansion. */
+const SHELL_SYNTAX_IN_BODY = /["'`\\]|\$[({[]/;
+
+/**
+ * Whether a here-doc inside a command substitution has a body bash 3.2 reads differently from the parse. Bash 3.2
+ * finds the end of `$( )` by matching parentheses, and of a backtick substitution by the next backtick, without
+ * regard to the here-doc, so a body holding `)` (or a backtick) is unreadable. The exception is a `$( )` directly
+ * inside a double-quoted string, such as a commit message in `"$(cat <<'EOF' ... )"`, whose body is plain text: the
+ * rest of the string is then literal in both readings. Every enclosing substitution is checked, since an inner one
+ * is matched as part of the outer one. The body runs from the line after the delimiter's to the closing line.
+ */
+function heredocEndsSubstitutionEarly(redirect: Node, source: string): boolean {
+  const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
+  if (!start) return true;
+  const lineEnd = source.indexOf('\n', start.endIndex);
+  if (lineEnd === -1) return false;
+  const close = redirect.namedChildren.find(child => child?.type === 'heredoc_end');
+  const body = source.slice(lineEnd + 1, close ? close.startIndex : redirect.endIndex);
+  for (let ancestor = redirect.parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.type !== 'command_substitution') continue;
+    if (backtickSubstitution(ancestor)) {
+      if (body.includes('`')) return true;
+    } else if (body.includes(')')) {
+      if (!directlyDoubleQuoted(ancestor) || SHELL_SYNTAX_IN_BODY.test(body)) return true;
+    }
+  }
+  return false;
+}
+
 /** A here-doc delimiter as bash reads it from the source: the word after `<<`, with quotes removed. */
 type SourceDelimiter = { text: string; end: number };
 
@@ -150,5 +189,8 @@ export function readsUnlikeBash(root: Node, source: string): boolean {
   if (closesUnlikeBash(root, source)) return true;
   return root
     .descendantsOfType('heredoc_redirect')
-    .some(redirect => redirect !== null && heredocBodyMisread(redirect, source));
+    .some(
+      redirect =>
+        redirect !== null && (heredocBodyMisread(redirect, source) || heredocEndsSubstitutionEarly(redirect, source))
+    );
 }
