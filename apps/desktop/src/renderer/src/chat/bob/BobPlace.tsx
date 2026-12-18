@@ -288,8 +288,8 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
   }
   if (run.status === 'ok') {
     return (
-      <Stack sx={{ height: '100%', minHeight: 0 }}>
-        <Stack direction="row" alignItems="center" spacing={1}>
+      <Stack sx={{ height: '100%', minHeight: 0, mx: -3, my: -2.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 3, pt: 2.5 }}>
           <Typography level="title-md" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
             {siteHost(run.url)}
           </Typography>
