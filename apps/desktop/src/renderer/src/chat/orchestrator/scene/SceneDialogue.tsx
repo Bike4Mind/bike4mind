@@ -3,6 +3,7 @@ import Box from '@mui/joy/Box';
 import type { ChatApprovalAnswer } from '@shared/chat';
 import { spawnPathOf, type PendingDecision } from '@shared/pendingDecisions';
 import { hostChat } from '../../../host/hostChat';
+import { CHAT_ALLOW_LABEL } from '../../approvalModes';
 import { DecisionBody } from '../DecisionCard';
 import { viaLine } from '../decisionTree';
 import type { AgentView } from '../roster';
@@ -645,7 +646,7 @@ function CommandAsk({
             data-testid="scene-dialogue-allow-chat"
             sx={choiceSx(colors, command.chatByDefault ? 'primary' : undefined)}
           >
-            {command.allowLabel} <Key colors={colors}>{command.chatByDefault ? 'A' : 'C'}</Key>
+            {CHAT_ALLOW_LABEL} <Key colors={colors}>{command.chatByDefault ? 'A' : 'C'}</Key>
           </Box>
         )}
         <Box
@@ -678,8 +679,8 @@ function CommandAsk({
           sx={{ mt: '0.35em', fontSize: '0.8em', color: colors.muted, overflowWrap: 'anywhere' }}
         >
           {command.scope
-            ? `"${command.allowLabel}" covers ${command.scope} for the rest of this agent's conversation.`
-            : `"${command.allowLabel}" applies for the rest of this agent's conversation.`}
+            ? `"${CHAT_ALLOW_LABEL}" covers ${command.scope} for the rest of this agent's conversation.`
+            : `"${CHAT_ALLOW_LABEL}" applies for the rest of this agent's conversation.`}
           {command.moreInDetails && ' More choices in Open session.'}
         </Box>
       )}
