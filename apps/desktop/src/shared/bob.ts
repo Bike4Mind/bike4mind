@@ -69,6 +69,8 @@ export interface BobFailure {
   error: string;
   /** How long the server asked to wait, in ms, when it said. */
   retryAfterMs?: number;
+  /** The request field the server named as the problem (`url`), so the form shows it there. */
+  field?: string;
 }
 
 export type BobResult<T extends object> = ({ ok: true } & T) | BobFailure;

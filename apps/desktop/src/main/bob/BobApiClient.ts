@@ -39,7 +39,8 @@ export class BobApiError extends Error {
     readonly kind: BobFailureKind,
     message: string,
     readonly status?: number,
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: number,
+    readonly field?: string
   ) {
     super(message);
     this.name = 'BobApiError';
@@ -51,6 +52,7 @@ export class BobApiError extends Error {
       kind: this.kind,
       error: this.message,
       ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
+      ...(this.field !== undefined ? { field: this.field } : {}),
     };
   }
 }
@@ -178,6 +180,7 @@ const errorBodySchema = z.object({
   error: z.string().max(2000).optional().catch(undefined),
   message: z.string().max(2000).optional().catch(undefined),
   retryAfterMs: z.number().nonnegative().optional().catch(undefined),
+  field: z.string().max(40).optional().catch(undefined),
 });
 
 function retryAfterHeaderMs(value: unknown): number | undefined {
@@ -215,6 +218,6 @@ export function toBobError(error: unknown, action: string): BobApiError {
     }
     return new BobApiError('failed', `${action} failed: the server could not be reached.`);
   }
-  if (message) return new BobApiError('failed', message, status, retryAfterMs);
+  if (message) return new BobApiError('failed', message, status, retryAfterMs, body.field);
   return new BobApiError('failed', `${action} failed with HTTP ${status}.`, status, retryAfterMs);
 }

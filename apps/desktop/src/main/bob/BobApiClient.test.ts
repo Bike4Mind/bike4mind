@@ -153,6 +153,13 @@ describe('BobApiClient', () => {
     expect(await failureOf(clientWith({ get }).getRun(RUN_ID))).toMatchObject({ retryAfterMs: 30_000 });
   });
 
+  it('keeps the field a start refusal names', async () => {
+    const line = "Bob couldn't find a site at acme.invalid. Check the spelling of the address.";
+    const post = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: line, field: 'url' }));
+    const error = await failureOf(clientWith({ post }).startRun({ url: 'acme.invalid', runId: RUN_ID }));
+    expect(error.toFailure()).toEqual({ ok: false, kind: 'failed', error: line, field: 'url' });
+  });
+
   it('never passes the axios error (and its request config) on', async () => {
     const get = vi.fn().mockRejectedValue(httpError(500));
     const error = await failureOf(clientWith({ get }).getRun(RUN_ID));
