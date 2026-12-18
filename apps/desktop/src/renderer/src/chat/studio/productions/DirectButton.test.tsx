@@ -381,4 +381,29 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-error')?.textContent).toBe('Nope');
     expect(onDirected).not.toHaveBeenCalled();
   });
+
+  it('closes the dialog once the session exists, without waiting on its first send', async () => {
+    let release: () => void = () => undefined;
+    const onDirected = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+        })
+    );
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(onDirected).toHaveBeenCalledWith('fresh', 'Direct this production: shoe');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    await act(async () => release());
+  });
+
+  it('shows a failed first send beside the button', async () => {
+    const onDirected = vi.fn(async () => Promise.reject(new Error('Send refused')));
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Send refused');
+  });
 });
