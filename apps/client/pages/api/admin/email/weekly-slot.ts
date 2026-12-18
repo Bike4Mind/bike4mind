@@ -16,7 +16,7 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 
-// The Email Marketing weekly send slot. Gated like the campaign routes rather than the generic
+// The Email Marketing weekly send slot. Same permissions as the campaign routes rather than the generic
 // /api/settings routes, so every admin who can see campaigns can see the slot.
 const SETTING_KEY = 'emailCampaignWeeklySlot';
 
@@ -45,6 +45,7 @@ function slotResponse(slot: WeeklySendSlot | null, now: Date) {
 }
 
 const handler = adminApi({
+  auth: 'jwtOnly',
   adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })

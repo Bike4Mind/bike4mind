@@ -96,8 +96,9 @@ afterEach(() => {
 });
 
 describe('/api/admin/email/weekly-slot', () => {
-  it('is gated like the campaign routes', () => {
+  it('is gated like the campaign routes, for signed-in admins only', () => {
     expect(h.adminApiOptions[0]).toEqual({
+      auth: 'jwtOnly',
       adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
       requiredScopes: [ApiKeyScope.ADMIN],
     });
