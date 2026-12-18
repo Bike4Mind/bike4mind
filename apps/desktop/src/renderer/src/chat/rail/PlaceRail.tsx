@@ -5,14 +5,7 @@ import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import { stateJoyColor } from '../orchestrator/statePalette';
-import {
-  RailAgentsIcon,
-  RailArtifactsIcon,
-  RailChatIcon,
-  RailCodeIcon,
-  RailLibraryIcon,
-  RailStudioIcon,
-} from '../icons';
+import { RailAgentsIcon, RailArtifactsIcon, RailChatIcon, RailCodeIcon, RailFilesIcon, RailStudioIcon } from '../icons';
 import { hiddenScrollbarSx } from '../layout';
 import { PLACES, placeHasSidebar, type Place } from './places';
 import { placeShortcutLabel, sidebarShortcutLabel } from './shortcuts';
@@ -40,12 +33,12 @@ const ICONS: Record<Place, () => ReactNode> = {
   studio: RailStudioIcon,
   artifacts: RailArtifactsIcon,
   agents: RailAgentsIcon,
-  library: RailLibraryIcon,
+  library: RailFilesIcon,
 };
 
 /** A tooltip's label with its shortcut beside it, dimmer, so the label is read first. */
-export function RailTooltipTitle({ label, shortcut }: { label: string; shortcut?: string }) {
-  return (
+export function RailTooltipTitle({ label, shortcut, note }: { label: string; shortcut?: string; note?: string }) {
+  const title = (
     <Stack direction="row" spacing={1} alignItems="baseline">
       <span>{label}</span>
       {shortcut && (
@@ -53,6 +46,15 @@ export function RailTooltipTitle({ label, shortcut }: { label: string; shortcut?
           {shortcut}
         </Typography>
       )}
+    </Stack>
+  );
+  if (!note) return title;
+  return (
+    <Stack>
+      {title}
+      <Typography level="body-xs" textColor="text.tertiary" component="span" data-testid="rail-tooltip-note">
+        {note}
+      </Typography>
     </Stack>
   );
 }
@@ -79,6 +81,7 @@ export function PlaceRail({
   sidebarCollapsed = false,
   onSelect,
   needsYou = 0,
+  filesIntro = false,
   account,
 }: {
   /** Null on a screen outside the places (Settings), where no icon is current. */
@@ -87,6 +90,8 @@ export function PlaceRail({
   onSelect: (place: Place) => void;
   /** Sessions waiting on the user, badged on Agents: the dock badge's count (needsYouBadgeCount). */
   needsYou?: number;
+  /** The one-time "Library is here now" line on the Files tooltip (files/filesIntro.ts). */
+  filesIntro?: boolean;
   /** The avatar slot at the foot of the rail. */
   account?: ReactNode;
 }) {
@@ -138,7 +143,11 @@ export function PlaceRail({
                     shortcut={sidebarShortcutLabel()}
                   />
                 ) : (
-                  <RailTooltipTitle label={label} shortcut={placeShortcutLabel(digit)} />
+                  <RailTooltipTitle
+                    label={label}
+                    shortcut={placeShortcutLabel(digit)}
+                    note={value === 'library' && filesIntro ? 'Library is here now' : undefined}
+                  />
                 )
               }
               placement="right"

@@ -95,8 +95,10 @@ import {
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { StudioMain } from './rail/StudioPlace';
-import { LibraryMain, LibrarySidebar } from './rail/LibraryPlace';
-import type { LibraryFilter } from './library/libraryFeed';
+import { LibraryMain, LibrarySidebar, type LibraryView } from './rail/LibraryPlace';
+import { FilesPlace } from './files/FilesPlace';
+import { dismissFilesIntro, filesIntroVisible, initFilesIntro, recordFilesVisit } from './files/filesIntro';
+import { useFileUploads } from './files/useFileUploads';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
 import type { ComposerFill } from './composerInput';
@@ -356,6 +358,8 @@ export function ChatShell({
   launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Before anything writes the place memory: the intro is only for a profile that already had one.
+  const [filesIntro, setFilesIntro] = useState(initFilesIntro);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
     resolveLaunch({
@@ -625,7 +629,11 @@ export function ChatShell({
   // The conversation's side panels (tasks, browser, files, model, simulator) belong to Chat and Code.
   const inSessionPlace = isSessionPlace(place);
   const inLibrary = place === 'library';
-  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const [libraryFilter, setLibraryFilter] = useState<LibraryView>('files');
+  const inFiles = inLibrary && libraryFilter === 'files';
+  useEffect(() => {
+    if (inLibrary) setFilesIntro(recordFilesVisit);
+  }, [inLibrary]);
   const inArtifacts = place === 'artifacts';
   // Bumped by the place's refresh button: the list and the filter counts re-read together.
   const [artifactsReload, setArtifactsReload] = useState(0);
@@ -639,6 +647,8 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const fileUploads = useFileUploads(window.b4m.accountFiles, studioAccountKey, inLibrary);
+  const startFileUploads = fileUploads.start;
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -953,13 +963,15 @@ export function ChatShell({
     if (shownArtifact === 'gone') closeArtifact();
   }, [shownArtifact, closeArtifact]);
 
+  // In All files a drop uploads; in Generated media it does nothing; anywhere else it attaches.
   const onFilesDropped = useCallback(
     (files: File[]) => {
-      void toAttachmentInputs(files).then(inputs => draft.add(inputs));
+      if (inFiles) void toAttachmentInputs(files).then(startFileUploads);
+      else if (!inLibrary) void toAttachmentInputs(files).then(inputs => draft.add(inputs));
     },
-    [draft]
+    [draft, inFiles, inLibrary, startFileUploads]
   );
-  const drop = useFileDrop(onFilesDropped, !!activeId && capabilities.attachments);
+  const drop = useFileDrop(onFilesDropped, inFiles || (!inLibrary && !!activeId && capabilities.attachments));
 
   /**
    * Whether the conversation's model is known NOT to read images.
@@ -2615,7 +2627,7 @@ export function ChatShell({
           }}
           data-testid="chat-drop-overlay"
         >
-          <Typography level="title-md">Drop to attach</Typography>
+          <Typography level="title-md">{inFiles ? 'Drop to upload' : 'Drop to attach'}</Typography>
         </Box>
       )}
 
@@ -2626,6 +2638,7 @@ export function ChatShell({
           sidebarCollapsed={collapsed}
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
+          filesIntro={filesIntroVisible(filesIntro)}
           account={account?.({
             status: (
               <TurnDot
@@ -2786,7 +2799,20 @@ export function ChatShell({
           onMarkRead={markSessionViewed}
           onOpenMissionControl={() => setScreen('mission-control')}
         />
-      ) : inLibrary ? (
+      ) : inFiles ? (
+        <FilesPlace
+          key={studioAccountKey}
+          api={window.b4m.accountFiles}
+          uploads={fileUploads}
+          online={online}
+          introVisible={filesIntroVisible(filesIntro)}
+          onDismissIntro={() => setFilesIntro(dismissFilesIntro)}
+          onShowGenerated={() => {
+            setFilesIntro(dismissFilesIntro);
+            setLibraryFilter('all');
+          }}
+        />
+      ) : inLibrary && libraryFilter !== 'files' ? (
         <LibraryMain
           filter={libraryFilter}
           accountKey={studioAccountKey}

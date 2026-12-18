@@ -437,3 +437,41 @@ describe('places on the rail', () => {
     expect(find('chat-session-item')).not.toBeNull();
   });
 });
+
+describe('the Files place', () => {
+  function dropFile(target: HTMLElement) {
+    const dataTransfer = { types: ['Files'], files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })] };
+    for (const type of ['dragenter', 'drop']) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      target.dispatchEvent(event);
+    }
+  }
+
+  it('labels the slot Files, opens All files, and uploads a drop instead of attaching it', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ list: async () => ({ ok: true, files: [], nextCursor: null }), upload }),
+      files: quietBridge({ pathFor: () => '/tmp/notes.txt' }),
+    });
+    await mount({ place: 'library' });
+    expect(el('place-rail-library-btn').getAttribute('aria-label')).toBe('Files');
+    expect(el('library-filter-files-btn').parentElement?.getAttribute('aria-current')).toBe('true');
+    await act(async () => dropFile(el('files-place')));
+    expect(upload).toHaveBeenCalledExactlyOnceWith([{ source: 'path', path: '/tmp/notes.txt' }]);
+  });
+
+  it('does nothing with a drop in Generated media', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ upload }),
+      files: quietBridge({ pathFor: () => '/tmp/a' }),
+      library: quietBridge({ page: async () => ({ items: [], nextCursor: null }) }),
+    });
+    await mount({ place: 'library' });
+    act(() => el('library-filter-image-btn').click());
+    await act(async () => dropFile(el('chat-shell-navigation')));
+    expect(find('chat-drop-overlay')).toBeNull();
+    expect(upload).not.toHaveBeenCalled();
+  });
+});

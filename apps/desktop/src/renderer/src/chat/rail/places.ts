@@ -6,7 +6,7 @@ import type { ChatSessionMode } from '@shared/chat';
  * Chat and Code are the session places: either one filters the session list and is what New
  * starts. Studio keeps its own conversation (a 'studio' session, never listed) for Create to save
  * into, and leaves the Chat or Code conversation open underneath, so coming back lands where the
- * user left. Library is the account's generated media and Artifacts the account's artifacts; like
+ * user left. Library (labelled Files) is the account's uploaded files and generated media, and Artifacts the account's artifacts; like
  * Studio they leave the conversation underneath alone.
  *
  * Agents is a board, not a list: every session waiting on the user, whatever place it lives in.
@@ -25,7 +25,8 @@ export const PLACES: readonly { place: Place; label: string; digit: number }[] =
   { place: 'studio', label: 'Studio', digit: 3 },
   { place: 'artifacts', label: 'Artifacts', digit: 4 },
   { place: 'agents', label: 'Agents', digit: 5 },
-  { place: 'library', label: 'Library', digit: 6 },
+  // The id stays 'library': an unknown id makes readPlaceMemory drop the whole saved memory.
+  { place: 'library', label: 'Files', digit: 6 },
 ];
 
 export const placeLabel = (place: Place) => PLACES.find(entry => entry.place === place)?.label ?? place;
