@@ -154,9 +154,9 @@ export class EmailPreferencesRepository
   }
 
   /**
-   * Suppression rides on globalUnsubscribe, so every path that already honours an unsubscribe (the
-   * campaign orchestrator, the audience preview and recipient lists) excludes the address with no
-   * change of its own. suppressedAt/suppressionReason record why; the first reason is kept, and a
+   * Suppression rides on globalUnsubscribe, so it takes effect where the audience is resolved (the
+   * campaign orchestrator, the audience preview and recipient lists); attempts already queued are
+   * not re-checked. suppressedAt/suppressionReason record why; the first reason is kept, and a
    * reader's own unsubscribedAt is never overwritten.
    */
   async suppress(email: string, reason: EmailSuppressionReason, at: Date): Promise<void> {

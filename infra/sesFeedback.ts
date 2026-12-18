@@ -9,7 +9,7 @@
  *
  * Every resource here exists only on stages that send real campaign mail: production stages sending
  * via SES (`production`, and `dev`, which is the staging tier), or a stage that opts in with
- * SES_FEEDBACK_EVENTS=true. SES_FEEDBACK_EVENTS=false turns it off. Never on a preview, whatever the
+ * SES_FEEDBACK_EVENTS=true (which also needs MAIL_TRANSPORT=ses). SES_FEEDBACK_EVENTS=false turns it off. Never on a preview, whatever the
  * setting. The event destination is added to the configuration set the deployer names in
  * SES_CONFIGURATION_SET, which this stack does not own; SES delivers each event to every destination
  * on the set, so enable it on at most one stage per configuration set. The DLQ alarm is in
@@ -30,6 +30,10 @@ export const sesFeedbackEnabled =
 
 if (sesFeedbackEnabled && !sesConfigurationSet) {
   throw new Error('SES_FEEDBACK_EVENTS requires SES_CONFIGURATION_SET');
+}
+
+if (sesFeedbackEnabled && mailTransport !== 'ses') {
+  throw new Error('SES_FEEDBACK_EVENTS requires MAIL_TRANSPORT=ses');
 }
 
 export const sesFeedbackQueueDLQ = sesFeedbackEnabled ? new sst.aws.Queue('sesFeedbackQueueDLQ', {}) : undefined;

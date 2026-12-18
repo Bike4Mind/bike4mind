@@ -16,6 +16,11 @@ const sesFeedback = read('infra/sesFeedback.ts');
 const contract = JSON.parse(read('infra/deploy-contract.json')) as { deployEnv: string[] };
 
 describe('SES feedback pipeline wiring', () => {
+  it('refuses to enable on a transport other than SES', () => {
+    expect(sesFeedback).toContain("if (sesFeedbackEnabled && mailTransport !== 'ses') {");
+    expect(sesFeedback).toContain("throw new Error('SES_FEEDBACK_EVENTS requires MAIL_TRANSPORT=ses');");
+  });
+
   it('publishes only bounces and complaints, to the default EventBridge bus (no SNS topic)', () => {
     expect(sesFeedback).toContain("matchingEventTypes: ['BOUNCE', 'COMPLAINT']");
     expect(sesFeedback).toContain(
