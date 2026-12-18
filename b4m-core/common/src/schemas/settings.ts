@@ -5339,7 +5339,7 @@ export const settingsMap = {
     name: 'Campaign Sending Domains',
     defaultValue: [],
     description:
-      'Extra domains an email campaign template may use as its from address, one per line. Each must be a verified sending identity for the mail transport (on Amazon SES, a verified domain identity). The domain of the global sender is always allowed. A listed domain does not cover its subdomains.',
+      'Extra domains an email campaign template may use as its from address, one per line. Each must be a verified sending identity for the mail transport (on Amazon SES, a verified domain identity, and the stage's SES send permission must also cover it, or every send from it is refused). The domain of the global sender is always allowed. A listed domain does not cover its subdomains.',
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 9,
