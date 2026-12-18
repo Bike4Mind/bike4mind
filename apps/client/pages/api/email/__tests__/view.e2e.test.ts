@@ -8,27 +8,32 @@ import {
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
 import { EmailCategory, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
 import { User } from '@bike4mind/database';
-import { EmailJob } from '@bike4mind/database/models/infra/email/EmailJobModel';
+import { EmailJob, emailJobRepository } from '@bike4mind/database/models/infra/email/EmailJobModel';
 import { EmailSendAttempt } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { EmailTemplate } from '@bike4mind/database/models/infra/email/EmailTemplateModel';
-import { personalizeCampaignContent } from '@bike4mind/server-utils/email/renderCampaign';
+import { buildWebVersionSnapshot, personalizeCampaignContent } from '@bike4mind/server-utils/email/renderCampaign';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 type Handler = (req: unknown, res: unknown) => unknown;
 
+const mw = vi.hoisted(() => ({ used: [] as unknown[], rateLimitOptions: [] as unknown[] }));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     let get: Handler | undefined;
     const chain = Object.assign((req: unknown, res: unknown) => get?.(req, res), {
-      use: () => chain,
+      use: (middleware: unknown) => (mw.used.push(middleware), chain),
       get: (fn: Handler) => ((get = fn), chain),
     });
     return chain;
   },
 }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
-  rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  rateLimit: (options: unknown) => {
+    mw.rateLimitOptions.push(options);
+    return Object.assign((_req: unknown, _res: unknown, next: () => void) => next(), { rateLimitOptions: options });
+  },
 }));
 
 const APP_URL = 'https://app.example.test';
@@ -64,7 +69,9 @@ afterEach(async () => {
   await mongoose.connection.dropDatabase();
 });
 
-async function seed(options: { delivered: boolean; testOnly?: boolean }) {
+const SENT_AT = new Date('2026-03-01T10:00:00Z');
+
+async function seed(options: { delivered: boolean; testOnly?: boolean; snapshot?: boolean }) {
   const user = await User.create({
     name: RECIPIENT_NAME,
     username: `zq-${Math.random().toString(36).slice(2, 10)}`,
@@ -88,7 +95,14 @@ async function seed(options: { delivered: boolean; testOnly?: boolean }) {
     variables: { offer: 'Spring sale' },
     createdBy: 'admin-1',
     webVersionToken: WEB_VERSION_TOKEN,
+    startedAt: SENT_AT,
   });
+  if (options.snapshot ?? true) {
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { webVersionSnapshot: buildWebVersionSnapshot({ job: job.toJSON(), template, sentAt: SENT_AT }) } }
+    );
+  }
   await EmailSendAttempt.create({
     jobId: job.id,
     recipientId: user.id,
@@ -116,6 +130,11 @@ const expectPageHeaders = (res: Awaited<ReturnType<typeof view>>) => {
 };
 
 describe('GET /email/view/<token>', () => {
+  it('is rate limited per IP under its own bucket', () => {
+    expect(mw.rateLimitOptions).toEqual([{ limit: 60, windowMs: 60 * 1000, bucket: 'GET /email/view' }]);
+    expect(mw.used).toContainEqual(expect.objectContaining({ rateLimitOptions: mw.rateLimitOptions[0] }));
+  });
+
   it('serves the sent campaign with job variables and no recipient data, tracking or unsubscribe token', async () => {
     await seed({ delivered: true });
 
@@ -193,10 +212,53 @@ describe('GET /email/view/<token>', () => {
     expect(res._getStatusCode()).toBe(404);
   });
 
-  it('404s once the template is gone', async () => {
-    const { template } = await seed({ delivered: true });
-    await EmailTemplate.deleteOne({ _id: template.id });
+  it('404s for a campaign whose runs never froze a web version (staff-only or test runs only)', async () => {
+    await seed({ delivered: true, snapshot: false });
 
-    expect((await view(WEB_VERSION_TOKEN))._getStatusCode()).toBe(404);
+    const res = await view(WEB_VERSION_TOKEN);
+
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getData()).not.toContain('Spring sale');
+  });
+
+  it('keeps showing what went out after the template, job and send anchor change', async () => {
+    const { job, template } = await seed({ delivered: true });
+    const before = (await view(WEB_VERSION_TOKEN))._getData();
+
+    await EmailTemplate.updateOne({ _id: template.id }, { $set: { htmlContent: '<p>Edited {{offer}}</p>' } });
+    await EmailJob.updateOne(
+      { _id: job.id },
+      { $set: { variables: { offer: 'Winter sale' }, subject: 'Edited', startedAt: new Date('2027-01-01T00:00:00Z') } }
+    );
+    const after = await view(WEB_VERSION_TOKEN);
+
+    expect(after._getStatusCode()).toBe(200);
+    expect(after._getData()).toBe(before);
+    expect(after._getData()).toContain('Spring sale is live.');
+
+    await EmailTemplate.deleteOne({ _id: template.id });
+    expect((await view(WEB_VERSION_TOKEN))._getData()).toBe(before);
+  });
+
+  it('never replaces the first snapshot', async () => {
+    const { job, template } = await seed({ delivered: true });
+
+    const replaced = await emailJobRepository.saveWebVersionSnapshot(
+      job.id,
+      buildWebVersionSnapshot({
+        job: { variables: { offer: 'Winter sale' } },
+        template: { subject: 'S', htmlContent: template.htmlContent },
+        sentAt: new Date('2027-01-01T00:00:00Z'),
+      })
+    );
+
+    expect(replaced).toBe(false);
+    expect((await view(WEB_VERSION_TOKEN))._getData()).toContain('Spring sale is live.');
+  });
+
+  it('keeps the snapshot out of ordinary job reads', async () => {
+    const { job } = await seed({ delivered: true });
+
+    expect((await emailJobRepository.findById(job.id))?.webVersionSnapshot).toBeUndefined();
   });
 });

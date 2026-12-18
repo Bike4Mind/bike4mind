@@ -277,6 +277,17 @@ describe('proxy CSP header', () => {
     expect(
       proxy(makeRequest('https://app.bike4mind.com/email/unsubscribe')).headers.get('Content-Security-Policy')
     ).not.toBeNull();
+    const direct = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(direct.headers.get('Referrer-Policy')).toBeNull();
+  });
+
+  it('keeps the app headers on a web version path deeper than one token segment (the rewrite misses it)', () => {
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(deeper.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    const deeperApi = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
   });
 
   it('does NOT clobber Referrer-Policy on /embed/ routes (the URL carries the ?k= key)', () => {

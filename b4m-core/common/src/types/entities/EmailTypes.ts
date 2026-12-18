@@ -169,6 +169,19 @@ export interface IEmailJob {
 
   /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
   webVersionToken?: string;
+
+  /** What the first send to real recipients rendered from; the web version serves this, not the live job. */
+  webVersionSnapshot?: EmailWebVersionSnapshot;
+}
+
+/** De-personalised render inputs, frozen when a campaign first goes to real (non-test, non-staff-only) recipients. */
+export interface EmailWebVersionSnapshot {
+  subject: string;
+  htmlContent: string;
+  textContent?: string;
+  preheader?: string;
+  variables: Record<string, string>;
+  sentAt: Date;
 }
 
 /**
@@ -183,6 +196,7 @@ export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> 
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
   ensureWebVersionToken: (id: string) => Promise<string | null>;
+  saveWebVersionSnapshot: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<boolean>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;

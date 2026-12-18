@@ -14,7 +14,10 @@ export const campaignPreferencesSettingsUrl = (baseUrl: string) => `${baseUrl}/p
 const WEB_VERSION_CSP =
   "default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** Sent on every web version response, the 404 included; apps/client/proxy.ts leaves these paths to them. */
+/**
+ * Sent on every web version response, the 404 included; apps/client/proxy.ts leaves these headers to the
+ * handler on /email/view/<token> and /api/email/view/<token> (one token segment only).
+ */
 export const webVersionPageHeaders: Readonly<Record<string, string>> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Content-Security-Policy': WEB_VERSION_CSP,

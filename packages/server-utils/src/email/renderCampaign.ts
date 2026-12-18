@@ -1,5 +1,5 @@
 import { subscriberRepository, userRepository } from '@bike4mind/database';
-import type { EmailComputedVariable, IEmailTemplate } from '@bike4mind/common';
+import type { EmailComputedVariable, EmailWebVersionSnapshot, IEmailTemplate } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
@@ -214,21 +214,37 @@ export async function renderCampaignForRecipient(params: {
 }
 
 /** Stand-ins for the per-recipient values on the public web version, which no single recipient owns. */
-export function buildWebVersionVariables(params: {
-  job: CampaignJob;
-  sendStartedAt?: Date | null;
-  now: Date;
-}): Record<string, string> {
-  const anchor = params.sendStartedAt ?? params.now;
+export function buildWebVersionVariables(params: { job: CampaignJob; sentAt: Date }): Record<string, string> {
+  const { job, sentAt } = params;
   return {
-    ...jobVariablesToRecord(params.job.variables),
-    ...computeJobVariables(params.job.computedVariables, anchor),
+    ...jobVariablesToRecord(job.variables),
+    ...computeJobVariables(job.computedVariables, sentAt),
     recipientEmail: '',
     userEmail: '',
     userName: 'there',
     userFirstName: 'there',
     appName: process.env.APP_NAME || '',
-    date: anchor.toLocaleDateString(),
+    date: sentAt.toLocaleDateString(),
+  };
+}
+
+/**
+ * Freezes what a real send renders from (template, subject and the de-personalised variables at the send's
+ * anchor), so later edits to the template or job, and later test sends, do not change the web version.
+ */
+export function buildWebVersionSnapshot(params: {
+  job: CampaignJob & { subject?: string | null };
+  template: CampaignTemplate;
+  sentAt: Date;
+}): EmailWebVersionSnapshot {
+  const { job, template, sentAt } = params;
+  return {
+    subject: job.subject?.trim() ? job.subject : template.subject,
+    htmlContent: template.htmlContent,
+    ...(template.textContent ? { textContent: template.textContent } : {}),
+    ...(template.preheader ? { preheader: template.preheader } : {}),
+    variables: buildWebVersionVariables({ job, sentAt }),
+    sentAt,
   };
 }
 
@@ -237,18 +253,18 @@ export function buildWebVersionVariables(params: {
  * tracking, and the unsubscribe and preferences links point at the signed-in email preferences.
  */
 export function renderCampaignWebVersion(params: {
-  job: CampaignJob & { subject?: string | null; startedAt?: Date | null };
-  template: CampaignTemplate;
+  snapshot: Pick<EmailWebVersionSnapshot, 'subject' | 'htmlContent' | 'textContent' | 'preheader'> & {
+    variables?: Map<string, string> | Record<string, string> | null;
+  };
+  webVersionToken?: string | null;
   baseUrl: string;
-  now?: Date;
 }): RenderedCampaign {
-  const { job, template, baseUrl } = params;
+  const { snapshot, baseUrl } = params;
   return personalizeCampaignContent({
-    template,
-    subjectOverride: job.subject ?? undefined,
-    variables: buildWebVersionVariables({ job, sendStartedAt: job.startedAt, now: params.now ?? new Date() }),
+    template: snapshot,
+    variables: jobVariablesToRecord(snapshot.variables),
     unsubscribeUrl: campaignPreferencesSettingsUrl(baseUrl),
-    webVersionUrl: webVersionUrlFor(baseUrl, job.webVersionToken),
+    webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
   });
 }
 

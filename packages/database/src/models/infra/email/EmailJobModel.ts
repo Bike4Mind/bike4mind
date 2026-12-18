@@ -9,6 +9,7 @@ import {
   EmailCategory,
   IEmailJob,
   EMAIL_AUDIENCE_SEGMENTS,
+  type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -88,6 +89,21 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     createdBy: { type: String, required: true },
     startedBy: { type: String },
     webVersionToken: { type: String, unique: true, sparse: true },
+    // Excluded by default so job lists and reads do not carry a full email body; findByWebVersionToken selects it.
+    webVersionSnapshot: {
+      type: new Schema(
+        {
+          subject: { type: String, required: true },
+          htmlContent: { type: String, required: true },
+          textContent: { type: String },
+          preheader: { type: String },
+          variables: { type: Map, of: String, default: {} },
+          sentAt: { type: Date, required: true },
+        },
+        { _id: false }
+      ),
+      select: false,
+    },
   },
   {
     timestamps: true,
@@ -138,8 +154,18 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   async findByWebVersionToken(token: string): Promise<IEmailJobDocument | null> {
-    const result = await this.model.findOne({ webVersionToken: token });
+    const result = await this.model.findOne({ webVersionToken: token }).select('+webVersionSnapshot');
     return result?.toJSON() ?? null;
+  }
+
+  /** Stores the snapshot only if the job has none, so a later run never replaces what went out first. */
+  async saveWebVersionSnapshot(id: string, snapshot: EmailWebVersionSnapshot): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, webVersionSnapshot: { $exists: false } },
+      { $set: { webVersionSnapshot: snapshot } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
   }
 
   /** The job's web version token, written first if the job predates it; null when the job is gone. */

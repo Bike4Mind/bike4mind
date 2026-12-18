@@ -12,6 +12,7 @@ import {
   personalizeCampaignContent,
   renderCampaignEmail,
   renderCampaignForRecipient,
+  buildWebVersionSnapshot,
   renderCampaignWebVersion,
 } from './renderCampaign';
 
@@ -302,22 +303,39 @@ describe('renderCampaignWebVersion', () => {
   const job = {
     variables: new Map([['offer', 'Spring <sale>']]),
     computedVariables: [{ key: 'ends', kind: 'offerEndsAt' as const, offsetHours: 24 }],
-    startedAt: new Date('2026-03-01T10:00:00Z'),
-    webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv',
   };
+  const sentAt = new Date('2026-03-01T10:00:00Z');
+  const webVersionToken = 'AbCdEfGhIjKlMnOpQrStUv';
+  const renderWebVersion = (tpl: ReturnType<typeof template>, subject?: string) =>
+    renderCampaignWebVersion({
+      snapshot: buildWebVersionSnapshot({ job: { ...job, subject }, template: tpl, sentAt }),
+      webVersionToken,
+      baseUrl,
+    });
   const html =
     '<html><body><p>Hi {{userFirstName}} {{userName}} {{userEmail}} {{recipientEmail}}: {{offer}} until {{ends}}</p>' +
     '<a href="https://shop.example.com">Shop</a><a href="{{unsubscribeUrl}}">U</a><a href="{{preferencesUrl}}">P</a>' +
     '<a href="{{webVersionUrl}}">W</a></body></html>';
 
   it('fills recipient variables with neutral values and keeps the job and computed variables', () => {
-    const out = renderCampaignWebVersion({ job, template: template('{{offer}} for {{userFirstName}}', html), baseUrl });
+    const out = renderWebVersion(template('{{offer}} for {{userFirstName}}', html));
     expect(out.subject).toBe('Spring <sale> for there');
     expect(out.html).toContain('<p>Hi there there  : Spring &lt;sale&gt; until 2026-03-02 10:00 UTC</p>');
   });
 
+  it('freezes computed variables at the send anchor, not at render time', () => {
+    const snapshot = buildWebVersionSnapshot({ job, template: template('S', html), sentAt });
+    expect(snapshot.variables.ends).toBe('2026-03-02 10:00 UTC');
+    expect(snapshot.sentAt).toBe(sentAt);
+  });
+
+  it('uses the job subject over the template subject, as the send does', () => {
+    expect(renderWebVersion(template('Template {{offer}}', html), 'Job {{offer}}').subject).toBe('Job Spring <sale>');
+    expect(renderWebVersion(template('Template {{offer}}', html), '  ').subject).toBe('Template Spring <sale>');
+  });
+
   it('has no open pixel or click tracking, and links unsubscribe and preferences to the signed-in settings', () => {
-    const out = renderCampaignWebVersion({ job, template: template('S', html), baseUrl });
+    const out = renderWebVersion(template('S', html));
     expect(out.html).not.toContain('/api/email/track/');
     expect(out.html).toContain('<a href="https://shop.example.com">Shop</a>');
     expect(out.html).toContain(`<a href="${baseUrl}/profile?tab=settings&amp;subtab=general">U</a>`);

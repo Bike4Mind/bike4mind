@@ -14,6 +14,7 @@ import {
   type EmailRecipient,
 } from '@bike4mind/server-utils/email/emailRecipients';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
+import { buildWebVersionSnapshot } from '@bike4mind/server-utils/email/renderCampaign';
 import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
@@ -174,6 +175,14 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         completedAt: new Date(),
       });
       return;
+    }
+
+    // The public web version shows the first run that reaches real, non-staff recipients, frozen at its anchor.
+    if (!testMode && !audienceFreeTest && !staffOnly) {
+      await emailJobRepository.saveWebVersionSnapshot(
+        jobId,
+        buildWebVersionSnapshot({ job, template, sentAt: job.startedAt ?? new Date() })
+      );
     }
 
     // 6. Create send attempts with test mode info

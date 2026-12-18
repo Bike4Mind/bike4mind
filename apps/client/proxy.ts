@@ -23,7 +23,8 @@ const BACKSLASH_PATTERN = /\\/;
 // Must match the filenames scripts/copy-pdf-worker.mjs writes: versioned and legacy unversioned.
 const PDF_WORKER_PATH = /^\/pdf\.worker(-\d+\.\d+\.\d+)?\.min\.mjs$/;
 const SIGNED_FILE_CONTENT_PATH = /^\/api\/files\/[^/]+\/content$/;
-const EMAIL_WEB_VERSION_PREFIX = `${CAMPAIGN_WEB_VERSION_PATH}/`;
+// Exactly one token segment, as the next.config rewrite matches; a deeper path falls to the SPA and keeps the app headers.
+const EMAIL_WEB_VERSION_PATH = new RegExp(`^(?:/api)?${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
 
 // Stamped by the router's viewer-request function on every request it forwards; must stay in
 // sync with ORIGIN_VERIFY_HEADER in infra/router.ts. ORIGIN_VERIFY_SECRET is set only on
@@ -279,7 +280,7 @@ export function proxy(request: NextRequest) {
   // The global CSP would clobber that, and `X-Frame-Options: SAMEORIGIN` would block
   // the external framing the feature exists for. Middleware matches the PRE-rewrite
   // path, hence `/embed/` here; `/api/embed/*` is already covered by the `/api/` line.
-  // `/email/view/*` (a campaign's web version) rewrites to /api/email/view, which sets a CSP for
+  // `/email/view/<token>` (a campaign's web version) rewrites to /api/email/view, which sets a CSP for
   // untrusted email HTML and its own Referrer-Policy (webVersionPageHeaders).
   if (
     !pathname.startsWith('/api/') &&
@@ -287,7 +288,7 @@ export function proxy(request: NextRequest) {
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
     !pathname.startsWith('/embed/') &&
-    !pathname.startsWith(EMAIL_WEB_VERSION_PREFIX)
+    !EMAIL_WEB_VERSION_PATH.test(pathname)
   ) {
     response.headers.set('Content-Security-Policy', cspHeader);
     response.headers.set('X-Frame-Options', 'SAMEORIGIN');
@@ -310,7 +311,7 @@ export function proxy(request: NextRequest) {
   if (
     !pathname.startsWith('/a/') &&
     !pathname.startsWith('/embed/') &&
-    !pathname.startsWith(EMAIL_WEB_VERSION_PREFIX) &&
+    !EMAIL_WEB_VERSION_PATH.test(pathname) &&
     !SIGNED_FILE_CONTENT_PATH.test(pathname)
   ) {
     response.headers.set(
