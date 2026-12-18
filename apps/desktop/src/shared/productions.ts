@@ -223,6 +223,11 @@ export const productionDirectRequestSchema = z
     productFileId: productionIdSchema.optional(),
     /** Saved on this computer for the production; absent leaves the saved choice alone. */
     modes: directStepModesSchema.optional(),
+    /** The Kokoro voice for a local voiceover, saved on this computer for the production. */
+    voice: z
+      .string()
+      .regex(/^[a-z]{2}_[a-z0-9]+$/)
+      .optional(),
     productFileIds: z.array(productionIdSchema).max(20).optional(),
     contextFileIds: z.array(productionIdSchema).max(50).optional(),
   })
@@ -246,6 +251,8 @@ export interface ProductionDirectState {
   pricing: DirectPricing;
   /** The saved local/cloud choice per step; an unset step runs in the cloud. */
   modes?: DirectStepModes;
+  /** The saved Kokoro voice for a local voiceover. */
+  voice?: string;
   /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
   local?: DirectLocalSteps;
 }

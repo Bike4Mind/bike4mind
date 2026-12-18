@@ -157,6 +157,11 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.accountFilesUploadProgress, handler);
     },
   },
+  dictation: {
+    requestAccess: () => ipcRenderer.invoke(IPC_CHANNELS.dictationRequestAccess),
+    openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.dictationOpenSettings),
+    transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
+  },
   bob: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),

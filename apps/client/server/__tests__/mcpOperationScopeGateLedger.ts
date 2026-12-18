@@ -19,6 +19,16 @@ export const PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 export const MCP_KEY_REFUSED: Readonly<Record<string, string>> = {};
 
 /**
+ * Operations marked STDIO_ONLY in operationHandlers.ts: only the stdio server calls them, so hosted answers 501 and
+ * no page route exists for the gate to run. A tool must still reference each in its stdio path, and a page route
+ * appearing for one fails the test.
+ */
+export const STDIO_ONLY_OPERATIONS: Readonly<Record<string, string>> = {
+  createSessionTurn:
+    'send_message starts its turn here on stdio. Turns is served by the ChatCompletion service, which hosted cannot import, so hosted starts the turn with sendChatMessage; the route declares its own scopes.',
+};
+
+/**
  * Operations whose route is OPTIONAL_ROUTE in operationHandlers.ts: no route file in this tree for the gate to run,
  * and a deployment that does not link it answers 501.
  */

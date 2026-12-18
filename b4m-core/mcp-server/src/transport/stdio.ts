@@ -1,4 +1,4 @@
-import { B4mApiError, createClient } from '@bike4mind/sdk';
+import { B4mApiError, B4mStreamEndedError, createClient, type JsonBody } from '@bike4mind/sdk';
 import { buildGuardedUrl } from './guardedUrl';
 import { OPERATIONS, type OperationDef } from './operations';
 import type { ApiTransport, TransportResponse } from './types';
@@ -43,6 +43,53 @@ function mapApiError(error: B4mApiError): TransportResponse {
   return { status: error.status, headers };
 }
 
+const TURN_NOT_CONFIRMED =
+  'The message may have been sent. Check the notebook before sending again, so it is not sent twice';
+
+/**
+ * Starts a turn and returns as soon as its `turn` event names the quest. Dropping the stream afterwards is a
+ * detach, so the turn keeps running. After the stream opens, any failure is thrown without a retry: the server may
+ * already have accepted the message.
+ */
+async function startTurn(
+  baseUrl: string,
+  apiKey: string | undefined,
+  doFetch: typeof fetch,
+  request: { body?: unknown; signal?: AbortSignal }
+): Promise<TransportResponse> {
+  let opened = false;
+  const client = createClient({
+    baseUrl,
+    apiKey,
+    fetch: async (input, init) => {
+      const response = await doFetch(input, init);
+      opened = true;
+      return response;
+    },
+  });
+  const events = client.turns(request.body as JsonBody<'createSessionTurn'>, {
+    signal: request.signal,
+    redirect: 'manual',
+  });
+  let reason = 'the stream ended early';
+  try {
+    for await (const event of events) {
+      if (event.type === 'turn') {
+        return { status: 200, headers: {}, json: { quest_id: event.quest_id, session_id: event.session_id } };
+      }
+      if (event.type === 'error') {
+        reason = event.message;
+        break;
+      }
+    }
+  } catch (error) {
+    if (error instanceof B4mApiError) return mapApiError(error);
+    if (!opened) throw error;
+    if (!(error instanceof B4mStreamEndedError)) reason = error instanceof Error ? error.message : String(error);
+  }
+  throw new Error(`${TURN_NOT_CONFIRMED} (${reason}).`);
+}
+
 /** Calls a deployment over HTTP with an API key. Contract routes go through the SDK, the rest through the guarded builder. */
 export function createStdioTransport({ baseUrl, apiKey, fetch: fetchImpl }: StdioTransportOptions): ApiTransport {
   const client = createClient({ baseUrl, apiKey, fetch: fetchImpl });
@@ -52,6 +99,8 @@ export function createStdioTransport({ baseUrl, apiKey, fetch: fetchImpl }: Stdi
     async call(operation, request = {}) {
       const def: OperationDef = OPERATIONS[operation];
       const { params, query, body, signal } = request;
+
+      if (operation === 'createSessionTurn') return startTurn(baseUrl, apiKey, doFetch, { body, signal });
 
       if (def.sdkOperationId) {
         try {

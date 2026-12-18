@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
 
@@ -51,6 +52,24 @@ export enum EmailCategory {
   TRANSACTIONAL = 'transactional',
 }
 
+/** One name per category, shared by the admin campaign screens and the recipient's unsubscribe page. */
+export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Marketing',
+  [EmailCategory.PRODUCT_UPDATE]: 'Product updates',
+  [EmailCategory.NEWSLETTER]: 'Newsletter',
+  [EmailCategory.ANNOUNCEMENT]: 'Announcements',
+  [EmailCategory.TRANSACTIONAL]: 'Account emails',
+};
+
+/** What a recipient gets in each category, as the unsubscribe page describes it. */
+export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Offers, events and promotions',
+  [EmailCategory.PRODUCT_UPDATE]: 'New features and changes to the product',
+  [EmailCategory.NEWSLETTER]: 'The newsletter: product news, tips and highlights',
+  [EmailCategory.ANNOUNCEMENT]: 'Service notices, such as planned maintenance or policy changes',
+  [EmailCategory.TRANSACTIONAL]: 'Sign-in codes, receipts and account notices',
+};
+
 // ================== EMAIL TEMPLATE ==================
 
 /**
@@ -94,18 +113,8 @@ export interface IEmailTemplateRepository extends IBaseRepository<IEmailTemplate
 
 // ================== EMAIL JOB ==================
 
-/**
- * Recipient filter for targeting email recipients
- */
-export interface IEmailRecipientFilter {
-  all?: boolean; // Send to all subscribers (legacy)
-  allUsers?: boolean; // Send to all registered users with verified emails
-  allSubscribers?: boolean; // Send to all newsletter subscribers
-  userIds?: string[]; // Specific user IDs
-  subscriberIds?: string[]; // Specific subscriber IDs
-  specificEmails?: string[]; // Direct email addresses (not linked to user/subscriber)
-  tags?: string[]; // Filter by tags (future use)
-}
+/** Recipient filter for targeting email recipients; the shape is EmailRecipientFilterSchema's. */
+export type IEmailRecipientFilter = EmailRecipientFilter;
 
 /**
  * Base interface for email job data
@@ -131,6 +140,8 @@ export interface IEmailJob {
 
   // Scheduling
   scheduledAt?: Date;
+  /** The count an admin typed when scheduling a non-internal audience; null when it was internal-only. */
+  confirmedRecipientCount?: number | null;
   startedAt?: Date;
   completedAt?: Date;
 
@@ -235,6 +246,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
  */
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
+  hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
   findByJob: (
     jobId: string,
     options: {
