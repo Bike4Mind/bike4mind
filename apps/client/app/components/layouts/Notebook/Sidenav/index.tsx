@@ -52,6 +52,7 @@ const CombinedNotebooks = dynamic(() => import('./CombinedNotebooks'), {
 // route a premium nav owns is the overlay's knowledge, and that is what lets more than one overlay
 // have one.
 import { premiumNotebookSidenavs } from '@client/app/premium-generated/premiumNotebookSidenavs.generated';
+import { autoHideScrollbarSx, useAutoHideScrollbar } from './autoHideScrollbar';
 
 const NotebookSideNav = () => {
   const { t } = useTranslation();
@@ -74,6 +75,7 @@ const NotebookSideNav = () => {
   const PremiumSidenav =
     premiumNotebookSidenavs.find(nav => nav.path === pathname)?.component ??
     premiumNotebookSidenavs.find(nav => nav.path === hostedPrefix)?.component;
+  const { ref: scrollbarRef, onScrollCapture: onListScroll } = useAutoHideScrollbar<HTMLDivElement>();
 
   return (
     <Stack
@@ -125,7 +127,12 @@ const NotebookSideNav = () => {
           scroll region (a premium nav's own conversation list) stays bounded and scrolls in place -
           without it, on short viewports the content overflows the sidebar and pushes the list
           (and footer) off-screen instead of scrolling. */}
-      <Stack flexGrow={1} sx={{ minHeight: 0 }}>
+      <Stack
+        ref={scrollbarRef}
+        onScrollCapture={onListScroll}
+        flexGrow={1}
+        sx={{ minHeight: 0, ...autoHideScrollbarSx }}
+      >
         {PremiumSidenav ? <PremiumSidenav /> : <CombinedNotebooks />}
       </Stack>
 
