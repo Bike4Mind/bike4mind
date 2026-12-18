@@ -54,6 +54,8 @@ export type GearPromotionReward = z.infer<typeof GearPromotionRewardSchema>;
 export interface GearPromotionPool {
   maxCredits?: number | null;
   maxClaims?: number | null;
+  /** The recipient count `maxCredits` was last computed from (audience estimate, then delivered count). */
+  recipients?: number | null;
 }
 
 /**
@@ -118,6 +120,7 @@ const GearPromotionSchema = new Schema(
     pool: {
       maxCredits: { type: Number, default: null, min: 1 },
       maxClaims: { type: Number, default: null, min: 1 },
+      recipients: { type: Number, default: null, min: 0 },
     },
     granted: {
       credits: { type: Number, required: true, default: 0, min: 0 },
@@ -186,6 +189,59 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       .find({ status: 'active', startsAt: { $lte: now } })
       .sort({ endsAt: 1 })
       .lean<IGearPromotionDocument[]>();
+  }
+
+  /** A campaign's promotions in creation order, the order `{{gearLink}}` and the admin list use. */
+  async listByCampaign(campaignRef: CampaignRef): Promise<IGearPromotionDocument[]> {
+    return this.model
+      .find({ 'campaignRef.channel': campaignRef.channel, 'campaignRef.id': campaignRef.id })
+      .sort({ createdAt: 1, _id: 1 })
+      .lean<IGearPromotionDocument[]>();
+  }
+
+  /**
+   * Moves a promotion from one of `from` to `to`, with `set` applied in the same write, only if its
+   * status is still one of `from`. Returns the updated promotion, or null when the status moved first.
+   */
+  async transition(
+    id: string,
+    from: readonly GearPromotionStatus[],
+    to: GearPromotionStatus,
+    set: Record<string, unknown> = {}
+  ): Promise<IGearPromotionDocument | null> {
+    return this.model
+      .findOneAndUpdate(
+        { _id: id, status: { $in: [...from] } },
+        { $set: { ...set, status: to } },
+        { new: true, runValidators: true }
+      )
+      .lean<IGearPromotionDocument>();
+  }
+
+  /** Deletes the promotion only while it is a draft. Returns whether it did. */
+  async deleteDraft(id: string): Promise<boolean> {
+    const result = await this.model.deleteOne({ _id: id, status: 'draft' });
+    return result.deletedCount === 1;
+  }
+
+  /**
+   * Re-caps a promotion on a new recipient count without ever dropping `pool.maxCredits` below what
+   * it has already granted. `maxCredits` is computed by the caller from the same `recipients`.
+   */
+  async setPoolCap(id: string, recipients: number, maxCredits: number): Promise<void> {
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; both values are computed numbers
+    await this.model.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            'pool.recipients': recipients,
+            'pool.maxCredits': { $max: [maxCredits, '$granted.credits'] },
+          },
+        },
+      ],
+      { updatePipeline: true }
+    );
   }
 
   /**
