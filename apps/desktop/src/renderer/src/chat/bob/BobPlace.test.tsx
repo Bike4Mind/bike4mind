@@ -76,6 +76,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     report: vi.fn(),
     rechecks: vi.fn(),
     recheck: vi.fn(),
+    publishReport: vi.fn(),
+    publishComparison: vi.fn(),
+    downloadReport: vi.fn(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn((listener: (event: BobRunChangedEvent) => void) => {

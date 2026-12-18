@@ -248,6 +248,9 @@ export const IPC_CHANNELS = {
   bobReport: 'bob:report',
   bobRechecks: 'bob:rechecks',
   bobRecheck: 'bob:recheck',
+  bobPublishReport: 'bob:publish-report',
+  bobPublishComparison: 'bob:publish-comparison',
+  bobDownloadReport: 'bob:download-report',
   bobWatch: 'bob:watch',
   bobUnwatch: 'bob:unwatch',
   /** main -> renderer push of a watched run's progress. */

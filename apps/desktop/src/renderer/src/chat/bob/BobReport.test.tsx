@@ -131,6 +131,11 @@ function fakeApi(overrides: Partial<BobReportApi> = {}): BobReportApi {
       ok: true,
       screenshot: { bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' },
     })),
+    publishReport: vi.fn<BobReportApi['publishReport']>(async () => ({
+      ok: true,
+      share: { url: 'https://app.example.com/p/u/u1/bob-report-c1', visibility: 'private', republished: false },
+    })),
+    downloadReport: vi.fn<BobReportApi['downloadReport']>(async () => ({ ok: true, saved: true })),
     ...overrides,
   };
 }
@@ -283,6 +288,86 @@ describe('BobReport', () => {
     await flush();
     expect(byTestId('bob-report-recheck-result-t1.robots')?.textContent).toContain('now pass');
     expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
+  });
+
+  it('publishes the report, shows its visibility, copies and opens the link through main', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const openExternal = vi.fn(async () => undefined);
+    vi.stubGlobal('b4m', { shell: { openExternal } });
+    const api = fakeApi();
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    await act(async () => byTestId('bob-report-share-btn')?.click());
+    await flush();
+    expect(api.publishReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report-share-visibility')?.textContent).toBe('Private');
+    expect(byTestId('bob-report-share-btn')?.textContent).toBe('Share again');
+    await act(async () => byTestId('bob-report-share-copy-btn')?.click());
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('https://app.example.com/p/u/u1/bob-report-c1');
+    expect(byTestId('bob-report-share-copied')?.textContent).toBe('Link copied');
+    const open = byTestId('bob-report-share-open');
+    expect(open?.getAttribute('target')).toBeNull();
+    await act(async () => open?.click());
+    expect(openExternal).toHaveBeenCalledWith('https://app.example.com/p/u/u1/bob-report-c1');
+    vi.unstubAllGlobals();
+  });
+
+  it('says when Bob republished a gone copy', async () => {
+    const api = fakeApi({
+      publishReport: vi.fn(async () => ({
+        ok: true as const,
+        share: { url: 'https://app.example.com/p/o/o1/r', visibility: 'organization' as const, republished: true },
+      })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    await act(async () => byTestId('bob-report-share-btn')?.click());
+    await flush();
+    expect(byTestId('bob-report-share-visibility')?.textContent).toBe('Organization');
+    expect(byTestId('bob-report-share-republished')).not.toBeNull();
+  });
+
+  it("shows a publish refusal in Bob's words", async () => {
+    const line = 'This report has no published copy to publish again.';
+    const api = fakeApi({
+      publishReport: vi.fn(async () => ({ ok: false as const, kind: 'refused' as const, error: line })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    await act(async () => byTestId('bob-report-share-btn')?.click());
+    await flush();
+    expect(byTestId('bob-report-share-refused')?.textContent).toBe(line);
+    expect(byTestId('bob-report-share-copy-btn')).toBeNull();
+  });
+
+  it('downloads the Markdown through main, and says nothing when the dialog is cancelled', async () => {
+    const downloadReport = vi
+      .fn<BobReportApi['downloadReport']>()
+      .mockResolvedValueOnce({ ok: true, saved: false })
+      .mockResolvedValueOnce({ ok: true, saved: true });
+    await mount(<BobReport runId={RUN_ID} api={fakeApi({ downloadReport })} />);
+    await flush();
+    await act(async () => byTestId('bob-download-md-btn')?.click());
+    await flush();
+    expect(downloadReport).toHaveBeenCalledWith(RUN_ID);
+    expect(byTestId('bob-download-saved')).toBeNull();
+    await act(async () => byTestId('bob-download-md-btn')?.click());
+    await flush();
+    expect(byTestId('bob-download-saved')?.textContent).toBe('Saved');
+  });
+
+  it('offers no share or download on a run that did not finish', async () => {
+    const api = fakeApi({
+      report: vi.fn(async () => ({
+        ok: true as const,
+        run: { _id: RUN_ID, url: 'https://acme.io', status: 'failed' as const, error: 'No answer.' },
+      })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    expect(byTestId('bob-report-actions')).toBeNull();
   });
 
   it('checks every fix under one batch id', async () => {

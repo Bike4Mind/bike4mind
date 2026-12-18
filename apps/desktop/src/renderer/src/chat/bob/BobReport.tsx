@@ -19,8 +19,12 @@ import type {
 } from '@shared/bob';
 import { thinScrollbarSx } from '../layout';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+import { BobDownloadButton, BobShareMenu } from './BobShareMenu';
 
-export type BobReportApi = Pick<BobApi, 'report' | 'rechecks' | 'recheck' | 'screenshot'>;
+export type BobReportApi = Pick<
+  BobApi,
+  'report' | 'rechecks' | 'recheck' | 'screenshot' | 'publishReport' | 'downloadReport'
+>;
 
 // Off-screen cards skip layout and paint, so a report with dozens of findings scrolls smoothly.
 const offscreenSx = { contentVisibility: 'auto', containIntrinsicSize: 'auto 8rem' } as const;
@@ -667,6 +671,12 @@ export function BobReport({
 
   return (
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }} data-testid="bob-report">
+      {load.status === 'ready' && load.run.status === 'ok' && (
+        <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }} data-testid="bob-report-actions">
+          <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />
+          <BobDownloadButton runId={runId} api={api} />
+        </Stack>
+      )}
       {body}
     </Box>
   );
