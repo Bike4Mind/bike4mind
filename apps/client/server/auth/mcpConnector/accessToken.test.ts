@@ -68,6 +68,17 @@ describe('resolveConnectorAccessToken', () => {
     expect(result.ok && result.grant.exposureCeiling).toBe('organization');
   });
 
+  it("carries the grant's unverified-client flag, false when the grant has none", async () => {
+    (h.findGrant as Mock).mockResolvedValue({ id: 'grant-1', scopes: SCOPES, clientUnverified: true });
+    const unverified = await resolveConnectorAccessToken(minted.token);
+    expect(unverified.ok && unverified.grant.clientUnverified).toBe(true);
+
+    (h.findGrant as Mock).mockResolvedValue({ id: 'grant-1', scopes: SCOPES });
+    const verified = await resolveConnectorAccessToken(minted.token);
+    expect(verified.ok).toBe(true);
+    expect(verified.ok && verified.grant.clientUnverified).toBe(false);
+  });
+
   it.each([
     ['an API key', 'b4m_live_abc', 'malformed'],
     ['a token with no secret', 'b4mc_fam1', 'malformed'],

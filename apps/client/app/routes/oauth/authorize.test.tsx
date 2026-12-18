@@ -393,6 +393,31 @@ describe('OAuthAuthorizePage MCP connector parameters', () => {
     expect(screen.getByTestId('oauth-consent-ceiling-organization')).toBeDisabled();
     expect(screen.getByTestId('oauth-consent-ceiling-public')).toBeDisabled();
     expect(screen.getByTestId('oauth-consent-ceiling-upgrade-note')).toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-consent-unverified')).not.toBeInTheDocument();
+  });
+
+  it('flags an unverified app and holds it to private without an upgrade note', async () => {
+    primeConnector({ ceiling_options: ['private'], client_verified: false });
+    renderPage();
+
+    expect(await screen.findByTestId('oauth-consent-unverified')).toHaveTextContent('not verified');
+    expect(screen.getByTestId('oauth-consent-ceiling-organization')).toBeDisabled();
+    expect(screen.queryByTestId('oauth-consent-ceiling-upgrade-note')).not.toBeInTheDocument();
+  });
+
+  it("names a registered app's redirect host and lists the scopes it will not get", async () => {
+    primeConnector({
+      client_host: 'chatgpt.example',
+      scopes: ['me:read'],
+      withheld_scopes: ['ai:chat'],
+      ceiling_options: ['private'],
+      client_verified: false,
+    });
+    renderPage();
+
+    expect(await screen.findByTestId('oauth-consent-client-host')).toHaveTextContent('chatgpt.example');
+    expect(screen.getByTestId('oauth-consent-withheld-scopes')).toHaveTextContent('ai:chat');
+    expect(screen.getByTestId('oauth-consent-scopes')).not.toHaveTextContent('ai:chat');
   });
   describe('credit-spending opt-in', () => {
     const spendingConsent = (overrides: Record<string, unknown> = {}) =>

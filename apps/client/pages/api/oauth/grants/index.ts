@@ -8,7 +8,7 @@ import {
   monthlySpendPeriod,
 } from '@bike4mind/common';
 import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
-import { connectorClientHost } from '@server/auth/mcpConnector/resource';
+import { connectorClientHost, redirectUriHost } from '@server/auth/mcpConnector/resource';
 
 /**
  * Self-service view of the OAuth clients this user has approved.
@@ -45,12 +45,18 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(
       ));
     const enriched = grants.map(grant => {
       const connector = grant.source === MCP_CONNECTOR_GRANT_SOURCE;
+      const client = clientMap.get(grant.clientId);
+      // A dynamic registration names itself, so show where its code goes, as the consent screen does.
+      const registeredHost =
+        client?.registrationVerified !== undefined && client.redirectUris?.[0]
+          ? redirectUriHost(client.redirectUris[0])
+          : null;
       return {
         clientId: grant.clientId,
         // A metadata-document connector has no registration row, so fall back to the name it was approved under.
-        clientName: clientMap.get(grant.clientId)?.name ?? grant.clientName ?? grant.clientId,
+        clientName: client?.name ?? grant.clientName ?? grant.clientId,
         kind: connector ? 'connector' : 'app',
-        clientHost: connector ? connectorClientHost(grant.clientId) : null,
+        clientHost: connector ? (connectorClientHost(grant.clientId) ?? registeredHost) : null,
         exposureCeiling: connector ? (nonSpending ? 'private' : (grant.exposureCeiling ?? 'private')) : null,
         lastUsedAt: grant.lastUsedAt ?? null,
         scopes: grant.scopes,
