@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import mongoose from 'mongoose';
 import { EmailCategory } from '@bike4mind/common';
 import { User } from '@bike4mind/database/models/auth/UserModel';
+import { Session } from '@bike4mind/database/models/auth/SessionModel';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
 import { EmailPreferences } from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import {
@@ -29,6 +31,8 @@ afterAll(async () => {
 
 afterEach(async () => {
   await User.collection.deleteMany({});
+  await Session.collection.deleteMany({});
+  await Quest.collection.deleteMany({});
   await EmailPreferences.collection.deleteMany({});
 });
 
@@ -80,8 +84,15 @@ describe('resolveRecipientsFromFilter - internal_staff segment', () => {
 });
 
 describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
+  const signedUp = new Date('2026-11-01T00:00:00Z');
   const answered = new Date('2026-12-01T00:00:00Z');
-  const member = (email: string, extra: Record<string, unknown> = {}) => ({ email, firstValueAt: answered, ...extra });
+  const member = (email: string, extra: Record<string, unknown> = {}) => ({
+    email,
+    emailVerified: true,
+    createdAt: signedUp,
+    firstValueAt: answered,
+    ...extra,
+  });
 
   it('keeps a live customer who got a chat answer', async () => {
     await seedUsers([member('ann@other.example', { name: 'Ann' })]);
@@ -94,6 +105,7 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
   it.each<[string, Record<string, unknown>]>([
     ['has no email', { email: null }],
     ['has an empty email', { email: '' }],
+    ['has an unverified email', { emailVerified: false }],
     ['is deleted', { deletedAt: new Date() }],
     ['never got a chat answer', { firstValueAt: null }],
     ['signed in but never got a chat answer', { firstValueAt: null, lastActiveAt: new Date() }],
@@ -164,6 +176,62 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
     expect(emailsOf(eligible)).toEqual(['cy@other.example', 'dee@other.example']);
   });
 
+  describe('accounts older than the firstValueAt stamp', () => {
+    const olderAccount = (email: string, extra: Record<string, unknown> = {}) =>
+      member(email, { createdAt: new Date('2026-03-01T00:00:00Z'), firstValueAt: null, ...extra });
+
+    // Seeds one user with one chat holding the given quests; returns the user's id.
+    const seedChatter = async (user: Record<string, unknown>, quests: Array<Record<string, unknown>>, chat = {}) => {
+      const { insertedIds } = await seedUsers([user]);
+      const userId = String(insertedIds[0]);
+      const { insertedId: sessionId } = await Session.collection.insertOne({ userId, deletedAt: null, ...chat });
+      if (quests.length > 0)
+        await Quest.collection.insertMany(quests.map(quest => ({ sessionId: String(sessionId), ...quest })));
+      return userId;
+    };
+    const completed = { status: 'done', type: 'message' };
+
+    it('keeps one who got a completed answer before the stamp existed', async () => {
+      await seedChatter(olderAccount('old@other.example'), [completed]);
+
+      const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+      expect(emailsOf(recipients)).toEqual(['old@other.example']);
+    });
+
+    it('keeps one with no createdAt and one whose answered chat was deleted', async () => {
+      await seedChatter(olderAccount('nodate@other.example', { createdAt: null }), [completed]);
+      await seedChatter(olderAccount('deleted-chat@other.example'), [completed], { deletedAt: new Date() });
+
+      const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+      expect(emailsOf(recipients)).toEqual(['deleted-chat@other.example', 'nodate@other.example']);
+    });
+
+    it('excludes one with no chats, or whose quests failed or never finished', async () => {
+      await seedUsers([olderAccount('no-chats@other.example')]);
+      await seedChatter(olderAccount('empty-chat@other.example'), []);
+      await seedChatter(olderAccount('failed@other.example'), [
+        { status: 'done', type: 'error' },
+        { status: 'running', type: 'message' },
+        { status: 'stopped', type: 'message' },
+      ]);
+
+      const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+      expect(recipients).toEqual([]);
+    });
+
+    it('still applies every other exclusion to an older account that answered', async () => {
+      await seedChatter(olderAccount('banned@other.example', { isBanned: true }), [completed]);
+      await seedChatter(olderAccount('unverified@other.example', { emailVerified: false }), [completed]);
+
+      const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+      expect(recipients).toEqual([]);
+    });
+  });
+
   it('pages through every member', async () => {
     await seedUsers(Array.from({ length: 1001 }, (_, i) => member(`user${i}@other.example`)));
 
@@ -174,11 +242,20 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
 });
 
 describe('isLoggedInUsersAudienceMember', () => {
-  const base = { email: 'ann@other.example', firstValueAt: new Date() };
+  const base = { email: 'ann@other.example', emailVerified: true, firstValueAt: new Date() };
 
   it('accepts a customer who got a chat answer and rejects one who never did', () => {
     expect(isLoggedInUsersAudienceMember(base, staffDomains)).toBe(true);
     expect(isLoggedInUsersAudienceMember({ ...base, firstValueAt: null }, staffDomains)).toBe(false);
+  });
+
+  it('accepts a completed answer found in chat history in place of firstValueAt', () => {
+    expect(isLoggedInUsersAudienceMember({ ...base, firstValueAt: null }, staffDomains, true)).toBe(true);
+  });
+
+  it('rejects an unverified email', () => {
+    expect(isLoggedInUsersAudienceMember({ ...base, emailVerified: false }, staffDomains)).toBe(false);
+    expect(isLoggedInUsersAudienceMember({ ...base, emailVerified: null }, staffDomains)).toBe(false);
   });
 
   it('rejects staff-domain addresses case-insensitively', () => {
