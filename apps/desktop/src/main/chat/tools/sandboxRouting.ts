@@ -444,14 +444,16 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
 
 /**
  * Whether a call may get the GitHub login at all. Either rule below admits it; anything else keeps the route it has
- * without the login.
+ * without the login. Neither admits a text filter: a call with one gets the login only through the read grant
+ * (`githubReadGrant`), where no process in the call holds the token.
  *
  * - Today's rule (`githubLoginRawRule`): the call is made only of cd and of gh and git parts that each run a listed
  *   subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the raw script does not change
  *   how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not name
- *   a token variable.
+ *   a token variable. A call whose gh part has a jq or template option must also fit `plainScript`'s grammar, so
+ *   the filter reaches gh as written, with no brace, glob, tilde or expansion outside quotes.
  * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
- *   literal text inside a quoted argument no longer refuses the call, and gh may be joined by read-only text filters.
+ *   literal text inside a quoted argument no longer refuses the call.
  *
  * Either way, no gh or jq part may read the environment (`readsEnvironment`).
  */
@@ -462,51 +464,50 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
 
 function githubLoginRawRule(scan: ShellScan, script: string): boolean {
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
-  return scan.commands.every(entry => {
-    const parsed = programOf(entry.text);
+  const parts = scan.commands.map(entry => programOf(entry.text));
+  const allowed = parts.every(parsed => {
     if (!parsed || parsed.raw !== parsed.program) return false;
     if (parsed.program === 'cd') return true;
     if (parsed.program === 'gh') return ghLoginPart(parsed.args);
     if (parsed.program === 'git') return gitLoginPart(parsed.args);
     return false;
   });
+  if (!allowed) return false;
+  const filtersOutput = parts.some(
+    parsed => parsed?.program === 'gh' && ghFilterText(wordValue(parsed.args.join(' '))) !== ''
+  );
+  return !filtersOutput || loginScript(script) !== null;
 }
 
-/**
- * Text filters that may share a call with gh and the login: each reads only its standard input, runs no other
- * program and writes only its standard output, given the options `filterPart` admits. The whole call gets
- * `GH_TOKEN` (the launch sets one environment for the shell), so the grammar below refuses every expansion, and
- * `readsEnvironment` refuses a jq filter that reads the environment. Inside the sandbox they reach no network but
- * the proxy, as gh does.
- */
-const LOGIN_FILTERS = new Set(['grep', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'wc', 'echo', 'jq']);
-const LOGIN_WORDS_PROGRAMS = new Set(['cd', 'gh', 'git', ...LOGIN_FILTERS]);
+/** The programs a login call may run, and what `plainScript` refuses inside double quotes for it. */
+const LOGIN_WORDS_PROGRAMS = new Set(['cd', 'gh', 'git']);
 /** Inside double quotes only expansions mean anything to bash; glob characters and `~` are literal there. */
 const LOGIN_REFUSED_QUOTED_CHARACTER = /[$`]/;
+
+function loginScript(script: string): string[][] | null {
+  return plainScript(script, LOGIN_WORDS_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
+}
 
 /**
  * The login rule over scanned words: the script fits `plainScript`'s grammar (bare program names, no assignment,
  * function, alias, expansion, substitution, here-document or redirect but `2>&1`, `>/dev/null` and `2>/dev/null`),
- * with as many parts as the scan found, and every part is a gh or git login part or a filter. A call with a filter
- * must have gh in it and no git, and write nothing.
+ * with as many parts as the scan found, and every part is a gh or git login part.
  */
 function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
-  const commands = plainScript(script, LOGIN_WORDS_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
+  const commands = loginScript(script);
   if (!commands) return false;
   // The scan lists no part for `cd`, so the two counts are compared without it.
   const parts = commands.filter(([program]) => program !== 'cd');
   if (parts.length === 0 || parts.length !== scan.commands.length) return false;
-  const programs = new Set(parts.map(([program]) => program));
-  const filtered = [...programs].some(program => LOGIN_FILTERS.has(program as string));
-  if (filtered && (!programs.has('gh') || programs.has('git') || scan.writes.length > 0)) return false;
-  return parts.every(([program, ...args]) => {
-    if (program === 'gh') return ghLoginPart(args);
-    if (program === 'git') return gitLoginPart(args);
-    return filterPart(program as string, args);
-  });
+  return parts.every(([program, ...args]) => (program === 'gh' ? ghLoginPart(args) : gitLoginPart(args)));
 }
 
-/** gh options whose value is a jq filter or a Go template, which can read the environment. */
+/**
+ * Text filters that may share a read-grant call with gh (`githubReadGrant`): each reads only its standard input,
+ * runs no other program and writes only its standard output, given the options `filterPart` admits.
+ */
+const TEXT_FILTERS = new Set(['grep', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'wc', 'echo', 'jq']);
+
 /** Any spelling of `env` or `_TOKEN`: jq (and gojq, which gh runs) reads the environment through `env` and `$ENV`. */
 const READS_ENVIRONMENT = /env|_TOKEN/i;
 /** ANSI-C (`$'...'`) and locale (`$"..."`) quoting, which is refused rather than decoded. */
@@ -710,7 +711,7 @@ function filterOptionsAllowed(spec: FilterSpec, args: readonly string[]): boolea
  * socket of its own, its git fetches through a loopback server of its own, and the app attaches the login only to
  * reads of the chat's project repositories. Every process in the call can reach both, so the script itself must fit
  * `readGrantScript`'s grammar, with as many commands as the scan found, and every command be `cd`, a jq filter
- * (`jqFilterPart`), another text filter beside gh and no git (`filterPart`, as on the login route), a gh read from
+ * (`jqFilterPart`), another text filter beside gh and no git (`filterPart`; the only route that runs them beside gh), a gh read from
  * `GH_READ_OPTIONS` naming no repository outside `scope`, a git report, or a git fetch or ls-remote whose remote
  * `remotes` resolves to GitHub repositories in `scope` (`gitGrantPart`). At least one
  * part must be a gh read or a git fetch. The scan must also have read the call in full as a pure read, but for the
@@ -735,9 +736,9 @@ export function githubReadGrant(
   const scanned = scan.commands.filter(entry => programOf(entry.text)?.program !== 'cd').length;
   if (!commands || commands.filter(([program]) => program !== 'cd').length !== scanned) return false;
   let network = false;
-  // The other text filters, as on the login route: beside gh only (jq kept its place beside git).
+  // The other text filters: beside gh only (jq kept its place beside git).
   const programs = new Set(commands.map(([program]) => program));
-  const textFilters = [...programs].some(program => program !== 'jq' && LOGIN_FILTERS.has(program as string));
+  const textFilters = [...programs].some(program => program !== 'jq' && TEXT_FILTERS.has(program as string));
   if (textFilters && (!programs.has('gh') || programs.has('git'))) return false;
   for (const [program, ...args] of commands) {
     if (program === 'cd') continue;
@@ -745,7 +746,7 @@ export function githubReadGrant(
       if (!jqFilterPart(args)) return false;
       continue;
     }
-    if (LOGIN_FILTERS.has(program as string)) {
+    if (TEXT_FILTERS.has(program as string)) {
       if (!filterPart(program as string, args)) return false;
       continue;
     }
@@ -799,7 +800,7 @@ function gitGrantPart(args: readonly string[]): 'fetch' | 'report' | null {
   return sub !== undefined && GIT_GRANT_FETCHES.has(sub) ? 'fetch' : null;
 }
 
-const GRANT_PROGRAMS = new Set(['cd', 'gh', 'git', ...LOGIN_FILTERS]);
+const GRANT_PROGRAMS = new Set(['cd', 'gh', 'git', ...TEXT_FILTERS]);
 /** The only redirects a read-grant script may hold, each a whole word. */
 const GRANT_REDIRECT = /^(?:2>&1|2>\/dev\/null|>\/dev\/null)(?=[ \t\n;|&]|$)/;
 /** Characters that mean something to bash outside quotes and have no place in a read-grant script. */
@@ -810,7 +811,7 @@ const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{~]/;
 /**
  * The commands of `script` as bash would hand them their words, or null when the script falls outside this grammar:
  * simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with `cd`, `gh`,
- * `git` or a text filter (`LOGIN_FILTERS`) written bare, with no redirect but `2>&1`, `>/dev/null` and `2>/dev/null`. Words may be single- or
+ * `git` or a text filter (`TEXT_FILTERS`) written bare, with no redirect but `2>&1`, `>/dev/null` and `2>/dev/null`. Words may be single- or
  * double-quoted or backslash-escaped; outside single quotes no expansion, glob, grouping, test, history, comment or
  * here-document character may appear, nor a leading `~` or a backslash-newline.
  */

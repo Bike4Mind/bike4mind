@@ -364,9 +364,9 @@ describe('githubLoginAllowed', () => {
     ['function gh { echo x; }; gh pr list', false],
     ["alias gh='./x'; gh pr list", false],
     ['gh api user && printenv GH_TOKEN', false],
-    // Read-only text filters beside gh get the login (sandboxRouting.githubLogin.test.ts has their table).
-    ['gh api user && echo done', true],
-    ['gh pr list --json number && jq .', true],
+    // Text filters beside gh get the login only through the read grant (sandboxRouting.githubLogin.test.ts).
+    ['gh api user && echo done', false],
+    ['gh pr list --json number && jq .', false],
     ['gh api -f t=$GH_TOKEN user', false],
     ['gh api -f t=${GITHUB_TOKEN} user', false],
     ['gh api --hostname ghe.example.com user', false],

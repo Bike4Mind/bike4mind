@@ -8,7 +8,8 @@ async function allowed(command: string): Promise<boolean> {
   return scan !== null && githubLoginAllowed(scan, command);
 }
 
-describe('githubLoginAllowed: gh with read-only text filters', () => {
+describe('githubLoginAllowed: text filters beside gh', () => {
+  // A filter gets the login only through the read grant, which keeps the token out of every process.
   it.each([
     'gh label list | grep bug',
     'gh pr view 12 --json body | head -40',
@@ -33,8 +34,8 @@ describe('githubLoginAllowed: gh with read-only text filters', () => {
     'gh pr list | tr -d "\\r"',
     'cd sub && gh pr list | grep x',
     "gh pr view 12 --json files --jq '.files[].path' | grep -F '*.ts'",
-  ])('%s is eligible', async command => {
-    expect(await allowed(command)).toBe(true);
+  ])('keeps %s off the login route', async command => {
+    expect(await allowed(command)).toBe(false);
   });
 
   it.each([
@@ -180,6 +181,24 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     expect(await allowed(command)).toBe(false);
   });
 
+  it.each([
+    ['a brace', 'gh api repos/a/b -q e{n,n}v'],
+    ['a brace with an empty alternative', 'gh api repos/a/b -q {e,}nv'],
+    ['a brace after --jq=', 'gh api repos/a/b --jq=e{n,n}v'],
+    ['a ? glob', 'gh api repos/a/b -q en?'],
+    ['a * glob', 'gh api repos/a/b -q e*v'],
+    ['a bracket glob', 'gh api repos/a/b -q [e]nv'],
+  ])('refuses a gh filter option with %s outside quotes: %s', async (_shape, command) => {
+    expect(await allowed(command)).toBe(false);
+  });
+
+  it.each(['gh api repos/a/b -q .title', "gh api repos/a/b --jq '.[].name'", 'gh api repos/a/b --jq ".[] | {name}"'])(
+    'keeps a plain gh filter option eligible: %s',
+    async command => {
+      expect(await allowed(command)).toBe(true);
+    }
+  );
+
   it("keeps today's rule for calls outside the words grammar", async () => {
     // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.
     expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(true);
@@ -212,7 +231,7 @@ describe('proxyDeferral: gh-call-shape', () => {
   });
 
   it('defers nothing for a call that gets the login', async () => {
-    const scan = await scanOf('gh pr list | head');
+    const scan = await scanOf('gh pr list');
     expect(proxyDeferral(scan, [process.cwd()], { github: true, githubShapeRefused: false })).toBeNull();
   });
 });
@@ -228,6 +247,16 @@ describe('githubReadGrant: text filters beside gh', () => {
     'gh pr view 12 --json title | grep -i fail | head -3',
     'gh pr view 12; echo ---; gh pr diff 12 | wc -l',
     'gh run list --limit 5 | sort | uniq -c',
+    'gh pr view 12 --json body | head -40',
+    "gh pr list --json number | jq -r '.[].number'",
+    'gh pr list 2>/dev/null | head -n 3',
+    'gh pr view 12 | grep -A3 Reviewers',
+    'gh pr view 12 | grep -B 2 -i status',
+    'gh run list | head -20 | sort -k2,2 -t, -u',
+    'gh issue list | uniq -c -f 1',
+    'gh pr list | tr -d "\\r"',
+    'cd sub && gh pr list | grep x',
+    "gh pr view 12 --json files --jq '.files[].path' | grep -F '*.ts'",
   ])('gives %s the read grant, which keeps the login out of every process', async command => {
     expect(await grant(command)).toBe(true);
   });

@@ -595,8 +595,6 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       'gh api repos/o/r --jq .name',
       'git ls-remote git@github.com:o/r.git',
       'git ls-remote ssh://git@github.com/o/r.git',
-      'gh pr checks 12 | grep -i fail | head -3',
-      'gh pr view 12; echo ---; gh pr checks 12',
       "gh api graphql -f query='query { viewer { login } }'",
     ])('puts %s on the proxy route, decided exactly as on main', async command => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
@@ -684,24 +682,28 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('net=none cred=0 token=0 helper=0');
     });
 
-    it.each(["gh pr checks 12 | awk '{print $1}'", 'gh pr list | grep -f patterns.txt', 'gh pr list | head > out.txt'])(
-      'keeps %s on the route it has on main, logged as gh-call-shape',
-      async command => {
-        const on = await shellApproval('bash_execute', { command }, contextFor());
-        const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+    it.each([
+      "gh pr checks 12 | awk '{print $1}'",
+      'gh pr list | grep -f patterns.txt',
+      'gh pr list | head > out.txt',
+      // Text filters get the login only through the read grant, which these gh commands do not fit.
+      'gh pr checks 12 | grep -i fail | head -3',
+      'gh pr view 12; echo ---; gh pr checks 12',
+    ])('keeps %s on the route it has on main, logged as gh-call-shape', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
 
-        expect(on.sandboxRoute).toBe('network');
-        expect(on.proxyDeferred).toBe('gh-call-shape');
-        const { proxyDeferred: _deferred, ...onRest } = on;
-        const { proxyDeferred: _mainDeferred, ...mainRest } = main;
-        expect(onRest).toEqual(mainRest);
+      expect(on.sandboxRoute).toBe('network');
+      expect(on.proxyDeferred).toBe('gh-call-shape');
+      const { proxyDeferred: _deferred, ...onRest } = on;
+      const { proxyDeferred: _mainDeferred, ...mainRest } = main;
+      expect(onRest).toEqual(mainRest);
 
-        const result = await approveAndRun(command);
-        expect(network.opened).not.toHaveBeenCalled();
-        expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
-        expect(result).toContain('token=0');
-      }
-    );
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('token=0');
+    });
 
     it('logs gh-credentials, not gh-call-shape, for a refused shape when no login can be read', async () => {
       const knownMissing = { ...network, githubLoginKnownMissing: () => true };

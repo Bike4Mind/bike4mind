@@ -281,23 +281,23 @@ can use. It is never set for a call that has an unread sub-command.
   admits. It runs the same checks over the words bash hands each program, read with the read
   grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
   literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
-  a call off. It also admits gh beside read-only text filters: `grep`, `head`, `tail`, `sort`,
-  `uniq`, `cut`, `tr`, `wc`, `echo` and `jq`, never beside git, with no write. Each filter has a
-  fixed option list (`FILTER_SPECS`, `jqFilterPart`) and no file operand, so it reads only its
-  standard input: `grep -f`, `jq -f`, `--files0-from`, `sort -o`, `sort --compress-program` and
-  any redirect to or from a file keep the call off. The option lists hold only forms macOS's own
-  tools parse as listed (`grep --context` takes its value only as `--context=N`).
+  a call off. Its programs are `cd`, `gh` and `git` alone.
+- A gh part with a `--jq` or `--template` option, or a short cluster holding `q` or `t`, gets the
+  login under the first rule only when the whole script also fits that grammar, so its filter
+  reaches gh as written, with no brace, glob or other expansion outside quotes.
+- Text filters beside gh (`grep`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo` and
+  `jq`) never get the login on this route: such a call gets it only through the read grant (4.11),
+  where no process holds the token. A call with filters that the grant does not admit, a write
+  among them, keeps today's route.
 - On both rules, and on the read grant (4.11), no gh or jq part may read the environment
   (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
   `q` or `t`, whose words as bash hands them over hold `env` or `_TOKEN` in any spelling. A part is
   gh or jq when any of its words is, so a wrapper or a quoted program name does not hide it, and a
   `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
-  `GH_TOKEN` is set for the whole call, as the launch has one environment: the grammar admits no
-  expansion, so no filter can read it, and inside the sandbox the filters reach no network but the
-  proxy. A read-only call of this shape takes the read grant first (4.11), where no process gets
-  the token.
-- A `required` call whose shape neither rule admits keeps today's route, logged as `gh-call-shape`
-  unless the app's last login read, still current, found none. gh is not run to find out.
+  `GH_TOKEN` is set for the whole call, as the launch has one environment; on this route every
+  program in the call is gh, git or `cd`.
+- A `required` call that neither rule nor the read grant admits keeps today's route, logged as
+  `gh-call-shape` unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.
@@ -508,8 +508,8 @@ without the login in its environment. The app attaches the login to each request
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
   a pure read with no writes, but for the git fetches below; a script that fits a small grammar
   (`readGrantScript`): simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a
-  newline, each starting with `cd`, `gh`, `git`, `jq` or another text filter of 4.7 (beside gh and no
-  git, with the login route's option lists) by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  newline, each starting with `cd`, `gh`, `git`, `jq` or another text filter (`grep`, `head`,
+  `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo`; beside gh and no git) by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
   redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
   bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
   glob or `~` inside double quotes either; as many commands read by the grammar, not
@@ -528,7 +528,11 @@ without the login in its environment. The app attaches the login to each request
   options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`, `-a`, `-S`, `-M`, `-C`, `--tab`
   and their long forms, `--arg`, `--argjson`, `--indent`) and one filter that neither imports
   nor includes a module and names neither `modulemeta` nor `get_search_list`, so it reads only
-  its standard input. `gh api graphql` and any other gh
+  its standard input. Each other text filter has a fixed option list (`FILTER_SPECS`) and no file
+  operand, so it too reads only its standard input: `grep -f`, `--files0-from`, `sort -o`,
+  `sort --compress-program` and any redirect to or from a file get no grant. The lists hold only
+  forms macOS's own tools parse as listed (`grep --context` takes its value only as
+  `--context=N`). `gh api graphql` and any other gh
   command, including `gh pr checks`, `gh pr status`, `gh issue status`, `gh search` and
   `gh run view --log`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write.
   A gh version that sends a request the scope does not cover is withheld and falls back. The
