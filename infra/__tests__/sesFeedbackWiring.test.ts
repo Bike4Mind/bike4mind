@@ -56,7 +56,11 @@ describe('SES feedback pipeline wiring', () => {
     const dlqAlarms = read('infra/dlqAlarms.ts');
     expect(dlqAlarms).toMatch(/if \(sesFeedbackQueueDLQ\) \{\s*createDlqAlarms\(\{\s*label: 'ses-feedback',/);
     expect(dlqAlarms.indexOf("label: 'ses-feedback'")).toBeGreaterThan(dlqAlarms.indexOf('if (isMonitoredStage) {'));
-    expect(read('infra/web.ts')).toContain("...(sesFeedbackQueueDLQ && { 'ses-feedback': sesFeedbackQueueDLQ.url })");
+    const web = read('infra/web.ts');
+    expect(web).toContain("...(sesFeedbackQueueDLQ && { 'ses-feedback': sesFeedbackQueueDLQ.url })");
+    // Replay resolves the registry's sourceQueue through sourceQueueUrls.
+    const sourceQueueUrls = web.slice(web.indexOf("new sst.Linkable('sourceQueueUrls'"));
+    expect(sourceQueueUrls).toContain('...(sesFeedbackQueue && { sesFeedbackQueue: sesFeedbackQueue.url })');
     expect(read('packages/server-utils/src/utils/dlqRegistry.ts')).toContain("sourceQueue: 'sesFeedbackQueue'");
   });
 });

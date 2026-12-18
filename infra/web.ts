@@ -29,7 +29,7 @@ import {
   emailBatchQueueSubscription,
   emailJobQueueSubscription,
 } from './emailMarketing';
-import { sesFeedbackQueueDLQ, sesFeedbackQueueSubscription } from './sesFeedback';
+import { sesFeedbackQueue, sesFeedbackQueueDLQ, sesFeedbackQueueSubscription } from './sesFeedback';
 import {
   emailParserQueueSubscription,
   emailAnalyzerQueueSubscription,
@@ -362,6 +362,8 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   properties: stageScopedQueueUrls({
     ...Object.fromEntries(Object.values(contributedQueues).map(({ spec, queue }) => [spec.name, queue.url])),
     emailJobQueue: emailJobQueue.url,
+    // DLQ replay of ses-feedback resolves its source queue here (dlqRegistry.ts).
+    ...(sesFeedbackQueue && { sesFeedbackQueue: sesFeedbackQueue.url }),
     fabFileChunkQueue: fabFileChunkQueue.url,
     fabFileVectorizeQueue: fabFileVectorizeQueue.url,
     generationCallbackQueue: generationCallbackQueue.url,

@@ -8,11 +8,12 @@
  * queue (queue policy), and the rule matches SES events from this stage's configuration set only.
  *
  * Every resource here exists only on stages that send real campaign mail: production stages sending
- * via SES, or a stage that opts in with SES_FEEDBACK_EVENTS=true (e.g. staging for QA).
- * SES_FEEDBACK_EVENTS=false turns it off. Never on a preview, whatever the setting. The event
- * destination is added to the configuration set the deployer names in SES_CONFIGURATION_SET, which
- * this stack does not own; SES delivers each event to every destination on the set, so enable it on
- * at most one stage per configuration set. The DLQ alarm is in infra/dlqAlarms.ts (monitored stages).
+ * via SES (`production`, and `dev`, which is the staging tier), or a stage that opts in with
+ * SES_FEEDBACK_EVENTS=true. SES_FEEDBACK_EVENTS=false turns it off. Never on a preview, whatever the
+ * setting. The event destination is added to the configuration set the deployer names in
+ * SES_CONFIGURATION_SET, which this stack does not own; SES delivers each event to every destination
+ * on the set, so enable it on at most one stage per configuration set. The DLQ alarm is in
+ * infra/dlqAlarms.ts (monitored stages).
  */
 import { PRODUCTION_STAGES } from '@bike4mind/infra';
 import { allSecrets } from './secrets';
