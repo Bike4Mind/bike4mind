@@ -6,6 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatSession } from '@shared/chat';
 import { LocalHistory } from './LocalHistory';
 
+/** One chat through the batch path, at the index's current scope and revision unless given. */
+const capture = (history: LocalHistory, item: ChatSession, scope = history.scopeKey(), revision = history.revision()) =>
+  history.captureMany([item], scope, revision);
+
 const session = (enabled: boolean): ChatSession => ({
   id: 's',
   title: 'Offline notes',
@@ -19,12 +23,21 @@ const session = (enabled: boolean): ChatSession => ({
   messages: [{ id: 'u', role: 'user', content: 'Find the moon password=secret-value', createdAt: 'x' }],
 });
 
+const on = () => true;
+
 describe('LocalHistory', () => {
   it('is opt-in, captures typed pages, redacts secrets, searches offline, and clears all rows', async () => {
-    const history = new LocalHistory(join(await mkdtemp(join(tmpdir(), 'b4m-history-')), 'history.sqlite'));
-    history.captureSession(session(false));
+    let messages = false;
+    const history = new LocalHistory(
+      join(await mkdtemp(join(tmpdir(), 'b4m-history-')), 'history.sqlite'),
+      undefined,
+      undefined,
+      () => messages
+    );
+    capture(history, session(true));
     expect(history.state()).toEqual({ entries: 0 });
-    history.captureSession(session(true));
+    messages = true;
+    capture(history, session(false));
     history.capturePage('s', {
       url: 'https://example.com/page?token=secret',
       title: 'Example',
@@ -45,14 +58,14 @@ describe('LocalHistory', () => {
   it('never reveals one account scope to another', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-history-scope-')), 'history.sqlite');
     let scope = 'account-a';
-    const history = new LocalHistory(path, () => scope);
-    history.captureSession({
+    const history = new LocalHistory(path, () => scope, undefined, on);
+    capture(history, {
       ...session(true),
       title: 'Private alpha',
       messages: [{ id: 'a', role: 'user', content: 'private alpha material', createdAt: 'x' }],
     });
     scope = 'account-b';
-    history.captureSession({
+    capture(history, {
       ...session(true),
       title: 'Account B notes',
       messages: [{ id: 'b', role: 'user', content: 'public beta material', createdAt: 'x' }],
@@ -66,12 +79,12 @@ describe('LocalHistory', () => {
   it('clears and removes only the current scope, and redacts titles', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-history-clear-')), 'history.sqlite');
     let scope = 'account-a';
-    const history = new LocalHistory(path, () => scope);
-    history.captureSession({ ...session(true), title: 'deploy api_key=sk_live_ABCDEF1234567890' });
+    const history = new LocalHistory(path, () => scope, undefined, on);
+    capture(history, { ...session(true), title: 'deploy api_key=sk_live_ABCDEF1234567890' });
     expect(JSON.stringify(history.search('deploy'))).not.toContain('sk_live_ABCDEF1234567890');
     scope = 'account-b';
-    history.captureSession({ ...session(true), id: 'other' });
-    history.captureSession({ ...session(true), id: 'keep' });
+    capture(history, { ...session(true), id: 'other' });
+    capture(history, { ...session(true), id: 'keep' });
     history.removeSession('other');
     expect(history.state()).toEqual({ entries: 1 });
     expect(history.clear()).toEqual({ entries: 0 });
@@ -89,14 +102,14 @@ describe('LocalHistory', () => {
   });
   it('uses semantic fallback without duplicating lexical hits, and stays scoped while signed out', () => {
     let scope: string | null = 'account-a';
-    const history = new LocalHistory(':memory:', () => scope);
-    history.captureSession({
+    const history = new LocalHistory(':memory:', () => scope, undefined, on);
+    capture(history, {
       ...session(true),
       id: 'partial',
       title: 'Notes',
       messages: [{ id: 'u', role: 'user', content: 'moon expedition', createdAt: 'x' }],
     });
-    history.captureSession({
+    capture(history, {
       ...session(true),
       id: 'exact',
       title: 'Notes',
@@ -118,9 +131,9 @@ describe('LocalHistory', () => {
   });
 
   it('returns no results for blank queries and consistently caps lexical plus fallback results', () => {
-    const history = new LocalHistory(':memory:');
+    const history = new LocalHistory(':memory:', undefined, undefined, on);
     for (let index = 0; index < 110; index += 1) {
-      history.captureSession({ ...session(true), id: String(index) });
+      capture(history, { ...session(true), id: String(index) });
     }
     expect(history.search('   ')).toEqual([]);
     expect(history.search('moon', 200)).toHaveLength(100);
@@ -129,7 +142,7 @@ describe('LocalHistory', () => {
     history.close();
   });
 
-  it.each([1, 2])('keeps legacy v%i rows inaccessible instead of guessing their account owner', version => {
+  it.each([1, 2])('drops legacy v%i message rows instead of guessing their account owner', version => {
     const path = join(tmpdir(), `b4m-history-legacy-${version}-${crypto.randomUUID()}.sqlite`);
     const database = new DatabaseSync(path);
     database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
@@ -140,19 +153,19 @@ describe('LocalHistory', () => {
       PRAGMA user_version = ${version};`);
     database.close();
     let scope: string | null = 'account-b';
-    const history = new LocalHistory(path, () => scope);
+    const history = new LocalHistory(path, () => scope, undefined, on);
     expect(history.state()).toEqual({ entries: 0 });
     expect(history.search('moon')).toEqual([]);
     scope = null;
     expect(history.state()).toEqual({ entries: 0 });
     expect(history.search('moon')).toEqual([]);
     scope = 'account-b';
-    history.captureSession(session(true));
+    capture(history, session(true));
     expect(history.search('moon')).toHaveLength(1);
     history.close();
     const migrated = new DatabaseSync(path);
-    expect(migrated.prepare("SELECT scope FROM entries WHERE id = 'session:s'").get()?.scope).toBe('');
-    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(migrated.prepare("SELECT scope FROM entries WHERE id = 'session:s'").get()).toBeUndefined();
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     migrated.close();
   });
 
@@ -161,7 +174,7 @@ describe('LocalHistory', () => {
     const database = new DatabaseSync(path);
     database.exec(`CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT NOT NULL,
       title TEXT NOT NULL, url TEXT NOT NULL, content TEXT NOT NULL, captured_at TEXT NOT NULL);
-      INSERT INTO entries VALUES ('session:s', 'session', 's', 'Legacy', '', 'moon', '2026-01-01');
+      INSERT INTO entries VALUES ('page:s', 'page', 's', 'Legacy', 'https://example.com/', 'moon', '2026-01-01');
       CREATE TRIGGER fail_update BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT, 'migration failed'); END;
       PRAGMA user_version = 1;`);
     database.close();
@@ -181,7 +194,7 @@ describe('LocalHistory', () => {
     retried.close();
   });
   it('replaces snapshots at the sanitized page URL per session and removes all of a deleted session', () => {
-    const history = new LocalHistory(':memory:');
+    const history = new LocalHistory(':memory:', undefined, undefined, on);
     const page = {
       url: 'https://user:password@example.com/page?token=private#secret',
       title: 'Example',
@@ -198,7 +211,7 @@ describe('LocalHistory', () => {
       blocks: [{ id: 'b1', kind: 'text', text: 'newer snapshot' }],
     });
     history.capturePage('second', page);
-    history.captureSession({ ...session(true), id: 'first' });
+    capture(history, { ...session(true), id: 'first' });
     expect(history.state()).toEqual({ entries: 3 });
     expect(history.search('newer')[0]).toMatchObject({ sessionId: 'first', url: 'https://example.com/page' });
     expect(history.search('older').some(result => result.sessionId === 'first')).toBe(false);
@@ -209,12 +222,12 @@ describe('LocalHistory', () => {
   });
   it('rejects stale captures and deletes only the captured namespace after an account changes', () => {
     let scope = 'account-a';
-    const history = new LocalHistory(':memory:', () => scope);
+    const history = new LocalHistory(':memory:', () => scope, undefined, on);
     const expected = history.scopeKey();
-    history.captureSession(session(true), expected);
+    capture(history, session(true), expected);
     scope = 'account-b';
-    history.captureSession(session(true), history.scopeKey());
-    history.captureSession({ ...session(true), title: 'private alpha' }, expected);
+    capture(history, session(true), history.scopeKey());
+    capture(history, { ...session(true), title: 'private alpha' }, expected);
     history.removeSession('s', expected);
     expect(history.state()).toEqual({ entries: 1 });
     expect(history.search('private alpha')).toEqual([]);
@@ -222,14 +235,22 @@ describe('LocalHistory', () => {
     expect(history.state()).toEqual({ entries: 0 });
     history.close();
   });
-  it('notifies search subscribers after captures, removals and clears', () => {
+  it('notifies search subscribers once per burst of captures, and at once on removals and clears', () => {
+    vi.useFakeTimers();
     const changed = vi.fn();
-    const history = new LocalHistory(':memory:', () => 'account-a', changed);
+    let messages = false;
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'account-a',
+      changed,
+      () => messages
+    );
     try {
-      history.captureSession(session(false));
+      capture(history, session(true));
+      vi.advanceTimersByTime(1000);
       expect(changed).not.toHaveBeenCalled();
-      history.captureSession(session(true));
-      expect(changed).toHaveBeenCalledTimes(1);
+      messages = true;
+      capture(history, session(true));
       history.capturePage('s', {
         url: 'https://example.com/page',
         title: 'A page',
@@ -239,13 +260,23 @@ describe('LocalHistory', () => {
         claims: [],
         truncated: false,
       });
-      expect(changed).toHaveBeenCalledTimes(2);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(499);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(changed).toHaveBeenCalledTimes(1);
+      capture(history, session(true));
       history.removeSession('s');
-      expect(changed).toHaveBeenCalledTimes(3);
+      expect(changed).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1000);
+      expect(changed).toHaveBeenCalledTimes(2);
       history.clear();
+      expect(changed).toHaveBeenCalledTimes(3);
+      history.removeKind('session');
       expect(changed).toHaveBeenCalledTimes(4);
     } finally {
       history.close();
+      vi.useRealTimers();
     }
   });
 });

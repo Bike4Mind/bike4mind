@@ -87,6 +87,9 @@ export type HostServerRuntime = Pick<
   | 'setSessionHistory'
   | 'searchHistory'
   | 'historyState'
+  | 'searchMessages'
+  | 'messageSearchState'
+  | 'setMessageSearch'
   | 'hasHistory'
   | 'clearHistory'
   | 'actOnTask'
@@ -461,6 +464,23 @@ export class HostServer {
         requireHistory();
         return { state: runtime.clearHistory() };
       },
+      'history/searchMessages': ({ query, mode, limit }) => {
+        requireHistory();
+        return runtime.searchMessages(query, mode, limit);
+      },
+      'history/messageSearch': () => {
+        requireHistory();
+        return { state: runtime.messageSearchState() };
+      },
+      'history/setMessageSearch': async ({ enabled, nudgeDismissed }) => {
+        requireHistory();
+        return {
+          state: await runtime.setMessageSearch({
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(nudgeDismissed ? { nudgeDismissed } : {}),
+          }),
+        };
+      },
     };
   }
 
@@ -637,6 +657,8 @@ export class HostServer {
           this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
         }
       },
+      historyIndexing: progress => this.broadcast(notification('history/indexing', progress)),
+      messageSearchChanged: state => this.broadcast(notification('history/messageSearchChanged', { state })),
       loopChanged: (sessionId, state) => this.broadcast(notification('session/loopChanged', { sessionId, state })),
     };
   }

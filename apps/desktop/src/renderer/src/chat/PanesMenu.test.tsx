@@ -109,7 +109,7 @@ describe('PanesMenu', () => {
     expect(find('chat-history-indicator')).toBeNull();
     await openMenu();
     const status = get('chat-history-indicator');
-    expect(status.textContent).toContain('Local history is on');
+    expect(status.textContent).toContain('Visited pages kept in search');
     expect(status.getAttribute('role')).toBe('note');
     expect(status.closest('[role^="menuitem"]')).toBeNull();
   });
