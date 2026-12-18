@@ -1,8 +1,8 @@
 import { FC } from 'react';
-import { Box, Dropdown, Menu, MenuButton, MenuItem, Radio, Typography } from '@mui/joy';
+import { Box, Dropdown, Menu, MenuButton, MenuItem, Radio, Tooltip, Typography } from '@mui/joy';
 import SdStorageOutlinedIcon from '@mui/icons-material/SdStorageOutlined';
 import { PROMPT_CACHE_TTLS, type PromptCacheTtl } from '@bike4mind/common';
-import { STATUS_ITEM_HEIGHT } from './ComposerStatusLine';
+import { STATUS_ITEM_HEIGHT, statusItemVars } from './ComposerStatusLine';
 import type { PromptCacheTtlPrices } from './promptCacheTtlPrices';
 
 const creditFormat = new Intl.NumberFormat('en-US');
@@ -17,6 +17,8 @@ interface PromptCacheTtlChipProps {
   disabled?: boolean;
   /** False on a model that takes only the 5-minute TTL: the menu then just states it. */
   canChoose?: boolean;
+  /** False while PromptCacheExpiryHint shows its own tooltip on this chip, so the two never stack. */
+  showTooltip?: boolean;
 }
 
 /**
@@ -24,7 +26,14 @@ interface PromptCacheTtlChipProps {
  * for models that write a prompt cache; models supporting the 1-hour TTL offer a choice, while
  * other models show their fixed 5-minute lifetime. Each option states the cache-write cost.
  */
-const PromptCacheTtlChip: FC<PromptCacheTtlChipProps> = ({ value, prices, onChange, disabled, canChoose = true }) => {
+const PromptCacheTtlChip: FC<PromptCacheTtlChipProps> = ({
+  value,
+  prices,
+  onChange,
+  disabled,
+  canChoose = true,
+  showTooltip = true,
+}) => {
   const priceLine = (ttl: PromptCacheTtl): string | null => {
     if (!prices) return null;
     const credits = creditFormat.format(prices.credits[ttl]);
@@ -33,30 +42,45 @@ const PromptCacheTtlChip: FC<PromptCacheTtlChipProps> = ({ value, prices, onChan
       : `About ${credits} credits per 100K tokens cached`;
   };
 
+  // Two lines like the balance's payer note (CreditBalanceChipView): the setting, then what it is.
+  const tooltip = (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+      <Typography level="body-xs" textColor="inherit" sx={{ fontWeight: 600 }}>
+        Prompt cache: {TTL_LABEL[value]}
+      </Typography>
+      <Typography level="body-xs" textColor="inherit">
+        The model keeps this chat for a while after each message, so the next one costs less.
+      </Typography>
+    </Box>
+  );
+
   return (
     <Dropdown>
-      <MenuButton
-        data-testid="prompt-cache-ttl-chip"
-        aria-label={`Prompt cache: ${TTL_LABEL[value]}`}
-        variant="plain"
-        color="neutral"
-        size="sm"
-        disabled={disabled}
-        startDecorator={<SdStorageOutlinedIcon sx={{ fontSize: '16px' }} />}
-        sx={{
-          '--Button-gap': '4px',
-          height: STATUS_ITEM_HEIGHT,
-          minHeight: 0,
-          px: 0.75,
-          borderRadius: '6px',
-          fontSize: '12px',
-          fontWeight: 400,
-          whiteSpace: 'nowrap',
-          color: 'var(--joy-palette-text-tertiary)',
-        }}
-      >
-        {TTL_SHORT[value]}
-      </MenuButton>
+      {/* Like the other items on the status line (ContextUsageChip, CreditBalanceChipView). */}
+      <Tooltip title={showTooltip ? tooltip : ''} placement="top" variant="soft" sx={{ maxWidth: 260 }}>
+        <MenuButton
+          data-testid="prompt-cache-ttl-chip"
+          aria-label={`Prompt cache: ${TTL_LABEL[value]}`}
+          variant="plain"
+          color="neutral"
+          size="sm"
+          disabled={disabled}
+          startDecorator={<SdStorageOutlinedIcon sx={{ fontSize: '16px' }} />}
+          sx={{
+            '--Button-gap': '4px',
+            height: STATUS_ITEM_HEIGHT,
+            minHeight: 0,
+            px: 0.75,
+            borderRadius: '6px',
+            fontSize: '12px',
+            fontWeight: 400,
+            whiteSpace: 'nowrap',
+            ...statusItemVars(),
+          }}
+        >
+          {TTL_SHORT[value]}
+        </MenuButton>
+      </Tooltip>
       {/* Same surface, title and radio rows as the sidenav Filters panel (FiltersPanel). */}
       <Menu
         placement="top-end"

@@ -178,6 +178,20 @@ describe('DirectButton', () => {
     expect(document.body.textContent).toContain('Not available on your account');
   });
 
+  it('names the local key-frame backend on the images row only', async () => {
+    await render(api(state({ localImageBackend: 'rendered frames (HyperFrames)' })));
+    await click('studio-production-direct-btn');
+    const label = byTestId('studio-production-direct-images-backend');
+    expect(label?.textContent).toBe('Locally: rendered frames (HyperFrames)');
+    expect(document.querySelectorAll('[data-testid="studio-production-direct-images-backend"]')).toHaveLength(1);
+  });
+
+  it('shows no local backend when none is usable', async () => {
+    await render(api(state({ localImageBackend: null })));
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-images-backend')).toBeNull();
+  });
+
   it('runs a step locally at no cost and sends the choice on start', async () => {
     const local = {
       images: { available: false, reason: 'No local generator for this step is installed yet.' },
@@ -366,5 +380,30 @@ describe('DirectButton', () => {
     await click('studio-production-direct-submit-btn');
     expect(byTestId('studio-production-direct-error')?.textContent).toBe('Nope');
     expect(onDirected).not.toHaveBeenCalled();
+  });
+
+  it('closes the dialog once the session exists, without waiting on its first send', async () => {
+    let release: () => void = () => undefined;
+    const onDirected = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+        })
+    );
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(onDirected).toHaveBeenCalledWith('fresh', 'Direct this production: shoe');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    await act(async () => release());
+  });
+
+  it('shows a failed first send beside the button', async () => {
+    const onDirected = vi.fn(async () => Promise.reject(new Error('Send refused')));
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Send refused');
   });
 });

@@ -61,6 +61,10 @@ describe('BobService', () => {
     expect((await service.read('not-a-uuid')).ok).toBe(false);
     expect((await service.start({ url: 'acme.io', extra: 1 })).ok).toBe(false);
     expect((await service.screenshot({ runId: RUN_ID, view: 'tablet' })).ok).toBe(false);
+    expect((await service.report('nope')).ok).toBe(false);
+    expect((await service.rechecks('nope')).ok).toBe(false);
+    expect((await service.recheck({ runId: RUN_ID, checkId: 'x', token: 't' })).ok).toBe(false);
+    expect((await service.recheck({ runId: RUN_ID, checkId: 'x', batchId: 'not-a-uuid' })).ok).toBe(false);
     expect(getRun).not.toHaveBeenCalled();
     expect(getScreenshot).not.toHaveBeenCalled();
   });

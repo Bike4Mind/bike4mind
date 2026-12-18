@@ -1,3 +1,4 @@
+import { existsSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { BrowserPageModel } from '@shared/browserPage';
 import type { ChatSession } from '@shared/chat';
@@ -14,8 +15,15 @@ const MAX_ENTRIES = 10_000;
 const MAX_CONTENT_CHARS = 100_000;
 const EMBEDDING_SIZE = 64;
 const CHANGED_DEBOUNCE_MS = 500;
+// SQLite primary result codes; an errcode can carry an extended code in the high bits.
+const SQLITE_RESULT_MASK = 0xff;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
 
 export type HistoryEntryMeta = { mode: string; archived: boolean };
+
+/** Thrown by migrate() on a file newer than this build understands; matched by type, not message. */
+export class NewerLocalHistoryVersionError extends Error {}
 
 export type MessageSearchOptions = { mode: string; kinds?: readonly LocalHistoryKind[]; limit?: number };
 
@@ -119,13 +127,17 @@ export class LocalHistory {
   }
 
   /**
-   * The ids among `sessions` whose message row is missing, older than the chat, or written before
-   * rows carried a mode, so a backfill re-reads only those. Once the scope is at MAX_ENTRIES, a
-   * chat older than its oldest row is skipped: prune would drop it right after the write.
+   * The ids among `sessions` whose message row is missing, older than the chat, written before
+   * rows carried a mode, or stale on their archived flag, so a backfill re-reads only those. Once
+   * the scope is at MAX_ENTRIES, a chat older than its oldest row is skipped: prune would drop it
+   * right after the write.
    */
-  staleSessionIds(expectedScope: string | null, sessions: readonly { id: string; updatedAt: string }[]): string[] {
+  staleSessionIds(
+    expectedScope: string | null,
+    sessions: readonly { id: string; updatedAt: string; archived?: boolean }[]
+  ): string[] {
     if (!expectedScope || this.scope() !== expectedScope) return [];
-    const read = this.db.prepare("SELECT captured_at, mode FROM entries WHERE id = ? AND kind = 'session'");
+    const read = this.db.prepare("SELECT captured_at, mode, archived FROM entries WHERE id = ? AND kind = 'session'");
     const fill = this.db
       .prepare('SELECT COUNT(*) AS entries, MIN(captured_at) AS oldest FROM entries WHERE scope = ?')
       .get(expectedScope) as { entries: number; oldest: string | null };
@@ -133,11 +145,36 @@ export class LocalHistory {
     return sessions
       .filter(session => {
         const row = read.get(`${expectedScope}:session:${session.id}`) as
-          { captured_at: string; mode: string } | undefined;
+          { captured_at: string; mode: string; archived: number } | undefined;
         if (!row && cutoff !== null && session.updatedAt < cutoff) return false;
-        return !row || row.captured_at !== session.updatedAt || row.mode === '';
+        if (!row || row.captured_at !== session.updatedAt || row.mode === '') return true;
+        return (row.archived === 1) !== (session.archived === true);
       })
       .map(session => session.id);
+  }
+
+  /** All scopes, so a startup purge can check before paying for a delete that would touch nothing. */
+  hasKind(kind: LocalHistoryKind): boolean {
+    return this.db.prepare('SELECT 1 FROM entries WHERE kind = ? LIMIT 1').get(kind) !== undefined;
+  }
+
+  /**
+   * Carries each chat's mode/archive state onto its page rows without touching message rows, so
+   * archiving stays correct on disk even while "search message text" is off and captureMany never runs.
+   */
+  syncPages(sessions: readonly Pick<ChatSession, 'id' | 'mode' | 'archived'>[], expectedScope: string | null): void {
+    if (!sessions.length || !expectedScope || this.scope() !== expectedScope) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    let changed = 0;
+    try {
+      for (const session of sessions)
+        changed += this.syncPageMeta(session.id, { mode: session.mode, archived: session.archived === true });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    if (changed > 0) this.notifyChanged();
   }
 
   search(query: string, limit = 30): LocalHistoryResult[] {
@@ -214,9 +251,20 @@ export class LocalHistory {
       meta
     );
     // A chat's visited pages carry its mode and archive state too, so they filter the same way.
-    this.db
-      .prepare("UPDATE entries SET mode = ?, archived = ? WHERE scope = ? AND session_id = ? AND kind = 'page'")
-      .run(meta.mode, meta.archived ? 1 : 0, this.scope() ?? '', session.id);
+    this.syncPageMeta(session.id, meta);
+  }
+
+  /** Returns the number of page rows actually changed, so callers can skip notifyChanged on a no-op. */
+  private syncPageMeta(sessionId: string, meta: HistoryEntryMeta): number {
+    const scope = this.scope();
+    if (!scope) return 0;
+    const result = this.db
+      .prepare(
+        `UPDATE entries SET mode = ?, archived = ? WHERE scope = ? AND session_id = ? AND kind = 'page'
+           AND (mode != ? OR archived != ?)`
+      )
+      .run(meta.mode, meta.archived ? 1 : 0, scope, sessionId, meta.mode, meta.archived ? 1 : 0);
+    return Number(result.changes);
   }
 
   private query(
@@ -250,20 +298,33 @@ export class LocalHistory {
     if (lexical.length >= resultLimit) return lexical;
     const seen = new Set(lexical.map(row => row.id));
     const queryVector = embedding(query);
-    const semantic = (
+    // Score against id+embedding only; fetching full content (up to 100k chars) for every one of
+    // the 500 candidates on every search is the expensive part, and most never make the cut.
+    const candidates = (
       this.db
         .prepare(
-          `SELECT e.id, e.kind, e.session_id, e.title, e.url, e.captured_at, e.mode, e.archived, e.content, e.embedding
-             FROM entries e WHERE e.scope = ?${where} ORDER BY e.captured_at DESC LIMIT 500`
+          `SELECT e.id, e.embedding FROM entries e WHERE e.scope = ?${where} ORDER BY e.captured_at DESC LIMIT 500`
         )
         .all(scope, ...whereArgs) as Record<string, unknown>[]
     )
-      .filter(row => !seen.has(String(row.id)))
-      .map(row => ({ row, score: cosine(queryVector, parseEmbedding(String(row.embedding ?? ''))) }))
+      .map(row => ({ id: String(row.id), embedding: String(row.embedding ?? '') }))
+      .filter(row => !seen.has(row.id))
+      .map(row => ({ id: row.id, score: cosine(queryVector, parseEmbedding(row.embedding)) }))
       .filter(candidate => candidate.score >= 0.2)
       .sort((left, right) => right.score - left.score)
-      .slice(0, resultLimit - lexical.length)
-      .map(({ row }) => toResult({ ...row, snippet: snippet(String(row.content ?? ''), query) }));
+      .slice(0, resultLimit - lexical.length);
+    if (!candidates.length) return lexical;
+    const fullRows = this.db
+      .prepare(
+        `SELECT e.id, e.kind, e.session_id, e.title, e.url, e.captured_at, e.mode, e.archived, e.content
+           FROM entries e WHERE e.id IN (${candidates.map(() => '?').join(', ')})`
+      )
+      .all(...candidates.map(candidate => candidate.id)) as Record<string, unknown>[];
+    const rowsById = new Map(fullRows.map(row => [String(row.id), row] as const));
+    const semantic = candidates
+      .map(candidate => rowsById.get(candidate.id))
+      .filter((row): row is Record<string, unknown> => row !== undefined)
+      .map(row => toResult({ ...row, snippet: snippet(String(row.content ?? ''), query) }));
     return [...lexical, ...semantic];
   }
 
@@ -280,12 +341,14 @@ export class LocalHistory {
     const scope = this.scope();
     if (!scope) return;
     const storedId = `${scope}:${id}`;
+    // >=, not >: archiving keeps updatedAt, so an equal timestamp still has to flip the archived flag.
     this.db
       .prepare(
         `INSERT INTO entries(id, kind, session_id, title, url, content, captured_at, embedding, scope, mode, archived)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET title=excluded.title, content=excluded.content,
-         captured_at=excluded.captured_at, embedding=excluded.embedding, mode=excluded.mode, archived=excluded.archived`
+         captured_at=excluded.captured_at, embedding=excluded.embedding, mode=excluded.mode, archived=excluded.archived
+         WHERE excluded.captured_at >= entries.captured_at`
       )
       .run(
         storedId,
@@ -329,7 +392,8 @@ export class LocalHistory {
 
   private migrate(): void {
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
-    if (version > SCHEMA_VERSION) throw new Error('Local history was created by a newer Bike4Mind version.');
+    if (version > SCHEMA_VERSION)
+      throw new NewerLocalHistoryVersionError('Local history was created by a newer Bike4Mind version.');
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -358,6 +422,7 @@ export class LocalHistory {
       CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
         INSERT INTO entries_fts(entries_fts, rowid, title, content) VALUES ('delete', old.rowid, old.title, old.content);
         INSERT INTO entries_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content); END;
+      CREATE INDEX IF NOT EXISTS entries_session ON entries(scope, session_id);
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
       if (version < SCHEMA_VERSION) this.db.exec("INSERT INTO entries_fts(entries_fts) VALUES ('rebuild')");
@@ -376,6 +441,50 @@ export class LocalHistory {
       throw error;
     }
   }
+}
+
+/**
+ * Opens a LocalHistory file, setting a corrupt, not-a-database, or newer-version file aside and
+ * starting fresh rather than leaving history off for good. Any other error (locked, permission,
+ * disk full) is rethrown untouched, so a good file merely in use elsewhere is never moved.
+ */
+export function openLocalHistory(
+  path: string,
+  scope: () => string | null = () => 'default',
+  changed: () => void = () => {},
+  messagesEnabled: () => boolean = () => false,
+  onSetAside?: (reason: string) => void
+): LocalHistory {
+  try {
+    return new LocalHistory(path, scope, changed, messagesEnabled);
+  } catch (error) {
+    if (path === ':memory:' || !isUnreadableFileError(error)) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    setAside(path);
+    const history = new LocalHistory(path, scope, changed, messagesEnabled);
+    onSetAside?.(reason);
+    return history;
+  }
+}
+
+function isUnreadableFileError(error: unknown): boolean {
+  if (error instanceof NewerLocalHistoryVersionError) return true;
+  const errcode = (error as { errcode?: unknown } | null)?.errcode;
+  if (typeof errcode !== 'number') return false;
+  const code = errcode & SQLITE_RESULT_MASK;
+  return code === SQLITE_CORRUPT || code === SQLITE_NOTADB;
+}
+
+function setAside(path: string): void {
+  renameOver(path, `${path}.unreadable`);
+  renameOver(`${path}-wal`, `${path}.unreadable-wal`);
+  renameOver(`${path}-shm`, `${path}.unreadable-shm`);
+}
+
+function renameOver(from: string, to: string): void {
+  if (!existsSync(from)) return;
+  rmSync(to, { force: true });
+  renameSync(from, to);
 }
 
 function toResult(row: Record<string, unknown>): LocalMessageSearchResult {

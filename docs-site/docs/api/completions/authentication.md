@@ -52,7 +52,7 @@ The same two scopes open `POST /api/v1/completion-runs` and its run endpoints. F
 
 ## Subscription access
 
-Hosted API keys and CLI/desktop cloud access require paid standing by default. An active paid subscription, an organization seat on a paid plan, or a credit purchase qualifies. An organization-billed key also qualifies when its billing organization has a paid subscription. Administrators, developer-tagged users and keys provisioned by an administrator are exempt from this access switch.
+Hosted API keys and CLI/desktop cloud access require paid standing by default. An active paid subscription, an organization seat on a paid plan, or a credit purchase qualifies. An organization-billed key also qualifies when its billing organization has a paid subscription. Administrators, developer-tagged users and keys provisioned by an administrator are exempt from this access switch. A signed-in session of the Bike4Mind iOS or Android app is also exempt on `POST /api/v1/turns`.
 
 An administrator changes it in the admin area under **Settings > General**, on the **Security** tab, in the **API Rate Limiting** group, as **API Key Access**: `all` opens access, `paid` requires paid standing, and `disabled` permits only the exemptions. Self-hosted installations default to `all`. Changes apply within 30 seconds and also affect existing keys and CLI/desktop sessions.
 

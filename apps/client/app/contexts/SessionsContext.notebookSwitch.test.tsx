@@ -18,7 +18,13 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
 
 vi.mock('@client/app/contexts/UserContext', () => {
   const mockGetState = () => ({ currentUser: { id: 'u1' } });
-  const useUser = Object.assign(vi.fn().mockReturnValue(null), { getState: mockGetState });
+  // changeSession bails out without a signed-in user id.
+  const useUser = Object.assign(
+    vi.fn((selector?: (s: { currentUser: { id: string } }) => unknown) =>
+      selector ? selector({ currentUser: { id: 'u1' } }) : null
+    ),
+    { getState: mockGetState }
+  );
   return { useUser };
 });
 
@@ -34,6 +40,10 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
     },
     { getState: () => ({ hasExplicitSessionModelSelection: false }) }
   ),
+}));
+
+vi.mock('@client/app/hooks/data/sessions', () => ({
+  getOrFetchSession: vi.fn(async (_client: unknown, id: string) => ({ id, _id: id })),
 }));
 
 vi.mock('@client/app/hooks/data/fabFiles', () => ({ useGetFabFiles: () => ({ data: null }) }));
@@ -112,6 +122,30 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
 
     // The toast is deferred, so nothing fires until the timer elapses.
     expect(toastListener).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(toastMessages(toastListener)).toEqual([DEEP_RESEARCH_TOAST]);
+  });
+
+  it('keeps deep_research when a new chat swaps its optimistic id for the saved one', () => {
+    mockTools = ['deep_research', 'web_search'];
+    const { result } = setup();
+
+    act(() => result.current.setCurrentSessionId('optimistic-session-1234'));
+    act(() => result.current.setCurrentSessionId('notebook-a'));
+    act(() => vi.advanceTimersByTime(5000));
+
+    expect(mockSetLLM).not.toHaveBeenCalled();
+    expect(toastListener).not.toHaveBeenCalled();
+  });
+
+  it('drops deep_research when the user opens another notebook while a new chat still has its optimistic id', async () => {
+    mockTools = ['deep_research', 'web_search'];
+    const { result } = setup();
+
+    act(() => result.current.setCurrentSessionId('optimistic-session-1234'));
+    await act(() => result.current.changeSession('notebook-b'));
+
+    expect(mockSetLLM).toHaveBeenCalledWith({ tools: ['web_search'] });
     act(() => vi.advanceTimersByTime(1000));
     expect(toastMessages(toastListener)).toEqual([DEEP_RESEARCH_TOAST]);
   });

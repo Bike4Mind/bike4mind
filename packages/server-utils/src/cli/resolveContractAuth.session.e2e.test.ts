@@ -2,9 +2,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { createCompletionContract, createSessionTurnContract } from '@bike4mind/common';
+import {
+  ANDROID_OAUTH_CLIENT_ID,
+  createCompletionContract,
+  createSessionTurnContract,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
+} from '@bike4mind/common';
 import { AuthSessionModel, User, authSessionRepository } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
+import { CLI_ACCESS_DENIED_MESSAGE } from '../utils/apiKeyAccessGate';
 import { resolveContractAuth } from './resolveContractAuth';
 
 vi.mock('../utils/config', () => ({ Config: { JWT_SECRET: 'test-secret' } }));
@@ -92,5 +98,39 @@ describe.each(contracts)('resolveContractAuth session liveness: %s', (_label, co
       method: 'jwt',
       userId: user.id,
     });
+  });
+});
+
+describe('resolveContractAuth native app sessions on a free account', () => {
+  const seedFreeUser = (name: string) =>
+    User.create({ name, username: name, email: `${name}@example.com`, aupAcceptedVersion: 'v1' });
+
+  it.each(NATIVE_APP_OAUTH_CLIENT_IDS)('admits %s only when the caller opts in', async clientId => {
+    const user = await seedFreeUser('native');
+    // Mirrors CREATED_VIA_BY_CLIENT_ID in apps/client/pages/api/oauth/token.ts: iOS clients get 'ios'.
+    const createdVia = clientId === ANDROID_OAUTH_CLIENT_ID ? 'oauth-token' : 'ios';
+    await seedSession('sid-native', user.id, { createdVia, clientId });
+    const headers = bearer({ id: user.id, sid: 'sid-native' });
+
+    await expect(
+      resolveContractAuth(headers, createSessionTurnContract, { allowNativeAppSession: true })
+    ).resolves.toMatchObject({ method: 'jwt', userId: user.id, user: { nativeAppSession: true } });
+    await expect(resolveContractAuth(headers, createSessionTurnContract)).rejects.toMatchObject({
+      statusCode: 403,
+      message: CLI_ACCESS_DENIED_MESSAGE,
+    });
+  });
+
+  it.each([
+    ['a device-flow session', { createdVia: 'device', clientId: 'b4m-cli' }],
+    ['a browser session', { createdVia: 'otc' }],
+  ])('still refuses %s', async (_label, fields) => {
+    const user = await seedFreeUser('other');
+    await seedSession('sid-other', user.id, fields);
+    await expect(
+      resolveContractAuth(bearer({ id: user.id, sid: 'sid-other' }), createSessionTurnContract, {
+        allowNativeAppSession: true,
+      })
+    ).rejects.toMatchObject({ statusCode: 403, message: CLI_ACCESS_DENIED_MESSAGE });
   });
 });

@@ -510,7 +510,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                   slotProps={{ input: { 'data-testid': 'email-template-reply-to-input' } }}
                 />
                 <FormHelperText>
-                  Leave a field blank to use the global sender. The from address must use the sending domain.
+                  Leave a field blank to use the global sender. The from address must use a verified sending domain.
                 </FormHelperText>
               </FormControl>
             </Stack>

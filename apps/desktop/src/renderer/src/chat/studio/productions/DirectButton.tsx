@@ -26,7 +26,7 @@ import {
   type DirectStepModes,
 } from '@shared/directSteps';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
-import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
+import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
@@ -97,6 +97,11 @@ function StepsPicker({
             <FormHelperText sx={{ ml: 3.5, mt: 0 }}>
               {missing ? 'Not available on your account' : optional ? detail : `${detail} (always runs)`}
             </FormHelperText>
+            {key === 'images' && state.localImageBackend && (
+              <FormHelperText sx={{ ml: 3.5, mt: 0 }} data-testid="studio-production-direct-images-backend">
+                {`Locally: ${state.localImageBackend}`}
+              </FormHelperText>
+            )}
             {localStep && (
               <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 3.5, mt: 0.5 }}>
                 <ToggleButtonGroup
@@ -164,11 +169,15 @@ export function useDirectLauncher({
   onDirected,
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
+  onProjectImported,
 }: {
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+    Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
+  /** The production as saved after the user applied the linked folder's scan to the brand kit. */
+  onProjectImported?: (detail: ProductionDetail) => void;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
@@ -237,8 +246,10 @@ export function useDirectLauncher({
         setError(result.error.message);
         return;
       }
-      await onDirected(result.value.sessionId, result.value.prompt);
+      // The session exists now; its first send is shown beside the button if it fails, not behind a spinner.
       setDialog({ status: 'closed' });
+      setStarting(false);
+      await onDirected(result.value.sessionId, result.value.prompt);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -291,6 +302,8 @@ export function useDirectLauncher({
                       disabled={starting}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
+                      onProjectBrief={setBrief}
+                      {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
                       Images become the product photo. Other files and a project folder give the director ideas for the

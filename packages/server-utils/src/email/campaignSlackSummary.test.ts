@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   findTemplate: vi.fn(),
-  resolveMailSender: vi.fn(),
+  resolveSendingPolicy: vi.fn(),
   post: vi.fn(),
 }));
 vi.mock('@bike4mind/database/models/infra/email/EmailSendAttemptModel', () => ({
@@ -13,11 +13,14 @@ vi.mock('@bike4mind/database/models/infra/email/EmailTemplateModel', () => ({
   emailTemplateRepository: { findById: mocks.findTemplate },
 }));
 vi.mock('../integrations/slack/slack', () => ({ postToEmailAuditChannel: mocks.post }));
-vi.mock('../utils/mailer/sender', () => ({
-  resolveMailSender: mocks.resolveMailSender,
-  resolveCampaignSender: (fields: { fromAddress?: string }) => (fields.fromAddress ? { from: fields.fromAddress } : {}),
+vi.mock('../utils/config', () => ({ Config: {} }));
+vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: { findOne: vi.fn() } }));
+vi.mock('../utils/mailer/sender', async importOriginal => ({
+  ...(await importOriginal<typeof import('../utils/mailer/sender')>()),
+  resolveSendingPolicy: mocks.resolveSendingPolicy,
 }));
 
+import { buildSendingPolicy } from '../utils/mailer/sender';
 import { buildCampaignSummaryMessage, postCampaignRunSummary } from './campaignSlackSummary';
 
 const job = { id: 'job-1', name: 'Weekly <news>', category: 'newsletter', templateId: 't-1', lastSentAt: new Date() };
@@ -27,7 +30,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.count.mockResolvedValue(0);
   mocks.findTemplate.mockResolvedValue({ fromAddress: 'news@example.com' });
-  mocks.resolveMailSender.mockResolvedValue({ from: 'app@example.com' });
+  mocks.resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('app@example.com'));
 });
 
 describe('buildCampaignSummaryMessage', () => {
@@ -66,6 +69,14 @@ describe('postCampaignRunSummary', () => {
     mocks.findTemplate.mockResolvedValue({});
     await postCampaignRunSummary(job, outcome);
     expect(mocks.post.mock.calls[0][0]).toContain('app@example.com');
+  });
+
+  it('names the global sender when the template sender is off the allowed list', async () => {
+    mocks.findTemplate.mockResolvedValue({ fromAddress: 'news@example.org' });
+    await postCampaignRunSummary(job, outcome);
+    const [text] = mocks.post.mock.calls[0];
+    expect(text).toContain('app@example.com');
+    expect(text).not.toContain('news@example.org');
   });
 
   it('flags the run as a test when its attempts are test sends', async () => {
