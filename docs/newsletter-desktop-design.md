@@ -177,7 +177,7 @@ The tools are defined once as an `email` toolset in `b4m-core/mcp-server/src/too
 | `email_upload_image` | Upload a local or generated image; returns URL and size. Permanent. | `POST /api/admin/email/assets` (#10716) | manage | yes |
 | `gear_promotion_draft` | Create a draft gear promotion linked to the campaign. Drafts only; activation is a person in admin. | the gear promotions admin route | the gears admin permission | yes |
 | `newsletter_history` | Past sent issues: date, subject, campaign id, what each featured and the sources it cited; and the since-last-issue start date. | `GET /api/admin/email/newsletter/history` (new) | read | none |
-| `whats_new_since` | What's New entries published after a date (titles, dates, links). | `GET /api/admin/email/whats-new-content?since=` (extended) | read | none |
+| `whats_new_since` | What's New entries published after a date (titles, dates, links). | `GET /api/admin/email/whats-new-content?since=` (extended) | read (`EMAIL_CAMPAIGNS_READ`; today the route needs `support:read` and the admin key scope, so step 3b moves it to the email read gate and the confined scope) | none |
 | `campaign_handoff` | Return the admin console URL for the campaign's send step. No server call beyond a read. | `GET jobs/:id` | read | none |
 
 There is no send, start or schedule tool on any surface. Every tool description states that and
@@ -213,8 +213,9 @@ model without the skill still cannot do the wrong thing.
 
 Every issue saved through `newsletter_save_draft` is stored **on its campaign**: the email job gains a
 `newsletter` subdocument with the issue id, the issue JSON as saved, and a coverage list. The campaign
-is the obvious home: it already has the send state, `startedAt` and the delivered counts, a clone of a
-campaign carries its issue, and there is no second record to keep in step. An issue counts as sent when
+is the obvious home: it already has the send state, `startedAt` and the delivered counts, there is no
+second record to keep in step. A clone copies the issue JSON but clears its coverage, so a clone sent
+from the console without a re-save never records the original's sources as a new sent issue. An issue counts as sent when
 its campaign delivered to real recipients (the existing `hasDeliveredToRealRecipients` check); its send
 date is the run's `startedAt`. Drafts, tests and cancelled campaigns are never history.
 
@@ -224,14 +225,16 @@ stable keys such as `github:<owner>/<repo>#<pr>`, `release:<owner>/<repo>@<tag>`
 canonical URL. The model fills them while drafting from what it gathered; save stores the union, with
 the featured item's sources marked as `featured`. A sent issue that predates this (the first issues,
 pasted into admin by hand) can be attached once to its sent campaign through the history route, which
-records the issue JSON and coverage without touching the campaign's content.
+records the issue JSON and coverage without touching the campaign's content. That attach path needs
+`EMAIL_CAMPAIGNS_MANAGE`, is not an agent tool, refuses a campaign that already has an issue, and is
+audited with `recordAdminActionFromRequest`.
 
 `newsletter_history` returns, newest first, the sent issues (send date, subject, campaign id, featured
 sources, other sources) and `since`: the last send date. Nothing in it lists recipients.
 
 The **since-last-issue window** runs from `since` to now. The gather step only collects items dated
 inside it: merged PRs and releases (`gh` with `merged:>=<since>`), What's New entries
-(`whats_new_since`), screenshots added to the admin's folder or uploaded to email images after `since`,
+(`whats_new_since`), screenshots added to the admin's folder after `since`,
 and industry news from the past week (the model's web tools). Older items are excluded by default; the
 admin can name an older item explicitly. Any gathered item whose source key is already `featured` in a
 past issue is dropped from the suggestions; one that only appeared as a minor mention may be suggested,
@@ -374,7 +377,7 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 | 1 | Shared newsletter renderer: Zod issue schema, `renderNewsletterIssue`, readiness checks, ported tests with a sanitized sample issue, `POST /api/admin/email/newsletter/render` | #10711 |
 | 2 | Agent actors: `desktop`, `cli`, `mcp` and `chat` derived in `campaignSenderOf`; the MCP route admits the confined scope; the assets route accepts it | #10708, #10716 |
 | 3 | Save draft route: render, image preflight, template upsert by issue id, draft campaign with a named audience, sender from the composing admin | 1 |
-| 3b | Issue history and freshness: `newsletter` subdocument on the campaign, `sources` in the issue schema, `GET`/attach history route, `whats-new-content?since=` | 3 |
+| 3b | Issue history and freshness: `newsletter` subdocument on the campaign, `sources` in the issue schema, `GET`/attach history route, `whats-new-content?since=` on the email read gate, clone carries the issue JSON only | 3 |
 | 4 | `email` MCP toolset: render, save draft, history, What's New since, preview, audience count, test send, list and get, upload image, hand-off | 2, 3, 3b |
 | 5 | Desktop: register the email toolset over the authenticated client, permission-based visibility, approval rules | 4 |
 | 6 | Desktop: newsletter card (preview, problems, saved state, test, hand-off) | 5 |
@@ -391,7 +394,10 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 - Actors: route tests that a request with `X-B4M-Client: b4m-desktop/*`, a `b4m-cli/*` user agent, an
   in-process MCP dispatch and a chat dispatch each get `internal_only_for_agents` on a non-internal send, and that the admin
   console still can send. `campaignSendGate.repo.test.ts` keeps covering every queue producer.
-- History: only campaigns that delivered to real recipients appear; drafts, tests and cancelled runs never do; `since` is the latest such `startedAt`; attaching an issue to a sent campaign never changes its template or job content.
+- History: only campaigns that delivered to real recipients appear; drafts, tests and cancelled runs
+  never do; `since` is the latest such `startedAt`; attaching an issue to a sent campaign never changes
+  its template or job content, and is refused for a campaign that already has an issue; a clone has the
+  issue JSON and no coverage.
 - Sender: an admin whose display name is empty, email-like or over 100 characters still saves a
   draft, with the fallback from name; a sign-off that differs from the display name is flagged.
 - MCP: `mcpOperationScopeGate.test.ts` runs every new operation through its real middleware.
@@ -402,7 +408,6 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 ## Open questions
 
 Decided here: past issues live on their campaign (section 5), not in a separate collection or a repo.
-
 
 1. Treat every `b4m-desktop` and `b4m-cli` request on the admin email routes as an agent (internal-only)?
    Recommended: yes, with the hand-off as the only path to a real send.
