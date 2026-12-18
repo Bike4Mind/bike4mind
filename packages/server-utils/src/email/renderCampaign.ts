@@ -21,6 +21,8 @@ export interface CampaignRecipient {
 
 export interface RenderedCampaign {
   subject: string;
+  /** The substituted preheader as plain text, '' when the template has none. */
+  preheader: string;
   html: string;
   text: string;
 }
@@ -108,14 +110,15 @@ export function personalizeCampaignContent(params: {
   // Derived before the preheader goes in, so htmlToText cannot repeat it.
   const bodyText = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(body);
 
-  if (!template.preheader?.trim()) return { subject, html: body, text: bodyText };
+  if (!template.preheader?.trim()) return { subject, preheader: '', html: body, text: bodyText };
 
   const preheaderDiv = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${substitute(template.preheader.trim(), escapeHtml)}</div>`;
   const bodyTag = /<body[^>]*>/i;
   const html = bodyTag.test(body) ? body.replace(bodyTag, tag => tag + preheaderDiv) : preheaderDiv + body;
-  const text = `${substitute(template.preheader.trim(), asIs)}\n\n${bodyText}`;
+  const preheader = substitute(template.preheader.trim(), asIs);
+  const text = `${preheader}\n\n${bodyText}`;
 
-  return { subject, html, text };
+  return { subject, preheader, html, text };
 }
 
 /** Personalizes the content, then adds the open pixel and click tracking for `trackingToken`. */

@@ -433,8 +433,9 @@ interface PreviewForUserParams {
   type?: 'user' | 'subscriber';
 }
 
-interface PreviewForUserResponse {
+export interface PreviewForUserResponse {
   subject: string;
+  preheader: string;
   html: string;
   text: string;
   recipient: {

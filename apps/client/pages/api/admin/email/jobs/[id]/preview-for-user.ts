@@ -62,6 +62,7 @@ const handler = adminApi({
 
   return res.json({
     subject: rendered.subject,
+    preheader: rendered.preheader,
     html: rendered.html,
     text: rendered.text,
     recipient: { ...recipient, type },

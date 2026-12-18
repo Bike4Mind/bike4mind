@@ -130,6 +130,7 @@ describe('preheader', () => {
     });
     expect(out.html).toContain(`<body class="x">${hidden('Teaser for Ada')}<p>Body</p>`);
     expect(out.text).toBe('Teaser for Ada\n\nBody');
+    expect(out.preheader).toBe('Teaser for Ada');
   });
 
   it('is prepended when the template has no body tag, and leads an explicit text part', () => {
@@ -148,6 +149,7 @@ describe('preheader', () => {
     const out = render(withPreheader('<body><p>Body</p></body>', preheader), {});
     expect(out.html).not.toContain('display:none;max-height:0');
     expect(out.text).toBe('Body');
+    expect(out.preheader).toBe('');
   });
 });
 

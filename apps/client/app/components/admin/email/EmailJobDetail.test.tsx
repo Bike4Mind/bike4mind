@@ -33,6 +33,12 @@ const m = vi.hoisted(() => ({
   cancelPending: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  previewForUser: vi.fn(() => ({
+    data: { subject: 'Rendered subject', preheader: 'Teaser', html: '<p>Body</p>', text: 'Body' },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  })),
 }));
 
 const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsync, isPending: false });
@@ -50,7 +56,9 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useCancelPendingEmails: () => mutation(m.cancelPending),
   useScheduleEmailJob: () => mutation(m.schedule),
   usePreviewRecipients: () => mutation(m.preview),
+  usePreviewForUser: (params: unknown) => m.previewForUser(params),
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'admin-1' } }) }));
 
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
 vi.mock('./EmailActivityHistory', () => ({ default: () => <div data-testid="activity-history-stub" /> }));
@@ -234,18 +242,18 @@ describe('EmailJobDetail', () => {
   it('opens the fullscreen preview, previews as a chosen recipient, and closes', async () => {
     renderDetail('job1');
     await screen.findByRole('button', { name: 'View All 30 Recipients' });
+    expect(m.previewForUser).toHaveBeenLastCalledWith({ jobId: 'job1', userId: 'admin-1', type: 'user' });
 
     fireEvent.click(screen.getByTestId('email-job-fullscreen-btn'));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAttribute('data-testid', 'email-job-fullscreen-preview-dialog');
-    expect(within(dialog).getByTestId('email-job-preview-recipient-select')).toBeInTheDocument();
-    expect(within(dialog).getByText('Subject:')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('email-job-fullscreen-preview-subject')).toHaveTextContent('Rendered subject');
 
     fireEvent.click(within(dialog).getByRole('combobox'));
     const options = await screen.findAllByRole('option');
-    expect(options).toHaveLength(30);
+    expect(options).toHaveLength(31);
     fireEvent.click(screen.getByRole('option', { name: 'u03@example.com - User 03' }));
-    expect(within(dialog).getByText('Previewing as: User 03')).toBeInTheDocument();
+    expect(m.previewForUser).toHaveBeenLastCalledWith({ jobId: 'job1', userId: 'id03', type: 'user' });
 
     for (const title of ['Email Preview', 'Email Preview Fullscreen']) {
       const frame = screen.getByTitle(title);
@@ -254,6 +262,17 @@ describe('EmailJobDetail', () => {
 
     closeDialog(dialog);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('mounts the recipient preview and marks it stale while the form has unsaved edits', async () => {
+    renderDetail('job1');
+    await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+    expect(screen.getByTestId('email-job-preview-preheader')).toHaveTextContent('Teaser');
+    expect(screen.queryByTestId('email-job-preview-dirty')).toBeNull();
+    fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+    expect(screen.getByTestId('email-job-preview-dirty')).toBeInTheDocument();
+    expect(screen.getByTestId('email-job-preview-refresh-btn')).toBeDisabled();
   });
 
   it('locks the form while the job is sending', async () => {
@@ -503,8 +522,8 @@ describe('EmailJobDetail', () => {
   it('fills the width with the recipient select on phones and floors it at 250px from sm up', () => {
     renderDetail('job1');
 
-    expect(declared('email-job-detail-recipient-select', '0px')['min-width']).toBe('100%');
-    expect(declared('email-job-detail-recipient-select', '600px')['min-width']).toBe('250px');
+    expect(declared('email-job-preview-recipient-select', '0px')['min-width']).toBe('100%');
+    expect(declared('email-job-preview-recipient-select', '600px')['min-width']).toBe('250px');
   });
 
   it('swaps the form column divider from the bottom edge to the right edge at md', () => {
@@ -529,6 +548,6 @@ describe('EmailJobDetail', () => {
   it('lets the preview header wrap so the recipient select cannot force a sideways scroll', () => {
     renderDetail('job1');
 
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-preview-header')).flexWrap).toBe('wrap');
+    expect(getComputedStyle(screen.getByTestId('email-job-preview-header')).flexWrap).toBe('wrap');
   });
 });

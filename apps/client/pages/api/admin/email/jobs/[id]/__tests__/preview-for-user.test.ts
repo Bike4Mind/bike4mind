@@ -78,6 +78,19 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
     expect(body.recipient).toEqual({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace', type: 'user' });
   });
 
+  it('returns the substituted preheader beside the subject', async () => {
+    h.findTemplate.mockResolvedValue({
+      subject: 'S',
+      htmlContent: '<body></body>',
+      preheader: 'For {{userFirstName}}',
+    });
+    const body = await call({ userId: USER_ID });
+    expect(body.preheader).toBe('For Ada');
+
+    h.findTemplate.mockResolvedValue({ subject: 'S', htmlContent: '<p></p>' });
+    expect((await call({ userId: USER_ID })).preheader).toBe('');
+  });
+
   it('uses the job subject override, as the send does', async () => {
     h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', subject: 'Issue 1 for {{userFirstName}}' });
     const body = await call({ userId: USER_ID });

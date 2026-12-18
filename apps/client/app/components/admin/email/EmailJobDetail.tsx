@@ -37,17 +37,17 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import StopIcon from '@mui/icons-material/Stop';
 import CancelIcon from '@mui/icons-material/Cancel';
-import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import EmailJobVariablesEditor, {
   jobVariablesErrors,
   jobVariablesFromJob,
   jobVariablesToPayload,
   type JobVariablesValue,
 } from './EmailJobVariablesEditor';
+import EmailRecipientPreview, { type PreviewRecipientChoice } from './EmailRecipientPreview';
+import { useUser } from '@client/app/contexts/UserContext';
 import {
   useEmailJob,
   useEmailTemplates,
-  useEmailTemplate,
   useUpdateEmailJob,
   useCreateEmailJob,
   useCancelEmailJob,
@@ -57,7 +57,6 @@ import {
   useCancelPendingEmails,
 } from '@client/app/hooks/data/emailMarketing';
 import { EmailJobStatus, EmailJobOverallStatus, IEmailTemplateDocument } from '@bike4mind/common';
-import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
@@ -171,11 +170,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     recipients: RecipientPreview[];
     hasMore: boolean;
   } | null>(null);
-  const [previewHtml, setPreviewHtml] = useState<string>('');
-  const [selectedPreviewRecipient, setSelectedPreviewRecipient] = useState<RecipientPreview | null>(null);
-
-  // Fetch selected template for preview
-  const { data: selectedTemplateData } = useEmailTemplate(formData.templateId);
+  const [previewRecipient, setPreviewRecipient] = useState<PreviewRecipientChoice | null>(null);
+  const { currentUser } = useUser();
 
   // Recipients list state
   const [viewUsersSearch, setViewUsersSearch] = useState('');
@@ -239,15 +235,6 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     }
   }, [job]);
 
-  // Update preview when template or selected user changes
-  useEffect(() => {
-    if (selectedTemplateData) {
-      // eslint-disable-next-line react-hooks/immutability -- updatePreview is an async preview-refresh handler called from an effect; React Compiler incorrectly flags async function calls that transition state
-      updatePreview();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTemplateData, formData.subject, selectedPreviewRecipient]);
-
   // Auto-fetch recipients when template and recipient type are set
   useEffect(() => {
     if (!formData.templateId) return;
@@ -261,7 +248,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       } else {
         // Clear preview when no valid emails
         setRecipientPreviewData(null);
-        setSelectedPreviewRecipient(null);
+        setPreviewRecipient(null);
       }
     } else {
       // For other recipient types, fetch immediately
@@ -271,28 +258,6 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   }, [formData.templateId, formData.recipientType, debouncedSpecificEmails]);
 
   const selectedTemplate = templates?.data?.find((t: IEmailTemplateDocument) => t.id === formData.templateId);
-
-  const updatePreview = () => {
-    if (!selectedTemplateData) {
-      setPreviewHtml('');
-      return;
-    }
-
-    // Use selected user's data or fallback to test values
-    const userName = selectedPreviewRecipient?.name || 'John Doe';
-    const userEmail = selectedPreviewRecipient?.email || 'john@example.com';
-    const userFirstName = selectedPreviewRecipient?.name?.split(' ')[0] || 'John';
-
-    // Variable replacement for preview
-    let html = selectedTemplateData.htmlContent;
-    html = html.replace(/{{userName}}/g, userName);
-    html = html.replace(/{{userFirstName}}/g, userFirstName);
-    html = html.replace(/{{userEmail}}/g, userEmail);
-    html = html.replace(/{{appName}}/g, APP_NAME || 'App');
-    html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
-    html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
-    setPreviewHtml(html);
-  };
 
   // Parse emails from text - supports both commas and newlines as separators
   const parseEmailList = (text: string): string[] => {
@@ -489,18 +454,6 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     (formData.recipientType !== 'specific_emails' || parseEmailList(formData.specificEmails).length > 0) &&
     (!formData.isTestMode || parseTestEmails().length > 0) &&
     !jobVariablesErrors(formData.jobVariables).any;
-
-  // Get preview subject with variable replacement
-  const previewSubject = formData.subject || selectedTemplateData?.subject || '';
-  const userName = selectedPreviewRecipient?.name || 'John Doe';
-  const userFirstName = selectedPreviewRecipient?.name?.split(' ')[0] || 'John';
-  const userEmail = selectedPreviewRecipient?.email || 'john@example.com';
-  const renderedSubject = previewSubject
-    .replace(/{{userName}}/g, userName)
-    .replace(/{{userFirstName}}/g, userFirstName)
-    .replace(/{{userEmail}}/g, userEmail)
-    .replace(/{{appName}}/g, APP_NAME || 'App')
-    .replace(/{{date}}/g, new Date().toLocaleDateString());
 
   if (isEditing && isLoadingJob) {
     return (
@@ -1159,136 +1112,21 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
             bgcolor: 'background.level1',
           }}
         >
-          <Box
-            data-testid="email-job-detail-preview-header"
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              p: 2,
-              borderBottom: '1px solid',
-              borderColor: 'divider',
-              gap: 2,
-              flexShrink: 0,
-            }}
-          >
-            <Typography level="title-md" sx={{ flexShrink: 0 }}>
-              Email Preview
-            </Typography>
-
-            {/* Recipient Selection for Variable Testing */}
-            <Select
-              data-testid="email-job-detail-recipient-select"
-              size="sm"
-              placeholder={
-                recipientPreviewData
-                  ? `Select recipient (${recipientPreviewData.eligibleCount} total)...`
-                  : 'Loading recipients...'
-              }
-              disabled={!recipientPreviewData || recipientPreviewData.recipients.length === 0}
-              value={selectedPreviewRecipient?.email || ''}
-              onChange={(_, value) => {
-                const recipient = recipientPreviewData?.recipients.find(r => r.email === value);
-                setSelectedPreviewRecipient(recipient || null);
-              }}
-              sx={{ minWidth: { xs: '100%', sm: 250 }, flex: 1, maxWidth: 350 }}
-            >
-              {recipientPreviewData?.recipients.map(recipient => (
-                <Option key={recipient.email} value={recipient.email}>
-                  {recipient.email}
-                  {recipient.name ? ` - ${recipient.name}` : ''}
-                </Option>
-              ))}
-              {recipientPreviewData?.hasMore && (
-                <Option disabled value="__more__">
-                  ... and {recipientPreviewData.eligibleCount - recipientPreviewData.recipients.length} more
-                </Option>
-              )}
-            </Select>
-
-            <Stack direction="row" spacing={1}>
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                startDecorator={<RefreshIcon />}
-                onClick={updatePreview}
-                disabled={!formData.templateId}
-              >
-                Refresh
-              </Button>
-              <IconButton
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                onClick={() => setFullscreenPreviewOpen(true)}
-                disabled={!previewHtml}
-                title="Full screen preview"
-                data-testid="email-job-fullscreen-btn"
-              >
-                <FullscreenIcon />
-              </IconButton>
-            </Stack>
-          </Box>
-
-          {/* Subject Preview */}
-          {formData.templateId && (
-            <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.surface' }}>
-              {selectedPreviewRecipient && (
-                <Chip size="sm" variant="soft" color="primary" sx={{ mb: 1 }}>
-                  Previewing as: {selectedPreviewRecipient.name || selectedPreviewRecipient.email}
-                </Chip>
-              )}
-              <Typography level="body-xs" sx={{ color: 'neutral.500', mb: 0.5 }}>
-                Subject:
+          <EmailRecipientPreview
+            jobId={jobId}
+            isDirty={hasUnsavedChanges}
+            isTestMode={formData.isTestMode}
+            currentUserId={currentUser?.id}
+            sampleRecipients={recipientPreviewData?.recipients}
+            selection={previewRecipient}
+            onSelectionChange={setPreviewRecipient}
+            onOpenFullscreen={() => setFullscreenPreviewOpen(true)}
+            title={
+              <Typography level="title-md" sx={{ flexShrink: 0, mr: 'auto' }}>
+                Email Preview
               </Typography>
-              <Typography level="body-md" fontWeight="md">
-                {formData.isTestMode ? '[TEST] ' : ''}
-                {renderedSubject || 'No subject'}
-              </Typography>
-            </Box>
-          )}
-
-          {/* HTML Preview - fills remaining height */}
-          <Box sx={{ flex: 1, p: 2, display: 'flex', flexDirection: 'column', minHeight: 300 }}>
-            {previewHtml ? (
-              <Sheet
-                variant="outlined"
-                sx={{
-                  borderRadius: 'md',
-                  overflow: 'hidden',
-                  bgcolor: 'white',
-                  flex: 1,
-                }}
-              >
-                <iframe
-                  srcDoc={previewHtml}
-                  // Opaque-origin, no scripts: rendered email HTML must not run with the
-                  // admin's app-origin session.
-                  sandbox=""
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    border: 'none',
-                  }}
-                  title="Email Preview"
-                />
-              </Sheet>
-            ) : (
-              <Box
-                sx={{
-                  display: 'flex',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  flex: 1,
-                  color: 'neutral.500',
-                }}
-              >
-                <Typography level="body-md">Select a template to see the preview</Typography>
-              </Box>
-            )}
-          </Box>
+            }
+          />
         </Box>
       </Box>
 
@@ -1366,71 +1204,19 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         width={1200}
         data-testid="email-job-fullscreen-preview-dialog"
       >
-        <Stack gap={2}>
-          <Select
-            size="sm"
-            placeholder={
-              recipientPreviewData
-                ? `Select recipient (${recipientPreviewData.eligibleCount} total)...`
-                : 'Loading recipients...'
-            }
-            disabled={!recipientPreviewData || recipientPreviewData.recipients.length === 0}
-            value={selectedPreviewRecipient?.email || ''}
-            onChange={(_, value) => {
-              const recipient = recipientPreviewData?.recipients.find(r => r.email === value);
-              setSelectedPreviewRecipient(recipient || null);
-            }}
-            sx={{ width: '100%', maxWidth: 420 }}
-            data-testid="email-job-preview-recipient-select"
-          >
-            {recipientPreviewData?.recipients.map(recipient => (
-              <Option key={recipient.email} value={recipient.email}>
-                {recipient.email}
-                {recipient.name ? ` - ${recipient.name}` : ''}
-              </Option>
-            ))}
-            {recipientPreviewData?.hasMore && (
-              <Option disabled value="__more__">
-                ... and {recipientPreviewData.eligibleCount - recipientPreviewData.recipients.length} more
-              </Option>
-            )}
-          </Select>
-          <Box>
-            {selectedPreviewRecipient && (
-              <Chip size="sm" variant="soft" color="primary" sx={{ mb: 1 }}>
-                Previewing as: {selectedPreviewRecipient.name || selectedPreviewRecipient.email}
-              </Chip>
-            )}
-            <Typography level="body-xs" sx={{ color: 'neutral.500', mb: 0.5 }}>
-              Subject:
-            </Typography>
-            <Typography level="body-lg" fontWeight="md">
-              {formData.isTestMode ? '[TEST] ' : ''}
-              {renderedSubject || 'No subject'}
-            </Typography>
-          </Box>
-          {previewHtml && (
-            // Leaves room for the title, select and subject under the dialog's max height, so only the email scrolls.
-            <Box
-              sx={{
-                height: 'calc(100vh - 340px)',
-                minHeight: 320,
-                bgcolor: 'white',
-                borderRadius: 'md',
-                overflow: 'hidden',
-              }}
-            >
-              <iframe
-                srcDoc={previewHtml}
-                // Opaque-origin, no scripts: rendered email HTML must not run with the
-                // admin's app-origin session.
-                sandbox=""
-                style={{ width: '100%', height: '100%', border: 'none' }}
-                title="Email Preview Fullscreen"
-              />
-            </Box>
-          )}
-        </Stack>
+        <Box sx={{ height: 'calc(100vh - 200px)', minHeight: 420, display: 'flex', flexDirection: 'column' }}>
+          <EmailRecipientPreview
+            jobId={jobId}
+            isDirty={hasUnsavedChanges}
+            isTestMode={formData.isTestMode}
+            currentUserId={currentUser?.id}
+            sampleRecipients={recipientPreviewData?.recipients}
+            selection={previewRecipient}
+            onSelectionChange={setPreviewRecipient}
+            frameTitle="Email Preview Fullscreen"
+            testIdPrefix="email-job-fullscreen-preview"
+          />
+        </Box>
       </AdminDialog>
     </Box>
   );
