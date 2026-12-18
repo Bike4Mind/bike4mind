@@ -18,7 +18,7 @@ import {
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { MAIL_BODY_KEY_PATTERN } from './mailer/mailBodyStore';
-import { MailHeadersSchema } from './mailer/mailHeaders';
+import { MailAddressFieldSchema, MailHeadersSchema } from './mailer/mailHeaders';
 
 // Self-host has no EventBridge. email.send goes straight to the mailer, which logs a failed
 // delivery itself; everything else is queued to SELF_HOST_EVENT_QUEUE for the background worker
@@ -30,9 +30,8 @@ async function publishSelfHost(eventName: string, detail: unknown, requiredAccep
 
   if (eventName === 'email.send') {
     const { default: mailer } = await import('./mailer/index');
-    const { to, subject, body, text, headers, attachments, category, mirror, logRecipient, ref } = detail as z.infer<
-      typeof EmailEvents.Send.schema
-    >;
+    const { to, subject, body, text, headers, from, replyTo, attachments, category, mirror, logRecipient, ref } =
+      detail as z.infer<typeof EmailEvents.Send.schema>;
     // queuedMailer sends self-host mail before it would offload, so a bodyRef never gets here.
     if (body === undefined) throw new Error('email.send needs an inline body on self-host: bodyRef is hosted-only');
     const result = await mailer.sendEmail(
@@ -42,6 +41,8 @@ async function publishSelfHost(eventName: string, detail: unknown, requiredAccep
         html: body,
         ...(text !== undefined && { text }),
         ...(headers && { headers }),
+        ...(from !== undefined && { from }),
+        ...(replyTo !== undefined && { replyTo }),
         attachments: attachments?.map(att => ({
           filename: att.filename,
           content: Buffer.from(att.content, 'base64'),
@@ -153,6 +154,9 @@ const EmailSendSchema = z
      */
     bodyRef: z.object({ key: z.string().regex(MAIL_BODY_KEY_PATTERN) }).optional(),
     headers: MailHeadersSchema.optional(),
+    /** Per-campaign sender; the mailer falls back to the global sender when From is off the sending domain. */
+    from: MailAddressFieldSchema.optional(),
+    replyTo: MailAddressFieldSchema.optional(),
     category: z.literal('otc').optional(),
     /** SendEmailOptions of the mailer (./mailer/index); both default to true there. */
     mirror: z.boolean().optional(),

@@ -14,3 +14,13 @@ export const MailHeadersSchema = z
   .strict();
 
 export type MailHeaders = z.infer<typeof MailHeadersSchema>;
+
+/**
+ * A From or Reply-To a queued mail may carry: one line, sender-sized. The mailer holds a From to the sending
+ * domain (./sender.ts enforceSendingDomain) and nodemailer parses both into addresses.
+ */
+export const MailAddressFieldSchema = z
+  .string()
+  .min(1)
+  .max(320)
+  .regex(/^[^\r\n]+$/);
