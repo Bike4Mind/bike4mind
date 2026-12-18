@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
@@ -235,6 +236,9 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  dictationRequestAccess: 'dictation:request-access',
+  dictationOpenSettings: 'dictation:open-settings',
+  dictationTranscribe: 'dictation:transcribe',
   bobAvailability: 'bob:availability',
   bobStart: 'bob:start',
   bobRead: 'bob:read',
@@ -944,6 +948,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  dictation: DictationApi;
   bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
