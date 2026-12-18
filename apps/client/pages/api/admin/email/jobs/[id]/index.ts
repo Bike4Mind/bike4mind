@@ -99,8 +99,10 @@ const handler = adminApi({
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
     }
 
-    // The worker reads `variables` at send time, so changing them on a scheduled job changes what was approved.
-    if (variables !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+    // The worker renders the subject and both variable sets at send time, so changing any of them on a
+    // scheduled job changes what was approved.
+    const changesContent = subject !== undefined || variables !== undefined || computedVariables !== undefined;
+    if (changesContent && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       assertMayChangeLiveCampaignContent(campaignSenderOf(req));
     }
 
@@ -116,7 +118,6 @@ const handler = adminApi({
       );
     }
 
-    const changesContent = subject !== undefined || variables !== undefined || computedVariables !== undefined;
     if (changesContent && CONTENT_LOCKED_STATUSES.has(existing.status)) {
       throw new BadRequestError('Cannot change the subject or variables while the campaign is being sent');
     }

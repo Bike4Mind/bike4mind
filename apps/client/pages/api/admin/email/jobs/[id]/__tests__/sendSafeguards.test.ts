@@ -366,6 +366,19 @@ describe('content lock on a scheduled campaign', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['subject', { subject: 'Changed subject' }],
+    ['computed variables', { computedVariables: [] }],
+  ])('refuses a key changing the %s of a scheduled campaign', async (_field, body) => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    await expect(call(jobHandler, body, 'PUT', asKey)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it('refuses a person with only email:manage changing the variables of a scheduled campaign', async () => {
     h.findById.mockResolvedValue(scheduledJob);
 
