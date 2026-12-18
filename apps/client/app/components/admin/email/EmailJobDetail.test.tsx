@@ -442,6 +442,23 @@ describe('EmailJobDetail', () => {
       expect(m.update.mock.calls[0][0]).toHaveProperty('subject', '');
     });
 
+    it('saves a queued job without the subject or variables the server locks mid-run', async () => {
+      m.job = { ...m.job, status: EmailJobStatus.QUEUED, subject: 'Old override' };
+      m.update.mockResolvedValue({});
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      expect(screen.getByTestId('email-job-subject-input')).toBeDisabled();
+      fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(m.update).toHaveBeenCalled());
+      const payload = m.update.mock.calls[0][0];
+      expect(payload).toMatchObject({ name: 'Renamed' });
+      expect(payload).not.toHaveProperty('subject');
+      expect(payload).not.toHaveProperty('variables');
+      expect(payload).not.toHaveProperty('computedVariables');
+    });
+
     it('shows a failed save as an action error', async () => {
       m.update.mockRejectedValueOnce(badRequest('Template not found'));
       renderDetail('job1');

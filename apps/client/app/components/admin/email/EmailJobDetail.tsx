@@ -328,8 +328,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           id: jobId,
           name: formData.name,
           templateId: formData.templateId,
-          subject: formData.subject,
-          ...jobVariablesToPayload(formData.jobVariables),
+          ...(contentLocked ? {} : { subject: formData.subject, ...jobVariablesToPayload(formData.jobVariables) }),
           recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
           testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
@@ -386,8 +385,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           id: jobId,
           name: formData.name,
           templateId: formData.templateId,
-          subject: formData.subject,
-          ...jobVariablesToPayload(formData.jobVariables),
+          ...(contentLocked ? {} : { subject: formData.subject, ...jobVariablesToPayload(formData.jobVariables) }),
           recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
           testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
@@ -506,6 +504,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     job?.status === EmailJobStatus.QUEUED ||
     job?.status === EmailJobStatus.PROCESSING;
   const canEditAudience = canEdit && !audienceLocked;
+  // Matches the server's subject/variables lock: the worker re-reads them per batch once a run is queued.
+  const contentLocked = job?.status === EmailJobStatus.QUEUED || job?.status === EmailJobStatus.PROCESSING;
+  const canEditContent = canEdit && !contentLocked;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const canSave =
     formData.name &&
@@ -763,7 +764,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="Leave blank to use template subject"
-                    disabled={!canEdit}
+                    disabled={!canEditContent}
                     slotProps={{ input: { 'data-testid': 'email-job-subject-input' } }}
                   />
                 </FormControl>
@@ -774,7 +775,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     setFormData({ ...formData, jobVariables });
                     setHasUnsavedChanges(true);
                   }}
-                  disabled={!canEdit}
+                  disabled={!canEditContent}
                 />
               </Stack>
             </EmailComposeStep>
