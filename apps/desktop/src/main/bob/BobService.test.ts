@@ -91,6 +91,17 @@ describe('BobService', () => {
     });
   });
 
+  it('links to the server signed in when the publish started, even if it changes mid-call', async () => {
+    const scope = { key: 'srv|u1' as string | null };
+    let finish: (copy: unknown) => void = () => {};
+    const publishReport = vi.fn(() => new Promise(resolve => (finish = resolve)));
+    const { service } = serviceWith({ publishReport }, scope);
+    const pending = service.publishReport(RUN_ID);
+    scope.key = null;
+    finish({ fullId: 'c1', fullPath: '/p/u/u1/r', fullVisibility: 'private' });
+    expect(await pending).toMatchObject({ ok: true, share: { url: 'https://app.example.com/p/u/u1/r' } });
+  });
+
   it('refuses a published path that leaves the server', async () => {
     const publishComparison = vi.fn().mockResolvedValue({ publicId: 'p1', path: '//evil.example/x' });
     const { service } = serviceWith({ publishComparison }, { key: 'srv|u1' });

@@ -76,6 +76,18 @@ export function bobReportFileName(url: string, createdAt: string): string {
   return ['bob-report', slug(site, 60) || 'site', slug(createdAt, 10)].filter(Boolean).join('-') + '.md';
 }
 
+/** The base is read when the call starts, so an account switch mid-call cannot pair one server's path with another's host. */
+function shareOf(
+  base: string,
+  path: string,
+  visibility: BobVisibility,
+  republished: boolean
+): BobResult<{ share: BobShare }> {
+  const url = bobWebLink(base, path);
+  if (!url) return { ok: false, kind: 'failed', error: 'Bob answered with a link this app does not open.' };
+  return { ok: true, share: { url, visibility, republished } };
+}
+
 /** What the `bob:*` IPC handlers answer. Every payload is parsed here; nothing here throws. */
 export class BobService {
   private availabilityCache: { scope: string; value: BobAvailability } | null = null;
@@ -188,10 +200,11 @@ export class BobService {
     const runId = bobRunIdSchema.safeParse(raw);
     if (!runId.success) return INVALID;
     const client = this.deps.client();
-    if (!client) return SIGNED_OUT;
+    const base = this.deps.webBase();
+    if (!client || !base) return SIGNED_OUT;
     try {
       const copy = await client.publishReport(runId.data);
-      return this.shareOf(copy.fullPath, copy.fullVisibility, copy.republished === true);
+      return shareOf(base, copy.fullPath, copy.fullVisibility, copy.republished === true);
     } catch (error) {
       return failureOf(error, 'Publishing the report');
     }
@@ -201,10 +214,11 @@ export class BobService {
     const comparisonId = bobComparisonIdSchema.safeParse(raw);
     if (!comparisonId.success) return INVALID;
     const client = this.deps.client();
-    if (!client) return SIGNED_OUT;
+    const base = this.deps.webBase();
+    if (!client || !base) return SIGNED_OUT;
     try {
       const copy = await client.publishComparison(comparisonId.data);
-      return this.shareOf(copy.path, 'private', false);
+      return shareOf(base, copy.path, 'private', false);
     } catch (error) {
       return failureOf(error, 'Publishing the comparison');
     }
@@ -233,14 +247,6 @@ export class BobService {
     } catch {
       return { ok: false, kind: 'failed', error: 'The report could not be saved.' };
     }
-  }
-
-  private shareOf(path: string, visibility: BobVisibility, republished: boolean): BobResult<{ share: BobShare }> {
-    const base = this.deps.webBase();
-    if (!base) return SIGNED_OUT;
-    const url = bobWebLink(base, path);
-    if (!url) return { ok: false, kind: 'failed', error: 'Bob answered with a link this app does not open.' };
-    return { ok: true, share: { url, visibility, republished } };
   }
 
   async watch(raw: unknown): Promise<BobResult<object>> {
