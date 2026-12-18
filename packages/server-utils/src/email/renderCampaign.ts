@@ -11,7 +11,7 @@ import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 /** Stands in for the per-attempt token when nothing is being sent; a real send always has its own. */
 export const PREVIEW_TRACKING_TOKEN = 'preview-token';
 
-type CampaignTemplate = Pick<IEmailTemplate, 'subject' | 'htmlContent' | 'textContent'>;
+type CampaignTemplate = Pick<IEmailTemplate, 'subject' | 'htmlContent' | 'textContent' | 'preheader'>;
 
 export interface CampaignRecipient {
   email: string;
@@ -78,9 +78,17 @@ export function personalizeCampaignContent(params: {
   const asIs = (value: string) => value;
 
   const subject = substitute(params.subjectOverride?.trim() ? params.subjectOverride : template.subject, asIs);
-  const html = substitute(template.htmlContent, escapeHtml);
+  const body = substitute(template.htmlContent, escapeHtml);
   // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
-  const text = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(html);
+  // Derived before the preheader goes in, so htmlToText cannot repeat it.
+  const bodyText = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(body);
+
+  if (!template.preheader?.trim()) return { subject, html: body, text: bodyText };
+
+  const preheaderDiv = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${substitute(template.preheader.trim(), escapeHtml)}</div>`;
+  const bodyTag = /<body[^>]*>/i;
+  const html = bodyTag.test(body) ? body.replace(bodyTag, tag => tag + preheaderDiv) : preheaderDiv + body;
+  const text = `${substitute(template.preheader.trim(), asIs)}\n\n${bodyText}`;
 
   return { subject, html, text };
 }

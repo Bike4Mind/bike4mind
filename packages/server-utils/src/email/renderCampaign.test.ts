@@ -116,6 +116,41 @@ describe('renderCampaignEmail', () => {
   });
 });
 
+describe('preheader', () => {
+  const hidden = (inner: string) =>
+    `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${inner}</div>`;
+  const withPreheader = (htmlContent: string, preheader: string, textContent?: string) => ({
+    ...template('s', htmlContent, textContent),
+    preheader,
+  });
+
+  it('goes in as the first element after <body> and the first line of the derived text, once', () => {
+    const out = render(withPreheader('<html><body class="x"><p>Body</p></body></html>', 'Teaser for {{userName}}'), {
+      userName: 'Ada',
+    });
+    expect(out.html).toContain(`<body class="x">${hidden('Teaser for Ada')}<p>Body</p>`);
+    expect(out.text).toBe('Teaser for Ada\n\nBody');
+  });
+
+  it('is prepended when the template has no body tag, and leads an explicit text part', () => {
+    const out = render(withPreheader('<p>Body</p>', 'Teaser', 'Plain body'), {});
+    expect(out.html.startsWith(`${hidden('Teaser')}<p>Body</p>`)).toBe(true);
+    expect(out.text).toBe('Teaser\n\nPlain body');
+  });
+
+  it('HTML-escapes substituted values in the HTML copy only', () => {
+    const out = render(withPreheader('<body></body>', 'Hi {{userName}}'), { userName: '<b>&$&' });
+    expect(out.html).toContain(hidden('Hi &lt;b&gt;&amp;$&amp;'));
+    expect(out.text.split('\n')[0]).toBe('Hi <b>&$&');
+  });
+
+  it.each(['', '   '])('adds nothing for an empty preheader %j', preheader => {
+    const out = render(withPreheader('<body><p>Body</p></body>', preheader), {});
+    expect(out.html).not.toContain('display:none;max-height:0');
+    expect(out.text).toBe('Body');
+  });
+});
+
 describe('personalizeCampaignContent', () => {
   it('uses the given unsubscribe URL and adds no tracking', () => {
     const out = personalizeCampaignContent({

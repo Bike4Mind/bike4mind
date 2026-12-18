@@ -37,6 +37,7 @@ const handler = adminApi({
     subject: existing.subject,
     htmlContent: existing.htmlContent,
     textContent: existing.textContent,
+    preheader: existing.preheader,
     fromName: existing.fromName,
     fromAddress: existing.fromAddress,
     replyTo: existing.replyTo,

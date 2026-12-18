@@ -123,3 +123,32 @@ describe('template sender fields', () => {
     );
   });
 });
+
+describe('template preheader', () => {
+  it('persists a trimmed preheader on create', async () => {
+    const res = await call(indexHandler, 'POST', { ...newTemplate, preheader: '  Short teaser  ' });
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ preheader: 'Short teaser' }));
+  });
+
+  it('saves a preheader on update and clears it with an empty string', async () => {
+    await call(idHandler, 'PUT', { preheader: 'Short teaser' });
+    expect(h.update).toHaveBeenLastCalledWith(expect.objectContaining({ preheader: 'Short teaser' }));
+    await call(idHandler, 'PUT', { preheader: '' });
+    expect(h.update).toHaveBeenLastCalledWith(expect.objectContaining({ preheader: '' }));
+  });
+
+  it('leaves the preheader alone when an update omits it', async () => {
+    await call(idHandler, 'PUT', { name: 'Renamed' });
+    expect(h.update).toHaveBeenCalledOnce();
+    expect(h.update.mock.calls[0][0]).not.toHaveProperty('preheader');
+  });
+
+  it('refuses a preheader over 255 characters on create and update', async () => {
+    const long = 'x'.repeat(256);
+    await expect(call(indexHandler, 'POST', { ...newTemplate, preheader: long })).rejects.toThrow(/preheader/);
+    await expect(call(idHandler, 'PUT', { preheader: long })).rejects.toThrow();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+});

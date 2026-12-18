@@ -48,6 +48,7 @@ interface CreateTemplateData {
   subject: string;
   htmlContent: string;
   textContent?: string;
+  preheader?: string;
   category: EmailCategory;
   /** Sender overrides; blank falls back to the global sender. */
   fromName?: string;

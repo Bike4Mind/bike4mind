@@ -188,6 +188,7 @@ describe('emailBatch delivery through the event bus', () => {
     const template = {
       id: 'template-1',
       subject: 'Hi {{userFirstName}}, {{promo.code}}',
+      preheader: 'Teaser {{promo.code}}',
       htmlContent:
         '<html><body><p>Hello {{userName}} ({{(x)}})</p><a href="https://example.com/a">a</a>' +
         '<a href="{{unsubscribeUrl}}">Unsubscribe</a> <a href="{{preferencesUrl}}">Preferences</a></body></html>',
@@ -218,6 +219,7 @@ describe('emailBatch delivery through the event bus', () => {
     const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
 
     expect(sent.subject).toBe('Hi Ada, SAVE$&10');
+    expect(sent.text.startsWith('Teaser SAVE$&10\n\n')).toBe(true);
     expect(sent.subject).toBe(swap(preview.subject));
     expect(sent.body).toBe(swap(preview.html));
     expect(sent.text).toBe(swap(preview.text));
