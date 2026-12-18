@@ -60,6 +60,16 @@ vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({
   default: { sendEmail: sendMocks.smtpSendEmail },
 }));
 
+// The global sender is an admin setting; the template's own fields are checked by the real resolveCampaignSender.
+vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>()),
+  resolveMailSender: vi.fn().mockResolvedValue({ from: 'Example <noreply@example.com>', source: 'setting' }),
+}));
+
+// The run summary has its own tests; here it only has to be the one Slack post a run makes.
+const mockPostSummary = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -193,9 +203,18 @@ describe('emailBatch delivery through the event bus', () => {
         subject: 'Hi Ada Lovelace',
         body: expect.stringContaining('Hello Ada Lovelace'),
         ref: { kind: 'emailAttempt', attemptId: 'attempt-1' },
+        mirror: false,
       })
     );
+    expect(mockPostSummary).toHaveBeenCalledTimes(1);
     expect(sendMocks.publish.mock.calls[0][0].body).toContain('/api/email/track/open/tok-1');
+    expect(sendMocks.publish.mock.calls[0][0].text).toBe('Hello Ada Lovelace');
+    expect(sendMocks.publish.mock.calls[0][0].headers).toEqual({
+      'List-Unsubscribe': '<https://app.example.com/api/email/one-click-unsubscribe?token=tok-1>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    });
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('replyTo');
     expect(sendMocks.smtpSendEmail).not.toHaveBeenCalled();
     expect(sendMocks.claimForSend).toHaveBeenCalledExactlyOnceWith(
       'attempt-1',
@@ -213,6 +232,38 @@ describe('emailBatch delivery through the event bus', () => {
       undefined,
       expect.objectContaining({ sentCount: 1, failedCount: 0, overallStatus: EmailJobOverallStatus.COMPLETE })
     );
+  });
+
+  it("sends from the template's sender fields", async () => {
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromName: 'Product team',
+      fromAddress: 'news@example.com',
+      replyTo: 'hello@example.com',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '"Product team" <news@example.com>', replyTo: 'hello@example.com' })
+    );
+  });
+
+  it('falls back to the global sender when the template address is off the sending domain', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@attacker.test',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
   });
 
   it('records a self-host send as sent, since that result is the delivery itself', async () => {
@@ -389,5 +440,34 @@ describe('renderTemplate variable substitution', () => {
     const { html } = renderTemplate(template('hi', '<a href="{{unsubscribeUrl}}">Unsubscribe</a>'), {}, 'tok-123');
     expect(html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-123"');
     expect(html).not.toContain('unsubscribe?token=');
+  });
+
+  it('substitutes variables and the unsubscribe URL into the template text, unescaped', () => {
+    const { text } = renderTemplate(
+      {
+        subject: 'hi',
+        htmlContent: '<p>ignored</p>',
+        textContent: 'Hi {{userName}}, leave: {{unsubscribeUrl}}',
+      } as never,
+      { userName: 'A & B' },
+      'tok-9'
+    );
+    expect(text).toBe('Hi A & B, leave: https://app.example.com/email/unsubscribe#token=tok-9');
+  });
+
+  it('derives the text from the HTML when the template has none, with real link targets and no pixel', () => {
+    const { text } = renderTemplate(
+      template(
+        'hi',
+        '<p>Hi {{userName}}, see <a href="https://example.com/news">news</a>.</p>' +
+          '<p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>'
+      ),
+      { userName: 'A & B' },
+      'tok-9'
+    );
+    expect(text).toBe(
+      'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
+    );
+    expect(text).not.toContain('/api/email/track/');
   });
 });

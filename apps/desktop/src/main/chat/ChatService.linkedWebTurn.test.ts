@@ -6,7 +6,8 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatSession, ChatStreamEvent } from '@shared/chat';
 import { LINKED_RUNNING_LEASE_MS } from '@shared/webLinkedChat';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PERSONAL_PAYER, setBillingPayerSource } from '../account/billingPayer';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
@@ -162,6 +163,22 @@ describe('ChatService linked web turns', () => {
     ]);
     expect(stored?.messages.at(-1)?.model).toBe('claude-sonnet');
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
+  });
+
+  describe('who pays for the turn', () => {
+    afterEach(() => setBillingPayerSource(() => PERSONAL_PAYER));
+
+    it('sends an explicit null for Personal, since an omitted organization bills the home org', async () => {
+      setBillingPayerSource(() => PERSONAL_PAYER);
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', null);
+    });
+
+    it('sends the selected organization when one pays', async () => {
+      setBillingPayerSource(() => ({ organization_id: 'org-1' }));
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', 'org-1');
+    });
   });
 
   it.each(['once', 'deny', 'auto'] as const)(

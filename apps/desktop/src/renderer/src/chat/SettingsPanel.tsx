@@ -28,6 +28,11 @@ import type { ClaudeImportKind, ClaudeImportState } from '@shared/claudeImport';
 import { ClaudeImportSettings, claudeImportSummary, useClaudeImport } from './ClaudeImportSettings';
 import type { LocalContextFit, LocalContextSetting } from '@shared/localContextSetting';
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
+import {
+  LocalImageEndpointSettings,
+  localImageEndpointSummary,
+  useLocalImageEndpoint,
+} from './LocalImageEndpointSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import type { ModelServerView } from '@shared/modelServers';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
@@ -81,6 +86,7 @@ import { notifyScopeSummary, useNotifyScope } from './notifyScopeSetting';
 import { spawnLocationSummary, useSpawnLocation } from './spawnLocationSetting';
 import { SPAWN_LOCATIONS, SPAWN_LOCATION_TEXT, type SpawnLocation } from '@shared/spawnLocation';
 import { useOrchestratorSound } from './orchestrator/chime';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestrator/orchestratorPrefs';
 import { SoundMixControl } from './orchestrator/SoundMixControl';
 import { columnStackSx, contentColumnSx, thinScrollbarSx } from './layout';
 import { useCostDisplayPreference } from './costDisplay';
@@ -566,6 +572,22 @@ function localContextEntry(
   };
 }
 
+function localImageEndpointEntry(
+  endpoint: string | null | undefined,
+  onSave: (endpoint: string) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'local-image-endpoint',
+    icon: <SlidersIcon />,
+    label: 'Local image server',
+    summary: localImageEndpointSummary(endpoint),
+    description:
+      'An SD.Next or other AUTOMATIC1111-compatible server Direct uses for key frames when images run locally. Leave it empty to render key frames with HyperFrames instead.',
+    control: <LocalImageEndpointSettings endpoint={endpoint} onSave={onSave} error={error} />,
+  };
+}
+
 function curatedListEntry(
   settings: CuratedListSettingsState | null,
   onEnabled: (enabled: boolean) => void,
@@ -902,6 +924,7 @@ function useSettingsEntries(
   const sortByAttention = usePrAttentionSort(state => state.sortByAttention);
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
+  const [showBudgetPrompt, setShowBudgetPrompt] = useState(() => !readSkipBudgetPrompt());
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
   const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
@@ -910,6 +933,7 @@ function useSettingsEntries(
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
   const hosts = useHostEntries();
@@ -930,6 +954,26 @@ function useSettingsEntries(
     prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
+    {
+      id: 'orchestration-budget-prompt',
+      icon: <AgentsIcon />,
+      label: 'Ask for a credit budget',
+      summary: showBudgetPrompt ? 'Ask when Orchestrate is turned on' : 'Start without a budget',
+      description: 'Show the credit budget dialog when turning on Orchestrate.',
+      control: (
+        <Switch
+          size="sm"
+          checked={showBudgetPrompt}
+          onChange={event => {
+            setShowBudgetPrompt(event.target.checked);
+            writeSkipBudgetPrompt(!event.target.checked);
+          }}
+          slotProps={{
+            input: { 'aria-label': 'Ask for a credit budget', 'data-testid': 'settings-orchestration-budget-switch' },
+          }}
+        />
+      ),
+    },
     {
       id: 'orchestration-policy',
       icon: null,
@@ -954,6 +998,7 @@ function useSettingsEntries(
     },
     replyStatsEntry(replyStatsPrefs),
     localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,
       enabled => void curatedList.setEnabled(enabled),

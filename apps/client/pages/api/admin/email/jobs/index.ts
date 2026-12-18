@@ -1,26 +1,21 @@
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { z } from 'zod';
 import { assertParseableDate } from '@server/utils/dateParam';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-
-const RecipientFilterSchema = z
-  .object({
-    all: z.boolean().optional(),
-    allUsers: z.boolean().optional(),
-    allSubscribers: z.boolean().optional(),
-    userIds: z.array(z.string()).optional(),
-    subscriberIds: z.array(z.string()).optional(),
-    specificEmails: z.array(z.email()).optional(),
-    tags: z.array(z.string()).optional(),
-  })
-  .optional();
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const {
@@ -51,13 +46,12 @@ const handler = adminApi({
       endDate: endDate ? new Date(endDate) : undefined,
     });
 
-    return res.json(result);
+    return res.json({ ...result, data: result.data.map(job => jobResponseFor(req, job)) });
   })
   .post(async (req, res) => {
     const { name, templateId, subject, variables = {}, isTestMode, testEmailAddresses } = req.body;
 
-    // Validate recipientFilter with Zod schema
-    const recipientFilterResult = RecipientFilterSchema.safeParse(req.body.recipientFilter);
+    const recipientFilterResult = EmailRecipientFilterSchema.optional().safeParse(req.body.recipientFilter);
     if (!recipientFilterResult.success) {
       throw new BadRequestError(`Invalid recipientFilter: ${recipientFilterResult.error.message}`);
     }
@@ -101,7 +95,7 @@ const handler = adminApi({
       details: { templateId, isTestMode: Boolean(job.isTestMode) },
     });
 
-    return res.status(201).json(job);
+    return res.status(201).json(jobResponseFor(req, job));
   });
 
 export const config = {

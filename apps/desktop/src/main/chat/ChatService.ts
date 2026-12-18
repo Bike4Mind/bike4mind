@@ -268,6 +268,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { loadProjectKit } from './productions/projectKit';
 import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
@@ -831,7 +832,7 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -2914,7 +2915,8 @@ export class ChatService {
     if (serverRun && policy.budgetCredits === undefined) {
       return {
         ok: false,
-        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
       };
     }
     if (serverRun) {
@@ -4532,7 +4534,8 @@ export class ChatService {
           session_id: sourceId,
           message: prompt,
           model: session.model,
-          ...(organizationId ? { organization_id: organizationId } : {}),
+          // Always sent: an omitted organization_id makes /api/v1/turns bill the caller's home org.
+          organization_id: organizationId,
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
@@ -6020,12 +6023,18 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const directVoice =
+        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+          ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
+          : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
               compositionId: productionId,
               client: new ProductionsClient(api),
-              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+              ...(localSteps.length > 0
+                ? { local: localProductionContext(api, directModes, undefined, directVoice) }
+                : {}),
             }
           : undefined;
       if (productionId && !production) {
@@ -6034,9 +6043,12 @@ export class ChatService {
         );
       }
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const directorBriefing = production
-        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
-        : undefined;
+      const [directorBriefing, projectKit] = production
+        ? await Promise.all([
+            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line)),
+          ])
+        : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6360,7 +6372,8 @@ export class ChatService {
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
           localSteps,
-          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
+          projectKit
         );
       wire.unshift(
         deferred
@@ -6369,7 +6382,8 @@ export class ChatService {
               production ? production.compositionId : undefined,
               directorBriefing,
               localSteps,
-              production ? getLinkedFolder(production.compositionId) : null
+              production ? getLinkedFolder(production.compositionId) : null,
+              projectKit
             )
           : systemMessage()
       );

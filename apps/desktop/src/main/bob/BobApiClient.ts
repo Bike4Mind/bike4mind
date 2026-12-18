@@ -7,11 +7,18 @@ import {
   type AuthenticatedApiClient,
 } from '@bike4mind/client-auth';
 import {
+  bobFullRunSchema,
   bobQuotaSchema,
+  bobRecheckLimitSchema,
+  bobRecheckSchema,
   bobRunSchema,
   type BobFailure,
   type BobFailureKind,
+  type BobFullRun,
   type BobQuota,
+  type BobRecheck,
+  type BobRecheckLimit,
+  type BobRecheckRequest,
   type BobRun,
   type BobScreenshot,
   type BobScreenshotView,
@@ -31,7 +38,8 @@ const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 
 const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
-const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000 };
+// A re-check answers on the request thread within about 20 s; a gateway gives up near 30 s.
+const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000, recheck: 35_000 };
 
 /** A Bob call that did not succeed, already worded for the renderer. */
 export class BobApiError extends Error {
@@ -39,7 +47,8 @@ export class BobApiError extends Error {
     readonly kind: BobFailureKind,
     message: string,
     readonly status?: number,
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: number,
+    readonly limit?: BobRecheckLimit
   ) {
     super(message);
     this.name = 'BobApiError';
@@ -51,6 +60,7 @@ export class BobApiError extends Error {
       kind: this.kind,
       error: this.message,
       ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
+      ...(this.limit !== undefined ? { limit: this.limit } : {}),
     };
   }
 }
@@ -138,6 +148,55 @@ export class BobApiClient {
     return { bytes: new Uint8Array(response.data), mimeType: known };
   }
 
+  /** GET bob-run?id= without a view: the full run the report view draws. */
+  async getFullRun(runId: string): Promise<BobFullRun> {
+    const response = await this.call('Reading the report', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params: { id: runId }, timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ run: bobFullRunSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the report in a shape this app does not read.');
+    }
+    return parsed.data.run;
+  }
+
+  /** GET bob-recheck?runId=: the run's re-checks, oldest first. */
+  async getRechecks(runId: string): Promise<BobRecheck[]> {
+    const response = await this.call('Reading the re-checks', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-recheck`, { params: { runId }, timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ rechecks: z.array(bobRecheckSchema) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the re-checks in a shape this app does not read.');
+    }
+    return parsed.data.rechecks;
+  }
+
+  /**
+   * POST bob-recheck: re-check one check. A 409 (not re-checkable, still reading, crawl-delay) or a 429 (a
+   * rate limit or the run's busy lease) is Bob refusing in its own words, kept with its limit and wait.
+   */
+  async recheck(request: BobRecheckRequest): Promise<BobRecheck> {
+    const body =
+      request.batchId === undefined
+        ? { runId: request.runId, checkId: request.checkId }
+        : { runId: request.runId, checkId: request.checkId, batchId: request.batchId };
+    let response: unknown;
+    try {
+      response = await this.api.post<unknown>(`${BOB_ROUTE}/bob-recheck`, body, { timeout: TIMEOUT_MS.recheck });
+    } catch (error) {
+      throw toRecheckError(error);
+    }
+    throwBobRefusal(response);
+    const parsed = z.object({ recheck: bobRecheckSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the re-check in a shape this app does not read.');
+    }
+    return parsed.data.recheck;
+  }
+
   private async call<T>(action: string, send: () => Promise<T>): Promise<T> {
     try {
       return await send();
@@ -184,6 +243,21 @@ function retryAfterHeaderMs(value: unknown): number | undefined {
   if (typeof value !== 'string' || value.trim() === '') return undefined;
   const seconds = Number(value);
   return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : undefined;
+}
+
+function toRecheckError(error: unknown): BobApiError {
+  const failure = toBobError(error, 'Re-checking');
+  if (failure.kind !== 'failed' || (failure.status !== 409 && failure.status !== 429)) return failure;
+  const limit = isAxiosError(error)
+    ? bobRecheckLimitSchema.safeParse((error.response?.data as { limit?: unknown } | undefined)?.limit)
+    : undefined;
+  return new BobApiError(
+    'refused',
+    failure.message,
+    failure.status,
+    failure.retryAfterMs,
+    limit?.success ? limit.data : undefined
+  );
 }
 
 /** Turn any failure into a BobApiError, never passing an axios error (or its request config) on. */

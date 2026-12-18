@@ -1,7 +1,7 @@
 import { emailJobRepository, emailTemplateRepository, userRepository, subscriberRepository } from '@bike4mind/database';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
 
 /**
  * GET /api/admin/email/jobs/:id/preview-for-user?userId=xxx&type=user|subscriber
@@ -10,7 +10,7 @@ import { ApiKeyScope } from '@bike4mind/common';
  * Used for preview dropdown in campaign editor.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { id, userId, type = 'user' } = req.query as { id: string; userId?: string; type?: 'user' | 'subscriber' };

@@ -1459,7 +1459,7 @@
   },
   "apps/client/pages/api/admin/email/jobs/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 1
+      "count": 2
     }
   },
   "apps/client/pages/api/admin/email/templates/[id].ts": {
@@ -3433,11 +3433,6 @@
   },
   "apps/workers/src/organizations/retentionCleanup.ts": {
     "b4m/require-update-validators": { "count": 7 }
-  },
-  "apps/workers/src/queueHandlers/emailJobOrchestrator.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
   },
   "apps/workers/src/queueHandlers/notebookCuration.test.ts": {
     "@typescript-eslint/no-explicit-any": {

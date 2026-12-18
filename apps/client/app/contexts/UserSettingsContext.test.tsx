@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { stepTextSize, type TextSize } from '@bike4mind/common';
 import { UserSettingsProvider, useUserSettings } from './UserSettingsContext';
 
 type MockUser = { id: string; preferences: Record<string, unknown> } & Record<string, unknown>;
@@ -816,5 +817,212 @@ describe('UserSettingsContext - model access revision wiring', () => {
       )
     );
     unmount();
+  });
+});
+
+describe('UserSettingsContext - quick writes of one key: last write wins', () => {
+  type Settings = ReturnType<typeof useUserSettings>;
+  type HeldWrite = { textSize: unknown; resolve: () => void; reject: (error: unknown) => void };
+
+  let writes: HeldWrite[];
+  let seen: TextSize[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetStores();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 150 } } });
+    writes = [];
+    seen = [];
+    // Every save stays in flight until the test settles it, like PUTs still on the wire.
+    vi.mocked(updateUserToServer).mockImplementation(
+      (_userId, body) =>
+        new Promise((resolve, reject) => {
+          writes.push({ textSize: body.preferences?.textSize, resolve: () => resolve({}), reject });
+        })
+    );
+  });
+
+  function renderSettings() {
+    return renderHook(
+      () => {
+        const value = useUserSettings();
+        seen.push(value.settings.textSize);
+        return value;
+      },
+      { wrapper: makeWrapper() }
+    ).result;
+  }
+
+  // What TextSizeStepper does on a click: step from the size on screen and save it.
+  function click(result: { current: Settings }, direction: 'smaller' | 'larger') {
+    act(() => {
+      const target = stepTextSize(result.current.settings.textSize, direction);
+      if (target !== null) void result.current.updatePreferences({ textSize: target });
+    });
+  }
+
+  // A `users` socket push: the server's preferences as of the write it reports.
+  function serverEcho(preferences: Record<string, unknown>) {
+    act(() => {
+      useUser.setState({ currentUser: { ...storedUser(), preferences: { experimentalFeatures: {}, ...preferences } } });
+    });
+  }
+
+  async function settle(index: number, error?: unknown) {
+    await act(async () => {
+      if (error) writes[index].reject(error);
+      else writes[index].resolve();
+    });
+  }
+
+  it('lands four quick Smaller clicks from 150 on 90 when the echo of 125 arrives mid-burst', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    click(result, 'smaller');
+    expect(writes.map(write => write.textSize)).toEqual([125, 110, 100]);
+    const afterThirdClick = seen.length;
+
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    expect(result.current.settings.textSize).toBe(100);
+
+    click(result, 'smaller');
+    serverEcho({ textSize: 110 });
+    await settle(1);
+    serverEcho({ textSize: 100 });
+    await settle(2);
+    await settle(3);
+    serverEcho({ textSize: 90 });
+
+    expect(writes.map(write => write.textSize)).toEqual([125, 110, 100, 90]);
+    expect(seen.slice(afterThirdClick)).not.toContain(125);
+    expect(result.current.settings.textSize).toBe(90);
+    expect(storedPrefs().textSize).toBe(90);
+  });
+
+  it('lands four quick Larger clicks from 90 on 150 when the echo of 100 arrives mid-burst', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 90 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    click(result, 'larger');
+    click(result, 'larger');
+    const afterThirdClick = seen.length;
+    await settle(0);
+    serverEcho({ textSize: 100 });
+    expect(result.current.settings.textSize).toBe(125);
+
+    click(result, 'larger');
+    for (const index of [1, 2, 3]) await settle(index);
+    serverEcho({ textSize: 150 });
+
+    expect(writes.map(write => write.textSize)).toEqual([100, 110, 125, 150]);
+    expect(seen.slice(afterThirdClick)).not.toContain(100);
+    expect(result.current.settings.textSize).toBe(150);
+  });
+
+  // The final echo can be slow or missing (a silent socket). The store seeds identify and the
+  // next write, so the saved size must be in it, not the older echo's.
+  it('puts the saved size back in the store when the last echo seen is an older one', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    await settle(1);
+
+    expect(storedPrefs().textSize).toBe(110);
+    expect(result.current.settings.textSize).toBe(110);
+    act(() => {
+      void result.current.updatePreferences({ showDebug: true });
+    });
+    expect(writes[2].textSize).toBe(110);
+  });
+
+  it('carries the pending size in a write of another key made while an older echo holds the store', () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    serverEcho({ textSize: 125 });
+    act(() => {
+      void result.current.updatePreferences({ showDebug: true });
+    });
+
+    expect(writes[2].textSize).toBe(110);
+  });
+
+  it('returns to the server value when the latest write fails', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    await settle(1);
+    serverEcho({ textSize: 110 });
+    expect(result.current.settings.textSize).toBe(100);
+
+    await settle(2, axiosError(500));
+
+    expect(result.current.settings.textSize).toBe(110);
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the later pick when an earlier write fails while it is still pending', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    await settle(1, axiosError(500));
+
+    expect(result.current.settings.textSize).toBe(100);
+
+    await settle(2);
+    serverEcho({ textSize: 100 });
+    expect(result.current.settings.textSize).toBe(100);
+    expect(storedPrefs().textSize).toBe(100);
+  });
+
+  it('still applies a server push for a key with no pending write', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    // Another tab turns debug on; its push still carries the size from before this tab's click.
+    serverEcho({ textSize: 150, showDebug: true });
+
+    expect(result.current.settings.showDebug).toBe(true);
+    expect(result.current.settings.textSize).toBe(125);
+
+    await settle(0);
+    serverEcho({ textSize: 110, showDebug: true });
+    expect(result.current.settings.textSize).toBe(110);
+  });
+
+  // Why a pending key is released on settle of its latest write and not on an echo that matches
+  // it: a size picked twice in one burst matches the FIRST write's echo, and the echo after it
+  // is older than the pick on screen.
+  it('holds a size picked twice in one burst until its latest write settles', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'larger');
+    click(result, 'smaller');
+    expect(writes.map(write => write.textSize)).toEqual([125, 150, 125]);
+
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    await settle(1);
+    serverEcho({ textSize: 150 });
+
+    expect(result.current.settings.textSize).toBe(125);
   });
 });

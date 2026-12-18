@@ -567,6 +567,13 @@ const HAND_WRITTEN_ADMIN_ONLY_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     endpoints: [],
   },
   {
+    value: ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
+    label: 'Email Campaigns: Write',
+    description:
+      "Can draft, preview and test Email Marketing campaigns and send them to internal staff only. Acts with the key user's Manage email campaigns admin permission, which the user must hold",
+    endpoints: [],
+  },
+  {
     value: ApiKeyScope.RELEASE_NOTES_WRITE,
     label: 'Release Notes: Write',
     description:

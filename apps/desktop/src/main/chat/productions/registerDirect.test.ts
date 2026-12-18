@@ -70,6 +70,24 @@ describe('Direct main half', () => {
     });
   });
 
+  it('names the local key-frame backend, and none when its lookup fails', async () => {
+    const base = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(),
+      ...extras(),
+    };
+    const named = await createDirect({ ...base, localImageBackend: async () => 'your local image server' }).state({
+      id: ID,
+    });
+    expect(named.ok && named.value.localImageBackend).toBe('your local image server');
+    const failed = await createDirect({
+      ...base,
+      localImageBackend: async () => Promise.reject(new Error('probe')),
+    }).state({ id: ID });
+    expect(failed.ok && failed.value.localImageBackend).toBeNull();
+  });
+
   it('saves changed steps before the run and names a picked product photo', async () => {
     const deps = {
       getProduction: async () => composition,
@@ -155,6 +173,22 @@ describe('Direct main half', () => {
     expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
     await direct.start({ id: ID, brief: 'x', modes: { images: 'local', clips: 'local' } });
     expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' });
+  });
+
+  it('saves the chosen voice on start and returns it in the state', async () => {
+    const saveVoice = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readVoice: async () => 'bf_emma',
+      saveVoice,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ voice: 'bf_emma' });
+    await direct.start({ id: ID, brief: 'x', voice: 'am_adam' });
+    expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
   });
 
   it('saves every step on the cloud and warns when the local check fails', async () => {

@@ -18,6 +18,7 @@ overrides:
   postcss@>=8.0.0 <9.0.0: ^8.5.23
   '@babel/core@<7.29.6': ^7.29.6
   ip-address@<10.7.4: ^10.7.4
+  lib0: 0.2.120
   hono@<4.13.16: ^4.13.16
   '@smithy/middleware-compression': ^4.6.2
   '@humanfs/node': ^0.16.8
@@ -10368,8 +10369,8 @@ packages:
       typescript:
         optional: true
 
-  lib0@0.2.119:
-    resolution: {integrity: sha512-vh+TiejVy8Xm+hCdnRfn9BthGNvNUZdEXltNjVZL3TzRIKP3s1lnQh8pWd/Q0wCgY0FPAGVVjFF4ZiHUV3LFgA==}
+  lib0@0.2.120:
+    resolution: {integrity: sha512-/a2eRImR8sZbmMVKe2we1/KukDQkuPyPf8yol6epvCu2PH6hurjcRI3mdGFFAi0uGoRJGyns99JquZgxwW1tQg==}
     engines: {node: '>=16'}
     hasBin: true
 
@@ -22585,7 +22586,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  lib0@0.2.119:
+  lib0@0.2.120:
     dependencies:
       isomorphic.js: 0.2.5
 
@@ -26963,7 +26964,7 @@ snapshots:
 
   yjs@13.6.27:
     dependencies:
-      lib0: 0.2.119
+      lib0: 0.2.120
 
   ylru@1.4.0: {}
 

@@ -10,6 +10,7 @@ export const CRON_HEARTBEAT_JOBS = {
   questTimeoutSweep: { intervalSec: 300 },
   voiceHoldSweep: { intervalSec: 300 },
   creditHoldSweep: { intervalSec: 900 },
+  exploreScores: { intervalSec: 900 },
 } as const;
 
 export type CronHeartbeatName = keyof typeof CRON_HEARTBEAT_JOBS;

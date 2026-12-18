@@ -1,9 +1,21 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertMayChangeLiveCampaignContent,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 
 // Reaches `BaseRepository.update` -> `$set`, so these cast before validators run. `isTestMode`
 // and the `recipientFilter` booleans are Boolean-typed (throw `CastError kind='Boolean'` on 2,
@@ -11,28 +23,27 @@ import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-uti
 // an object element). `variables` is a `Map<String>`: a non-object there raises a TypeError
 // rather than a CastError, so it answers 500 both before and after the narrowing -- validating
 // it here is an improvement, not a regression fix, and is included because it is the same body.
-const recipientFilterSchema = z.object({
-  all: z.boolean().optional(),
-  allUsers: z.boolean().optional(),
-  allSubscribers: z.boolean().optional(),
-  userIds: z.array(z.string()).optional(),
-  subscriberIds: z.array(z.string()).optional(),
-  specificEmails: z.array(z.string()).optional(),
-  tags: z.array(z.string()).optional(),
-});
-
+// The recipient filter is the shared EmailRecipientFilterSchema, which also checks the addresses.
 const updateBodySchema = z.object({
   name: z.string().optional(),
   subject: z.string().optional(),
   variables: z.record(z.string(), z.string()).optional(),
-  recipientFilter: recipientFilterSchema.optional(),
+  recipientFilter: EmailRecipientFilterSchema.optional(),
   isTestMode: z.boolean().optional(),
   testEmailAddresses: z.array(z.string()).optional(),
 });
 
+// From schedule until the orchestrator has read the job, the audience and test mode are the ones the
+// send checks confirmed (campaignSendSafeguards), so they cannot change underneath them.
+const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
+  EmailJobStatus.SCHEDULED,
+  EmailJobStatus.QUEUED,
+  EmailJobStatus.PROCESSING,
+]);
+
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -42,7 +53,7 @@ const handler = adminApi({
       throw new NotFoundError('Job not found');
     }
 
-    return res.json(job);
+    return res.json(jobResponseFor(req, job));
   })
   .put(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -63,6 +74,21 @@ const handler = adminApi({
     }
     const { name, subject, variables, recipientFilter, isTestMode, testEmailAddresses } = parsedBody.data;
 
+    // The worker reads `variables` at send time, so changing them on a scheduled job changes what was approved.
+    if (variables !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      assertMayChangeLiveCampaignContent(campaignSenderOf(req));
+    }
+
+    const changesSendTarget =
+      recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
+    if (changesSendTarget && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      throw new BadRequestError(
+        existing.status === EmailJobStatus.SCHEDULED
+          ? 'Cancel the schedule to change the audience or test mode of a scheduled campaign'
+          : 'Cannot change the audience or test mode while the campaign is being queued'
+      );
+    }
+
     const updated = await emailJobRepository.update({
       id,
       ...(name !== undefined && { name }),
@@ -82,7 +108,7 @@ const handler = adminApi({
       },
     });
 
-    return res.json(updated);
+    return res.json(updated && jobResponseFor(req, updated));
   });
 
 export const config = {

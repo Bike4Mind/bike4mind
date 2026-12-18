@@ -639,6 +639,24 @@ describe('find', () => {
       expect(toolRow().open).toBe(false);
     });
 
+    it("counts a synced web reply's text as drawn, without the citation markers it hides", () => {
+      const prompt = 'Reply with exactly this sentence and nothing else: see item [2] here';
+      render(true, [
+        { id: 'bw-q1-p', role: 'user', content: prompt, createdAt: at },
+        {
+          id: 'bw-q1-r',
+          role: 'assistant',
+          content: 'see item [2] here',
+          createdAt: at,
+          rounds: [{ text: 'see item [2] here', toolCallIds: [] }],
+        },
+      ]);
+      expect(one('chat-message-round')?.textContent).toContain('see item here');
+      chord('f');
+      type('item [2]');
+      expect(one('chat-find-count')?.textContent).toBe('1 of 1');
+    });
+
     it('opens a drawn fence source for its match once per move, and leaves a refold alone', async () => {
       drawMermaid.mockResolvedValueOnce({ ok: true, svg: '<svg />' });
       const at = '2026-11-25T00:00:00.000Z';

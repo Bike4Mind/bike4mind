@@ -77,6 +77,28 @@ it('passes List-Unsubscribe headers to the transport', async () => {
   );
 });
 
+it('passes a campaign From, Reply-To and text part to the transport', async () => {
+  await deliver({
+    to: 'test@example.org',
+    subject: 'Test',
+    body: 'Body',
+    text: 'Body text',
+    from: '"News" <news@example.org>',
+    replyTo: 'hello@example.org',
+  });
+  expect(mocks.send).toHaveBeenCalledWith(
+    'test@example.org',
+    {
+      subject: 'Test',
+      html: 'Body',
+      text: 'Body text',
+      from: '"News" <news@example.org>',
+      replyTo: 'hello@example.org',
+    },
+    { category: undefined }
+  );
+});
+
 it('decodes base64 attachments back into buffers', async () => {
   await send(undefined, [
     { filename: 'a.txt', content: Buffer.from('hello').toString('base64'), contentType: 'text/plain' },

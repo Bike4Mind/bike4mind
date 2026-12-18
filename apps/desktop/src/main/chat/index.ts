@@ -7,14 +7,21 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
+import { configureProjectRefsStore } from './productions/projectRefs';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
+import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
+import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
+import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
+import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -390,6 +397,7 @@ export function registerChat(
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
+  configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
@@ -724,6 +732,7 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,
     sessions: store,
@@ -744,6 +753,8 @@ export function registerChat(
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
+    readVoice: id => directModes.readVoice(id),
+    saveVoice: (id, voice) => directModes.writeVoice(id, voice),
     probeLocal: () => probeLocalSteps(),
     warn: line => logger.warn(line),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
@@ -759,7 +770,22 @@ export function registerChat(
         },
         line => logger.warn(line)
       ),
+    localImageBackend: () => localImageBackendLabel(),
   });
+  localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
+  registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
+  const keyFrameFiles = () => {
+    const api = auth.getSessionBoundApiClient();
+    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+    return new MediaApiClient(api);
+  };
+  setKeyFrameBrandSource(
+    createKeyFrameBrandSource({
+      getBrandKit: async id => (await directClient().get(id)).brandKit,
+      getFile: id => keyFrameFiles().getFile(id),
+      openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
+    })
+  );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
