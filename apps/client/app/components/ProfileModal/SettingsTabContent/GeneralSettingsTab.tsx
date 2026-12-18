@@ -30,6 +30,7 @@ import { DeleteAccountConfirm } from './DeleteAccountConfirmModal';
 import DownloadAccountDataRow from './DownloadAccountDataRow';
 import WorkspaceVisibilitySection from './WorkspaceVisibilitySection';
 import LakeDigestSection from './LakeDigestSection';
+import EmailPreferencesSection from './EmailPreferencesSection';
 import ExperimentalFeatureToggle from '../ExperimentalFeatureToggle';
 import SettingsActionButton from './SettingsActionButton';
 import { useExperimentalFeatureSettings, useSettingsFromServer } from '@client/app/hooks/data/settings';
@@ -453,6 +454,7 @@ const GeneralSettingsTab = () => {
       <WorkspaceVisibilitySection />
 
       <LakeDigestSection />
+      <EmailPreferencesSection />
 
       <SectionContainer title="Danger zone">
         {!impersonating && <DownloadAccountDataRow />}

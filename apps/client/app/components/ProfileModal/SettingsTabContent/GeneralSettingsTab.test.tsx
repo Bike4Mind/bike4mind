@@ -50,6 +50,7 @@ vi.mock('./VoicePreferenceSection', () => ({ default: () => null }));
 vi.mock('./DocxTemplateSection', () => ({ default: () => null }));
 vi.mock('./WorkspaceVisibilitySection', () => ({ default: () => null }));
 vi.mock('./LakeDigestSection', () => ({ default: () => null }));
+vi.mock('./EmailPreferencesSection', () => ({ default: () => null }));
 vi.mock('./DownloadAccountDataRow', () => ({ default: () => <div data-testid="download-account-data-stub" /> }));
 vi.mock('../ExperimentalFeatureToggle', () => ({ default: () => null }));
 
