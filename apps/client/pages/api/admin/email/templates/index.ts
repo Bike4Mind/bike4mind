@@ -73,10 +73,6 @@ const handler = adminApi({
     const senderProblem = await campaignSenderSaveProblem(sender);
     if (senderProblem) throw new BadRequestError(senderProblem);
 
-    const sender = senderFields({ fromName, fromAddress, replyTo });
-    const senderProblem = await campaignSenderSaveProblem(sender);
-    if (senderProblem) throw new BadRequestError(senderProblem);
-
     // Check if slug already exists
     const existing = await emailTemplateRepository.findBySlug(slug);
     if (existing) {
