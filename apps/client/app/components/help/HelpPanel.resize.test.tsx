@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -69,7 +69,10 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 
 /** The panel's limits and layout breakpoint are design px, so they grow with the Text size. */
 describe('HelpPanel resize limits', () => {
+  const initialInnerWidth = window.innerWidth;
+
   afterEach(() => {
+    window.innerWidth = initialInnerWidth;
     document.documentElement.style.fontSize = '';
     panelState.setPanelWidth.mockClear();
     panelState.panelWidth = 480;
@@ -77,7 +80,7 @@ describe('HelpPanel resize limits', () => {
 
   // Drags the separator to leave `width` on-screen px between it and the right edge.
   const dragTo = (width: number) => {
-    fireEvent.mouseDown(screen.getByRole('separator'));
+    fireEvent.mouseDown(screen.getByRole('separator', { name: /resize help panel/i }));
     fireEvent.mouseMove(window, { clientX: window.innerWidth - width });
     fireEvent.mouseUp(window);
   };
@@ -114,5 +117,50 @@ describe('HelpPanel resize limits', () => {
     render(<HelpPanel />, { wrapper: TestWrapper });
 
     expect(screen.queryByTestId('help-toc-stub') !== null).toBe(shown);
+  });
+
+  describe('in a window narrower than the scaled maximum', () => {
+    // At 150% the maximum is 1800, wider than a 1440 window, and the drawer's CSS stops at 100vw.
+    const renderCapped = () => {
+      document.documentElement.style.fontSize = '24px';
+      window.innerWidth = 1440;
+      panelState.panelWidth = 1800;
+      render(<HelpPanel />, { wrapper: TestWrapper });
+      return screen.getByRole('separator', { name: /resize help panel/i });
+    };
+
+    it('reports the window as the bound and the shown width as its value', () => {
+      const separator = renderCapped();
+
+      expect(separator).toHaveAttribute('aria-valuemax', '1440');
+      expect(separator).toHaveAttribute('aria-valuenow', '1440');
+    });
+
+    it('narrows the panel on the first shrink key press', () => {
+      const separator = renderCapped();
+
+      fireEvent.keyDown(separator, { key: 'ArrowRight' });
+
+      expect(panelState.setPanelWidth).toHaveBeenCalledWith(1430);
+    });
+
+    it('does not grow past the window', () => {
+      const separator = renderCapped();
+
+      fireEvent.keyDown(separator, { key: 'ArrowLeft' });
+
+      expect(panelState.setPanelWidth).toHaveBeenCalledWith(1440);
+    });
+
+    it('follows the window when it is resized', () => {
+      const separator = renderCapped();
+
+      act(() => {
+        window.innerWidth = 1000;
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(separator).toHaveAttribute('aria-valuemax', '1000');
+    });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Box,
   Chip,
@@ -28,6 +28,7 @@ import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { realPx, scaledPx } from '@client/app/utils/pxToRem';
+import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
 import { useHelpPanel, type HelpPanelTab } from '@client/app/hooks/useHelpPanel';
 import { useHelpIndex, searchEntries, getEntryBySlug } from '@client/app/hooks/useHelpIndex';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
@@ -56,6 +57,20 @@ const MAX_CHAT_HEIGHT = 700;
 // The article and the table of contents fit side by side from here: the TOC's own width plus a
 // readable article. Both grow with the text size, so this threshold has to as well.
 const TOC_MIN_PANEL_WIDTH = 500;
+
+/**
+ * The panel's width range in screen px: the design limits at this text size, capped by the window,
+ * since the drawer's CSS stops at 100vw. Drag, arrow keys and the separator's values all share it.
+ */
+const panelWidthBounds = (fontScale: number, viewportWidth: number) => {
+  const max = Math.min(MAX_PANEL_WIDTH * fontScale, viewportWidth);
+  return { min: Math.min(MIN_PANEL_WIDTH * fontScale, max), max };
+};
+
+const subscribeToViewport = (onChange: () => void) => {
+  window.addEventListener('resize', onChange);
+  return () => window.removeEventListener('resize', onChange);
+};
 
 /** Compact thumbs up/down shown next to breadcrumbs in the article header */
 const HeaderFeedbackThumbs: React.FC<{ slug: string }> = ({ slug }) => {
@@ -117,6 +132,16 @@ const HelpPanel: React.FC = () => {
     requestedTab,
     clearRequestedTab,
   } = useHelpPanel();
+
+  const fontScale = useRootFontScale();
+  const viewportWidth = useSyncExternalStore(
+    subscribeToViewport,
+    () => window.innerWidth,
+    () => MAX_PANEL_WIDTH
+  );
+  const widthBounds = panelWidthBounds(fontScale, viewportWidth);
+  // The stored width is the user's preference; a smaller window or larger text only caps what shows.
+  const shownPanelWidth = Math.max(widthBounds.min, Math.min(widthBounds.max, panelWidth));
 
   const { data: helpIndex, isLoading: indexLoading } = useHelpIndex();
 
@@ -261,7 +286,8 @@ const HelpPanel: React.FC = () => {
       if (!isResizing.current) return;
 
       const newWidth = window.innerWidth - e.clientX;
-      if (newWidth >= scaledPx(MIN_PANEL_WIDTH) && newWidth <= scaledPx(MAX_PANEL_WIDTH)) {
+      const { min, max } = panelWidthBounds(scaledPx(1), window.innerWidth);
+      if (newWidth >= min && newWidth <= max) {
         setPanelWidth(newWidth);
       }
     };
@@ -515,7 +541,7 @@ const HelpPanel: React.FC = () => {
       slotProps={{
         content: {
           sx: {
-            width: realPx(panelWidth),
+            width: realPx(shownPanelWidth),
             maxWidth: '100vw',
             bgcolor: 'background.surface',
           },
@@ -545,20 +571,20 @@ const HelpPanel: React.FC = () => {
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
             e.stopPropagation();
-            setPanelWidth(Math.min(scaledPx(MAX_PANEL_WIDTH), panelWidth + step));
+            setPanelWidth(Math.min(widthBounds.max, shownPanelWidth + step));
           } else if (e.key === 'ArrowRight') {
             e.preventDefault();
             e.stopPropagation();
-            setPanelWidth(Math.max(scaledPx(MIN_PANEL_WIDTH), panelWidth - step));
+            setPanelWidth(Math.max(widthBounds.min, shownPanelWidth - step));
           }
         }}
         tabIndex={0}
         role="separator"
         aria-label="Resize help panel. Use left/right arrow keys when focused."
         aria-orientation="vertical"
-        aria-valuenow={panelWidth}
-        aria-valuemin={Math.round(scaledPx(MIN_PANEL_WIDTH))}
-        aria-valuemax={Math.round(scaledPx(MAX_PANEL_WIDTH))}
+        aria-valuenow={Math.round(shownPanelWidth)}
+        aria-valuemin={Math.round(widthBounds.min)}
+        aria-valuemax={Math.round(widthBounds.max)}
         sx={{
           position: 'absolute',
           left: 0,
@@ -721,7 +747,7 @@ const HelpPanel: React.FC = () => {
                   display: 'flex',
                   flex: 1,
                   overflow: 'hidden',
-                  flexDirection: panelWidth < scaledPx(TOC_MIN_PANEL_WIDTH) ? 'column' : 'row',
+                  flexDirection: shownPanelWidth < scaledPx(TOC_MIN_PANEL_WIDTH) ? 'column' : 'row',
                 }}
               >
                 {/* Article content */}
@@ -730,14 +756,16 @@ const HelpPanel: React.FC = () => {
                 </Box>
 
                 {/* TOC sidebar (only show if panel is wide enough) */}
-                {panelWidth >= scaledPx(TOC_MIN_PANEL_WIDTH) && currentEntry && currentEntry.headings.length > 0 && (
-                  <>
-                    <Divider orientation="vertical" />
-                    <Box sx={{ width: 180, overflow: 'auto', flexShrink: 0 }}>
-                      <HelpTOC headings={currentEntry.headings} currentAnchor={currentAnchor} />
-                    </Box>
-                  </>
-                )}
+                {shownPanelWidth >= scaledPx(TOC_MIN_PANEL_WIDTH) &&
+                  currentEntry &&
+                  currentEntry.headings.length > 0 && (
+                    <>
+                      <Divider orientation="vertical" />
+                      <Box sx={{ width: 180, overflow: 'auto', flexShrink: 0 }}>
+                        <HelpTOC headings={currentEntry.headings} currentAnchor={currentAnchor} />
+                      </Box>
+                    </>
+                  )}
               </Box>
             </Stack>
           )}
