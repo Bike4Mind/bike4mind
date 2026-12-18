@@ -369,6 +369,8 @@ export function registerChat(
     pinnedProjectors?(): ReadonlyMap<string, number>;
     /** The curated family sampling for an installed local model; see ModelHubService.catalogSampling. */
     catalogSampling?: CatalogSamplingHook;
+    /** Bob's service, so agents get the Bob tools where the server serves it. */
+    bob?: ChatServiceDeps['bob'];
   } = {}
 ): RegisteredChat {
   const logger = createMainLogger(VERBOSE);
@@ -639,6 +641,7 @@ export function registerChat(
       },
       spareWorktrees,
       media,
+      bob: hooks.bob,
       videoJobs,
       directModes,
       sidebarSections,

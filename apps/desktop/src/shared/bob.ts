@@ -55,6 +55,35 @@ export const bobQuotaSchema = z.object({
 });
 export type BobQuota = z.infer<typeof bobQuotaSchema>;
 
+/** One two-site comparison as `GET bob-compare?id=&view=agent` answers it. */
+export const bobComparisonSchema = z.object({
+  comparisonId: z.string(),
+  status: bobRunStatusSchema,
+  you: bobRunSchema.nullable(),
+  them: bobRunSchema.nullable(),
+  summaryMarkdown: z.string().nullish(),
+  appPath: z.string(),
+});
+export type BobComparison = z.infer<typeof bobComparisonSchema>;
+
+/** One row of `GET bob-run?list=recent`: a single-site run, or a comparison with its two urls. */
+export const bobRecentRowSchema = z.union([
+  z.object({
+    kind: z.literal('comparison'),
+    comparisonId: z.string(),
+    you: z.string(),
+    them: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+  z.object({
+    kind: z.literal('run').optional(),
+    runId: z.string(),
+    url: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+]);
+export type BobRecentRow = z.infer<typeof bobRecentRowSchema>;
+
 export type BobAvailability = 'available' | 'unavailable' | 'signed-out';
 
 /**

@@ -14,6 +14,7 @@ import { registerAccount } from './account';
 import { installCaptureGrant } from './dictation/captureGrant';
 import { registerAppMenu } from './appMenu';
 import { registerBob } from './bob';
+import { BobApiClient } from './bob/BobApiClient';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
@@ -228,7 +229,15 @@ void app.whenReady().then(async () => {
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
-  registerBob(auth);
+  const bob = registerBob(auth);
+  const bobForAgents = {
+    availability: () => bob.availability(),
+    client: () => {
+      const api = auth.getSessionBoundApiClient();
+      return api ? new BobApiClient(api) : null;
+    },
+    baseUrl: () => auth.getState().environment.url,
+  };
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -259,6 +268,7 @@ void app.whenReady().then(async () => {
       pinnedProjectors: () => models.pinnedProjectors(),
       catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
         models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+      bob: bobForAgents,
     }
   );
   // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
