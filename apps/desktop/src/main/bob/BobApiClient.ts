@@ -7,14 +7,23 @@ import {
   type AuthenticatedApiClient,
 } from '@bike4mind/client-auth';
 import {
+  bobCustomPanelSchema,
+  bobCustomReaderSchema,
   bobFullRunSchema,
   bobQuotaSchema,
+  bobSuggestionSchema,
   bobRecheckLimitSchema,
   bobRecheckSchema,
   bobRunSchema,
+  type BobCustomPanel,
+  type BobCustomReader,
   type BobFailure,
   type BobFailureKind,
+  type BobFieldError,
   type BobFullRun,
+  type BobPackSource,
+  type BobPanelSaveRequest,
+  type BobReaderFields,
   type BobQuota,
   type BobRecheck,
   type BobRecheckLimit,
@@ -22,6 +31,7 @@ import {
   type BobRun,
   type BobScreenshot,
   type BobScreenshotView,
+  type BobSuggestion,
 } from '@shared/bob';
 
 /** Bob's routes. Bob is deployed apart from the host, so a server may not serve them. */
@@ -32,6 +42,10 @@ export type BobOrganizationId = string | null | undefined;
 
 const bobOrganizationField = (organizationId: BobOrganizationId) =>
   organizationId === undefined ? {} : { organizationId };
+
+// A query string reads an empty organizationId as the personal account and an absent one as the home org.
+const listOrganizationParam = (organizationId: BobOrganizationId) =>
+  organizationId === undefined ? {} : { organizationId: organizationId ?? '' };
 
 /** A 2xx `{ ok: false, error }` is Bob refusing the request (the daily cap, credits), not a transport error. */
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
@@ -49,7 +63,8 @@ export class BobApiError extends Error {
     readonly status?: number,
     readonly retryAfterMs?: number,
     readonly limit?: BobRecheckLimit,
-    readonly field?: string
+    readonly field?: string,
+    readonly fieldErrors?: BobFieldError[]
   ) {
     super(message);
     this.name = 'BobApiError';
@@ -63,6 +78,7 @@ export class BobApiError extends Error {
       ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
       ...(this.limit !== undefined ? { limit: this.limit } : {}),
       ...(this.field !== undefined ? { field: this.field } : {}),
+      ...(this.fieldErrors?.length ? { fieldErrors: this.fieldErrors } : {}),
     };
   }
 }
@@ -91,8 +107,22 @@ export class BobApiClient {
   }
 
   /** POST bob-run: start one site read under a caller-minted run id. */
-  async startRun(args: { url: string; runId: string; organizationId?: BobOrganizationId }): Promise<void> {
-    const body = { url: args.url, runId: args.runId, ...bobOrganizationField(args.organizationId) };
+  async startRun(args: {
+    url: string;
+    runId: string;
+    organizationId?: BobOrganizationId;
+    packId?: string;
+    packSource?: BobPackSource;
+    customPersonaIds?: string[];
+  }): Promise<void> {
+    const body = {
+      url: args.url,
+      runId: args.runId,
+      ...bobOrganizationField(args.organizationId),
+      ...(args.packId !== undefined ? { packId: args.packId } : {}),
+      ...(args.packSource !== undefined ? { packSource: args.packSource } : {}),
+      ...(args.customPersonaIds?.length ? { customPersonaIds: args.customPersonaIds } : {}),
+    };
     const response = await this.call('Starting the read', () =>
       this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start })
     );
@@ -116,9 +146,12 @@ export class BobApiClient {
   }
 
   /** GET bob-run?quota, for the account a start would bill. */
-  async getQuota(organizationId?: BobOrganizationId): Promise<BobQuota> {
-    // The route reads an empty organizationId as the personal account and an absent one as the home org.
-    const params = { quota: '', ...(organizationId === undefined ? {} : { organizationId: organizationId ?? '' }) };
+  async getQuota(organizationId?: BobOrganizationId, options: { customReaders?: boolean } = {}): Promise<BobQuota> {
+    const params = {
+      quota: '',
+      ...listOrganizationParam(organizationId),
+      ...(options.customReaders ? { customReaders: '' } : {}),
+    };
     const response = await this.call('Reading runs left', () =>
       this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params, timeout: TIMEOUT_MS.read })
     );
@@ -199,6 +232,125 @@ export class BobApiClient {
     return parsed.data.recheck;
   }
 
+  /** GET bob-panels: the account's custom panels, newest first. */
+  async listPanels(organizationId?: BobOrganizationId): Promise<BobCustomPanel[]> {
+    const response = await this.call('Reading your panels', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-panels`, {
+        params: listOrganizationParam(organizationId),
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ panels: z.array(bobCustomPanelSchema) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the panels in a shape this app does not read.');
+    }
+    return parsed.data.panels;
+  }
+
+  /** POST bob-panels for a new panel, PATCH for one with an id. */
+  async savePanel(request: BobPanelSaveRequest, organizationId?: BobOrganizationId): Promise<BobCustomPanel> {
+    const fields = { name: request.name, basedOn: request.basedOn, readers: request.readers };
+    const org = bobOrganizationField(organizationId);
+    const url = `${BOB_ROUTE}/bob-panels`;
+    const response = await this.call('Saving the panel', () =>
+      request.id === undefined
+        ? this.api.post<unknown>(url, { ...fields, ...org }, { timeout: TIMEOUT_MS.read })
+        : this.patch(url, { id: request.id, ...fields, ...org })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ panel: bobCustomPanelSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the panel in a shape this app does not read.');
+    }
+    return parsed.data.panel;
+  }
+
+  async deletePanel(id: string, organizationId?: BobOrganizationId): Promise<void> {
+    const response = await this.call('Deleting the panel', () =>
+      this.api.delete<unknown>(`${BOB_ROUTE}/bob-panels`, {
+        data: { id, ...bobOrganizationField(organizationId) },
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+  }
+
+  /** GET bob-personas: the account's custom readers, newest first. */
+  async listReaders(organizationId?: BobOrganizationId): Promise<BobCustomReader[]> {
+    const response = await this.call('Reading your readers', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-personas`, {
+        params: listOrganizationParam(organizationId),
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ personas: z.array(bobCustomReaderSchema) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the readers in a shape this app does not read.');
+    }
+    return parsed.data.personas;
+  }
+
+  /** POST bob-personas copies a shipped reader with the edits laid over it; PATCH edits one of the account's. */
+  async saveReader(
+    request: { id: string; fields: BobReaderFields } | { copiedFrom: string; fields: BobReaderFields },
+    organizationId?: BobOrganizationId
+  ): Promise<BobCustomReader> {
+    const org = bobOrganizationField(organizationId);
+    const url = `${BOB_ROUTE}/bob-personas`;
+    const response = await this.call('Saving the reader', () =>
+      'id' in request
+        ? this.patch(url, { ...request.fields, id: request.id, ...org })
+        : this.api.post<unknown>(
+            url,
+            { ...request.fields, copiedFrom: request.copiedFrom, ...org },
+            { timeout: TIMEOUT_MS.read }
+          )
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ persona: bobCustomReaderSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the reader in a shape this app does not read.');
+    }
+    return parsed.data.persona;
+  }
+
+  /** DELETE bob-personas: answers the account's panels the reader was taken out of. */
+  async deleteReader(id: string, organizationId?: BobOrganizationId): Promise<{ id: string; name: string }[]> {
+    const response = await this.call('Deleting the reader', () =>
+      this.api.delete<unknown>(`${BOB_ROUTE}/bob-personas`, {
+        data: { id, ...bobOrganizationField(organizationId) },
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z
+      .object({ panels: z.array(z.object({ id: z.string(), name: z.string() })).optional() })
+      .safeParse(response);
+    return parsed.success ? (parsed.data.panels ?? []) : [];
+  }
+
+  /** POST bob-classify: the panel Bob suggests for a site, or null when it could not place it. */
+  async classify(url: string): Promise<BobSuggestion | null> {
+    const response = await this.call('Suggesting a panel', () =>
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-classify`, { url }, { timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z
+      .object({ ok: z.literal(true) })
+      .and(bobSuggestionSchema)
+      .safeParse(response);
+    if (!parsed.success) return null;
+    const { archetype, suggestedPackId, confidence } = parsed.data;
+    return { archetype, suggestedPackId, confidence };
+  }
+
+  private async patch(url: string, body: unknown): Promise<unknown> {
+    const response = await this.api.getAxiosInstance().patch<unknown>(url, body, { timeout: TIMEOUT_MS.read });
+    return response.data;
+  }
+
   private async call<T>(action: string, send: () => Promise<T>): Promise<T> {
     try {
       return await send();
@@ -240,6 +392,11 @@ const errorBodySchema = z.object({
   message: z.string().max(2000).optional().catch(undefined),
   retryAfterMs: z.number().nonnegative().optional().catch(undefined),
   field: z.string().max(40).optional().catch(undefined),
+  errors: z
+    .array(z.object({ field: z.string().max(80), message: z.string().max(500) }))
+    .max(50)
+    .optional()
+    .catch(undefined),
 });
 
 function retryAfterHeaderMs(value: unknown): number | undefined {
@@ -292,6 +449,9 @@ export function toBobError(error: unknown, action: string): BobApiError {
     }
     return new BobApiError('failed', `${action} failed: the server could not be reached.`);
   }
-  if (message) return new BobApiError('failed', message, status, retryAfterMs, undefined, body.field);
+  if (message) {
+    const fieldErrors = body.errors?.map(({ field, message: line }) => ({ field, message: line }));
+    return new BobApiError('failed', message, status, retryAfterMs, undefined, body.field, fieldErrors);
+  }
   return new BobApiError('failed', `${action} failed with HTTP ${status}.`, status, retryAfterMs);
 }

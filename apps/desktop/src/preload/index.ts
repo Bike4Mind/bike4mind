@@ -147,13 +147,20 @@ const api: DesktopApi = {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
     read: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRead, runId),
-    quota: () => ipcRenderer.invoke(IPC_CHANNELS.bobQuota),
+    quota: request => ipcRenderer.invoke(IPC_CHANNELS.bobQuota, request),
     screenshot: request => ipcRenderer.invoke(IPC_CHANNELS.bobScreenshot, request),
     report: runId => ipcRenderer.invoke(IPC_CHANNELS.bobReport, runId),
     rechecks: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRechecks, runId),
     recheck: request => ipcRenderer.invoke(IPC_CHANNELS.bobRecheck, request),
     watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
     unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    panels: () => ipcRenderer.invoke(IPC_CHANNELS.bobPanels),
+    savePanel: request => ipcRenderer.invoke(IPC_CHANNELS.bobSavePanel, request),
+    deletePanel: request => ipcRenderer.invoke(IPC_CHANNELS.bobDeletePanel, request),
+    readers: () => ipcRenderer.invoke(IPC_CHANNELS.bobReaders),
+    saveReader: request => ipcRenderer.invoke(IPC_CHANNELS.bobSaveReader, request),
+    deleteReader: request => ipcRenderer.invoke(IPC_CHANNELS.bobDeleteReader, request),
+    classify: request => ipcRenderer.invoke(IPC_CHANNELS.bobClassify, request),
     onRunChanged: listener => {
       const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
       ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);

@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
+  bobClassifyRequestSchema,
+  bobPanelDeleteRequestSchema,
+  bobPanelSaveRequestSchema,
+  bobQuotaRequestSchema,
+  bobReaderDeleteRequestSchema,
+  bobReaderSaveRequestSchema,
   bobRecheckRequestSchema,
   bobRunIdSchema,
   bobScreenshotRequestSchema,
   bobStartRequestSchema,
   type BobAvailability,
+  type BobCustomPanel,
+  type BobCustomReader,
   type BobFailure,
   type BobFullRun,
   type BobQuota,
@@ -13,6 +21,7 @@ import {
   type BobResult,
   type BobRun,
   type BobScreenshot,
+  type BobSuggestion,
 } from '@shared/bob';
 import { toBobError, type BobApiClient } from './BobApiClient';
 import type { BobRunPoller } from './BobRunPoller';
@@ -67,7 +76,7 @@ export class BobService {
     const runId = randomUUID();
     try {
       const { organization_id } = await this.deps.payer();
-      await client.startRun({ url: request.data.url, runId, organizationId: organization_id });
+      await client.startRun({ ...request.data, runId, organizationId: organization_id });
     } catch (error) {
       return failureOf(error, 'Starting the read');
     }
@@ -86,14 +95,103 @@ export class BobService {
     }
   }
 
-  async quota(): Promise<BobResult<{ quota: BobQuota }>> {
+  async quota(raw?: unknown): Promise<BobResult<{ quota: BobQuota }>> {
+    const request = bobQuotaRequestSchema.safeParse(raw ?? {});
+    if (!request.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
     try {
       const { organization_id } = await this.deps.payer();
-      return { ok: true, quota: await client.getQuota(organization_id) };
+      return { ok: true, quota: await client.getQuota(organization_id, request.data) };
     } catch (error) {
       return failureOf(error, 'Reading runs left');
+    }
+  }
+
+  async panels(): Promise<BobResult<{ panels: BobCustomPanel[] }>> {
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, panels: await client.listPanels(organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Reading your panels');
+    }
+  }
+
+  async savePanel(raw: unknown): Promise<BobResult<{ panel: BobCustomPanel }>> {
+    const request = bobPanelSaveRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, panel: await client.savePanel(request.data, organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Saving the panel');
+    }
+  }
+
+  async deletePanel(raw: unknown): Promise<BobResult<object>> {
+    const request = bobPanelDeleteRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      await client.deletePanel(request.data.id, organization_id);
+      return { ok: true };
+    } catch (error) {
+      return failureOf(error, 'Deleting the panel');
+    }
+  }
+
+  async readers(): Promise<BobResult<{ readers: BobCustomReader[] }>> {
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, readers: await client.listReaders(organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Reading your readers');
+    }
+  }
+
+  async saveReader(raw: unknown): Promise<BobResult<{ reader: BobCustomReader }>> {
+    const request = bobReaderSaveRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, reader: await client.saveReader(request.data, organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Saving the reader');
+    }
+  }
+
+  async deleteReader(raw: unknown): Promise<BobResult<{ panels: { id: string; name: string }[] }>> {
+    const request = bobReaderDeleteRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      const { organization_id } = await this.deps.payer();
+      return { ok: true, panels: await client.deleteReader(request.data.id, organization_id) };
+    } catch (error) {
+      return failureOf(error, 'Deleting the reader');
+    }
+  }
+
+  async classify(raw: unknown): Promise<BobResult<{ suggestion: BobSuggestion | null }>> {
+    const request = bobClassifyRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, suggestion: await client.classify(request.data.url) };
+    } catch (error) {
+      return failureOf(error, 'Suggesting a panel');
     }
   }
 

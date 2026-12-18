@@ -69,6 +69,58 @@ describe('BobService', () => {
     expect(getScreenshot).not.toHaveBeenCalled();
   });
 
+  it('forwards the panel choice on start', async () => {
+    const startRun = vi.fn().mockResolvedValue(undefined);
+    const { service } = serviceWith({ startRun }, { key: 'srv|u1' });
+    const result = await service.start({ url: 'acme.io', packId: 'panel-v2', packSource: 'router' });
+    if (!result.ok) throw new Error(result.error);
+    expect(startRun).toHaveBeenCalledWith({
+      url: 'acme.io',
+      packId: 'panel-v2',
+      packSource: 'router',
+      runId: result.runId,
+      organizationId: 'org1',
+    });
+  });
+
+  it('bills panel and reader calls to the selected account', async () => {
+    const listPanels = vi.fn().mockResolvedValue([]);
+    const savePanel = vi.fn().mockResolvedValue({ id: 'p' });
+    const deleteReader = vi.fn().mockResolvedValue([]);
+    const getQuota = vi.fn().mockResolvedValue({ limit: 1, left: 1, nextSlotAt: null });
+    const { service } = serviceWith({ listPanels, savePanel, deleteReader, getQuota }, { key: 'srv|u1' });
+    await service.panels();
+    const panel = { name: 'Mine', basedOn: 'panel-v2', readers: ['dex', 'raj', 'iris'] };
+    await service.savePanel(panel);
+    await service.deleteReader({ id: 'custom-0123456789abcdef01234567' });
+    await service.quota({ customReaders: true });
+    expect(listPanels).toHaveBeenCalledWith('org1');
+    expect(savePanel).toHaveBeenCalledWith(panel, 'org1');
+    expect(deleteReader).toHaveBeenCalledWith('custom-0123456789abcdef01234567', 'org1');
+    expect(getQuota).toHaveBeenCalledWith('org1', { customReaders: true });
+  });
+
+  it('rejects panel, reader and suggestion payloads that fail validation before any request', async () => {
+    const savePanel = vi.fn();
+    const saveReader = vi.fn();
+    const deletePanel = vi.fn();
+    const classify = vi.fn();
+    const { service } = serviceWith({ savePanel, saveReader, deletePanel, classify }, { key: 'srv|u1' });
+    expect((await service.savePanel({ name: 'x', basedOn: 'panel-v2', readers: ['dex'] })).ok).toBe(false);
+    expect((await service.savePanel({ name: 'x', basedOn: 'panel-v2', readers: ['a', 'b', 'c'], token: 't' })).ok).toBe(
+      false
+    );
+    expect((await service.saveReader({ copiedFrom: 'esi', fields: { age: 3 } })).ok).toBe(false);
+    expect((await service.saveReader({ id: 'nope', fields: {} })).ok).toBe(false);
+    expect((await service.deletePanel({ id: 'cpanel-zz' })).ok).toBe(false);
+    expect((await service.classify({ url: '' })).ok).toBe(false);
+    expect((await service.quota({ customReaders: 'yes' })).ok).toBe(false);
+    expect(savePanel).not.toHaveBeenCalled();
+    expect(saveReader).not.toHaveBeenCalled();
+    expect(deletePanel).not.toHaveBeenCalled();
+    expect(classify).not.toHaveBeenCalled();
+  });
+
   it('stops every poll on a scope change', () => {
     const { service, poller } = serviceWith({}, { key: 'srv|u1' });
     service.scopeChanged('account-switched');

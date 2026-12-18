@@ -43,12 +43,19 @@ export function registerBob(auth: AuthService): BobService {
   ipcMain.handle(IPC_CHANNELS.bobAvailability, () => service.availability());
   ipcMain.handle(IPC_CHANNELS.bobStart, (_event, raw: unknown) => service.start(raw));
   ipcMain.handle(IPC_CHANNELS.bobRead, (_event, raw: unknown) => service.read(raw));
-  ipcMain.handle(IPC_CHANNELS.bobQuota, () => service.quota());
+  ipcMain.handle(IPC_CHANNELS.bobQuota, (_event, raw: unknown) => service.quota(raw));
   ipcMain.handle(IPC_CHANNELS.bobScreenshot, (_event, raw: unknown) => service.screenshot(raw));
   ipcMain.handle(IPC_CHANNELS.bobReport, (_event, raw: unknown) => service.report(raw));
   ipcMain.handle(IPC_CHANNELS.bobRechecks, (_event, raw: unknown) => service.rechecks(raw));
   ipcMain.handle(IPC_CHANNELS.bobRecheck, (_event, raw: unknown) => service.recheck(raw));
   ipcMain.handle(IPC_CHANNELS.bobWatch, (_event, raw: unknown) => service.watch(raw));
   ipcMain.handle(IPC_CHANNELS.bobUnwatch, (_event, raw: unknown) => service.unwatch(raw));
+  ipcMain.handle(IPC_CHANNELS.bobPanels, () => service.panels());
+  ipcMain.handle(IPC_CHANNELS.bobSavePanel, (_event, raw: unknown) => service.savePanel(raw));
+  ipcMain.handle(IPC_CHANNELS.bobDeletePanel, (_event, raw: unknown) => service.deletePanel(raw));
+  ipcMain.handle(IPC_CHANNELS.bobReaders, () => service.readers());
+  ipcMain.handle(IPC_CHANNELS.bobSaveReader, (_event, raw: unknown) => service.saveReader(raw));
+  ipcMain.handle(IPC_CHANNELS.bobDeleteReader, (_event, raw: unknown) => service.deleteReader(raw));
+  ipcMain.handle(IPC_CHANNELS.bobClassify, (_event, raw: unknown) => service.classify(raw));
   return service;
 }

@@ -8,10 +8,26 @@ import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
+import Option from '@mui/joy/Option';
+import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
+import Tab from '@mui/joy/Tab';
+import TabList from '@mui/joy/TabList';
+import Tabs from '@mui/joy/Tabs';
 import Typography from '@mui/joy/Typography';
-import type { BobApi, BobFailure, BobQuota, BobRun } from '@shared/bob';
+import type { BobApi, BobFailure, BobPackSource, BobQuota, BobRun, BobSuggestion } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
+import { BobPanels } from './BobPanels';
+import { BobReaders } from './BobReaders';
+import {
+  BOB_PACKS,
+  DEFAULT_PACK_ID,
+  PANEL_READERS_MIN,
+  findPack,
+  isCustomPanelId,
+  isCustomReaderId,
+} from './bobCatalog';
+import { useBobLists, type BobLists } from './useBobLists';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobReportPlaceholder } from './BobReportPlaceholder';
@@ -70,21 +86,90 @@ function quotaLine(quota: BobQuota): string {
     : 'No reads left today.';
 }
 
-function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
-  const { selection } = useAccountSelection();
-  const payer = selection?.selected ?? null;
+const CLASSIFY_PAUSE_MS = 1500;
+
+const looksLikeSite = (value: string) => /\S\.\S/.test(value);
+
+interface PanelChoice {
+  packId: string;
+  source: BobPackSource;
+  /** The address a `router` choice was suggested for. */
+  routedFor?: string;
+}
+
+interface SuggestionFor {
+  url: string;
+  suggestion: BobSuggestion;
+}
+
+function BobStart({
+  api,
+  lists,
+  payer,
+  onStarted,
+}: {
+  api: BobApi;
+  lists: BobLists;
+  payer: { id: string; name: string } | null;
+  onStarted: (runId: string) => void;
+}) {
   const [url, setUrl] = useState('');
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<BobFailure | null>(null);
   const [quota, setQuota] = useState<BobQuota | null>(null);
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<PanelChoice>({ packId: DEFAULT_PACK_ID, source: 'default' });
+  const [offer, setOffer] = useState<SuggestionFor | null>(null);
+  const asked = useRef(new Set<string>());
   const latest = useRef(api);
   latest.current = api;
+  const choiceRef = useRef(choice);
+  choiceRef.current = choice;
+
+  const customPanel = isCustomPanelId(choice.packId)
+    ? (lists.panels ?? []).find(panel => panel.id === choice.packId)
+    : undefined;
+  const customReaders = !!customPanel?.readers.some(isCustomReaderId);
+  const shortPanel = customPanel && customPanel.readers.length < PANEL_READERS_MIN ? customPanel : undefined;
+
+  // A custom panel the selected account does not have (an account switch, a delete) falls back to the default.
+  useEffect(() => {
+    if (lists.panels && isCustomPanelId(choice.packId) && !lists.panels.some(panel => panel.id === choice.packId)) {
+      setChoice({ packId: DEFAULT_PACK_ID, source: 'default' });
+    }
+  }, [lists.panels, choice.packId]);
+
+  const suggest = useCallback((raw: string) => {
+    const site = raw.trim();
+    if (!looksLikeSite(site) || asked.current.has(site)) return;
+    asked.current.add(site);
+    latest.current.classify({ url: site }).then(
+      result => {
+        if (!result.ok || !result.suggestion) return;
+        const { suggestion } = result;
+        if (suggestion.archetype === 'unknown' || !findPack(suggestion.suggestedPackId)) return;
+        if (choiceRef.current.source === 'user') return;
+        if (suggestion.confidence === 'high') {
+          setChoice({ packId: suggestion.suggestedPackId, source: 'router', routedFor: site });
+          setOffer(null);
+        } else if (suggestion.suggestedPackId !== choiceRef.current.packId) {
+          setOffer({ url: site, suggestion });
+        }
+      },
+      () => {}
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!looksLikeSite(url)) return;
+    const timer = setTimeout(() => suggest(url), CLASSIFY_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [url, suggest]);
 
   // Read again whenever the payer changes: the quota is the selected account's.
   useEffect(() => {
     let live = true;
-    latest.current.quota().then(
+    latest.current.quota(customReaders ? { customReaders: true } : undefined).then(
       result => {
         if (!live) return;
         setQuota(result.ok ? result.quota : null);
@@ -95,7 +180,12 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
     return () => {
       live = false;
     };
-  }, [payer?.id]);
+  }, [payer?.id, customReaders]);
+
+  const pick = (packId: string) => {
+    setChoice({ packId, source: 'user' });
+    setOffer(null);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -103,9 +193,12 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
     if (!trimmed || starting) return;
     setStarting(true);
     setFailure(null);
+    // A suggestion made for another address is the user's pick by the time it is sent.
+    const packSource: BobPackSource =
+      choice.source === 'router' && choice.routedFor !== trimmed ? 'user' : choice.source;
     let result: Awaited<ReturnType<BobApi['start']>>;
     try {
-      result = await api.start({ url: trimmed });
+      result = await api.start({ url: trimmed, packId: choice.packId, packSource });
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
@@ -141,9 +234,55 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
                 setUrl(event.target.value);
                 if (urlError) setFailure(null);
               }}
+              onBlur={() => suggest(url)}
               slotProps={{ input: { 'data-testid': 'bob-url-input', 'aria-label': 'Website' } }}
             />
             {urlError && <FormHelperText data-testid="bob-url-error">{urlError}</FormHelperText>}
+          </FormControl>
+          <FormControl>
+            <FormLabel>Panel</FormLabel>
+            <Select
+              value={choice.packId}
+              disabled={starting}
+              onChange={(_event, value) => value && pick(value)}
+              data-testid="bob-panel-select"
+              slotProps={{ listbox: { sx: { maxHeight: '20rem' } } }}
+            >
+              {BOB_PACKS.map(pack => (
+                <Option key={pack.id} value={pack.id} data-testid={`bob-panel-option-${pack.id}`}>
+                  {pack.label}
+                </Option>
+              ))}
+              {(lists.panels ?? []).map(panel => (
+                <Option key={panel.id} value={panel.id} data-testid={`bob-panel-option-${panel.id}`}>
+                  {`Yours: ${panel.name}`}
+                </Option>
+              ))}
+            </Select>
+            {choice.source === 'router' && (
+              <FormHelperText data-testid="bob-panel-suggested">Bob suggested this panel for the site.</FormHelperText>
+            )}
+            {shortPanel && (
+              <FormHelperText data-testid="bob-panel-short">
+                {`${shortPanel.name} has ${shortPanel.readers.length} readers. A read takes at least ${PANEL_READERS_MIN}; edit it on the Panels page.`}
+              </FormHelperText>
+            )}
+            {offer && (
+              <FormHelperText data-testid="bob-panel-offer">
+                {`Bob thinks the ${findPack(offer.suggestion.suggestedPackId)?.label ?? 'another panel'} may suit this site.`}
+                <Button
+                  size="sm"
+                  variant="plain"
+                  onClick={() => {
+                    setChoice({ packId: offer.suggestion.suggestedPackId, source: 'router', routedFor: offer.url });
+                    setOffer(null);
+                  }}
+                  data-testid="bob-panel-offer-btn"
+                >
+                  Switch
+                </Button>
+              </FormHelperText>
+            )}
           </FormControl>
           <Stack direction="row" spacing={1.5} alignItems="center">
             <Button type="submit" loading={starting} disabled={!url.trim()} data-testid="bob-start-btn">
@@ -313,7 +452,13 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
   return <BobReadingProgress run={run} stopped={stopped} onRetry={retry} />;
 }
 
+type BobView = 'read' | 'panels' | 'readers';
+
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
+  const { selection } = useAccountSelection();
+  const payer = selection?.selected ?? null;
+  const lists = useBobLists(api, payer?.id ?? null);
+  const [view, setView] = useState<BobView>('read');
   const [runId, setRunId] = useState<string | null>(() => readOpenRun(accountKey));
   const open = useCallback(
     (next: string | null) => {
@@ -324,11 +469,36 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
   );
   return (
     <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
+      <Tabs
+        value={view}
+        onChange={(_event, value) => value && setView(value as BobView)}
+        sx={{ bgcolor: 'transparent', px: 3, pt: 1.5 }}
+      >
+        <TabList size="sm" disableUnderline>
+          <Tab value="read" data-testid="bob-tab-read">
+            Read a site
+          </Tab>
+          <Tab value="panels" data-testid="bob-tab-panels">
+            Panels
+          </Tab>
+          <Tab value="readers" data-testid="bob-tab-readers">
+            Readers
+          </Tab>
+        </TabList>
+      </Tabs>
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
-        {runId ? (
+        {view === 'panels' ? (
+          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
+            <BobPanels api={api} lists={lists} />
+          </Box>
+        ) : view === 'readers' ? (
+          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
+            <BobReaders api={api} lists={lists} />
+          </Box>
+        ) : runId ? (
           <BobRunView api={api} runId={runId} onStartOver={() => open(null)} />
         ) : (
-          <BobStart api={api} onStarted={open} />
+          <BobStart api={api} lists={lists} payer={payer} onStarted={open} />
         )}
       </Box>
     </Stack>
