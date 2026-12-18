@@ -69,7 +69,8 @@ export function ExploreEmpty() {
       icon={<ExploreOutlinedIcon />}
       color="primary"
       title="Explore is just getting started"
-      body="Publish a page and turn on Show in Explore to be one of the first."
+      // Until the Show in Explore switch ships, the issue's launch copy would point at a missing setting.
+      body="Pages people choose to show here will appear soon."
       action={
         <Button component={RouterLink} to="/artifacts" data-testid="explore-empty-artifacts-btn">
           Go to my artifacts

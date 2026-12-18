@@ -168,6 +168,19 @@ describe('listExplorePages (real database)', () => {
     expect(ids(await list(owner, { tab: 'new', q: '(a+b)' }))).toEqual([titled]);
   });
 
+  it('matches a search against the creator name a card shows, never a login or an email', async () => {
+    const viewer = await makeUser({ name: 'Viewer' });
+    const named = await makeUser({ name: 'Ana Lima', username: 'ana_l', email: 'ana@example.com' });
+    const loginOnly = await makeUser({ name: 'quasar', username: 'quasar' });
+    const byAna = await makePage(named, { title: 'Untitled' });
+    await makePage(loginOnly, { title: 'Untitled' });
+
+    expect(ids(await list(viewer, { tab: 'new', q: 'lima' }))).toEqual([byAna]);
+    expect(ids(await list(viewer, { tab: 'new', q: 'ana_l' }))).toEqual([]);
+    expect(ids(await list(viewer, { tab: 'new', q: 'example.com' }))).toEqual([]);
+    expect(ids(await list(viewer, { tab: 'new', q: 'quasar' }))).toEqual([]);
+  });
+
   it('credits the owner by display name, never a login or an email', async () => {
     const named = await makeUser({ name: 'Ana Lima', username: 'ana' });
     const loginOnly = await makeUser({ name: 'ana2', username: 'ana2' });
