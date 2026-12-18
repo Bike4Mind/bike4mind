@@ -793,6 +793,43 @@ describe('verifyApiKey MCP keys', () => {
     await expect(rejection).rejects.toMatchObject({ statusCode: 403 });
     expect(vi.mocked(userApiKeyService.validateUserApiKey).mock.calls[0][2]).toMatchObject({ recordUse: false });
   });
+
+  const mcpKey = {
+    isValid: true,
+    userId: 'u1',
+    keyId: 'k1',
+    scopes: [ApiKeyScope.AI_CHAT],
+    rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+    explicitScopeOnly: true,
+  };
+
+  it('admits an MCP key when the caller allows them, with the key flagged explicitScopeOnly', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue(mcpKey);
+    await expect(
+      verifyApiKey({}, { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT] })
+    ).resolves.toMatchObject({ keyId: 'k1', explicitScopeOnly: true });
+  });
+
+  it('still checks the required scopes of an admitted MCP key', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, scopes: [ApiKeyScope.ME_READ] });
+    const rejection = verifyApiKey(
+      {},
+      { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] }
+    );
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+
+  it('does not admit an exchange key through allowMcpKeys', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, oauthExchangeClientId: 'client-1' });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      ...mcpKey,
+      explicitScopeOnly: false,
+      oauthExchangeClientId: 'client-1',
+    });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
+  });
 });
 
 describe('verifyApiKey exchange keys', () => {

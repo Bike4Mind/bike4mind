@@ -45,6 +45,8 @@ import {
   useTransferLakeOwnership,
   downloadLakeAccessCsv,
 } from '@client/app/hooks/data/dataLakes';
+import { useSpaces, type SpaceSummary } from '@client/app/hooks/data/spaces';
+import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { toast } from 'sonner';
 
 /** A lake this modal can show access for - just what the entry point already holds. */
@@ -176,7 +178,7 @@ function GrantRow({
           {principal}
         </Typography>
         <Typography level="body-xs" textColor="text.tertiary">
-          {grant.principalType}
+          {grant.principalType === 'space' ? 'Space' : grant.principalType}
         </Typography>
       </td>
       <td>
@@ -509,6 +511,11 @@ function RevokeAccessDialog({
                 This grant covers everyone in {principal}, so every member loses the access it gives them.
               </Alert>
             )}
+            {grant.principalType === 'space' && (
+              <Alert color="warning" variant="soft" data-testid="datalake-revoke-space-warning">
+                This grant covers every member of the Space {principal}, so they all lose the access it gives them.
+              </Alert>
+            )}
             {/* Mirror of the grant form's curator disclosure - what the role carried is what revoking
                 takes back. Keep in step with isTrustedForInjection (resolveLakeReadAccess.ts). */}
             {grant.role === 'curator' && (
@@ -592,13 +599,29 @@ type ExpiryMode = 'keep' | 'never' | 'on';
 function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () => void }) {
   const grant = useGrantLakeAccess();
   const ownOrg = view.channels.find(c => c.kind === 'organization');
+  const { enabled: spacesEnabled } = useSpacesEnabled();
+  const { data: spaces = [] } = useSpaces(spacesEnabled);
   const [principalType, setPrincipalType] = useState<DataLakePrincipalType>('user');
   const [email, setEmail] = useState('');
+  const [spaceId, setSpaceId] = useState<string | null>(null);
   const [role, setRole] = useState<Exclude<DataLakeAccessRole, 'owner'>>('reader');
   const [expiryMode, setExpiryMode] = useState<ExpiryMode>('keep');
   const [expiresOn, setExpiresOn] = useState('');
 
-  const hasPrincipal = principalType === 'organization' ? !!ownOrg?.value : email.trim().length > 0;
+  // Mirrors refuseSpaceGrant (lakeGrantWriteRule.ts): an org lake goes only to a Space whose parent is
+  // that org; a personal lake may go to any of the granter's Spaces.
+  const spaceBlockedReason = (space: SpaceSummary): string | undefined =>
+    ownOrg?.value && space.parentOrganizationId !== ownOrg.value
+      ? `Only a Space in ${ownOrg.label ?? "the lake's organization"} can be given this lake`
+      : undefined;
+  const chosenSpace = spaces.find(s => s.id === spaceId);
+
+  const hasPrincipal =
+    principalType === 'organization'
+      ? !!ownOrg?.value
+      : principalType === 'space'
+        ? !!chosenSpace && !spaceBlockedReason(chosenSpace)
+        : email.trim().length > 0;
   // An `on` mode with no date would fall through to omitting the key - i.e. silently act as `keep`.
   const canSubmit = hasPrincipal && (expiryMode !== 'on' || !!expiresOn);
 
@@ -611,7 +634,9 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
   const existingGrant =
     principalType === 'organization' && ownOrg?.value
       ? view.grants.find(g => g.principalType === 'organization' && g.principalId === ownOrg.value)
-      : undefined;
+      : principalType === 'space' && spaceId
+        ? view.grants.find(g => g.principalType === 'space' && g.principalId === spaceId)
+        : undefined;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -619,7 +644,11 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
       await grant.mutateAsync({
         id: view.lakeId,
         principalType,
-        ...(principalType === 'organization' ? { principalId: ownOrg!.value } : { principalEmail: email.trim() }),
+        ...(principalType === 'organization'
+          ? { principalId: ownOrg!.value }
+          : principalType === 'space'
+            ? { principalId: spaceId! }
+            : { principalEmail: email.trim() }),
         role,
         // End of the chosen day, so a grant dated today does not lapse the instant it is written.
         // `keep` omits the key entirely; the other two are explicit, null included.
@@ -651,9 +680,9 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
                 onChange={(_e, value) => {
                   if (!value) return;
                   setPrincipalType(value);
-                  // An org grant can only be a reader, so a curator selection cannot survive the
+                  // An org or Space grant can only be a reader, so a curator selection cannot survive the
                   // switch - leaving it would submit a role the server refuses.
-                  if (value === 'organization') setRole('reader');
+                  if (value === 'organization' || value === 'space') setRole('reader');
                 }}
                 slotProps={{ button: { 'data-testid': 'datalake-grant-principal-select' } }}
               >
@@ -667,8 +696,49 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
                     Everyone in {ownOrg.label ?? 'the owning organization'}
                   </Option>
                 )}
+                {spacesEnabled && spaces.length > 0 && (
+                  <Option value="space" data-testid="datalake-grant-principal-space">
+                    A Space
+                  </Option>
+                )}
               </Select>
             </FormControl>
+
+            {principalType === 'space' && (
+              <FormControl>
+                <FormLabel>Space</FormLabel>
+                <Select
+                  value={spaceId}
+                  placeholder="Choose one of your Spaces"
+                  onChange={(_e, value) => setSpaceId(value)}
+                  slotProps={{ button: { 'data-testid': 'datalake-grant-space-select' } }}
+                >
+                  {spaces.map(space => {
+                    const blocked = spaceBlockedReason(space);
+                    return (
+                      <Option
+                        key={space.id}
+                        value={space.id}
+                        disabled={!!blocked}
+                        data-testid={`datalake-grant-space-${space.id}`}
+                      >
+                        <Stack>
+                          <Typography level="body-sm">{space.name}</Typography>
+                          {blocked && (
+                            <Typography level="body-xs" textColor="text.tertiary">
+                              {blocked}
+                            </Typography>
+                          )}
+                        </Stack>
+                      </Option>
+                    );
+                  })}
+                </Select>
+                <FormHelperText>
+                  Every member of the Space can read this lake. A Space is always a reader.
+                </FormHelperText>
+              </FormControl>
+            )}
 
             {principalType === 'user' && (
               <FormControl>

@@ -4,6 +4,7 @@ import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/a
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
+import type { BobRunChangedEvent } from '@shared/bob';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
@@ -136,6 +137,20 @@ const api: DesktopApi = {
     page: request => ipcRenderer.invoke(IPC_CHANNELS.libraryPage, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryMedia, ref),
     locate: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryLocate, ref),
+  },
+  bob: {
+    availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
+    read: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRead, runId),
+    quota: () => ipcRenderer.invoke(IPC_CHANNELS.bobQuota),
+    screenshot: request => ipcRenderer.invoke(IPC_CHANNELS.bobScreenshot, request),
+    watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
+    unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    onRunChanged: listener => {
+      const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.bobRunChanged, handler);
+    },
   },
   productions: {
     list: request => ipcRenderer.invoke(IPC_CHANNELS.productionsList, request),

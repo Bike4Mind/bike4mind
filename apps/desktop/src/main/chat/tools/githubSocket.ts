@@ -287,7 +287,7 @@ function forwardedHeaders(
   return headers;
 }
 
-function returnedHeaders(incoming: IncomingHttpHeaders): OutgoingHttpHeaders {
+export function returnedHeaders(incoming: IncomingHttpHeaders): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
     if (value !== undefined && !DROPPED_RESPONSE_HEADER.test(name)) headers[name] = value;
@@ -295,7 +295,7 @@ function returnedHeaders(incoming: IncomingHttpHeaders): OutgoingHttpHeaders {
   return headers;
 }
 
-function respond(response: http.ServerResponse, status: number, message: string): void {
+export function respond(response: http.ServerResponse, status: number, message: string): void {
   const body = `${JSON.stringify({ message: `B4M Desktop sandbox: ${message}` })}\n`;
   response.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
   response.end(body);

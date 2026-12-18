@@ -64,6 +64,7 @@ apps/client/pages/api/admin/email/jobs/[id]/schedule.ts
 apps/client/pages/api/admin/email/jobs/[id]/send.ts
 apps/client/pages/api/admin/email/jobs/[id]/start.ts
 apps/client/pages/api/admin/email/jobs/[id]/summary.ts
+apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
 apps/client/pages/api/admin/email/templates/[id].ts
@@ -383,6 +384,7 @@ apps/client/pages/api/email/cancel-change.ts
 apps/client/pages/api/email/lake-digest/one-click.ts # unauthenticated RFC 8058 one-click route, HMAC token in the query
 apps/client/pages/api/email/lake-digest/preferences.ts # unauthenticated email-link route, HMAC token in the body
 apps/client/pages/api/email/lake-digest/unsubscribe.ts # unauthenticated email-link route, HMAC token in the body
+apps/client/pages/api/email/one-click-unsubscribe.ts # unauthenticated RFC 8058 one-click route, send-attempt token in the query
 apps/client/pages/api/email/resend-verification.ts
 apps/client/pages/api/email/send-verification.ts
 apps/client/pages/api/email/send.ts

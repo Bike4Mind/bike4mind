@@ -11,6 +11,8 @@ CATEGORIES = ('new', 'improved', 'fixed')
 HEADINGS = {'new': 'New', 'improved': 'Improved', 'fixed': 'Fixed'}
 TYPE_CATEGORY = {'feat': 'new', 'perf': 'improved', 'fix': 'fixed'}
 SKIP_LABEL = 'release-note: skip'
+# Must match NO_USER_FACING_CHANGES in apps/desktop/src/shared/whatsNewNotes.ts.
+NO_USER_FACING_CHANGES = 'Behind-the-scenes updates; nothing new to try in this version.'
 SECURITY_TEXT = 'Strengthened a safety check.'
 # A security fix must never describe the weakness it closed, so any such subject gets neutral wording.
 SECURITY_WORDS = re.compile(

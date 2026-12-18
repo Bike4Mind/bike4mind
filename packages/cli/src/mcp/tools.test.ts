@@ -47,6 +47,7 @@ describe('TOOL_NAMES', () => {
       'discover_lakes',
       'follow_lake',
       'unfollow_lake',
+      'lake_whats_new',
       'list_files',
       'get_file',
       'upload_file',

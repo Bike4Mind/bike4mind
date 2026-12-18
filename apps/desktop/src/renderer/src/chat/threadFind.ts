@@ -115,10 +115,14 @@ export function threadSegments(messages: readonly ChatMessage[], openingTask?: C
  * The query as a global pattern, or null when there is nothing to look for. Case-insensitive
  * through the `i` flag rather than by lowercasing both sides, so an offset in the text is an
  * offset in what was drawn: lowercasing can change a string's length.
+ *
+ * A typed space also matches a non-breaking one, as the browser's own find does: the drawing
+ * swaps the space before a citation marker for one (see markdown/citations.ts), while the data
+ * counted here keeps the plain space. Both are one character, so offsets still line up.
  */
 export function findPattern(query: string, caseSensitive: boolean): RegExp | null {
   if (!query) return null;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[ \u00a0]/g, '[ \\u00a0]');
   return new RegExp(escaped, caseSensitive ? 'gu' : 'giu');
 }
 

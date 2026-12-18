@@ -3,7 +3,6 @@ import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import rehypeKatex from 'rehype-katex';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
@@ -11,17 +10,17 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { promoteInlineLatexDollars } from '@bike4mind/common';
 import type { ChatImageRef } from '@shared/chat';
-import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton } from '../CopyMessageButton';
 import { ExternalLink } from '../ExternalLink';
 import { FilePathLink } from '../FilePathLink';
 import { useImageMenu } from '../ImageContextMenu';
 import { CitationMarker } from '../CitationChip';
 import { CITATION_PROPERTY, rehypeCitations } from './citations';
 import { FILE_PATH_PROPERTY, rehypeFilePaths } from './filePaths';
-import { fastRenderer } from './highlightElements';
-import { codeBlockSx, markdownSx } from './markdownSx';
+import { CodeBlock, UNKNOWN_LANGUAGE } from './CodeBlock';
+import { MermaidFence } from './MermaidFence';
+import { ReplyRenderOptionsContext } from './replyRenderOptions';
+import { markdownSx } from './markdownSx';
 import { closeOpenFence, splitOpenMath } from './streamingMarkdown';
-import { SYNTAX_THEMES } from './syntaxTheme';
 
 /**
  * Module-level so their identity never changes: react-markdown rebuilds its whole pipeline
@@ -75,89 +74,6 @@ function focusOverflowingMath(root: HTMLElement | null): (() => void) | undefine
 
 type CodeProps = ComponentProps<'code'> & ExtraProps;
 
-/** What a fence with no language hint is highlighted as; it earns no label. */
-const UNKNOWN_LANGUAGE = 'text';
-
-/**
- * The toolbar as a whole is what hides, background included: hidden, it would still paint over
- * the end of the first line and catch clicks there. It stays up while the copy button is
- * reporting an outcome, as revealCopyButtonSx keeps a message's button up.
- */
-const TOOLBAR_CLASS = 'b4m-codeblock-toolbar';
-const revealToolbarSx = {
-  [`& .${TOOLBAR_CLASS}`]: { opacity: 0, pointerEvents: 'none', transition: 'opacity 120ms' },
-  [`&:hover .${TOOLBAR_CLASS}, &:focus-within .${TOOLBAR_CLASS}, & .${TOOLBAR_CLASS}:has([data-state]:not([data-state="idle"]))`]:
-    { opacity: 1, pointerEvents: 'auto' },
-} as const;
-
-/**
- * One fenced block, highlighted.
- *
- * Memoized on the code itself rather than on the message: a long reply re-renders on every
- * delta, and tokenizing every block it has already finished on every one of those is the
- * single most expensive thing this component could do. Props are all primitives, so a block
- * whose text has stopped changing re-renders exactly never, however long the reply runs.
- */
-const CodeBlock = memo(function CodeBlock({
-  code,
-  language,
-  mode,
-}: {
-  code: string;
-  language: string;
-  mode: 'light' | 'dark';
-}) {
-  return (
-    // The toolbar sits outside the scroller so it stays put while a long line scrolls under it.
-    <Box sx={{ position: 'relative', my: 1.5, ...revealToolbarSx }}>
-      <Box sx={codeBlockSx} data-testid="chat-markdown-code-block" data-language={language}>
-        {/* wrapLines stays off as it was: passing a renderer would otherwise switch it on. */}
-        <SyntaxHighlighter
-          language={language}
-          style={SYNTAX_THEMES[mode]}
-          PreTag="div"
-          renderer={fastRenderer}
-          wrapLines={false}
-        >
-          {code}
-        </SyntaxHighlighter>
-      </Box>
-      <Box
-        sx={{
-          position: 'absolute',
-          top: 4,
-          right: 4,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.5,
-          borderRadius: 'sm',
-          // Over the code it covers, so the label never reads as part of the code.
-          bgcolor: 'background.level1',
-        }}
-        className={TOOLBAR_CLASS}
-        data-testid="reply-codeblock-toolbar"
-      >
-        {language !== UNKNOWN_LANGUAGE && (
-          <Typography
-            level="body-xs"
-            textColor="text.tertiary"
-            sx={{ pl: 0.75 }}
-            data-testid="reply-codeblock-language"
-          >
-            {language}
-          </Typography>
-        )}
-        <CopyMessageButton
-          text={code}
-          label="Copy code"
-          className={BLOCK_COPY_BUTTON_CLASS}
-          testId="reply-codeblock-copy-btn"
-        />
-      </Box>
-    </Box>
-  );
-});
-
 /**
  * Whether a `code` node is inline, read from where it sits in the source.
  *
@@ -185,43 +101,47 @@ function MarkdownImage({ src, alt, ...props }: ComponentProps<'img'>) {
   );
 }
 
-function buildComponents(mode: 'light' | 'dark'): Components {
-  return {
-    // The fence draws its own container, so react-markdown's <pre> would only nest a second
-    // one around it - and a <div> inside a <pre> is not valid content either.
-    pre: ({ children }) => <>{children}</>,
-
-    code({ node, className, children, ref: _ref, ...props }: CodeProps) {
-      if (isInline(node)) {
-        return (
-          <code {...props} data-testid="chat-markdown-inline-code">
-            {children}
-          </code>
-        );
-      }
-      const language = /language-(\w+)/.exec(className ?? '')?.[1] ?? UNKNOWN_LANGUAGE;
-      // An empty fence has no children at all.
-      return <CodeBlock code={String(children ?? '').replace(/\n$/, '')} language={language} mode={mode} />;
-    },
-
-    img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
-
-    // A reply cannot write a span (raw HTML is never parsed, see above), so this is rehypeFilePaths' marker.
-    span({ node, children, ...props }) {
-      const citation = node?.properties?.[CITATION_PROPERTY];
-      if (typeof citation === 'string') return <CitationMarker numbers={citation}>{children}</CitationMarker>;
-      const path = node?.properties?.[FILE_PATH_PROPERTY];
-      if (typeof path === 'string') return <FilePathLink path={path}>{children}</FilePathLink>;
-      return <span {...props}>{children}</span>;
-    },
-
-    // The same link a prompt draws, so the two open, and look, the same way. Bare urls arrive
-    // here as links too: remark-gfm's autolink literals turn them into ordinary `a` nodes.
-    a: ({ node: _node, ref: _ref, target: _target, ...props }) => (
-      <ExternalLink {...props} testId="chat-markdown-link" />
-    ),
-  };
+/** Reads the theme itself so COMPONENTS stays one value: a new `code` type would remount every fence. */
+function FencedCode({ code, language }: { code: string; language: string }) {
+  const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
+  // An empty mermaid fence has nothing to draw, so it stays the empty code block it was.
+  if (language === 'mermaid' && code.trim() !== '') return <MermaidFence code={code} mode={mode} />;
+  return <CodeBlock code={code} language={language} mode={mode} />;
 }
+
+const COMPONENTS: Components = {
+  // The fence draws its own container, so react-markdown's <pre> would only nest a second
+  // one around it - and a <div> inside a <pre> is not valid content either.
+  pre: ({ children }) => <>{children}</>,
+
+  code({ node, className, children, ref: _ref, ...props }: CodeProps) {
+    if (isInline(node)) {
+      return (
+        <code {...props} data-testid="chat-markdown-inline-code">
+          {children}
+        </code>
+      );
+    }
+    const language = /language-(\w+)/.exec(className ?? '')?.[1] ?? UNKNOWN_LANGUAGE;
+    // An empty fence has no children at all.
+    return <FencedCode code={String(children ?? '').replace(/\n$/, '')} language={language} />;
+  },
+
+  img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
+
+  // A reply cannot write a span (raw HTML is never parsed, see above), so this is rehypeFilePaths' marker.
+  span({ node, children, ...props }) {
+    const citation = node?.properties?.[CITATION_PROPERTY];
+    if (typeof citation === 'string') return <CitationMarker numbers={citation}>{children}</CitationMarker>;
+    const path = node?.properties?.[FILE_PATH_PROPERTY];
+    if (typeof path === 'string') return <FilePathLink path={path}>{children}</FilePathLink>;
+    return <span {...props}>{children}</span>;
+  },
+
+  // The same link a prompt draws, so the two open, and look, the same way. Bare urls arrive
+  // here as links too: remark-gfm's autolink literals turn them into ordinary `a` nodes.
+  a: ({ node: _node, ref: _ref, target: _target, ...props }) => <ExternalLink {...props} testId="chat-markdown-link" />,
+};
 
 /**
  * One round's prose, as markdown.
@@ -230,6 +150,8 @@ function buildComponents(mode: 'light' | 'dark'): Components {
  * rounds re-renders only the round still being written, and the nine above it are not reparsed
  * on any of the tokens that follow. A theme change still lands, because that arrives through
  * context rather than through props.
+ *
+ * `streaming` marks the round still being written; a mermaid fence stays code until it is false.
  */
 export const ReplyMarkdown = memo(function ReplyMarkdown({
   text,
@@ -238,8 +160,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
   text: string;
   streaming?: boolean;
 }) {
-  const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
-  const components = useMemo(() => buildComponents(mode), [mode]);
+  const options = useMemo(() => ({ streaming }), [streaming]);
   // Only a reply still being written can have a `$$` block that is about to close.
   const { head, tail } = useMemo(() => {
     const closed = closeOpenFence(text);
@@ -250,21 +171,23 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
   useEffect(() => focusOverflowingMath(rootRef.current), [markdown]);
 
   return (
-    <Box ref={rootRef} sx={markdownSx} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-        {markdown}
-      </ReactMarkdown>
-      {tail && (
-        <Typography
-          component="pre"
-          level="body-sm"
-          textColor="text.tertiary"
-          sx={{ fontFamily: 'var(--joy-fontFamily-code)', whiteSpace: 'pre-wrap', my: 1.5 }}
-          data-testid="chat-markdown-open-math"
-        >
-          {tail}
-        </Typography>
-      )}
-    </Box>
+    <ReplyRenderOptionsContext.Provider value={options}>
+      <Box ref={rootRef} sx={markdownSx} data-testid="chat-markdown">
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>
+          {markdown}
+        </ReactMarkdown>
+        {tail && (
+          <Typography
+            component="pre"
+            level="body-sm"
+            textColor="text.tertiary"
+            sx={{ fontFamily: 'var(--joy-fontFamily-code)', whiteSpace: 'pre-wrap', my: 1.5 }}
+            data-testid="chat-markdown-open-math"
+          >
+            {tail}
+          </Typography>
+        )}
+      </Box>
+    </ReplyRenderOptionsContext.Provider>
   );
 });

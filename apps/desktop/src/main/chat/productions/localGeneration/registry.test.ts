@@ -13,13 +13,12 @@ const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): L
 
 describe('local generator registry', () => {
   it('ships the full combined generator list', () => {
-    expect(localGenerators.map(generator => [generator.id, generator.step]).sort()).toEqual(
-      [
-        ['hyperframes-clips', 'clips'],
-        [musicGenerator.id, 'music'],
-        [soundEffectsGenerator.id, 'soundEffects'],
-      ].sort()
-    );
+    expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([
+      ['hyperframes-clips', 'clips'],
+      ['kokoro-voiceover', 'voiceover'],
+      [musicGenerator.id, 'music'],
+      [soundEffectsGenerator.id, 'soundEffects'],
+    ]);
   });
 
   it('picks the first generator for the step whose probe is available', async () => {

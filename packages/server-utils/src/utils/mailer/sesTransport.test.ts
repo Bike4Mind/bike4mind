@@ -201,4 +201,15 @@ describe('addressList', () => {
       '"Quote \\"Q\\" Name" <q@test.com>',
     ]);
   });
+
+  it('escapes a backslash in a quoted display name', () => {
+    expect(addressList('"Back\\\\slash" <q@test.com>')).toEqual(['"Back\\\\slash" <q@test.com>']);
+  });
+
+  it('sends a non-ASCII display name as an encoded-word, as SES takes only ASCII', () => {
+    expect(addressList('"\u00c9quipe produit" <q@test.com>')).toEqual(['=?UTF-8?Q?=C3=89quipe_produit?= <q@test.com>']);
+    const [long] = addressList({ name: '\u00e9'.repeat(60), address: 'q@test.com' });
+    expect(long).toMatch(/^(=\?UTF-8\?Q\?[^?\s]+\?= ?)+ <q@test\.com>$/);
+    expect(long.split(' ').every(word => word.length <= 75)).toBe(true);
+  });
 });

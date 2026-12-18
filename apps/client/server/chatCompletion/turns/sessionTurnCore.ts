@@ -49,7 +49,13 @@ export type QuestStartParams = z.infer<typeof QuestStartBodySchema>;
 
 type TurnApiKey = Pick<
   ApiKeyInfo,
-  'keyId' | 'scopes' | 'billingOwnerType' | 'ownerUntrusted' | 'unpaidAccountLimits' | 'oauthExchangeClientId'
+  | 'keyId'
+  | 'scopes'
+  | 'billingOwnerType'
+  | 'ownerUntrusted'
+  | 'unpaidAccountLimits'
+  | 'oauthExchangeClientId'
+  | 'explicitScopeOnly'
 >;
 
 export type SessionTurnCaller = {

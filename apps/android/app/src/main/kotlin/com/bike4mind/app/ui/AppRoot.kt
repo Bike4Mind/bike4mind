@@ -243,7 +243,7 @@ fun AppRoot(
             }
             openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
                 BackHandler { openBrief = null }
-                BriefScreen(
+                BriefRoute(
                     graph = graph,
                     briefId = openBrief.takeUnless { it == LATEST_BRIEF },
                     onBack = { openBrief = null },

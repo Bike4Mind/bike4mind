@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
 
-const mocks = vi.hoisted(() => ({ findJob: vi.fn(), updateCounts: vi.fn(), completeRun: vi.fn(), count: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  findJob: vi.fn(),
+  updateCounts: vi.fn(),
+  completeRun: vi.fn(),
+  count: vi.fn(),
+  postSummary: vi.fn(),
+}));
+vi.mock('./campaignSlackSummary', () => ({ postCampaignRunSummary: mocks.postSummary }));
 vi.mock('@bike4mind/database', () => ({
   emailJobRepository: { findById: mocks.findJob, updateCounts: mocks.updateCounts, completeRun: mocks.completeRun },
   emailSendAttemptRepository: { count: mocks.count },
@@ -153,5 +160,67 @@ describe('reconcileEmailJob', () => {
     await reconcileEmailJob('job-1');
     expect(mocks.completeRun).toHaveBeenCalledTimes(1);
     expect(mocks.findJob).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Slack summary', () => {
+    it('posts one summary, with counts, when the recount completes the run', async () => {
+      withAttempts([EmailSendStatus.QUEUED, EmailSendStatus.FAILED]);
+      await reconcileEmailJob('job-1');
+      expect(mocks.postSummary).toHaveBeenCalledTimes(1);
+      expect(mocks.postSummary).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-1' }), {
+        sentCount: 1,
+        failedCount: 1,
+        cancelledCount: 0,
+        overallStatus: EmailJobOverallStatus.PARTIAL,
+      });
+    });
+
+    it('posts once for a run however many recounts follow its completion', async () => {
+      const job = { id: 'job-1', status: EmailJobStatus.PROCESSING };
+      mocks.findJob.mockImplementation(async () => ({ ...job }));
+      mocks.completeRun.mockImplementation(async () => {
+        job.status = EmailJobStatus.COMPLETED;
+        return true;
+      });
+      withAttempts(Array.from({ length: 842 }, () => EmailSendStatus.QUEUED));
+      for (let batch = 0; batch < 34; batch++) await reconcileEmailJob('job-1');
+      expect(mocks.postSummary).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts only this run's attempts in the summary, while the job keeps its lifetime totals", async () => {
+      const lastSentAt = new Date('2026-01-02T00:00:00Z');
+      mocks.findJob.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, lastSentAt });
+      // One earlier test email plus one email in this run: lifetime 2 sent, this run 1 sent.
+      mocks.count.mockImplementation(async ({ status, createdAt }: CountFilter) => {
+        if (!status) return createdAt ? 1 : 2;
+        const wanted = typeof status === 'string' ? [status] : status.$in;
+        if (!wanted.includes(EmailSendStatus.SENT)) return 0;
+        return createdAt ? 1 : 2;
+      });
+      await reconcileEmailJob('job-1');
+      expect(mocks.completeRun).toHaveBeenCalledWith(
+        'job-1',
+        lastSentAt,
+        undefined,
+        expect.objectContaining({ sentCount: 2 })
+      );
+      expect(mocks.postSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'job-1' }),
+        expect.objectContaining({ sentCount: 1, failedCount: 0, cancelledCount: 0 })
+      );
+    });
+
+    it('posts nothing while attempts are still in flight', async () => {
+      withAttempts([EmailSendStatus.QUEUED, EmailSendStatus.PENDING]);
+      await reconcileEmailJob('job-1');
+      expect(mocks.postSummary).not.toHaveBeenCalled();
+    });
+
+    it('posts nothing when the completion write loses its race', async () => {
+      mocks.completeRun.mockResolvedValue(false);
+      withAttempts([EmailSendStatus.QUEUED]);
+      await reconcileEmailJob('job-1');
+      expect(mocks.postSummary).not.toHaveBeenCalled();
+    });
   });
 });

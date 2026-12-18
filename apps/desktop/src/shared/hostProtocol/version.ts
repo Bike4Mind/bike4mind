@@ -19,7 +19,7 @@ export const hostProtocolVersionSchema = z.object({
 });
 export type HostProtocolVersion = z.infer<typeof hostProtocolVersionSchema>;
 
-export const HOST_PROTOCOL_VERSION = { major: 1, minor: 6 } as const satisfies HostProtocolVersion;
+export const HOST_PROTOCOL_VERSION = { major: 1, minor: 7 } as const satisfies HostProtocolVersion;
 
 export type HostProtocolNegotiation =
   { ok: true; minor: number } | { ok: false; reason: 'client-too-old' | 'host-too-old' };
@@ -63,7 +63,8 @@ export const KNOWN_HOST_CAPABILITIES = [
   // fs/createDirectory, gated by the capability alone like sessionActions.
   'folderCreate',
   // history/state, history/setForSession, history/search and history/clear, and the history/changed
-  // notification; gated by the capability alone. Withdrawn by a host whose index could not open.
+  // notification, gated by the capability alone; history/searchMessages, history/messageSearch and
+  // history/setMessageSearch also need minor 7. Withdrawn by a host whose index could not open.
   'history',
   // background/list, background/read and background/moveToBackground, and the background/changed
   // notification; gated by the capability alone. Not `backgroundProcesses`: every host has
