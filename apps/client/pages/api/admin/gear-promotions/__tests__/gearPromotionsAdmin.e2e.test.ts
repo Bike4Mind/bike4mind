@@ -628,6 +628,20 @@ describe('bonuses across campaigns', () => {
     expect(rows).toEqual([expect.objectContaining({ campaignName: null })]);
   });
 
+  it('still lists every bonus when one names a campaign id that is not an ObjectId', async () => {
+    const campaign = await seedCampaign();
+    const kept = await createDraft(campaign);
+    const odd = await createDraft(campaign, { startsAt: new Date(Date.now() - 2 * DAY_MS).toISOString() });
+    await GearPromotion.updateOne({ _id: odd.id }, { $set: { 'campaignRef.id': 'legacy-campaign' } });
+
+    const { status, rows } = await listChannel();
+    expect(status).toBe(200);
+    expect(rows).toEqual([
+      expect.objectContaining({ key: kept.key, campaignName: 'Weekly newsletter' }),
+      expect.objectContaining({ key: odd.key, campaignName: null }),
+    ]);
+  });
+
   it('lets a support reader list, and refuses a caller without a campaign permission', async () => {
     expect((await listChannel(READER)).status).toBe(200);
     expect((await listChannel({ permissions: ['users:read'] })).status).toBe(403);

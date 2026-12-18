@@ -46,6 +46,7 @@ export const HUMAN_ACTIVATION_REQUIRED = 'human_activation_required';
 export const GEAR_PROMOTION_FIELD_LOCKED = 'gear_promotion_field_locked';
 
 const KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const OBJECT_ID_PATTERN = /^[0-9a-f]{24}$/i;
 const VOICE_ACTION = 'b4m.voice.call_completed';
 
 const CampaignRefInputSchema = z.object({ channel: z.enum(CAMPAIGN_CHANNELS), id: z.string().trim().min(1).max(64) });
@@ -576,7 +577,10 @@ export type PromotionListRow = {
  */
 export async function listChannelPromotions(channel: CampaignRef['channel']): Promise<PromotionListRow[]> {
   const promotions = await gearPromotionRepository.listByChannel(channel, PROMOTION_LIST_LIMIT);
-  const campaignIds = [...new Set(promotions.map(promotion => promotion.campaignRef.id))];
+  // An id that is not an ObjectId cannot name an EmailJob; querying it would fail the whole list.
+  const campaignIds = [...new Set(promotions.map(promotion => promotion.campaignRef.id))].filter(id =>
+    OBJECT_ID_PATTERN.test(id)
+  );
   const jobs = campaignIds.length ? await emailJobRepository.find({ _id: { $in: campaignIds } }, { name: 1 }) : [];
   const names = new Map(jobs.map(job => [String(job._id ?? job.id), job.name]));
   return promotions.map(promotion => ({

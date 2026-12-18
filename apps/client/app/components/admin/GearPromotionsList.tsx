@@ -130,10 +130,10 @@ function PromotionsTable() {
     {
       id: 'bonus',
       label: 'Bonus',
-      width: '13rem',
+      width: '11rem',
       render: row => (
         <Stack sx={{ minWidth: 0 }}>
-          <Typography level="title-sm" noWrap>
+          <Typography level="title-sm" noWrap title={bonusTitle(row)}>
             {bonusTitle(row)}
           </Typography>
           <Typography level="body-xs" noWrap title={row.key} sx={{ fontFamily: 'monospace' }}>
@@ -142,10 +142,12 @@ function PromotionsTable() {
         </Stack>
       ),
     },
-    { id: 'action', label: 'Action', width: '8rem', render: row => actionCopy(row.action).name },
+    { id: 'action', label: 'Action', width: '7rem', render: row => actionCopy(row.action).name },
     {
       id: 'campaign',
       label: 'Campaign',
+      width: '11rem',
+      wrap: true,
       render: row =>
         row.campaignName ?? (
           <Typography level="body-sm" textColor="text.tertiary" fontStyle="italic">
@@ -153,24 +155,24 @@ function PromotionsTable() {
           </Typography>
         ),
     },
-    { id: 'window', label: 'Window', width: '9rem', render: row => formatWindow(row.startsAt, row.endsAt) },
+    { id: 'window', label: 'Window', width: '10rem', render: row => formatWindow(row.startsAt, row.endsAt) },
     {
       id: 'claims',
       label: 'Claims',
-      width: '5rem',
+      width: '4.5rem',
       numeric: true,
       render: row => (row.status === 'draft' ? '-' : formatNumber(row.claims)),
     },
     {
       id: 'limit',
       label: 'Limit',
-      width: '7rem',
+      width: '6.5rem',
       render: row => (row.firstN === null ? 'Everyone' : `First ${formatNumber(row.firstN)}`),
     },
     {
       id: 'spend',
       label: 'Paid / max spend',
-      width: '11rem',
+      width: '10rem',
       render: row => (
         <Stack gap={0.5} sx={{ minWidth: 0 }}>
           <InlineBar value={row.paidCredits} max={row.maxSpend} />
@@ -183,7 +185,7 @@ function PromotionsTable() {
     {
       id: 'status',
       label: 'Status',
-      width: '8rem',
+      width: '7.5rem',
       render: row => {
         const { tone, label } = statusOfRow(row);
         return <StatusChip tone={tone} label={label} data-testid={`manage-gears-promotion-status-${row.key}`} />;
@@ -239,7 +241,8 @@ function PromotionsTable() {
               )}
           </RowActionsMenu>
         )}
-        minWidth="62rem"
+        // Fixed columns total 67.5rem; the actions column takes the rest.
+        minWidth="71rem"
         maxHeight="none"
         pagination={false}
         empty={
