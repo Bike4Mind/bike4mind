@@ -172,7 +172,38 @@ describe('Direct main half', () => {
     await direct.start({ id: ID, brief: 'x', modes: { clips: 'local', music: 'cloud' } });
     expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
     await direct.start({ id: ID, brief: 'x', modes: { images: 'local', clips: 'local' } });
-    expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' });
+    expect(saveModes).toHaveBeenCalledWith(ID, { images: 'local', clips: 'local' });
+    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' }));
+  });
+
+  it('opens the session without waiting on the local generator check', async () => {
+    const createDirectedSession = vi.fn(async () => summary({ id: 'fresh' }));
+    const saveModes = vi.fn(async () => undefined);
+    const probeLocal = vi.fn(() => new Promise<never>(() => undefined));
+    const result = await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession,
+      ...extras(),
+      saveModes,
+      probeLocal,
+    }).start({ id: ID, brief: 'x', modes: { clips: 'local' } });
+    expect(result.ok && result.value.sessionId).toBe('fresh');
+    expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
+    expect(probeLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('probes nothing when every step is on the cloud', async () => {
+    const probeLocal = vi.fn();
+    await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      saveModes: vi.fn(async () => undefined),
+      probeLocal,
+    }).start({ id: ID, brief: 'x', modes: { clips: 'cloud' } });
+    expect(probeLocal).not.toHaveBeenCalled();
   });
 
   it('saves the chosen voice on start and returns it in the state', async () => {
@@ -203,7 +234,7 @@ describe('Direct main half', () => {
       probeLocal: async () => Promise.reject(new Error('probe crashed')),
       warn,
     }).start({ id: ID, brief: 'x', modes: { clips: 'local' } });
-    expect(saveModes).toHaveBeenCalledWith(ID, {});
+    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, {}));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('probe crashed'));
   });
 

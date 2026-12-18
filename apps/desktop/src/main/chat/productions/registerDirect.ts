@@ -8,6 +8,7 @@ import {
 import type { ChatSessionSummary } from '@shared/chat';
 import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
 import {
+  localDirectSteps,
   normalizeDirectStepModes,
   usableDirectModes,
   type DirectLocalSteps,
@@ -75,6 +76,15 @@ export function createDirect(deps: DirectDeps) {
       deps.warn?.(`DIRECT: could not ${what}: ${String(error)}`);
       return fallback;
     };
+  // The turn start puts an unusable local step back on the cloud anyway (usableLocalModes), so the saved
+  // choice is only narrowed here, after the session opens: a cold probe spawns the HyperFrames CLI.
+  const keepUsableModes = async (id: string, modes: DirectStepModes): Promise<void> => {
+    if (!deps.probeLocal || !deps.saveModes || localDirectSteps(modes).length === 0) return;
+    const local = await deps.probeLocal().catch(warned('check the local generators', undefined));
+    const usable = local ? usableDirectModes(modes, local) : {};
+    if (localDirectSteps(usable).join() === localDirectSteps(modes).join()) return;
+    await deps.saveModes(id, usable).catch(warned('save the step choices', undefined));
+  };
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
@@ -104,24 +114,9 @@ export function createDirect(deps: DirectDeps) {
     start: (request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>> =>
       settle(async () => {
         const composition = await deps.getProduction(request.id);
-        if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
-          await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
-        }
-        if (request.modes && deps.saveModes) {
-          // Only a step this computer can run now is saved as local; the rest keep their credit card.
-          const local = deps.probeLocal
-            ? await deps.probeLocal().catch(warned('check the local generators', undefined))
-            : undefined;
-          const modes = deps.probeLocal
-            ? local
-              ? usableDirectModes(request.modes, local)
-              : {}
-            : normalizeDirectStepModes(request.modes);
-          await deps.saveModes(composition.id, modes);
-        }
-        if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
         const images = request.productFileIds ?? [];
         let kit = composition.brandKit;
+        let kitChanged = false;
         if (composition.template !== 'short_film' && images.length > 0 && deps.saveBrandKit) {
           const productFileIds = images.reduce(
             (ids, id) => withDirectorProduct(ids, id),
@@ -129,9 +124,22 @@ export function createDirect(deps: DirectDeps) {
           );
           if (productFileIds.join() !== composition.brandKit.productFileIds.join()) {
             kit = { ...composition.brandKit, productFileIds };
-            await deps.saveBrandKit(composition.id, kit);
+            kitChanged = true;
           }
         }
+        const modes = request.modes && deps.saveModes ? normalizeDirectStepModes(request.modes) : undefined;
+        const saveRemote = async () => {
+          if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
+            await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
+          }
+          if (kitChanged) await deps.saveBrandKit?.(composition.id, kit);
+        };
+        const saveLocal = async () => {
+          if (modes) await deps.saveModes?.(composition.id, modes);
+          if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
+        };
+        await Promise.all([saveRemote(), saveLocal()]);
+        if (modes) void keepUsableModes(composition.id, modes);
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
         const context = request.contextFileIds ?? [];
         const contextLine =

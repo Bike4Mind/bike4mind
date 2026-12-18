@@ -246,8 +246,10 @@ export function useDirectLauncher({
         setError(result.error.message);
         return;
       }
-      await onDirected(result.value.sessionId, result.value.prompt);
+      // The session exists now; its first send is shown beside the button if it fails, not behind a spinner.
       setDialog({ status: 'closed' });
+      setStarting(false);
+      await onDirected(result.value.sessionId, result.value.prompt);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
