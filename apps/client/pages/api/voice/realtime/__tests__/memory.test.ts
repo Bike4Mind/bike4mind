@@ -79,19 +79,19 @@ describe('POST /api/voice/realtime/memory', () => {
 
     expect(status).toBe(200);
     expect(body).toEqual({ facts: ['Lives in Lisbon'] });
-    expect(h.facts).toHaveBeenCalledWith('user-1', undefined);
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: undefined, ledger: false });
   });
 
   it('passes a trimmed query through', async () => {
     await post({ query: '  my dog ' });
 
-    expect(h.facts).toHaveBeenCalledWith('user-1', 'my dog');
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: 'my dog', ledger: false });
   });
 
   it('treats a blank query as no query', async () => {
     await post({ query: '   ' });
 
-    expect(h.facts).toHaveBeenCalledWith('user-1', undefined);
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: undefined, ledger: false });
   });
 
   it('rejects a query over 500 characters with 400', async () => {
@@ -153,6 +153,26 @@ describe('POST /api/voice/realtime/memory', () => {
     expect(h.facts).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the mementos alone for a caller on the older memory only, as chat does', async () => {
+    await post({}, onOlderMemory);
+
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: undefined, ledger: false });
+  });
+
+  it('reads the newer memory too for a caller on it', async () => {
+    h.settings.EnableMementos = false;
+
+    await post({ query: 'my dog' }, onNewerMemory);
+
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: 'my dog', ledger: true });
+  });
+
+  it('reads the newer memory too for a caller with both switches on', async () => {
+    await post({}, { preferences: { experimentalFeatures: { enableMementos: true, enableMementosV2: true } } });
+
+    expect(h.facts).toHaveBeenCalledWith('user-1', { query: undefined, ledger: true });
+  });
+
   it('returns no facts for a caller who has not turned their own memory on, whatever the admin setting', async () => {
     const { status, body } = await post({}, memoryNeverTurnedOn);
 
@@ -169,7 +189,7 @@ describe('POST /api/voice/realtime/memory', () => {
 
       expect(h.findSession).toHaveBeenCalledWith(SESSION_ID, 'user-1');
       expect(body).toEqual({ facts: ['Lives in Lisbon'] });
-      expect(h.facts).toHaveBeenCalledWith('user-1', 'my dog');
+      expect(h.facts).toHaveBeenCalledWith('user-1', { query: 'my dog', ledger: false });
     });
 
     it('returns no facts, without reading memory, in a temporary notebook', async () => {

@@ -38,19 +38,19 @@ const V2_ACTIVATION_WEIGHT = 0.025;
  * Beliefs carry the embedding their V1 memento already stored (the merge hands it to the ledger twin
  * that lacks one), and any belief without an embedding falls back to the lexical scorer, so a mixed
  * set still ranks sensibly. If the query cannot be embedded at all, the whole recall degrades to
- * lexical rather than failing the chat.
+ * lexical rather than failing the chat. `ledger: false` recalls from the mementos alone.
  */
 export async function recallMementosV2(
   userId: string,
   query: string,
-  opts: { enabled?: boolean } = {}
+  opts: { enabled?: boolean; ledger?: boolean } = {}
 ): Promise<{ fact: string; relevance: number }[] | null> {
   // The chat resolves the opt-in from the user document it already holds and hands it over, so the
   // common path costs no round trip. Only a caller that does not know looks it up.
   const enabled = opts.enabled ?? (await isMementosV2Enabled(userId));
   if (!enabled) return null;
 
-  const store = createUserMemoryStore(userId);
+  const store = createUserMemoryStore(userId, { ledger: opts.ledger ?? true });
 
   // The profile read and the query embedding are INDEPENDENT - one hits Mongo, the other an
   // embedding provider - so they run concurrently. Serially they cost their sum (~330ms + ~370ms);

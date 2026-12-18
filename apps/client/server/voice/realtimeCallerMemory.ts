@@ -23,19 +23,23 @@ function cleanFacts(facts: string[], limit: number): string[] {
 
 /**
  * What the caller has saved about themselves, for a realtime voice call: with a query, the facts
- * that match it by meaning; without one, the facts most worth knowing up front.
+ * that match it by meaning; without one, the facts most worth knowing up front. `ledger` says
+ * whether the newer memory is read along with the mementos.
  */
-export async function callerMemoryFacts(userId: string, query?: string): Promise<string[]> {
+export async function callerMemoryFacts(
+  userId: string,
+  { query, ledger }: { query?: string; ledger: boolean }
+): Promise<string[]> {
   if (query) {
-    // `enabled` skips the opt-in lookup: the merged store serves both memory generations.
-    const recalled = (await recallMementosV2(userId, query, { enabled: true })) ?? [];
+    // `enabled` skips the opt-in lookup: the caller has already decided which memory is on.
+    const recalled = (await recallMementosV2(userId, query, { enabled: true, ledger })) ?? [];
     return cleanFacts(
       recalled.map(({ fact }) => fact),
       recalled.length
     );
   }
 
-  const profile = await createUserMemoryStore(userId).readProfile({ kind: 'user', id: userId });
+  const profile = await createUserMemoryStore(userId, { ledger }).readProfile({ kind: 'user', id: userId });
   if (!profile) return [];
   const ranked = profile.beliefs
     .filter(belief => !belief.shredded)

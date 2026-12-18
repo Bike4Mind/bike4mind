@@ -400,6 +400,16 @@
         "default": "./dist/llm/modelAdmission.cjs"
       }
     },
+    "./llm/mementoGating": {
+      "import": {
+        "types": "./dist/llm/mementoGating.d.mts",
+        "default": "./dist/llm/mementoGating.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/mementoGating.d.cts",
+        "default": "./dist/llm/mementoGating.cjs"
+      }
+    },
     "./llm/shadowTier": {
       "import": {
         "types": "./dist/llm/shadowTier.d.mts",

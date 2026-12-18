@@ -5,7 +5,8 @@
  */
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
-import { isExperimentalFeatureEnabled, isTemporarySession } from '@bike4mind/common';
+import { isExperimentalFeatureEnabled } from '@bike4mind/common';
+import { mementoRequestForSession, resolveMementoGates } from '@bike4mind/services/llm/mementoGating';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -48,14 +49,19 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['POST'] })
     }
     if (sessionId && !session) throw new NotFoundError('Session not found');
 
-    // Chat's rule (resolveMementoGates): the older memory needs the admin setting and the caller's
-    // own switch, the newer one the caller's opt-in. A temporary notebook never uses memory.
-    const memoryOn =
-      (Boolean(getSettingsValue('EnableMementos', settings)) && isExperimentalFeatureEnabled(user, 'enableMementos')) ||
-      isExperimentalFeatureEnabled(user, 'enableMementosV2');
-    if (!memoryOn || isTemporarySession(session)) return res.status(200).json({ facts: [] });
+    // The flag chat's browser sends for a turn (LLMContext): true for the older memory, unset for a
+    // caller on the newer one only, false for neither.
+    const newerMemory = isExperimentalFeatureEnabled(user, 'enableMementosV2');
+    const requested = isExperimentalFeatureEnabled(user, 'enableMementos') ? true : newerMemory ? undefined : false;
+    const gates = resolveMementoGates(
+      mementoRequestForSession(session ?? {}, requested),
+      Boolean(getSettingsValue('EnableMementos', settings)),
+      newerMemory
+    );
+    if (!gates.v1 && !gates.v2) return res.status(200).json({ facts: [] });
 
-    return res.status(200).json({ facts: await callerMemoryFacts(user.id, query) });
+    // Chat reads the ledger only for a caller on the newer memory.
+    return res.status(200).json({ facts: await callerMemoryFacts(user.id, { query, ledger: gates.v2 }) });
   });
 
 export default handler;
