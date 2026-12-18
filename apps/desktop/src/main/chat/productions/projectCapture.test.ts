@@ -3,9 +3,48 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { captureRequestAllowed, captureViewport, resolveCapturePage } from './projectCapture';
+import { APP_SESSION_PROXY } from '../../apps/appSessionPolicy';
+import { captureProjectPage, captureRequestAllowed, captureViewport, resolveCapturePage } from './projectCapture';
 
-vi.mock('electron', () => ({ BrowserWindow: vi.fn(), session: { fromPartition: vi.fn() } }));
+const electron = vi.hoisted(() => ({ BrowserWindow: vi.fn(), session: { fromPartition: vi.fn() } }));
+vi.mock('electron', () => electron);
+
+function fakeSession() {
+  return {
+    webRequest: { onBeforeRequest: vi.fn() },
+    setPermissionRequestHandler: vi.fn(),
+    setPermissionCheckHandler: vi.fn(),
+    setDevicePermissionHandler: vi.fn(),
+    setDisplayMediaRequestHandler: vi.fn(),
+    on: vi.fn(),
+    setProxy: vi.fn(async () => undefined),
+  };
+}
+
+function fakeWindow(script: (code: string) => Promise<unknown>, load: () => Promise<void> = async () => undefined) {
+  return {
+    loadURL: vi.fn(load),
+    destroy: vi.fn(),
+    webContents: {
+      setWebRTCIPHandlingPolicy: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      executeJavaScript: vi.fn(script),
+      capturePage: vi.fn(async () => ({ isEmpty: () => false, toPNG: () => Buffer.from('png') })),
+    },
+  };
+}
+
+function install(windows: ReturnType<typeof fakeWindow>[]) {
+  const fake = fakeSession();
+  electron.session.fromPartition.mockReturnValue(fake);
+  electron.BrowserWindow.mockImplementation(function () {
+    return windows.shift();
+  });
+  return fake;
+}
+
+const shortPage = async (code: string) => (code.includes('scrollHeight') ? 100 : undefined);
 
 const cleanup: string[] = [];
 afterEach(async () => {
@@ -42,6 +81,12 @@ describe('project capture path check', () => {
     expect(await captureRequestAllowed(root, pathToFileURL(join(root, 'missing.css')).toString())).toBe(false);
     expect(await captureRequestAllowed(root, 'file://remote-host/share/a.css')).toBe(false);
     expect(await captureRequestAllowed(root, 'not a url')).toBe(false);
+    await mkdir(`${root}-other`);
+    await writeFile(join(`${root}-other`, 'a.css'), 'body{}');
+    expect(await captureRequestAllowed(root, pathToFileURL(join(`${root}-other`, 'a.css')).toString())).toBe(false);
+    expect(await captureRequestAllowed(root, `${pathToFileURL(root).toString()}/%2e%2e/secret/key.txt`)).toBe(false);
+    expect(await captureRequestAllowed(root, `file://localhost${join(outside, 'key.txt')}`)).toBe(false);
+    expect(await captureRequestAllowed(root, `file://localhost${join(root, 'app.css')}`)).toBe(true);
   });
 
   it('refuses a page that resolves outside the folder', async () => {
@@ -52,6 +97,51 @@ describe('project capture path check', () => {
     });
     await expect(resolveCapturePage(root, join(outside, 'key.txt'))).rejects.toThrow('outside the linked folder');
     await expect(resolveCapturePage(root, join(root, 'escape.txt'))).rejects.toThrow('outside the linked folder');
+  });
+
+  it('locks the session down and cancels requests that leave the folder', async () => {
+    const { root } = await folders();
+    const window = fakeWindow(shortPage);
+    const fake = install([window]);
+    const stills = await captureProjectPage({ folder: root, pagePath: join(root, 'index.html'), aspectRatio: '16:9' });
+    expect(stills).toHaveLength(1);
+    expect(fake.setProxy).toHaveBeenCalledWith(APP_SESSION_PROXY);
+    expect(fake.setPermissionCheckHandler).toHaveBeenCalled();
+    expect(fake.setDevicePermissionHandler).toHaveBeenCalled();
+    expect(window.webContents.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith('disable_non_proxied_udp');
+    const filter = fake.webRequest.onBeforeRequest.mock.calls[0]![0] as (
+      details: { url: string },
+      callback: (response: { cancel: boolean }) => void
+    ) => void;
+    const cancels = (url: string) => new Promise<boolean>(resolve => filter({ url }, answer => resolve(answer.cancel)));
+    expect(await cancels('https://example.com/a.js')).toBe(true);
+    expect(await cancels(pathToFileURL(join(root, 'app.css')).toString())).toBe(false);
+    expect(window.destroy).toHaveBeenCalled();
+    expect(fake.webRequest.onBeforeRequest).toHaveBeenLastCalledWith(null);
+  });
+
+  it('destroys the window when the load fails', async () => {
+    const { root } = await folders();
+    const window = fakeWindow(shortPage, async () => {
+      throw new Error('boom');
+    });
+    install([window]);
+    await expect(
+      captureProjectPage({ folder: root, pagePath: join(root, 'index.html'), aspectRatio: '16:9' })
+    ).rejects.toThrow('boom');
+    expect(window.destroy).toHaveBeenCalled();
+  });
+
+  it('frees the queue when a page hangs after load', async () => {
+    const { root } = await folders();
+    const hung = fakeWindow(() => new Promise(() => undefined));
+    install([hung, fakeWindow(shortPage)]);
+    const pagePath = join(root, 'index.html');
+    await expect(captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9', timeoutMs: 600 })).rejects.toThrow(
+      'took too long to capture'
+    );
+    expect(hung.destroy).toHaveBeenCalled();
+    await expect(captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9' })).resolves.toHaveLength(1);
   });
 
   it('sizes the window to the production aspect ratio', () => {

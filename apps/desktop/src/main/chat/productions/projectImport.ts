@@ -35,6 +35,21 @@ export async function projectScanFor(productionId: string): Promise<ProductionPr
   return folder ? toScanView(await scanProjectFolderCached(folder)) : null;
 }
 
+/** What this import uploaded; null where it uploaded nothing, so the earlier import's refs may carry forward. */
+export interface FreshRefs {
+  screens: string[] | null;
+  logo: string | null;
+}
+
+/** This import's uploads, plus an earlier import's only while the kit still holds them: the user may have removed them. */
+export function carriedRefs(kit: StudioBrandKit, previous: ProjectRefs, fresh: FreshRefs): ProjectRefs {
+  const held = new Set(kit.productFileIds);
+  return {
+    screens: fresh.screens ?? previous.screens.filter(id => held.has(id)),
+    logo: fresh.logo ?? (previous.logo && held.has(previous.logo) ? previous.logo : null),
+  };
+}
+
 /**
  * The brand kit with the project's references in front of `productFileIds`: screenshots best first, then the logo,
  * then the user's own product images. References from an earlier import are replaced, never stacked. The user's own
@@ -43,9 +58,10 @@ export async function projectScanFor(productionId: string): Promise<ProductionPr
 export function withProjectReferences(
   kit: StudioBrandKit,
   previous: ProjectRefs,
-  next: ProjectRefs,
+  fresh: FreshRefs,
   theme: { colors: string[]; fontFamily?: string }
 ): StudioBrandKit {
+  const next = carriedRefs(kit, previous, fresh);
   const own = [...next.screens, ...(next.logo ? [next.logo] : [])];
   const stale = new Set([...previous.screens, ...(previous.logo ? [previous.logo] : []), ...own]);
   const userImages = kit.productFileIds.filter(id => !stale.has(id));
@@ -56,7 +72,8 @@ export function withProjectReferences(
   );
   const { fontFamily: _font, logoFileId: _logo, ...base } = kit;
   const fontFamily = theme.fontFamily ?? kit.fontFamily;
-  const logoFileId = next.logo ?? kit.logoFileId;
+  // Only a logo uploaded now replaces the kit's: one the user picked since an earlier import stays.
+  const logoFileId = fresh.logo ?? kit.logoFileId;
   return {
     ...base,
     colors: theme.colors.length ? theme.colors.map(color => color.toUpperCase()) : kit.colors,
@@ -105,6 +122,7 @@ export async function importProject(
   const previous = getProjectRefs(request.id);
 
   let screens: string[] | null = null;
+  let unfit = 0;
   if (request.screenshots) {
     if (!scan.pagePath) {
       skipped.push('Screenshots: the folder has no static page to load.');
@@ -113,13 +131,18 @@ export async function importProject(
         const composition = await deps.productions.get(request.id);
         const aspectRatio = composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
         const stills = await deps.capture({ folder: scan.folder, pagePath: scan.pagePath, aspectRatio });
+        // Upload only what fits beside the user's own images, so nothing is left orphaned in their Files.
+        const earlier = new Set([...previous.screens, ...(previous.logo ? [previous.logo] : [])]);
+        const userCount = composition.brandKit.productFileIds.filter(id => !earlier.has(id)).length;
+        const fitting = stills.slice(0, Math.max(0, STUDIO_COMPOSITION_LIMITS.brandProductFilesMax - userCount));
+        unfit = stills.length - fitting.length;
         const uploaded: string[] = [];
-        for (const [index, png] of stills.entries()) {
+        for (const [index, png] of fitting.entries()) {
           assertCurrent();
           if (png.length > MAX_IMAGE_BYTES) continue;
           uploaded.push((await files.uploadFile(`project-screen-${index + 1}.png`, 'image/png', png)).id);
         }
-        if (uploaded.length) screens = uploaded;
+        if (uploaded.length || unfit) screens = uploaded;
         else skipped.push('Screenshots: the page rendered nothing to capture.');
       } catch (error) {
         skipped.push(`Screenshots: ${message(error)}`);
@@ -142,16 +165,17 @@ export async function importProject(
   }
 
   assertCurrent();
-  const wanted: ProjectRefs = { screens: screens ?? previous.screens, logo: logo ?? previous.logo };
   // Re-read first: PATCH replaces the whole brand kit, so it must be built from the newest one.
   const current = await deps.productions.get(request.id);
-  const brandKit = withProjectReferences(current.brandKit, previous, wanted, {
+  const fresh: FreshRefs = { screens, logo };
+  const brandKit = withProjectReferences(current.brandKit, previous, fresh, {
     colors: request.colors,
     ...(request.fontFamily ? { fontFamily: request.fontFamily } : {}),
   });
   const landed = new Set(brandKit.productFileIds);
-  const refs: ProjectRefs = { screens: wanted.screens.filter(id => landed.has(id)), logo: wanted.logo };
-  const left = (screens ?? []).filter(id => !landed.has(id)).length;
+  const next = carriedRefs(current.brandKit, previous, fresh);
+  const refs: ProjectRefs = { screens: next.screens.filter(id => landed.has(id)), logo: next.logo };
+  const left = unfit + (screens ?? []).filter(id => !landed.has(id)).length;
   if (left > 0) {
     skipped.push(
       `Screenshots: ${left} not added; the brand kit holds ${STUDIO_COMPOSITION_LIMITS.brandProductFilesMax} ` +
@@ -159,6 +183,13 @@ export async function importProject(
     );
   }
   const composition = await deps.productions.update(request.id, { brandKit }, 'Saving the brand kit');
-  setProjectRefs(request.id, refs);
+  try {
+    setProjectRefs(request.id, refs);
+  } catch (error) {
+    skipped.push(
+      `Project references: not saved on this computer (${message(error)}); a later import adds to these images ` +
+        'instead of replacing them.'
+    );
+  }
   return { composition, refs, skipped };
 }

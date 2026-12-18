@@ -1,11 +1,14 @@
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, session, type Session } from 'electron';
 import { realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STUDIO_OUTPUT_DEFAULT_SIZES, type StudioOutputAspectRatio } from '@bike4mind/common';
+import { APP_SESSION_PROXY, APP_WEBRTC_IP_HANDLING_POLICY } from '../../apps/appSessionPolicy';
 import { isInsideFolder } from './projectScan';
 
 const STILLS_MAX = 3;
 const LOAD_TIMEOUT_MS = 15_000;
+// The whole run, load included: a page that hangs after load must not hold the queue.
+const CAPTURE_TIMEOUT_MS = 30_000;
 const SETTLE_MS = 400;
 // Two thirds of the output size: the layout matches the aspect while each still stays small to upload.
 const VIEWPORT_SCALE = 2 / 3;
@@ -46,14 +49,44 @@ export function captureViewport(aspectRatio: StudioOutputAspectRatio): { width: 
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-function within<T>(work: Promise<T>, ms: number): Promise<T> {
+function within<T>(work: Promise<T>, ms: number, slow: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     work,
     new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('The page took too long to load.')), ms);
+      timer = setTimeout(() => reject(new Error(slow)), ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+const lockedDown = new WeakSet<object>();
+
+/**
+ * The same closed policy as the app sessions (appSessionPolicy.ts): no permission, device or capture, and traffic
+ * that skips onBeforeRequest (WebRTC among it) goes to a closed proxy. Listeners are added once per session.
+ */
+async function lockDown(captureSession: Session): Promise<void> {
+  captureSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  captureSession.setPermissionCheckHandler(() => false);
+  captureSession.setDevicePermissionHandler(() => false);
+  captureSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+  if (!lockedDown.has(captureSession)) {
+    lockedDown.add(captureSession);
+    captureSession.on('select-hid-device', (event, _details, callback) => {
+      event.preventDefault();
+      callback();
+    });
+    captureSession.on('select-serial-port', (event, _ports, _contents, callback) => {
+      event.preventDefault();
+      callback('');
+    });
+    captureSession.on('select-usb-device', (event, _details, callback) => {
+      event.preventDefault();
+      callback();
+    });
+    captureSession.on('will-download', event => event.preventDefault());
+  }
+  await captureSession.setProxy({ ...APP_SESSION_PROXY });
 }
 
 // One capture at a time: the request filter is set on the one shared partition.
@@ -64,6 +97,8 @@ export function captureProjectPage(options: {
   folder: string;
   pagePath: string;
   aspectRatio: StudioOutputAspectRatio;
+  /** Tests shorten it. */
+  timeoutMs?: number;
 }): Promise<Buffer[]> {
   const run = queue.then(() => capture(options));
   queue = run.catch(() => undefined);
@@ -74,13 +109,19 @@ async function capture(options: {
   folder: string;
   pagePath: string;
   aspectRatio: StudioOutputAspectRatio;
+  timeoutMs?: number;
 }): Promise<Buffer[]> {
   const { root, page } = await resolveCapturePage(options.folder, options.pagePath);
   const captureSession = session.fromPartition(PARTITION, { cache: false });
-  captureSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   captureSession.webRequest.onBeforeRequest((details, callback) => {
     void captureRequestAllowed(root, details.url).then(allowed => callback({ cancel: !allowed }));
   });
+  try {
+    await lockDown(captureSession);
+  } catch (error) {
+    captureSession.webRequest.onBeforeRequest(null);
+    throw error;
+  }
   const size = captureViewport(options.aspectRatio);
   const window = new BrowserWindow({
     show: false,
@@ -96,29 +137,38 @@ async function capture(options: {
       spellcheck: false,
     },
   });
+  window.webContents.setWebRTCIPHandlingPolicy(APP_WEBRTC_IP_HANDLING_POLICY);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   try {
-    await within(window.loadURL(pathToFileURL(page).toString()), LOAD_TIMEOUT_MS);
-    await delay(SETTLE_MS);
-    const scrollHeight: unknown = await window.webContents.executeJavaScript(
-      'document.documentElement.scrollHeight',
-      true
+    return await within(
+      shoot(window, page, size),
+      options.timeoutMs ?? CAPTURE_TIMEOUT_MS,
+      'The page took too long to capture.'
     );
-    const pageHeight = typeof scrollHeight === 'number' ? scrollHeight : size.height;
-    const stills: Buffer[] = [];
-    for (let index = 0; index < STILLS_MAX; index++) {
-      const top = index * size.height;
-      // A section mostly past the end of the page would repeat the last one.
-      if (index > 0 && top + size.height / 3 >= pageHeight) break;
-      await window.webContents.executeJavaScript(`window.scrollTo(0, ${top})`, true);
-      await delay(SETTLE_MS);
-      const image = await window.webContents.capturePage(undefined, { stayHidden: true });
-      if (!image.isEmpty()) stills.push(image.toPNG());
-    }
-    return stills;
   } finally {
     window.destroy();
     captureSession.webRequest.onBeforeRequest(null);
   }
+}
+
+async function shoot(window: BrowserWindow, page: string, size: { width: number; height: number }): Promise<Buffer[]> {
+  await within(window.loadURL(pathToFileURL(page).toString()), LOAD_TIMEOUT_MS, 'The page took too long to load.');
+  await delay(SETTLE_MS);
+  const scrollHeight: unknown = await window.webContents.executeJavaScript(
+    'document.documentElement.scrollHeight',
+    true
+  );
+  const pageHeight = typeof scrollHeight === 'number' ? scrollHeight : size.height;
+  const stills: Buffer[] = [];
+  for (let index = 0; index < STILLS_MAX; index++) {
+    const top = index * size.height;
+    // A section mostly past the end of the page would repeat the last one.
+    if (index > 0 && top + size.height / 3 >= pageHeight) break;
+    await window.webContents.executeJavaScript(`window.scrollTo(0, ${top})`, true);
+    await delay(SETTLE_MS);
+    const image = await window.webContents.capturePage(undefined, { stayHidden: true });
+    if (!image.isEmpty()) stills.push(image.toPNG());
+  }
+  return stills;
 }

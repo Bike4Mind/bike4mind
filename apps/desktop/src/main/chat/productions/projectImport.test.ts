@@ -82,6 +82,25 @@ describe('withProjectReferences', () => {
     expect(roomForOne.productFileIds).toEqual([S1, ...own.slice(0, 19)]);
   });
 
+  it('carries an earlier import forward only while the kit still holds it, and keeps a logo the user picked', () => {
+    const removed = withProjectReferences(
+      kit({ productFileIds: [OWN], logoFileId: OWN }),
+      { screens: [S1, S2], logo: LOGO },
+      { screens: null, logo: null },
+      { colors: [] }
+    );
+    expect(removed.productFileIds).toEqual([OWN]);
+    expect(removed.logoFileId).toBe(OWN);
+    const kept = withProjectReferences(
+      kit({ productFileIds: [S2, OWN], logoFileId: LOGO }),
+      { screens: [S1, S2], logo: LOGO },
+      { screens: null, logo: null },
+      { colors: [] }
+    );
+    expect(kept.productFileIds).toEqual([S2, OWN]);
+    expect(kept.logoFileId).toBe(LOGO);
+  });
+
   it('keeps the existing colours when none are accepted', () => {
     const next = withProjectReferences(kit(), { screens: [], logo: null }, { screens: [], logo: null }, { colors: [] });
     expect(next.colors).toEqual(['#000000']);
