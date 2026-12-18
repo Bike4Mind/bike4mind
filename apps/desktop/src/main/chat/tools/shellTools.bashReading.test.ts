@@ -265,9 +265,40 @@ describe('reading shell text as bash does', () => {
       'echo "$(cat <<\'EOF\'\n) "$(k --evil)"\nEOF\n)"',
       'echo "$(cat <<\'EOF\'\n) ${y:-$(k --evil)}\nEOF\n)"',
       'echo "$(cat <<\'EOF\'\n)" ; k --evil ; echo "\nEOF\n)"',
-      'git commit -m "$(cat <<\'EOF\'\nuse `foo` (the bar)\nEOF\n)"',
       // a backtick substitution in a double-quoted string gets no exception
       'echo "`cat <<\'EOF\'\n`\nk --evil\nEOF\n`"',
+      // a delimiter word holding a closer, so it sits on the closing line
+      "echo $(cat <<'X);k --evil'\n\nX);k --evil\n)",
+      'echo "$(cat <<\'X);k --evil\'\n\nX);k --evil\n)"',
+      "echo $(cat <<'X`k --evil`'\n\nX`k --evil`\n)",
+      // a process substitution
+      'cat <(cat <<EOF\n)\nEOF\n)',
+      'cat >(cat <<EOF\n)\nEOF\n)',
+      'cat < <(cat <<EOF\n)\nEOF\n)',
+      'cat > >(cat <<EOF\n)\nEOF\n)',
+      // a `case` arm in a double-quoted substitution
+      'echo "$(case x in x) cat <<\'EOF\'\nbody\nEOF\n;; esac)"',
+      // a quote or backtick in the body, with no closer
+      "echo $(cat <<'EOF'\nit's\nEOF\n) 'a) ; k --evil #'",
+      "git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\" ') \"; k --evil #'",
+      'echo $(cat <<\'EOF\'\nsay "hi"\nEOF\n)',
+      "echo $(cat <<'EOF'\nuse $'x'\nEOF\n)",
+      // balance scan: an odd quote, a double quote, an escape, a possible comment or an expansion in a quoted body
+      "git commit -m \"$(cat <<'EOF'\nit's `a` (b)\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi (there"\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi $x"\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` \\n\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` # (b\nEOF\n)"',
+      "git commit -m \"$(cat <<'EOF'\n`a` $'b'\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\n`a` $(b)\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a (b)`\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` )\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` (\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a\nb`\nEOF\n)"',
+      // an unquoted or backtick substitution keeps the strict rule
+      "echo $(cat <<'EOF'\nuse `foo`\nEOF\n)",
+      "echo `cat <<'EOF'\nuse 'foo'\nEOF\n`",
       // a double-quoted substitution nested in an unquoted one
       'echo $(echo "$(cat <<\'EOF\'\n)\nk --evil\nEOF\n)")',
     ])('is read as unreadable when its body holds a closer: %j', async command => {
@@ -287,10 +318,12 @@ describe('reading shell text as bash does', () => {
       'git commit -m "$(cat <<\'EOF\'\nsubject\n\n- a (nested (deep)) note\nEOF\n)"',
       'x="$(cat <<\'EOF\'\nsee (this)\nEOF\n)"',
       'echo "$(cat <<\'EOF\'\nplain\nEOF\n)"',
+      "git commit -m \"$(cat <<'EOF'\nuse `foo` (the bar) and 'quoted' words\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\nsubject\n\n- `a` and `b` (c)\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nfix: {a, b} and "c" with `d`\nEOF\n)"',
       "echo $(cat <<'EOF'\nplain\nEOF\n)",
       'echo $(cat <<EOF\nplain $HOME\nEOF\n)',
-      "echo `cat <<'EOF'\nplain (paren)\nEOF\n`",
-      'git commit -m "$(cat <<\'EOF\'\nuse `foo` here\nEOF\n)"',
+      "echo `cat <<'EOF'\nplain\nEOF\n`",
     ])('keeps reading a here-doc body that cannot end the substitution early: %j', async command => {
       expect(await scan(command)).not.toBeNull();
     });
@@ -314,6 +347,8 @@ describe('reading shell text as bash does', () => {
     };
 
     it.each([
+      "echo \"$(cat <<'EOF'\nuse `a` and 'q ) k2' (b)\nEOF\n)\" ; k1",
+      "echo \"$(cat <<'EOF'\n`a` isn't it's ( ) k2\nEOF\n)\" ') ; k3 #'",
       'echo "$(cat <<\'EOF\'\nfix (parens) ) and )) here\nEOF\n)" ; k1',
       'echo "$(cat <<\'EOF\'\n) ; k2\n&& k3 | k4 # (x)\nEOF\n)"',
       'x="$(cat <<EOF\n$HOME $5 ) k2\nEOF\n)" && k1',

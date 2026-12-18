@@ -60,33 +60,96 @@ function directlyDoubleQuoted(substitution: Node): boolean {
   return substitution.parent?.type === 'string';
 }
 
-/** Text in a double-quoted substitution's here-doc body that bash 3.2 reads as quoting, escaping or an expansion. */
-const SHELL_SYNTAX_IN_BODY = /["'`\\]|\$[({[]/;
+/** Text in a double-quoted substitution's here-doc body that bash 3.2 reads as an escape or an expansion. */
+const SHELL_SYNTAX_IN_BODY = /\\|\$[({[]/;
+
+/** Backtick-pair content the balance scan models: plain text, with no quote, escape, expansion or paren. */
+const PLAIN_BACKTICK_TEXT = /^[^\\'"`$()\n]*$/;
+
+/** Double-quoted content the balance scan models: plain text, with no escape, expansion, backtick or paren. */
+const PLAIN_DOUBLE_QUOTED_TEXT = /^[^\\\\$`()\n]*$/;
+
+const PLAIN_DELIMITER = /^[A-Za-z0-9_]+$/;
 
 /**
- * Whether a here-doc inside a command substitution has a body bash 3.2 reads differently from the parse. Bash 3.2
- * finds the end of `$( )` by matching parentheses, and of a backtick substitution by the next backtick, without
- * regard to the here-doc, so a body holding `)` (or a backtick) is unreadable. The exception is a `$( )` directly
- * inside a double-quoted string, such as a commit message in `"$(cat <<'EOF' ... )"`, whose body is plain text: the
- * rest of the string is then literal in both readings. Every enclosing substitution is checked, since an inner one
- * is matched as part of the outer one. The body runs from the line after the delimiter's to the closing line.
+ * Whether a here-doc body closes everything it opens, as bash 3.2 matches it inside `$( )`: single-quoted, plain-text
+ * double-quoted and plain-text backtick spans end inside the body, and parentheses balance without ever closing early. Anything not
+ * modelled here counts as not balanced: `$'`, `$"`, an escape outside quotes, a `#` that may start a comment, a
+ * double quote (read as unbalanced rather than modelled), and any expansion. Only then do quotes and backticks in the
+ * body leave the end of the substitution where the parse puts it.
+ */
+function bodyBalances(body: string): boolean {
+  let depth = 0;
+  for (let at = 0; at < body.length; at++) {
+    const char = body[at];
+    if (char === '$' && /['"({[]/.test(body[at + 1] ?? '')) return false;
+    if (char === '\\') return false;
+    if (char === '#' && (at === 0 || /[\s;&|()]/.test(body[at - 1]))) return false;
+    if (char === '"') {
+      const close = body.indexOf('"', at + 1);
+      if (close === -1 || !PLAIN_DOUBLE_QUOTED_TEXT.test(body.slice(at + 1, close))) return false;
+      at = close;
+    } else if (char === "'") {
+      const close = body.indexOf("'", at + 1);
+      if (close === -1) return false;
+      at = close;
+    } else if (char === '`') {
+      const close = body.indexOf('`', at + 1);
+      if (close === -1 || !PLAIN_BACKTICK_TEXT.test(body.slice(at + 1, close))) return false;
+      at = close;
+    } else if (char === '(') {
+      depth++;
+    } else if (char === ')' && --depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0;
+}
+
+/** Whether `node` is a command or process substitution, whose end bash 3.2 finds by matching characters. */
+function isSubstitution(node: Node): boolean {
+  return node.type === 'command_substitution' || node.type === 'process_substitution';
+}
+
+/**
+ * Whether a here-doc inside a command or process substitution may be read by bash 3.2 differently from the parse.
+ * Bash 3.2 finds the end of `$( )`, `<( )` and `>( )` by matching quotes and parentheses, and of a backtick
+ * substitution by the next backtick, without regard to the here-doc. So such a here-doc is readable only when its
+ * delimiter is a plain word, the substitution's own text outside the body holds no `)` before its closing one (as an
+ * arm of a `case` would), and its body is no more than plain text. The exception is a `$( )` directly inside a
+ * double-quoted string, such as a commit message in `"$(cat <<'EOF' ... )"`: there a body with a `)` and no quote
+ * or escape is read the same way, as is a body whose quotes and backticks balance (see bodyBalances). Every
+ * enclosing substitution is checked, since an inner one is matched as part of the outer one. The body runs from the
+ * line after the delimiter's to the closing line.
  */
 function heredocEndsSubstitutionEarly(redirect: Node, source: string): boolean {
+  const substitutions: Node[] = [];
+  for (let ancestor = redirect.parent; ancestor; ancestor = ancestor.parent) {
+    if (isSubstitution(ancestor)) substitutions.push(ancestor);
+  }
+  if (substitutions.length === 0) return false;
+
   const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
   if (!start) return true;
+  const delimiter = sourceDelimiter(source, start.startIndex);
+  if (!delimiter || !PLAIN_DELIMITER.test(delimiter.text)) return true;
   const lineEnd = source.indexOf('\n', start.endIndex);
   if (lineEnd === -1) return false;
   const close = redirect.namedChildren.find(child => child?.type === 'heredoc_end');
-  const body = source.slice(lineEnd + 1, close ? close.startIndex : redirect.endIndex);
-  for (let ancestor = redirect.parent; ancestor; ancestor = ancestor.parent) {
-    if (ancestor.type !== 'command_substitution') continue;
-    if (backtickSubstitution(ancestor)) {
-      if (body.includes('`')) return true;
-    } else if (body.includes(')')) {
-      if (!directlyDoubleQuoted(ancestor) || SHELL_SYNTAX_IN_BODY.test(body)) return true;
-    }
-  }
-  return false;
+  const bodyEnd = close ? close.startIndex : redirect.endIndex;
+  const body = source.slice(lineEnd + 1, bodyEnd);
+  const quoted = /['"`]/.test(body);
+  const closer = body.includes(')');
+
+  return substitutions.some(substitution => {
+    if (substitution.endIndex <= lineEnd) return true;
+    const doubleQuoted = !backtickSubstitution(substitution) && directlyDoubleQuoted(substitution);
+    if (quoted && !(doubleQuoted && bodyBalances(body))) return true;
+    if (closer && (!doubleQuoted || SHELL_SYNTAX_IN_BODY.test(body))) return true;
+    if (backtickSubstitution(substitution)) return false;
+    const outside = source.slice(substitution.startIndex, lineEnd + 1) + source.slice(bodyEnd, substitution.endIndex);
+    return outside.split(')').length > 2;
+  });
 }
 
 /** A here-doc delimiter as bash reads it from the source: the word after `<<`, with quotes removed. */
