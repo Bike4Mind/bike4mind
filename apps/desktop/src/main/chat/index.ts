@@ -16,6 +16,11 @@ import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
+import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
+import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
+import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
+import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -763,7 +768,22 @@ export function registerChat(
         },
         line => logger.warn(line)
       ),
+    localImageBackend: () => localImageBackendLabel(),
   });
+  localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
+  registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
+  const keyFrameFiles = () => {
+    const api = auth.getSessionBoundApiClient();
+    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+    return new MediaApiClient(api);
+  };
+  setKeyFrameBrandSource(
+    createKeyFrameBrandSource({
+      getBrandKit: async id => (await directClient().get(id)).brandKit,
+      getFile: id => keyFrameFiles().getFile(id),
+      openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
+    })
+  );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
