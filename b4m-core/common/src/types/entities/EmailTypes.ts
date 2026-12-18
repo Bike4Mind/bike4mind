@@ -330,4 +330,26 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
   globalUnsubscribe: (email: string) => Promise<void>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
+  /** Self-service opt-in/out of one category; creates the row (with a token) when missing. */
+  setCategorySubscribed: (
+    email: string,
+    userId: string,
+    category: UserEditableEmailCategory,
+    subscribed: boolean
+  ) => Promise<IEmailPreferencesDocument>;
+  /**
+   * Self-service global opt-out/in. Opting back in never clears a delivery suppression (bounce or
+   * complaint); it throws ConflictError for a suppressed address instead.
+   */
+  setGlobalUnsubscribe: (email: string, userId: string, unsubscribed: boolean) => Promise<IEmailPreferencesDocument>;
 }
+
+/** Categories a user may turn off themselves. Transactional email is never optional. */
+export const USER_EDITABLE_EMAIL_CATEGORIES = [
+  EmailCategory.MARKETING,
+  EmailCategory.PRODUCT_UPDATE,
+  EmailCategory.NEWSLETTER,
+  EmailCategory.ANNOUNCEMENT,
+] as const;
+
+export type UserEditableEmailCategory = (typeof USER_EDITABLE_EMAIL_CATEGORIES)[number];

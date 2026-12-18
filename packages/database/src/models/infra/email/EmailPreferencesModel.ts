@@ -1,6 +1,12 @@
 import '../../../registerMongoosePlugins';
-import mongoose, { Model, model, Schema } from 'mongoose';
-import { IEmailPreferencesDocument, IEmailPreferencesRepository, EmailCategory } from '@bike4mind/common';
+import mongoose, { HydratedDocument, Model, model, Schema, UpdateQuery } from 'mongoose';
+import {
+  ConflictError,
+  IEmailPreferencesDocument,
+  IEmailPreferencesRepository,
+  EmailCategory,
+  UserEditableEmailCategory,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { randomUUID } from 'crypto';
 
@@ -97,6 +103,75 @@ export class EmailPreferencesRepository
     );
   }
 
+  async setCategorySubscribed(
+    email: string,
+    userId: string,
+    category: UserEditableEmailCategory,
+    subscribed: boolean
+  ): Promise<IEmailPreferencesDocument> {
+    return this.upsertForUser(
+      email,
+      userId,
+      subscribed
+        ? { $pull: { unsubscribedCategories: category } }
+        : { $addToSet: { unsubscribedCategories: category }, $set: { unsubscribedAt: new Date() } }
+    );
+  }
+
+  async setGlobalUnsubscribe(email: string, userId: string, unsubscribed: boolean): Promise<IEmailPreferencesDocument> {
+    if (unsubscribed) {
+      return this.upsertForUser(email, userId, { $set: { globalUnsubscribe: true, unsubscribedAt: new Date() } });
+    }
+    // A bounce/complaint suppression (suppressedAt) rides on globalUnsubscribe and only the delivery
+    // pipeline may lift it. It is not a declared path, so strict mode forbids it in an upsert filter.
+    const normalizedEmail = email.toLowerCase();
+    const existing = await this.model
+      .findOne({ email: normalizedEmail })
+      .select('suppressedAt')
+      .lean<{ suppressedAt?: Date }>();
+    if (!existing) {
+      // Insert-only: a row that appeared meanwhile (possibly suppressed) is returned as it is.
+      return this.upsertForUser(email, userId, {});
+    }
+    if (existing.suppressedAt) throw suppressedConflict();
+    const updated = await this.model.findOneAndUpdate(
+      { email: normalizedEmail, suppressedAt: { $exists: false } },
+      { $set: { globalUnsubscribe: false } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    if (!updated) throw suppressedConflict();
+    return this.backfillUserId(updated, normalizedEmail, userId);
+  }
+
+  // One atomic upsert so two first-time toggles cannot race into a duplicate-email insert.
+  private async upsertForUser(
+    email: string,
+    userId: string,
+    update: UpdateQuery<IEmailPreferencesDocument>
+  ): Promise<IEmailPreferencesDocument> {
+    const normalizedEmail = email.toLowerCase();
+    const prefs = await this.model.findOneAndUpdate(
+      { email: normalizedEmail },
+      { ...update, $setOnInsert: { unsubscribeToken: randomUUID(), userId } },
+      { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+    );
+    return this.backfillUserId(prefs!, normalizedEmail, userId);
+  }
+
+  private async backfillUserId(
+    prefs: HydratedDocument<IEmailPreferencesDocument>,
+    normalizedEmail: string,
+    userId: string
+  ): Promise<IEmailPreferencesDocument> {
+    if (prefs.userId) return prefs.toJSON();
+    const updated = await this.model.findOneAndUpdate(
+      { email: normalizedEmail, userId: { $exists: false } },
+      { $set: { userId } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return (updated ?? prefs).toJSON();
+  }
+
   async globalUnsubscribe(email: string): Promise<void> {
     const normalizedEmail = email.toLowerCase();
     await this.model.findOneAndUpdate(
@@ -120,6 +195,9 @@ export class EmailPreferencesRepository
     );
   }
 }
+
+const suppressedConflict = () =>
+  new ConflictError('Email to this address is suppressed after a bounce or complaint; contact support to restore it');
 
 export const EmailPreferences =
   (mongoose.models.EmailPreferences as unknown as IEmailPreferencesModel) ??
