@@ -1,0 +1,109 @@
+import { emailJobRepository, withTransaction } from '@bike4mind/database';
+import { ApiKeyScope } from '@bike4mind/common';
+import { adminApi } from '@server/middlewares/adminApi';
+import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
+import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { assertCampaignSendAllowed } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { z } from 'zod';
+
+export const MAX_TEST_SEND_ADDRESSES = 10;
+
+const TestSendBodySchema = z
+  .object({
+    // Omitted or empty: the signed-in caller's own address.
+    testRecipients: z.array(z.string().trim().toLowerCase().email()).max(MAX_TEST_SEND_ADDRESSES).optional(),
+  })
+  .strict();
+
+/**
+ * POST /api/admin/email/jobs/:id/test-send
+ *
+ * Sends one test copy of the campaign to each test address, or to the caller when none is given. Unlike
+ * the test mode of /send it needs no audience: each address is rendered with its own details (a matching
+ * user or subscriber, else values derived from the address), never paired with a real recipient. The
+ * subject is tagged [TEST], and test attempts never count toward the no-resend rule.
+ */
+const handler = adminApi({
+  adminPermissions: { POST: 'settings:manage' },
+  requiredScopes: [ApiKeyScope.ADMIN],
+}).post(async (req, res) => {
+  const { id } = req.query as { id: string };
+
+  const bodyResult = TestSendBodySchema.safeParse(req.body ?? {});
+  if (!bodyResult.success) {
+    throw new BadRequestError(`Invalid test send: ${bodyResult.error.issues.map(issue => issue.message).join('; ')}`);
+  }
+  const requested = bodyResult.data.testRecipients ?? [];
+  const testRecipients = requested.length > 0 ? [...new Set(requested)] : [req.user.email].filter(Boolean);
+  if (testRecipients.length === 0) {
+    throw new BadRequestError('Give at least one test address; your account has no email address.');
+  }
+
+  const existingJob = await emailJobRepository.findById(id);
+  if (!existingJob) {
+    throw new NotFoundError('Job not found');
+  }
+
+  await assertCampaignSendAllowed({
+    jobId: id,
+    category: existingJob.category,
+    filter: existingJob.recipientFilter,
+    testMode: true,
+    confirmRecipientCount: undefined,
+  });
+
+  const actingUserId = req.user.id;
+  const job = await withTransaction(async () => {
+    const claimed = await emailJobRepository.claimForSending(id, {
+      lastSentAt: new Date(),
+      lastSentBy: actingUserId,
+      startedBy: actingUserId,
+    });
+    if (!claimed) return null;
+
+    await recordAdminActionFromRequest(req, {
+      action: 'email.job.test_sent',
+      target: { kind: 'settings', id, displayName: claimed.name },
+      summary: `sent test of email job ${claimed.name}`,
+      details: {
+        templateId: claimed.templateId,
+        testMode: true,
+        audienceFree: true,
+        testRecipientCount: testRecipients.length,
+      },
+    });
+    return claimed;
+  });
+  if (!job) {
+    if (!(await emailJobRepository.findById(id))) {
+      throw new NotFoundError('Job not found');
+    }
+    throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
+  }
+
+  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+    jobId: id,
+    testMode: true,
+    audienceFreeTest: true,
+    testRecipients,
+    testSubjectIndicator: true,
+    triggeredBy: req.user.name || req.user.email,
+  });
+
+  return res.json({
+    success: true,
+    message: 'Test queued for sending',
+    jobId: id,
+    testRecipients,
+  });
+});
+
+export const config = {
+  api: {
+    externalResolver: true,
+  },
+};
+
+export default handler;

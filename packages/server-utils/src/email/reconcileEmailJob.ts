@@ -1,6 +1,7 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
+import { postCampaignRunSummary } from './campaignSlackSummary';
 
 // Must stay in sync with getJobSummary in packages/database/src/models/infra/email/EmailSendAttemptModel.ts.
 const SENT_STATUSES = [
@@ -41,7 +42,8 @@ async function recount(jobId: string, runStartedAt: Date | undefined): Promise<R
  * after the batch finished still converges to the right counts and overallStatus. Every write is
  * conditioned on the job version read before the recount, so a recount that read older attempts
  * than a concurrent one cannot overwrite it; the loser reads again. Completion never overrides a
- * cancel, and never closes a newer send claimed (lastSentAt) before its attempts exist.
+ * cancel, and never closes a newer send claimed (lastSentAt) before its attempts exist. The write that
+ * completes a run posts its one email-audit Slack summary (campaignSlackSummary.ts).
  */
 export async function reconcileEmailJob(jobId: string): Promise<void> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -65,7 +67,12 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
         overallStatus,
         completedAt,
       });
-      if (completed) return;
+      if (completed) {
+        // Later recounts (late delivery outcomes, check-status) complete the run again; only the
+        // write that moved it to COMPLETED posts, so a run gets exactly one Slack summary.
+        if (job.status !== EmailJobStatus.COMPLETED) await postCampaignRunSummary(job, { ...counts, overallStatus });
+        return;
+      }
     }
     // Also reached when completion was refused by a cancel or a newer claim: the counts still land.
     if (await emailJobRepository.updateCounts(jobId, version, counts)) return;
