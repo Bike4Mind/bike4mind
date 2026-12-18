@@ -153,6 +153,7 @@ export async function loadLinkRuleFacts(
         // An unread spend leaves every account at zero, which the spend-gated rules do not fire on; the device
         // rule reads zero as "no spend yet", so it is withheld below when spend is unknown.
         creditsSpent: account.createdAt ? spentOf(account.id) : 0,
+        spendKnown: spend !== null && account.createdAt !== null,
         ownedDomainCluster: cluster && spend ? await clusterFacts(account.id, cluster, spentOf, isPaying) : null,
         adminHeldDomain: email
           ? await read('heldSignupDomain', () => deps.findAdminBlockedDomain(emailDomainCandidates(email)), null)

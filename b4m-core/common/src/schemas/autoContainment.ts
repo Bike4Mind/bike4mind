@@ -42,6 +42,8 @@ export type LinkRuleFacts = {
   partnerDomain: boolean;
   /** Credits spent since signup (usage events, never the balance). */
   creditsSpent: number;
+  /** False when spend could not be read, so a zero creditsSpent does not mean "no spend yet". */
+  spendKnown: boolean;
   /**
    * Accounts (this one included) on the same owned mail domain that signed up within the strong-link
    * window of this one, and how many of them spent credits since their signup.

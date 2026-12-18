@@ -330,6 +330,7 @@ describe('decideIntervention link rules', () => {
     ownedDomainCluster: { domain: 'example.com', accounts: 3, spenders: 2 },
     adminHeldDomain: null,
     bannedSameDevice: 0,
+    spendKnown: true,
     campaign: null,
     ...over,
   });
@@ -364,7 +365,9 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated limit by link rule sharedOwnedDomain \(policy v4\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$/
+      new RegExp(
+        String.raw`^Automated limit by link rule sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$`
+      )
     );
   });
 
@@ -389,7 +392,9 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated holdGrant by link rule bannedSameDevice, sharedOwnedDomain \(policy v4\) on youngAccountSpend detection d1: same device as 2 banned account\(s\), no spend yet/
+      new RegExp(
+        String.raw`^Automated holdGrant by link rule bannedSameDevice, sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: same device as 2 banned account\(s\), no spend yet`
+      )
     );
   });
 

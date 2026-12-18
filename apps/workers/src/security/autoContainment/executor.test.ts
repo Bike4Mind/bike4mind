@@ -836,6 +836,7 @@ describe('applyAutoContainment link rules', () => {
     ownedDomainCluster: null,
     adminHeldDomain: null,
     bannedSameDevice: 1,
+    spendKnown: true,
     campaign: null,
   };
 

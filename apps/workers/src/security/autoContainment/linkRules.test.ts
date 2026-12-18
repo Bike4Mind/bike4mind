@@ -18,6 +18,7 @@ const quiet = (over: Partial<LinkRuleFacts> = {}): LinkRuleFacts => ({
   ownedDomainCluster: null,
   adminHeldDomain: null,
   bannedSameDevice: 0,
+  spendKnown: true,
   campaign: null,
   ...over,
 });
@@ -71,6 +72,7 @@ describe('evaluateLinkRules', () => {
       expect(deciding(quiet({ campaign: { directMembers: 5, axes: 2 } }))).toBeNull();
       expect(deciding(quiet({ campaign: { directMembers: 2, axes: 3 } }))).toBeNull();
       expect(deciding(quiet({ campaign: null }))).toBeNull();
+      expect(deciding(quiet({ spendKnown: false, campaign: { directMembers: 3, axes: 3 } }))).toBeNull();
       expect(deciding(quiet({ paying: true, campaign: { directMembers: 3, axes: 3 } }))).toBeNull();
       expect(deciding(quiet({ partnerDomain: true, campaign: { directMembers: 3, axes: 3 } }))).toBeNull();
     });

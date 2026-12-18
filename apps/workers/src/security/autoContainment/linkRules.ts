@@ -15,6 +15,7 @@ export type LinkRuleDecision = { tier: LinkRuleTier; userIds: string[]; rules: L
 
 export const MIN_DOMAIN_CLUSTER_ACCOUNTS = 3;
 export const MIN_DOMAIN_CLUSTER_SPENDERS = 2;
+/** Equals the campaign engine's own floor (ACCOUNT_CAMPAIGN_MIN_DIRECT_MEMBERS) today; raise it to tighten the rule. */
 export const MIN_CAMPAIGN_DIRECT_MEMBERS = 3;
 /** Every campaign axis: the member's own evidence must link it on affiliation, client and behavior. */
 export const MIN_CAMPAIGN_AXES = ACCOUNT_CAMPAIGN_AXES.length;
@@ -49,7 +50,13 @@ function firingRules(facts: LinkRuleFacts): LinkRuleHit[] {
     });
   }
   const campaign = facts.campaign;
-  if (campaign && campaign.directMembers >= MIN_CAMPAIGN_DIRECT_MEMBERS && campaign.axes >= MIN_CAMPAIGN_AXES) {
+  // Unknown spend would pick the tier blind, so the rule does not fire then (as the device rule).
+  if (
+    campaign &&
+    facts.spendKnown &&
+    campaign.directMembers >= MIN_CAMPAIGN_DIRECT_MEMBERS &&
+    campaign.axes >= MIN_CAMPAIGN_AXES
+  ) {
     const spent = facts.creditsSpent > 0;
     hits.push({
       rule: 'campaignMember',
