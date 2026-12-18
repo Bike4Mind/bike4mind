@@ -49,7 +49,8 @@ function viewsBetween(byDay: Map<string, number>, now: Date, fromDaysAgo: number
 /** A listed page's views, reactions and Trending score for each period, as of `now`. Pure. */
 export function computeExploreStats(input: {
   dailyViews: readonly DailyViewBucket[] | null | undefined;
-  reactions: ReadonlyArray<{ type: ExploreReactionType; createdAt: Date }>;
+  /** `count` reactions given at `createdAt` (default 1): a day's total can be passed as one entry. */
+  reactions: ReadonlyArray<{ type: ExploreReactionType; createdAt: Date; count?: number }>;
   now: Date;
 }): ExploreStats {
   const { now } = input;
@@ -59,7 +60,7 @@ export function computeExploreStats(input: {
     const since = startOfUtcDay(now, days - 1).getTime();
     const counts: ExploreReactionCounts = { hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
     for (const reaction of input.reactions) {
-      if (reaction.createdAt.getTime() >= since) counts[reaction.type] += 1;
+      if (reaction.createdAt.getTime() >= since) counts[reaction.type] += reaction.count ?? 1;
     }
     const views = viewsBetween(byDay, now, 0, days - 1);
     const reactions = EXPLORE_REACTION_TYPES.reduce((sum, type) => sum + counts[type], 0);
