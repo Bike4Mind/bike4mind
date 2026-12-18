@@ -86,7 +86,7 @@ describe('B4mFileList', () => {
     const groups = [...document.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'));
     expect(groups[0]).toBe('Today');
     expect(groups).toHaveLength(2);
-    expect(byTestId('file-row-meta-a')?.textContent).toMatch(/^PDF · 2(\.0)? KB · /);
+    expect(byTestId('file-row-meta-a')?.textContent).toMatch(/^PDF \u00b7 2(\.0)? KB \u00b7 /);
   });
 
   it('captions a file still being checked and marks it disabled', () => {

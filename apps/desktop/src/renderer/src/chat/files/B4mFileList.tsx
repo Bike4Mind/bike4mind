@@ -36,7 +36,7 @@ export interface B4mFileListProps {
   listRef?: (node: HTMLDivElement | null) => void;
 }
 
-const MIDDOT = '·';
+const MIDDOT = '\u00b7';
 
 export function fileMeta(file: AccountFile): string {
   return [fileKind(file), formatBytes(file.size), formatChatDate(file.createdAt)].filter(Boolean).join(` ${MIDDOT} `);
