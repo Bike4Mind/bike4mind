@@ -48,6 +48,7 @@ import {
 } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
 import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
+import { classifyToolCall, type DispatchFailure } from '@server/mcp/hosted/usageOutcome';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 import { mcpAuthChallenge, mcpInsufficientScopeChallenge } from '@server/auth/mcpConnector/resource';
 
@@ -96,9 +97,10 @@ type ExpiredKeyRefusal = z.infer<typeof ExpiredKeyRefusalSchema>;
 const FORWARDED_HEADERS = ['accept', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
 
 const TOOL_NAMES = new Set(ALL_TOOLS.map(t => t.name));
+const LIVE_ARTIFACT_TOOL_NAMES = new Set(ALL_TOOLS.filter(t => t.toolset === 'live_artifacts').map(t => t.name));
 const KEYLESS_TOOL_NAMES = new Set(ALL_TOOLS.filter(t => t.toolset === 'about' && t.scope === null).map(t => t.name));
 
-type RpcMessage = { method?: unknown; id?: unknown; params?: { name?: unknown } };
+type RpcMessage = { method?: unknown; id?: unknown; params?: { name?: unknown; arguments?: unknown } };
 
 const message = (req: Pick<Request, 'body'>): RpcMessage =>
   req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as RpcMessage) : {};
@@ -198,6 +200,7 @@ async function serve(
     Partial<Pick<ToolContext, 'exposureCeiling'>> & { release?: () => Promise<void>; keyless?: boolean }
 ) {
   let server: McpServer | undefined;
+  let lastFailure: DispatchFailure | undefined;
   try {
     const signal = AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000);
     const ctx = {
@@ -206,6 +209,9 @@ async function serve(
         signal,
         mcpClient: resolveRequestMcpClient(req),
         logger: req.logger,
+        onFailure: failure => {
+          lastFailure = failure;
+        },
       }),
       kind: 'http',
       // Transfers are allowed to the configured origin only: the Host header picks links, never where bytes go.
@@ -267,6 +273,17 @@ async function serve(
     }
     answer.headers.forEach((value, name) => res.setHeader(name, value));
     const body = await answer.text();
+    // Keyless calls write no usage row; req.mcpTool is set only on the keyed path.
+    if (isToolCall(req) && req.mcpTool) {
+      const usage = classifyToolCall(body, {
+        args: message(req).params?.arguments,
+        lastFailure,
+        liveArtifact: LIVE_ARTIFACT_TOOL_NAMES.has(req.mcpTool),
+      });
+      req.mcpOutcome = usage.outcome;
+      req.mcpErrorCause = usage.cause;
+      req.mcpPage = usage.page;
+    }
     res.status(answer.status);
     return body ? res.send(body) : res.end();
   } finally {
@@ -335,6 +352,8 @@ const handler = baseApi({
     // Before any slot is taken: the call never runs, and the challenge sends the client to re-consent (MCP step-up).
     const stepUp = stepUpScopes(req, toolsets);
     if (stepUp) {
+      req.mcpOutcome = 'protocol_error';
+      req.mcpErrorCause = 'missing_scope';
       res.setHeader('WWW-Authenticate', mcpInsufficientScopeChallenge(stepUp));
       return res.status(403).json({
         jsonrpc: '2.0',
@@ -351,7 +370,11 @@ const handler = baseApi({
       release = (await acquireToolCallSlot(req.apiKeyInfo!.keyId)) ?? undefined;
       const busy = `This key already has ${MCP_MAX_IN_FLIGHT} calls running. Retry when one finishes.`;
       // No tool name on this row: the instant refusal would skew the tool's latency.
-      if (!release && isToolCall(req)) return res.json(toolErrorBody(req, busy));
+      if (!release && isToolCall(req)) {
+        req.mcpOutcome = 'protocol_error';
+        req.mcpErrorCause = 'rate_limited';
+        return res.json(toolErrorBody(req, busy));
+      }
       if (!release)
         return res.json({ jsonrpc: '2.0', id: message(req).id ?? null, error: { code: -32000, message: busy } });
     }

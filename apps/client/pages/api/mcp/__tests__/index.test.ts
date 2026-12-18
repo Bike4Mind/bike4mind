@@ -1277,6 +1277,22 @@ describe('tools/call', () => {
     });
   }, 60_000);
 
+  it('logs an ok outcome for a tool that succeeds', async () => {
+    await post(toolCall('whats_new'));
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({ mcpTool: 'whats_new', mcpOutcome: 'ok' });
+    expect(row.mcpErrorCause).toBeUndefined();
+  }, 60_000);
+
+  it('logs a tool error caused by a missing scope on the route the tool dispatched', async () => {
+    // whats_new is visible to any key; its route stub requires me:read, which this key lacks.
+    withKey({ scopes: [ApiKeyScope.READ_FILES] });
+    const res = await post(toolCall('whats_new'));
+    expect(res.json.result.isError).toBe(true);
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({ mcpTool: 'whats_new', mcpOutcome: 'tool_error', mcpErrorCause: 'missing_scope' });
+  }, 60_000);
+
   it('logs an unknown tool name as unknown', async () => {
     await post(toolCall('no_such_tool'));
     expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'unknown' }));
@@ -1292,6 +1308,10 @@ describe('tools/call', () => {
     expect(mockRegister).not.toHaveBeenCalled();
     expect(mockLogUsage).toHaveBeenCalledTimes(1);
     expect(mockLogUsage.mock.calls[0][0].mcpTool).toBeUndefined();
+    expect(mockLogUsage.mock.calls[0][0]).toMatchObject({
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'rate_limited',
+    });
   }, 60_000);
 
   it('charges the key rate limit for a tool call but not for the handshake', async () => {
