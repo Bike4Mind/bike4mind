@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { api } from '@client/app/contexts/ApiContext';
 import EmailTemplateEditor from './EmailTemplateEditor';
 
 // The editor syncs form state from `existingTemplate` in an effect, so the mocked hooks must return
@@ -93,5 +94,18 @@ describe('EmailTemplateEditor', () => {
     expect(declared('email-template-editor-columns', '900px')['overflow-y']).toBe('hidden');
     expect(getComputedStyle(screen.getByTestId('email-template-editor-form-column')).minWidth).toBe('0px');
     expect(getComputedStyle(screen.getByTestId('email-template-editor-preview-column')).minWidth).toBe('0px');
+  });
+
+  it('inserts an uploaded image into the HTML content and the preview', async () => {
+    const url = 'https://cdn.example.com/email-assets/newsletters/2026-12/a.png';
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { key: 'k', url } });
+    renderEditor();
+    const file = new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' });
+    fireEvent.change(screen.getByTestId('email-image-upload-input'), { target: { files: [file] } });
+    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const textarea = screen.getByPlaceholderText('<html><body>Your email content here...</body></html>');
+    await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toContain(tag));
+    expect((textarea as HTMLTextAreaElement).value).toContain('<p>Hello {{userName}}</p>');
+    expect(screen.getByTestId('email-image-preflight-btn')).toBeInTheDocument();
   });
 });

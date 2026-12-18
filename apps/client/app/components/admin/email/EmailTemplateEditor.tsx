@@ -38,6 +38,8 @@ import {
 import { EmailCategory } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import EmailImageUploadButton from './EmailImageUploadButton';
+import EmailImagePreflightPanel from './EmailImagePreflightPanel';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
 const CATEGORY_OPTIONS = [
@@ -141,6 +143,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [previewWidth, setPreviewWidth] = useState(50); // percentage
   const isResizing = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const htmlContentRef = useRef<HTMLTextAreaElement>(null);
 
   const handleMouseDown = useCallback(() => {
     isResizing.current = true;
@@ -261,9 +264,9 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     }
   };
 
-  const updatePreview = () => {
+  const updatePreview = (source: string = formData.htmlContent) => {
     // Variable replacement for preview
-    let html = formData.htmlContent;
+    let html = source;
     html = html.replace(/{{userName}}/g, 'John Doe');
     html = html.replace(/{{userFirstName}}/g, 'John');
     html = html.replace(/{{userEmail}}/g, 'john@example.com');
@@ -271,6 +274,15 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
     setPreviewHtml(html);
+  };
+
+  const handleImageUploaded = (url: string) => {
+    const current = formData.htmlContent;
+    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const caret = htmlContentRef.current?.selectionStart ?? current.length;
+    const next = current.slice(0, caret) + tag + current.slice(caret);
+    handleFieldChange('htmlContent', next);
+    updatePreview(next);
   };
 
   const handleSave = async () => {
@@ -537,7 +549,16 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 minRows={15}
                 placeholder="<html><body>Your email content here...</body></html>"
                 sx={{ fontFamily: 'monospace', fontSize: 'sm' }}
+                slotProps={{ textarea: { ref: htmlContentRef } }}
               />
+              <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <EmailImageUploadButton onUploaded={handleImageUploaded} />
+                <EmailImagePreflightPanel html={formData.htmlContent} />
+              </Stack>
+              <FormHelperText>
+                Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
+                own CDN pass.
+              </FormHelperText>
             </FormControl>
 
             <FormControl>
@@ -717,7 +738,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               variant="outlined"
               color="neutral"
               startDecorator={<RefreshIcon />}
-              onClick={updatePreview}
+              onClick={() => updatePreview()}
             >
               Refresh Preview
             </Button>
