@@ -45,7 +45,12 @@ const SnsEnvelope = z.object({ Type: z.literal('Notification'), Message: z.strin
 export type SesFeedbackOutcome =
   | { result: 'malformed' }
   | { result: 'ignored'; eventType: string }
-  | { result: 'recorded'; kind: 'bounce' | 'complaint'; suppressed: number; attemptUpdated: boolean };
+  | {
+      result: 'recorded';
+      kind: 'bounce' | 'complaint';
+      suppressed: number;
+      attempt: 'updated' | 'already-recorded' | 'not-matched';
+    };
 
 type FeedbackLogger = { info: (msg: string) => void; warn: (msg: string) => void };
 
@@ -119,14 +124,17 @@ export async function processSesFeedback(
     await emailPreferencesRepository.suppress(email, kind, feedback.at);
   }
 
-  const jobId = await emailSendAttemptRepository.recordFeedback(messageId, feedback, status);
-  if (jobId && status) await reconcileEmailJob(jobId);
+  const recorded = await emailSendAttemptRepository.recordFeedback(messageId, feedback, status);
+  // Also on a redelivery (applied: false): if the recount failed after the status write, SQS retries
+  // the record and this is the only place the job's totals get corrected. A recount is idempotent.
+  if (recorded && status) await reconcileEmailJob(recorded.jobId);
+  const attempt = !recorded ? 'not-matched' : recorded.applied ? 'updated' : 'already-recorded';
 
   logger.info(
     `SES ${kind} (${feedback.type ?? 'unspecified'}) for message ${messageId}: ` +
-      `${recipients.length} address(es) suppressed, attempt ${jobId ? 'updated' : 'not matched or already recorded'}`
+      `${recipients.length} address(es) suppressed, attempt ${attempt}`
   );
-  return { result: 'recorded', kind, suppressed: recipients.length, attemptUpdated: jobId !== null };
+  return { result: 'recorded', kind, suppressed: recipients.length, attempt };
 }
 
 export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, _context, logger) => {

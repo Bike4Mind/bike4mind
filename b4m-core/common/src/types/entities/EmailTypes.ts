@@ -299,7 +299,7 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
     providerMessageId: string,
     feedback: EmailSendFeedback,
     status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
-  ) => Promise<string | null>;
+  ) => Promise<{ jobId: string; applied: boolean } | null>;
   getJobSummary: (jobId: string) => Promise<{
     total: number;
     pending: number;

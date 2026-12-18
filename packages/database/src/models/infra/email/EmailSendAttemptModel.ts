@@ -363,14 +363,16 @@ export class EmailSendAttemptRepository
   /**
    * Records SES feedback on the attempt sent as `providerMessageId`. With `status`, moves a delivered
    * attempt to BOUNCED or COMPLAINED; without it (a transient bounce) only the feedback is kept. An
-   * attempt already BOUNCED or COMPLAINED is final, so later feedback never overwrites it. Matching on the feedbackId makes a redelivered event a no-op. Returns
-   * the jobId when the write applied, else null (no such attempt, or already recorded).
+   * attempt already BOUNCED or COMPLAINED is final, so later feedback never overwrites it. Matching on
+   * the feedbackId makes a redelivered event a no-op that still reports the attempt's job
+   * (`applied: false`), so a caller whose follow-up work failed after the write can redo it on retry.
+   * Returns null when no attempt was sent as `providerMessageId`, or it carries other feedback.
    */
   async recordFeedback(
     providerMessageId: string,
     feedback: EmailSendFeedback,
     status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
-  ): Promise<string | null> {
+  ): Promise<{ jobId: string; applied: boolean } | null> {
     const result = await this.model.findOneAndUpdate(
       {
         providerMessageId,
@@ -380,7 +382,11 @@ export class EmailSendAttemptRepository
       { $set: { feedback, ...(status && { status }) } },
       { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
     );
-    return result?.jobId ?? null;
+    if (result) return { jobId: result.jobId, applied: true };
+    const recorded = await this.model
+      .findOne({ providerMessageId, 'feedback.feedbackId': feedback.feedbackId }, { jobId: 1 })
+      .lean();
+    return recorded ? { jobId: recorded.jobId, applied: false } : null;
   }
 
   /**

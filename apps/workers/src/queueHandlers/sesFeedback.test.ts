@@ -51,14 +51,14 @@ const loggedText = () => [...logger.info.mock.calls, ...logger.warn.mock.calls].
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.recordFeedback.mockResolvedValue('job-1');
+  mocks.recordFeedback.mockResolvedValue({ jobId: 'job-1', applied: true });
 });
 
 describe('processSesFeedback', () => {
   it('suppresses the address and marks the attempt BOUNCED on a permanent bounce', async () => {
     const outcome = await processSesFeedback(bounceEvent('Permanent'), logger, now);
 
-    expect(outcome).toEqual({ result: 'recorded', kind: 'bounce', suppressed: 1, attemptUpdated: true });
+    expect(outcome).toEqual({ result: 'recorded', kind: 'bounce', suppressed: 1, attempt: 'updated' });
     expect(mocks.suppress).toHaveBeenCalledWith(ADDRESS, 'bounce', new Date('2026-12-18T00:01:00.000Z'));
     expect(mocks.recordFeedback).toHaveBeenCalledWith(
       'ses-msg-1',
@@ -81,7 +81,7 @@ describe('processSesFeedback', () => {
   it('suppresses the address and marks the attempt COMPLAINED on a complaint', async () => {
     const outcome = await processSesFeedback(complaintEvent, logger, now);
 
-    expect(outcome).toEqual({ result: 'recorded', kind: 'complaint', suppressed: 1, attemptUpdated: true });
+    expect(outcome).toEqual({ result: 'recorded', kind: 'complaint', suppressed: 1, attempt: 'updated' });
     expect(mocks.suppress).toHaveBeenCalledWith(ADDRESS, 'complaint', new Date('2026-12-18T00:02:00.000Z'));
     expect(mocks.recordFeedback).toHaveBeenCalledWith(
       'ses-msg-2',
@@ -96,14 +96,29 @@ describe('processSesFeedback', () => {
     await expect(processSesFeedback(envelope, logger, now)).resolves.toMatchObject({ kind: 'complaint' });
   });
 
-  it('changes nothing on a duplicate delivery: no attempt update, no recount', async () => {
-    mocks.recordFeedback.mockResolvedValue(null);
+  it('on a duplicate delivery writes no new status but recounts the job again (idempotent)', async () => {
+    mocks.recordFeedback.mockResolvedValue({ jobId: 'job-1', applied: false });
 
     const outcome = await processSesFeedback(bounceEvent('Permanent'), logger, now);
 
     // suppress is itself idempotent (EmailPreferencesRepository.suppress keeps the first reason).
-    expect(outcome).toMatchObject({ result: 'recorded', attemptUpdated: false });
-    expect(mocks.reconcileEmailJob).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ result: 'recorded', attempt: 'already-recorded' });
+    expect(mocks.reconcileEmailJob).toHaveBeenCalledExactlyOnceWith('job-1');
+  });
+
+  it('corrects the job totals on retry when the recount failed after the status write', async () => {
+    mocks.recordFeedback
+      .mockResolvedValueOnce({ jobId: 'job-1', applied: true })
+      .mockResolvedValueOnce({ jobId: 'job-1', applied: false });
+    mocks.reconcileEmailJob.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(processSesFeedback(complaintEvent, logger, now)).rejects.toThrow('db down');
+    await expect(processSesFeedback(complaintEvent, logger, now)).resolves.toMatchObject({
+      attempt: 'already-recorded',
+    });
+
+    expect(mocks.reconcileEmailJob).toHaveBeenCalledTimes(2);
+    expect(mocks.reconcileEmailJob).toHaveBeenLastCalledWith('job-1');
   });
 
   it('still suppresses when the message id matches no campaign attempt', async () => {
@@ -113,7 +128,7 @@ describe('processSesFeedback', () => {
 
     expect(mocks.suppress).toHaveBeenCalledTimes(1);
     expect(mocks.reconcileEmailJob).not.toHaveBeenCalled();
-    expect(loggedText()).toContain('not matched');
+    expect(loggedText()).toContain('not-matched');
     expect(loggedText()).not.toContain(ADDRESS);
   });
 

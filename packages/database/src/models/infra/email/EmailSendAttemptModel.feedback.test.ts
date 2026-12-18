@@ -53,10 +53,17 @@ describe('EmailSendAttemptRepository SES feedback', () => {
     expect((await EmailSendAttempt.findById(id).lean())?.providerMessageId).toBe('ses-1');
   });
 
-  it('marks a permanent bounce BOUNCED once; a redelivery changes nothing', async () => {
+  it('marks a permanent bounce BOUNCED once; a redelivery writes nothing but still names the job', async () => {
     const id = await attemptIn(EmailSendStatus.SENT, { providerMessageId: 'ses-1' });
-    await expect(repo.recordFeedback('ses-1', permanent, EmailSendStatus.BOUNCED)).resolves.toBe('job-1');
-    await expect(repo.recordFeedback('ses-1', permanent, EmailSendStatus.BOUNCED)).resolves.toBeNull();
+    await expect(repo.recordFeedback('ses-1', permanent, EmailSendStatus.BOUNCED)).resolves.toEqual({
+      jobId: 'job-1',
+      applied: true,
+    });
+    // The redelivery still names the job, so the caller can redo a recount that failed the first time.
+    await expect(repo.recordFeedback('ses-1', permanent, EmailSendStatus.BOUNCED)).resolves.toEqual({
+      jobId: 'job-1',
+      applied: false,
+    });
     expect(await EmailSendAttempt.findById(id).lean()).toMatchObject({
       status: EmailSendStatus.BOUNCED,
       feedback: { kind: 'bounce', type: 'Permanent', feedbackId: 'fb-1' },
@@ -65,7 +72,10 @@ describe('EmailSendAttemptRepository SES feedback', () => {
 
   it('marks a complaint COMPLAINED, also after the reader opened the mail', async () => {
     const id = await attemptIn(EmailSendStatus.OPENED, { providerMessageId: 'ses-2' });
-    await expect(repo.recordFeedback('ses-2', complaint, EmailSendStatus.COMPLAINED)).resolves.toBe('job-1');
+    await expect(repo.recordFeedback('ses-2', complaint, EmailSendStatus.COMPLAINED)).resolves.toEqual({
+      jobId: 'job-1',
+      applied: true,
+    });
     expect((await EmailSendAttempt.findById(id).lean())?.status).toBe(EmailSendStatus.COMPLAINED);
   });
 
