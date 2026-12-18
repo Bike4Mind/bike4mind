@@ -86,7 +86,6 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
   },
 }));
 const mockSqsSend = vi.hoisted(() => vi.fn());
-vi.mock('sst', () => ({ Resource: { emailBatchQueue: { url: 'queue://emailBatchQueue' } } }));
 vi.mock('@aws-sdk/client-sqs', () => ({
   SQSClient: class {
     send = mockSqsSend;
@@ -105,6 +104,9 @@ const mockLogger = {
   updateMetadata: vi.fn(),
 } as never;
 
+import { Resource } from 'sst';
+// The shared vitest setup mocks sst with a plain object; the requeue reads the queue url from it.
+Object.assign(Resource, { emailBatchQueue: { url: 'queue://emailBatchQueue' } });
 import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { dispatch, renderTemplate } from './emailBatch';
 
