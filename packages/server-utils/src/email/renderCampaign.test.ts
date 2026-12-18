@@ -103,6 +103,17 @@ describe('renderCampaignEmail', () => {
     });
     expect(overridden.subject).toBe('Override Ada');
   });
+
+  it.each(['', '   '])('falls back to the template subject for an empty override %j', subjectOverride => {
+    const out = renderCampaignEmail({
+      template: template('Template {{userName}}', '<p>x</p>'),
+      subjectOverride,
+      variables: { userName: 'Ada' },
+      trackingToken: 'tok',
+      baseUrl,
+    });
+    expect(out.subject).toBe('Template Ada');
+  });
 });
 
 describe('personalizeCampaignContent', () => {

@@ -140,7 +140,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
  */
 async function processAttempt(
   attempt: IEmailSendAttemptDocument,
-  job: { variables?: Map<string, string> | Record<string, string> | null },
+  job: { variables?: Map<string, string> | Record<string, string> | null; subject?: string | null },
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void }

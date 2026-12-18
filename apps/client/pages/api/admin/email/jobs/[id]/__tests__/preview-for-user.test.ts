@@ -78,6 +78,12 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
     expect(body.recipient).toEqual({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace', type: 'user' });
   });
 
+  it('uses the job subject override, as the send does', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', subject: 'Issue 1 for {{userFirstName}}' });
+    const body = await call({ userId: USER_ID });
+    expect(body.subject).toBe('Issue 1 for Ada');
+  });
+
   it('names a subscriber from firstName and lastName, as the worker does', async () => {
     h.findSubscriber.mockResolvedValue({ id: USER_ID, email: 'g@example.com', firstName: 'Grace', lastName: 'Hopper' });
     const body = await call({ userId: USER_ID, type: 'subscriber' });

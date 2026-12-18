@@ -224,6 +224,27 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
   });
 
+  it('sends with the job subject override in place of the template subject', async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: {},
+      subject: 'Issue 1 for {{userName}}',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Issue 1 for Ada Lovelace');
+  });
+
+  it.each([undefined, '', '   '])('keeps the template subject when the job override is %j', async subject => {
+    mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {}, subject });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Hi Ada Lovelace');
+  });
+
   it('publishes the rendered mail with its attempt ref and marks the attempt queued', async () => {
     mockCountAttempts.mockImplementation(async (filter: { status?: unknown }) => {
       if (filter.status === undefined) return 1;

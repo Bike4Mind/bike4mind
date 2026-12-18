@@ -77,7 +77,7 @@ export function personalizeCampaignContent(params: {
   };
   const asIs = (value: string) => value;
 
-  const subject = substitute(params.subjectOverride || template.subject, asIs);
+  const subject = substitute(params.subjectOverride?.trim() ? params.subjectOverride : template.subject, asIs);
   const html = substitute(template.htmlContent, escapeHtml);
   // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
   const text = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(html);
@@ -132,7 +132,7 @@ export async function getCampaignRecipientData(
 
 /** The one render both the send worker and the preview route call for a recipient. */
 export async function renderCampaignForRecipient(params: {
-  job: { variables?: Map<string, string> | Record<string, string> | null };
+  job: { variables?: Map<string, string> | Record<string, string> | null; subject?: string | null };
   template: CampaignTemplate;
   recipientId: string;
   recipientType: string;
@@ -148,7 +148,13 @@ export async function renderCampaignForRecipient(params: {
     recipient: { email, ...recipientData },
     now: params.now ?? new Date(),
   });
-  return renderCampaignEmail({ template, variables, trackingToken, baseUrl });
+  return renderCampaignEmail({
+    template,
+    subjectOverride: job.subject ?? undefined,
+    variables,
+    trackingToken,
+    baseUrl,
+  });
 }
 
 function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
