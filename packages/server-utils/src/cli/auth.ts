@@ -229,6 +229,10 @@ export interface VerifyApiKeyOptions {
   /** Accept a key minted by the federated AI-token exchange. Off by default: such a key is
    *  confined to the routes that explicitly opt in. */
   allowExchangeKeys?: boolean;
+  /** Accept an MCP key (`explicitScopeOnly`). Off by default: such a key is confined to the routes
+   *  that opt in, and those routes must apply the MCP-key turn policy themselves. The scope check
+   *  still applies. */
+  allowMcpKeys?: boolean;
 }
 
 /**
@@ -392,7 +396,8 @@ export async function verifyApiKey(
     }
 
     // An MCP key is confined to the routes that name its scopes; this verifier has no scope-less route to offer.
-    if (validation.explicitScopeOnly) {
+    // An exchange key that is also explicitScopeOnly stays refused: allowMcpKeys does not admit it.
+    if (validation.explicitScopeOnly && (!options?.allowMcpKeys || validation.oauthExchangeClientId)) {
       Logger.globalInstance.warn('API key rejected: MCP key used on a route that does not accept it', {
         keyId: validation.keyId,
         userId: validation.userId,

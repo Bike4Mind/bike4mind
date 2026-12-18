@@ -52,6 +52,9 @@ vi.mock('./routes/oauth/logout', () => ({ default: () => <div data-testid="oauth
 const pageBeacon = vi.hoisted(() => ({ startPageBeacon: vi.fn(), beaconPage: vi.fn() }));
 vi.mock('./utils/pageBeacon', () => pageBeacon);
 
+// A stand-in, so a test can see the root mount it; the hook is tested in useQuestPageVisits.test.tsx.
+vi.mock('./hooks/useQuestPageVisits', () => ({ QuestPageVisits: () => <div data-testid="quest-page-visits" /> }));
+
 describe('page beacon wiring', () => {
   it('notes the landing at bootstrap, then reports each page the router settles on', () => {
     expect(pageBeacon.startPageBeacon).toHaveBeenCalledOnce();
@@ -503,6 +506,13 @@ describe('root route deletion-pending gate', () => {
 
     expect(await screen.findByTestId('probe-page')).toBeInTheDocument();
     expect(screen.queryByTestId('account-deletion-pending-screen')).not.toBeInTheDocument();
+  });
+
+  it('mounts the Rounds page visits at the root, so a page outside the app shell counts too', async () => {
+    useUser.setState({ currentUser: { id: 'u1' } as never });
+    mountAt('/accept-policies');
+
+    expect(await screen.findByTestId('quest-page-visits')).toBeInTheDocument();
   });
 });
 

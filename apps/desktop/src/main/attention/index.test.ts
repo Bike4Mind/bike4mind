@@ -358,7 +358,13 @@ describe('needsYouMonitor', () => {
       content: '',
       createdAt: at,
       toolCalls: [
-        { id: 'c1', name: 'bash', input: { command: 'pnpm test' }, status: 'awaiting-approval', approvalId: 'a1' },
+        {
+          id: 'c1',
+          name: 'bash_execute',
+          input: { command: 'pnpm test' },
+          status: 'awaiting-approval',
+          approvalId: 'a1',
+        },
       ],
     } as ChatMessage,
   ];
@@ -404,7 +410,7 @@ describe('needsYouMonitor', () => {
     it('announces an agent entering needs-action, named and described as the renderer would', async () => {
       await enter('agent');
       expect(notices).toEqual([
-        { sessionId: 'agent', rootId: 'root', title: expect.stringMatching(/ needs you$/), body: 'bash pnpm test' },
+        { sessionId: 'agent', rootId: 'root', title: expect.stringMatching(/ needs you$/), body: 'Run pnpm test' },
       ]);
       expect(notices[0]?.title).not.toContain('Session agent');
       expect(setBadge).toHaveBeenLastCalledWith(1);
@@ -492,7 +498,7 @@ describe('needsYouMonitor', () => {
       await enter('plain');
       await enter('shelved');
       expect(notices).toEqual([
-        { sessionId: 'plain', rootId: 'plain', title: 'Session plain needs you', body: 'bash pnpm test' },
+        { sessionId: 'plain', rootId: 'plain', title: 'Session plain needs you', body: 'Run pnpm test' },
       ]);
       expect(setBadge).toHaveBeenLastCalledWith(1);
     });

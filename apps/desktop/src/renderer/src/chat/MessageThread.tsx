@@ -78,6 +78,9 @@ import { OrphanVideoJobs } from './VideoJobCard';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
 import { stripCitationMarkers } from '@shared/webCitations';
+import { numberTurnSources } from '@shared/webSearch';
+import { TurnSourcesContext } from './CitationChip';
+import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -590,6 +593,7 @@ const AssistantTurn = memo(function AssistantTurn({
   const railDrawn = useRailDrawn(message.id) && rail;
   const webMirrored = !!message.web || isWebMirroredId(message.id);
   const toolCalls = message.toolCalls ?? [];
+  const sources = useMemo(() => numberTurnSources(toolCalls), [toolCalls]);
   const rounds = roundsOf(message);
   // Hidden from the front of the WHOLE list rather than drawn from a slice of it, so a round
   // keeps its key as the window grows over it: re-keyed, every round would re-parse and every
@@ -642,7 +646,9 @@ const AssistantTurn = memo(function AssistantTurn({
                 because the next round is a parse of its own. */}
             {presented.text.length > 0 && (
               <Box data-find-scope={roundScope(message.id, index)}>
-                <ReplyMarkdown text={presented.text} />
+                <TurnSourcesContext.Provider value={sources}>
+                  <ReplyMarkdown text={presented.text} streaming={streaming} />
+                </TurnSourcesContext.Provider>
               </Box>
             )}
             {presented.unfinishedArtifact !== null && (
@@ -664,6 +670,8 @@ const AssistantTurn = memo(function AssistantTurn({
 
       {/* After both, because an artifact is what the turn produced rather than part of how it
           got there. `content` has already had the markup removed, so nothing is shown twice. */}
+      {!live && !webMirrored && <ReplySources sources={citedSources(message.content, sources)} />}
+
       <ArtifactList artifacts={message.artifacts ?? []} showPublish={!webMirrored} />
 
       {(message.web?.media?.length ?? 0) > 0 && (
@@ -689,7 +697,10 @@ const AssistantTurn = memo(function AssistantTurn({
       {!live && (message.content.trim().length > 0 || onRegenerate) && (
         <Box sx={{ position: 'absolute', top: '100%', left: 0, display: 'flex', alignItems: 'center', gap: 0.5 }}>
           {message.content.trim().length > 0 && (
-            <CopyMessageButton text={message.content} testId="chat-message-assistant-copy-btn" />
+            <CopyMessageButton
+              text={withSourcesBlock(message.content, sources)}
+              testId="chat-message-assistant-copy-btn"
+            />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
         </Box>
@@ -1215,6 +1226,8 @@ export function MessageThread({
   autoCompaction = null,
   onCompactStatusInView,
   scrollToLatest = 0,
+  openFind = null,
+  onFindConsumed,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1276,6 +1289,10 @@ export function MessageThread({
   onCompactStatusInView?: (inView: boolean) => void;
   /** Bumped to bring the foot of the thread into view and follow it again. */
   scrollToLatest?: number;
+  /** Opens the find bar on `query` once the transcript has loaded; one request per `nonce`. */
+  openFind?: { query: string; nonce: number } | null;
+  /** Called once openFind has been applied, so the owner can drop it. */
+  onFindConsumed?: () => void;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1441,6 +1458,16 @@ export function MessageThread({
       pinned.current = false;
     },
   });
+
+  const consumedFind = useRef<number | null>(null);
+  const hasMessages = messages.length > 0;
+  const { openWith } = find;
+  useEffect(() => {
+    if (!openFind || !findable || !hasMessages || consumedFind.current === openFind.nonce) return;
+    consumedFind.current = openFind.nonce;
+    openWith(openFind.query);
+    onFindConsumed?.();
+  }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
 
   const sendAlert = sendError && (
     <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">

@@ -1000,11 +1000,8 @@ describe('toolRows', () => {
     });
 
     it('labels a tool named like an Object member as an unknown tool', () => {
-      for (const name of ['constructor', 'toString']) {
-        expect(toolRowLabel(call('1', name, { path: 'a.ts' })), name).toBe(
-          toolRowLabel(call('1', 'no_such_tool', { path: 'a.ts' })).replace('no_such_tool', name)
-        );
-      }
+      expect(toolRowLabel(call('1', 'constructor', { path: 'a.ts' }))).toBe('Used constructor: a.ts');
+      expect(toolRowLabel(call('1', 'toString', { path: 'a.ts' }))).toBe('Used to string: a.ts');
     });
 
     it('leaves a generation prompt out of the label rather than reciting it', () => {
@@ -1034,7 +1031,7 @@ describe('toolRows', () => {
     });
 
     it('says plainly that it does not know an unregistered tool', () => {
-      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Ran future_tool x.ts');
+      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Used future tool: x.ts');
     });
 
     it('does not claim a failed or refused call happened', () => {
@@ -1154,7 +1151,7 @@ describe('toolRows', () => {
       ]);
 
       expect(groups[0].status).toBe('denied');
-      expect(groups[0].label).toBe('Ran 2 commands, did not run rm -rf /');
+      expect(groups[0].label).toBe('Ran 2 commands, did not run rm');
     });
 
     it('keeps the spinner on a group whose last call is still running', () => {
@@ -1370,12 +1367,15 @@ describe('why an approval card asks', () => {
     const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
 
     it('says an always-ask shell card covers the exact command', async () => {
-      expect(await primaryLabel(shellCall({ approvalWhy: floor }))).toBe('Allow this exact command in this chat');
+      const call = shellCall({ approvalWhy: floor });
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact command');
     });
 
     it('says an always-ask card for another tool covers the exact call', async () => {
       const call = awaiting({ name: 'session_delete', approvalWhy: floor });
-      expect(await primaryLabel(call)).toBe('Allow this exact call in this chat');
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact call');
     });
 
     it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {

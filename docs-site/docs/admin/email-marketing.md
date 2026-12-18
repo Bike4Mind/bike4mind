@@ -20,7 +20,7 @@ The **Templates** view lists up to 100 templates, newest first, in a table:
 | Column | Description |
 |--------|-------------|
 | **Name** | The template name, with its slug below it. |
-| **Category** | Marketing, Product Update, Newsletter, Announcement or Transactional. |
+| **Category** | Marketing, Product updates, Newsletter, Announcements or Account emails. |
 | **Subject** | The template's subject line. |
 | **Status** | An **Active** or **Inactive** chip. A template used by a campaign also shows an **In use** chip; hover it to see "Cannot delete: Used by" and up to three campaign names. Only the 1,000 newest campaigns are checked. |
 
@@ -43,7 +43,7 @@ The editor shows the form on one side and a **Template Preview** on the other. O
 |-------|-------------|
 | **Template Name** (required) | The display name. In create mode a slug is generated from the name (a number is added if the slug is taken). |
 | **Description** | A short description. |
-| **Category** (required) | Marketing, Product Update, Newsletter, Announcement or Transactional. |
+| **Category** (required) | Marketing, Product updates, Newsletter, Announcements or Account emails. An Account emails campaign still skips anyone who unsubscribed from all email. |
 | **Status** | Active or Inactive. Only active templates can be chosen for a campaign. |
 | **Subject Line** (required) | The email subject. Supports template variables. |
 | **HTML Content** (required) | The HTML email body. Supports template variables. |
@@ -68,7 +68,7 @@ The template preview fills these with sample values.
 
 ### What's New content
 
-When the category is **Product Update**, a **What's New Content** section loads one enabled modal tagged `whats-new` (or a spelling such as `whatsnew` or `whats_new`) created in the last 7 days (highest priority first, then newest) and shows its HTML. Select **Copy HTML** to copy it, then paste it into **HTML Content**. If none is found, the section says "No What's New modals found. Make sure modals are tagged with "whats-new"."
+When the category is **Product updates**, a **What's New Content** section loads one enabled modal tagged `whats-new` (or a spelling such as `whatsnew` or `whats_new`) created in the last 7 days (highest priority first, then newest) and shows its HTML. Select **Copy HTML** to copy it, then paste it into **HTML Content**. If none is found, the section says "No What's New modals found. Make sure modals are tagged with "whats-new"."
 
 ### Test emails
 

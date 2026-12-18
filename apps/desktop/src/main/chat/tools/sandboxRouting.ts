@@ -11,7 +11,8 @@ import {
   type InstallDeferral,
   type NpmFamilyPart,
 } from './sandboxInstalls';
-import { readOnlyGh, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import { githubRepoOf } from './sandboxHosts';
+import { readOnlyGh, readOnlyGit, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -462,20 +463,24 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
 
 /**
  * Whether a call gets the GitHub read grant (docs/sandbox-network-design.md 4.11): its gh requests go through a
- * socket of its own, and the app attaches the login only to reads of the chat's project repositories. Every process
- * in the call can reach that socket, so the script itself must fit `readGrantScript`'s grammar, with as many commands
- * as the scan found, and every command be `cd`, a jq filter (`jqFilterPart`) or a gh read from `GH_READ_OPTIONS`
- * naming no repository outside `scope`. The scan must also have read the call in full as a pure read. macOS only,
- * where the profile can allow the one socket.
+ * socket of its own, its git fetches through a loopback server of its own, and the app attaches the login only to
+ * reads of the chat's project repositories. Every process in the call can reach both, so the script itself must fit
+ * `readGrantScript`'s grammar, with as many commands as the scan found, and every command be `cd`, a jq filter
+ * (`jqFilterPart`), a gh read from `GH_READ_OPTIONS` naming no repository outside `scope`, a git report, or a git
+ * fetch or ls-remote whose remote `remotes` resolves to GitHub repositories in `scope` (`gitGrantPart`). At least one
+ * part must be a gh read or a git fetch. The scan must also have read the call in full as a pure read, but for the
+ * fetches, which write only the repository's own refs and objects. macOS only, where the profile can allow the socket.
  */
 export function githubReadGrant(
   scan: ShellScan,
   script: string,
   scope: ReadonlySet<string>,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  remotes?: GitRemoteUrls
 ): boolean {
   if (platform !== 'darwin' || scope.size === 0 || scanNotFullyRead(scan) || scan.commands.length === 0) return false;
-  if (!scan.readOnly || scan.writes.length > 0) return false;
+  if (scan.writes.length > 0) return false;
+  if (!scan.readOnly && !scan.commands.every(entry => entry.readOnly || gitGrantFetchEntry(entry))) return false;
   // Extra guards; the grammar below already refuses what they match.
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
   if (/\bGH_(REPO|HOST)\b/.test(script)) return false;
@@ -483,22 +488,64 @@ export function githubReadGrant(
   // The scan lists no part for `cd`, so the two counts are compared without it.
   const scanned = scan.commands.filter(entry => programOf(entry.text)?.program !== 'cd').length;
   if (!commands || commands.filter(([program]) => program !== 'cd').length !== scanned) return false;
-  let gh = false;
+  let network = false;
   for (const [program, ...args] of commands) {
     if (program === 'cd') continue;
     if (program === 'jq') {
       if (!jqFilterPart(args)) return false;
       continue;
     }
+    if (program === 'git') {
+      const part = gitGrantPart(args);
+      if (part === null || (part === 'fetch' && namedGitRemote(args) === null)) return false;
+      continue;
+    }
     const named = ghReadRepositories(args);
     if (named === null || !ghLoginPart(args) || !readOnlyGh(args)) return false;
     if (named.some(repository => !scope.has(repository))) return false;
-    gh = true;
+    network = true;
   }
-  return gh;
+  // The scan's own words for each git fetch, as `remotes` holds them: every URL git will use is a repository in scope.
+  for (const entry of scan.commands) {
+    if (!gitGrantFetchEntry(entry)) continue;
+    const urls = remotes?.get(entry);
+    if (!urls || urls.length === 0) return false;
+    if (!urls.every(url => scope.has(githubRepoOf(url) ?? ''))) return false;
+    network = true;
+  }
+  return network;
 }
 
-const GRANT_PROGRAMS = new Set(['cd', 'gh', 'jq']);
+/** Whether any part of a read-grant call is a git fetch, which needs the call's loopback git server. */
+export function gitGrantFetches(scan: ShellScan): boolean {
+  return scan.commands.some(gitGrantFetchEntry);
+}
+
+/** A scanned git fetch or ls-remote that names a plain remote name, or none (the upstream's). */
+function gitGrantFetchEntry(entry: ShellCommand): boolean {
+  const parsed = programOf(entry.text);
+  return (
+    parsed?.program === 'git' &&
+    parsed.raw === 'git' &&
+    gitGrantPart(parsed.args) === 'fetch' &&
+    namedGitRemote(parsed.args) !== null
+  );
+}
+
+/** git network commands a read-grant call may run; `clone`, `pull` and `submodule` write more than refs and objects. */
+const GIT_GRANT_FETCHES = new Set(['fetch', 'ls-remote']);
+
+/** A git part of a read-grant call: `fetch` for a fetch or ls-remote, `report` for a git report, else null. */
+function gitGrantPart(args: readonly string[]): 'fetch' | 'report' | null {
+  if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
+  if (readOnlyGit(['git', ...args])) return 'report';
+  const sub = leadingSubcommand(args, GIT_LEADING_VALUE_OPTIONS, GIT_LEADING_FLAGS);
+  // A `src:dst` refspec can move a local branch, not only the remote's refs.
+  if (args.some(arg => arg.includes(':'))) return null;
+  return sub !== undefined && GIT_GRANT_FETCHES.has(sub) ? 'fetch' : null;
+}
+
+const GRANT_PROGRAMS = new Set(['cd', 'gh', 'jq', 'git']);
 /** The only redirects a read-grant script may hold, each a whole word. */
 const GRANT_REDIRECT = /^(?:2>&1|2>\/dev\/null|>\/dev\/null)(?=[ \t\n;|&]|$)/;
 /** Characters that mean something to bash outside quotes and have no place in a read-grant script. */
@@ -508,8 +555,8 @@ const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{~]/;
 
 /**
  * The commands of `script` as bash would hand them their words, or null when the script falls outside this grammar:
- * simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with `cd`, `gh` or
- * `jq` written bare, with no redirect but `2>&1`, `>/dev/null` and `2>/dev/null`. Words may be single- or
+ * simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with `cd`, `gh`,
+ * `git` or `jq` written bare, with no redirect but `2>&1`, `>/dev/null` and `2>/dev/null`. Words may be single- or
  * double-quoted or backslash-escaped; outside single quotes no expansion, glob, grouping, test, history, comment or
  * here-document character may appear, nor a leading `~` or a backslash-newline.
  */
@@ -1493,6 +1540,8 @@ export type ProxyRoute = {
   sandboxOnly?: boolean;
   /** The GitHub read grant (design 4.11). */
   read?: true;
+  /** A read-grant call with a git fetch, which also gets the loopback git server. */
+  readGit?: true;
   install?: { stores: string[]; pnpm: boolean; sessionCode: boolean };
 };
 

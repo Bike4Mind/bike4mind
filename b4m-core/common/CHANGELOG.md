@@ -1,5 +1,17 @@
 # @bike4mind/common
 
+## 35.11.0
+
+### Minor Changes
+
+- [#10555](https://github.com/Bike4Mind/bike4mind/pull/10555) [`7800bfb`](https://github.com/Bike4Mind/bike4mind/commit/7800bfbcf3b66901503a78074278e40e633d1fdc) Thanks [@ken-b4m](https://github.com/ken-b4m)! - share a lake with a Space from the access modal
+
+- [#10621](https://github.com/Bike4Mind/bike4mind/pull/10621) [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85) Thanks [@onoya](https://github.com/onoya)! - add a Text size setting that scales the whole UI
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
+- [#10645](https://github.com/Bike4Mind/bike4mind/pull/10645) [`85e2c17`](https://github.com/Bike4Mind/bike4mind/commit/85e2c17a260bd2addd14cfdaeee75a81c7a611ce) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - render LaTeX math in chat replies
+
 ## 35.10.0
 
 ### Minor Changes

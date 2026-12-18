@@ -3,6 +3,8 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
+import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
+import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
 import { ApiKeyScope } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
@@ -32,6 +34,7 @@ const handler = adminApi({
   // Render template with test data
   let htmlContent = template.htmlContent;
   let subject = template.subject;
+  let textContent = template.textContent?.trim() ? template.textContent : undefined;
 
   const testData: Record<string, string> = {
     userName: 'Test User',
@@ -48,6 +51,7 @@ const handler = adminApi({
     // Function replacers so a `$` in a value is not read as a replacement pattern.
     htmlContent = htmlContent.replace(regex, () => escapeHtml(value));
     subject = subject.replace(regex, () => value);
+    textContent = textContent?.replace(regex, () => value);
   });
 
   // Add test indicator to subject
@@ -57,7 +61,9 @@ const handler = adminApi({
     const result = await queuedMailer.sendEmail(email, {
       subject,
       html: htmlContent,
-      text: template.textContent || undefined,
+      text: textContent ?? htmlToText(htmlContent),
+      // The same From and Reply-To a campaign from this template sends with (emailBatch.ts).
+      ...resolveCampaignSender(template, (await resolveMailSender()).from),
     });
 
     if (result === false) {

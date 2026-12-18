@@ -11,7 +11,7 @@ import type { ChatArtifact, ChatArtifactView } from '@shared/chat';
 import { ArtifactPublishControl } from './ArtifactPublishControl';
 import { HtmlArtifactFrame } from './HtmlArtifactFrame';
 import { CompiledArtifactFrame, isCompiledType } from './CompiledArtifactFrame';
-import { ChevronIcon, GlobeIcon, WarningIcon } from './icons';
+import { ChevronIcon, GlobeIcon, PanelRightIcon, WarningIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 import { type MermaidFailure, renderMermaidDiagram } from './mermaidDiagram';
 
@@ -75,11 +75,12 @@ export const SOURCE_ONLY_NOTE: Record<string, string> = {
 /**
  * Why a diagram that WAS going to be drawn is showing its source instead. Separate from
  * SOURCE_ONLY_NOTE because the type is a rendered one: something specific went wrong, and
- * "open it in the web app" is only the right advice for one of the two reasons.
+ * "open it in the web app" is only the right advice for one of these reasons.
  */
-const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
+export const MERMAID_FAILURE_NOTE: Record<MermaidFailure, string> = {
   invalid: 'This diagram could not be drawn - mermaid could not read its source.',
   'html-labels': 'This kind of diagram renders in the web app.',
+  image: 'This diagram could not be drawn as a picture.',
 };
 
 /**
@@ -183,7 +184,7 @@ function MermaidArtifact({
       maxHeight={640}
       fill={fill}
       testId="chat-artifact-mermaid"
-      onFailure={() => onFailure('invalid')}
+      onFailure={() => onFailure('image')}
     />
   );
 }
@@ -196,6 +197,18 @@ type OpenableArtifact = Pick<ChatArtifact, 'title' | 'content' | 'identifier'>;
  * grow one; absent, the card offers no button.
  */
 export const ArtifactBrowserContext = createContext<((artifact: OpenableArtifact) => void) | undefined>(undefined);
+
+/**
+ * Opens a transcript artifact in the pane beside the conversation (ChatShell's ArtifactPane), and
+ * says where each one sits among its key's versions. Absent, as in the library, the card offers neither.
+ */
+export const ArtifactPaneContext = createContext<
+  | {
+      open: (artifactId: string, opener: HTMLElement) => void;
+      versionOf: (artifactId: string) => { number: number; count: number } | undefined;
+    }
+  | undefined
+>(undefined);
 
 /**
  * Show `sessionId`'s pane, then hand main the artifact; main picks the url (see
@@ -222,7 +235,7 @@ export function openArtifactInSessionBrowser(
 const fillSx = { flex: 1, minHeight: 0 } as const;
 
 /** Where the server's copy of this artifact ended up, in the words the outcome deserves. */
-function SaveStatus({ artifact }: { artifact: ChatArtifactView }) {
+export function SaveStatus({ artifact }: { artifact: ChatArtifactView }) {
   const save = artifact.save;
   if (!save) return null;
 
@@ -257,6 +270,7 @@ export function ArtifactCard({
   fill = false,
   showPublish = true,
   showFooter = true,
+  onFailureChange,
 }: {
   /** A reply's artifact carries the model's identifier; a library row does not. */
   artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier' | 'writing'>;
@@ -269,6 +283,8 @@ export function ArtifactCard({
   showPublish?: boolean;
   /** False where the caller has its own Source control; a type with no drawing still shows its source. */
   showFooter?: boolean;
+  /** Told why the drawing could not be shown, or undefined once it can; the pane hides Share on it. */
+  onFailureChange?: (note: string | undefined) => void;
 }) {
   const [showSource, setShowSource] = useState(() => fill && !RENDERED_TYPES.has(artifact.type));
   // Passed straight to MermaidArtifact as its failure callback: a useState setter is stable,
@@ -276,6 +292,8 @@ export function ArtifactCard({
   const [diagramFailure, setDiagramFailure] = useState<MermaidFailure | undefined>(undefined);
   const [previewFailure, setPreviewFailure] = useState<string | undefined>(undefined);
   const openInBrowser = useContext(ArtifactBrowserContext);
+  const pane = useContext(ArtifactPaneContext);
+  const paneVersion = pane && !artifact.writing ? pane.versionOf(artifact.id) : undefined;
 
   const handlePreviewFailure = useCallback((failure: string | undefined) => {
     setPreviewFailure(failure);
@@ -288,6 +306,10 @@ export function ArtifactCard({
     : diagramFailure
       ? MERMAID_FAILURE_NOTE[diagramFailure]
       : SOURCE_ONLY_NOTE[artifact.type];
+
+  useEffect(() => {
+    onFailureChange?.(previewFailure ?? (diagramFailure ? MERMAID_FAILURE_NOTE[diagramFailure] : undefined));
+  }, [onFailureChange, previewFailure, diagramFailure]);
 
   return (
     <Sheet
@@ -310,9 +332,29 @@ export function ArtifactCard({
           <Typography level="body-sm" fontWeight="lg" noWrap sx={{ flex: 1, minWidth: 0 }}>
             {artifact.title}
           </Typography>
+          {paneVersion && paneVersion.count > 1 && (
+            <Chip size="sm" variant="outlined" color="neutral" data-testid="chat-artifact-version-chip">
+              v{paneVersion.number}
+            </Chip>
+          )}
           <Chip size="sm" variant="soft" color="neutral" data-testid="chat-artifact-type">
             {TYPE_LABEL[artifact.type] ?? artifact.type}
           </Chip>
+          {pane && paneVersion && (
+            <Tooltip title="Open beside the chat" size="sm">
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="neutral"
+                aria-label={`Open ${artifact.title} beside the chat`}
+                sx={{ my: -0.75 }}
+                onClick={event => pane.open(artifact.id, event.currentTarget)}
+                data-testid="artifact-open-beside-btn"
+              >
+                <PanelRightIcon />
+              </IconButton>
+            </Tooltip>
+          )}
           {openInBrowser && artifact.type === 'html' && !artifact.writing && (
             <Tooltip title="Open in browser" size="sm">
               <IconButton

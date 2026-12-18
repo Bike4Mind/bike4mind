@@ -18,6 +18,10 @@ export const markdownSx: SxProps = {
   fontSize: 'var(--joy-fontSize-sm)',
   lineHeight: 'var(--joy-lineHeight-md)',
   wordBreak: 'break-word',
+  // Keeps math with negative kerns or raised boxes from drawing over the UI around the reply.
+  overflow: 'clip',
+  // Room for a focus ring (2px outline at a 2px offset) on a link or button at the reply's edge.
+  overflowClipMargin: '4px',
 
   '& > *:first-of-type': { mt: 0 },
   '& > *:last-child': { mb: 0 },
@@ -96,11 +100,21 @@ export const markdownSx: SxProps = {
   },
 
   '& img': { maxWidth: '100%', height: 'auto', borderRadius: 'var(--joy-radius-sm)' },
+
+  // A wide equation scrolls inside its own block rather than widening the thread.
+  '& .katex-display': { my: 1.5, overflowX: 'auto', overflowY: 'hidden', ...thinScrollbarSx },
+  '& .katex-display:focus-visible': {
+    outline: 'var(--joy-focus-thickness, 2px) solid var(--joy-palette-focusVisible)',
+    outlineOffset: 'var(--joy-focus-thickness, 2px)',
+  },
+  '& .katex-display > .katex': { whiteSpace: 'nowrap' },
+  // KaTeX's hidden MathML copy would otherwise land in a selection, and so in a quote or copy.
+  '& .katex-mathml': { userSelect: 'none' },
 };
 
 /**
  * The container a fenced block is drawn in: its own surface, scrolling sideways on its own. Its
- * vertical margin is on the wrapper ReplyMarkdown puts around it with the block's toolbar.
+ * vertical margin is on the wrapper CodeBlock puts around it with the block's toolbar.
  */
 export const codeBlockSx: SxProps = {
   p: 1.5,

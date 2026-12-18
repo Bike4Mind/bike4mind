@@ -74,4 +74,17 @@ describe('labelLakeAccessReasons', () => {
   it('drops unfollowed public lakes only, keeping followed, own and registry rows', () => {
     expect(labelLakeAccessReasons(rows, c, true).map(r => r.id)).toEqual(['b', 'c', 'd']);
   });
+
+  it('adds sharedViaSpace only to a shared lake the caller reaches through a Space', () => {
+    const space = { id: 'sp1', name: 'Research' };
+    const labeled = labelLakeAccessReasons(
+      [row({ id: 'a' }), row({ id: 'b' }), row({ id: 'c', isOwn: true })],
+      caller({ grantedLakeIds: ['a', 'b', 'c'], spaceSharedLakes: { a: space, c: space } }),
+      false
+    );
+    expect(labeled.find(r => r.id === 'a')).toMatchObject({ accessReason: 'shared', sharedViaSpace: space });
+    expect(labeled.find(r => r.id === 'b')).not.toHaveProperty('sharedViaSpace');
+    expect(labeled.find(r => r.id === 'c')).toMatchObject({ accessReason: 'owner' });
+    expect(labeled.find(r => r.id === 'c')).not.toHaveProperty('sharedViaSpace');
+  });
 });

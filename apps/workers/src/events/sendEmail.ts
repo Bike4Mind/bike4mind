@@ -42,7 +42,7 @@ async function readOffloadedBody(key: string): Promise<StoredMailBody> {
 }
 
 const deliver = withEventContext(async (event, logger) => {
-  const { to, subject, body, bodyRef, text, headers, attachments, category, mirror, logRecipient, ref } =
+  const { to, subject, body, bodyRef, text, headers, from, replyTo, attachments, category, mirror, logRecipient, ref } =
     EmailEvents.Send.schema.parse(event.properties);
   // Mail published with logRecipient: false keeps its address out of this worker's logs too.
   const loggedTo = logRecipient === false ? '[redacted]' : to;
@@ -75,6 +75,8 @@ const deliver = withEventContext(async (event, logger) => {
     html: string;
     text?: string;
     headers?: typeof headers;
+    from?: string;
+    replyTo?: string;
     attachments?: {
       filename: string;
       content: Buffer;
@@ -86,6 +88,8 @@ const deliver = withEventContext(async (event, logger) => {
   };
   if (content.text !== undefined) emailData.text = content.text;
   if (headers) emailData.headers = headers;
+  if (from !== undefined) emailData.from = from;
+  if (replyTo !== undefined) emailData.replyTo = replyTo;
 
   // If attachments are provided, convert base64 strings back to buffers
   if (attachments && attachments.length > 0) {

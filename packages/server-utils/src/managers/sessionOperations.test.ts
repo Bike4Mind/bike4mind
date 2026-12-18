@@ -145,6 +145,40 @@ describe('sessionOperations', () => {
       findAccessibleById.mockResolvedValueOnce(null);
       await expect(getMessagesFromSession({ id: 'u1' } as never, 's1')).rejects.toThrow('Session not found');
     });
+
+    const quests = (count: number) => Array.from({ length: count }, (_, i) => ({ toJSON: () => ({ id: `q${i}` }) }));
+
+    it('returns every message and no hasMore when all is set, even at the default page size plus one', async () => {
+      findAccessibleById.mockResolvedValueOnce({ userId: 'owner-1' });
+      QuestMock.find.mockReturnValueOnce(chainableFind(quests(11)));
+
+      const { data, hasMore } = await getMessagesFromSession({ id: 'owner-1' } as never, 's1', undefined, {
+        all: true,
+      });
+
+      expect(data).toHaveLength(11);
+      expect(hasMore).toBe(false);
+    });
+
+    it('trims the lookahead document and reports hasMore when a page is full and more remain', async () => {
+      findAccessibleById.mockResolvedValueOnce({ userId: 'owner-1' });
+      QuestMock.find.mockReturnValueOnce(chainableFind(quests(11)));
+
+      const { data, hasMore } = await getMessagesFromSession({ id: 'owner-1' } as never, 's1');
+
+      expect(data).toHaveLength(10);
+      expect(hasMore).toBe(true);
+    });
+
+    it('reports no hasMore when a page holds exactly the page size', async () => {
+      findAccessibleById.mockResolvedValueOnce({ userId: 'owner-1' });
+      QuestMock.find.mockReturnValueOnce(chainableFind(quests(10)));
+
+      const { data, hasMore } = await getMessagesFromSession({ id: 'owner-1' } as never, 's1');
+
+      expect(data).toHaveLength(10);
+      expect(hasMore).toBe(false);
+    });
   });
 
   describe('addMessageToSession', () => {
