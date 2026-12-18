@@ -150,7 +150,9 @@ export class MailService {
     // try/catch here (not delegating the error) so the API call still succeeds even when mail fails
     try {
       const { from: globalFrom } = await resolveMailSender();
-      const { from: requestedFrom, ...content } = (typeof data === 'object' && data) || {};
+      const { from: requestedFrom, ...content } = (typeof data === 'object' && data !== null ? data : {}) as {
+        from?: unknown;
+      } & Record<string, unknown>;
       const result = await this.transport.send(
         {
           ...content,
