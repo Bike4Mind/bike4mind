@@ -248,6 +248,39 @@ describe('emailBatch delivery through the event bus', () => {
     );
   });
 
+  it('sends a name alone under the global address', async () => {
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromName: 'News',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: '"News" <noreply@example.com>' }));
+  });
+
+  it('drops a name alone when the global sender domain is blocked, sending from the global sender', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    resolveSendingPolicy.mockResolvedValue(
+      buildSendingPolicy('Example <noreply@example.com>', { blocked: ['example.com'] })
+    );
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromName: 'News',
+      replyTo: 'hello@example.net',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('replyTo');
+  });
+
   it('drops a template address whose domain was removed from the sending domains since it was saved', async () => {
     vi.spyOn(Logger, 'warn').mockImplementation(() => {});
     mockFindTemplateById.mockResolvedValue({
