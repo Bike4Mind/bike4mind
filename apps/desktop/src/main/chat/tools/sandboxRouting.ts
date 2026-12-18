@@ -443,14 +443,23 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
 }
 
 /**
- * Whether a call may get the GitHub login at all: the call is made only of cd and of gh and git parts that each run
- * a listed subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the script does not
- * change how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not
- * name a token variable. Any other call keeps the route it has without the login.
+ * Whether a call may get the GitHub login at all. Either rule below admits it; anything else keeps the route it has
+ * without the login.
+ *
+ * - Today's rule (`githubLoginRawRule`): the call is made only of cd and of gh and git parts that each run a listed
+ *   subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the raw script does not change
+ *   how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not name
+ *   a token variable.
+ * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
+ *   literal text inside a quoted argument no longer refuses the call, and gh may be joined by read-only text filters.
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
-  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
   if (scanNotFullyRead(scan) || scan.commands.length === 0) return false;
+  return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
+}
+
+function githubLoginRawRule(scan: ShellScan, script: string): boolean {
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
   return scan.commands.every(entry => {
     const parsed = programOf(entry.text);
     if (!parsed || parsed.raw !== parsed.program) return false;
@@ -459,6 +468,223 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
     if (parsed.program === 'git') return gitLoginPart(parsed.args);
     return false;
   });
+}
+
+/**
+ * Text filters that may share a call with gh and the login: each reads only its standard input, runs no other
+ * program and writes only its standard output, given the options `filterPart` admits. The whole call gets
+ * `GH_TOKEN` (the launch sets one environment for the shell), so the grammar below refuses every expansion, and
+ * `namesTokenInWords` refuses a jq filter that reads the environment. Inside the sandbox they reach no network but
+ * the proxy, as gh does.
+ */
+const LOGIN_FILTERS = new Set(['grep', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'wc', 'echo', 'jq']);
+const LOGIN_WORDS_PROGRAMS = new Set(['cd', 'gh', 'git', ...LOGIN_FILTERS]);
+/** Inside double quotes only expansions mean anything to bash; glob characters and `~` are literal there. */
+const LOGIN_REFUSED_QUOTED_CHARACTER = /[$`]/;
+
+/**
+ * The login rule over scanned words: the script fits `plainScript`'s grammar (bare program names, no assignment,
+ * function, alias, expansion, substitution, here-document or redirect but `2>&1`, `>/dev/null` and `2>/dev/null`),
+ * with as many parts as the scan found, and every part is a gh or git login part or a filter. A call with a filter
+ * must have gh in it and no git, and write nothing.
+ */
+function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
+  const commands = plainScript(script, LOGIN_WORDS_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
+  if (!commands) return false;
+  // The scan lists no part for `cd`, so the two counts are compared without it.
+  const parts = commands.filter(([program]) => program !== 'cd');
+  if (parts.length === 0 || parts.length !== scan.commands.length) return false;
+  const programs = new Set(parts.map(([program]) => program));
+  const filtered = [...programs].some(program => LOGIN_FILTERS.has(program as string));
+  if (filtered && (!programs.has('gh') || programs.has('git') || scan.writes.length > 0)) return false;
+  return parts.every(([program, ...args]) => {
+    if (namesTokenInWords(program as string, args)) return false;
+    if (program === 'gh') return ghLoginPart(args);
+    if (program === 'git') return gitLoginPart(args);
+    return filterPart(program as string, args);
+  });
+}
+
+/** gh options whose value is a jq filter or a Go template, which can read the environment. */
+const GH_FILTER_OPTION = /^(?:--jq|-q|--template|-t)(?:=|$)|^-[qt]./;
+
+/**
+ * Whether a part's words can read a token from the environment: a jq filter (jq's own, or gh's `--jq` and
+ * `--template`) naming `env`, `$ENV` or a token variable. Every other word reaches its program as literal text.
+ */
+function namesTokenInWords(program: string, args: readonly string[]): boolean {
+  if (program === 'jq') return args.some(word => NAMES_TOKEN_VARIABLE.test(word));
+  if (program !== 'gh') return false;
+  return args.some(
+    (word, at) =>
+      GH_FILTER_OPTION.test(word) && (NAMES_TOKEN_VARIABLE.test(word) || NAMES_TOKEN_VARIABLE.test(args[at + 1] ?? ''))
+  );
+}
+
+/**
+ * The options a filter part may have: short flags alone or clustered, short options with a value (attached or the
+ * next word), long flags, and long options with a value (`--name=value` or the next word). `optionalValue` long
+ * options may carry `=value`. `operands` says how many other words the part may have; `pattern` options supply the
+ * operand a pattern would otherwise be. Any other option refuses the part.
+ */
+type FilterSpec = {
+  flags: string;
+  valued?: string;
+  long?: readonly string[];
+  longValued?: readonly string[];
+  optionalValue?: readonly string[];
+  numberFlag?: true;
+  pattern?: readonly string[];
+  operands: (count: number, patternGiven: boolean) => boolean;
+};
+
+const NO_OPERANDS = (count: number): boolean => count === 0;
+
+const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
+  grep: {
+    flags: 'iyEFGPwxvcnhHoqsIabz',
+    valued: 'eABCm',
+    long: [
+      '--ignore-case',
+      '--invert-match',
+      '--word-regexp',
+      '--line-regexp',
+      '--count',
+      '--line-number',
+      '--only-matching',
+      '--quiet',
+      '--silent',
+      '--no-messages',
+      '--extended-regexp',
+      '--fixed-strings',
+      '--basic-regexp',
+      '--perl-regexp',
+      '--no-filename',
+      '--with-filename',
+      '--text',
+      '--byte-offset',
+      '--null-data',
+      '--color',
+      '--colour',
+    ],
+    longValued: ['--regexp', '--max-count', '--after-context', '--before-context', '--context'],
+    optionalValue: ['--color', '--colour'],
+    pattern: ['-e', '--regexp'],
+    // One pattern operand and no file: a file operand would be read instead of standard input.
+    operands: (count, patternGiven) => count === (patternGiven ? 0 : 1),
+  },
+  head: {
+    flags: 'q',
+    valued: 'nc',
+    long: ['--quiet', '--silent'],
+    longValued: ['--lines', '--bytes'],
+    numberFlag: true,
+    operands: NO_OPERANDS,
+  },
+  tail: {
+    flags: 'qr',
+    valued: 'nc',
+    long: ['--quiet', '--silent'],
+    longValued: ['--lines', '--bytes'],
+    numberFlag: true,
+    operands: NO_OPERANDS,
+  },
+  sort: {
+    flags: 'bdfgiMhnRrsuVc',
+    valued: 'kt',
+    long: [
+      '--ignore-leading-blanks',
+      '--dictionary-order',
+      '--ignore-case',
+      '--general-numeric-sort',
+      '--ignore-nonprinting',
+      '--month-sort',
+      '--human-numeric-sort',
+      '--numeric-sort',
+      '--random-sort',
+      '--reverse',
+      '--stable',
+      '--unique',
+      '--version-sort',
+      '--check',
+    ],
+    longValued: ['--key', '--field-separator'],
+    operands: NO_OPERANDS,
+  },
+  uniq: {
+    flags: 'cdui',
+    valued: 'fsw',
+    long: ['--count', '--repeated', '--unique', '--ignore-case'],
+    longValued: ['--skip-fields', '--skip-chars', '--check-chars'],
+    // `uniq in out` reads one file and writes the other.
+    operands: NO_OPERANDS,
+  },
+  cut: {
+    flags: 'sn',
+    valued: 'bcdf',
+    long: ['--complement', '--only-delimited'],
+    longValued: ['--bytes', '--characters', '--delimiter', '--fields', '--output-delimiter'],
+    operands: NO_OPERANDS,
+  },
+  tr: { flags: 'cCds', operands: count => count === 1 || count === 2 },
+  wc: { flags: 'clmwL', long: ['--bytes', '--chars', '--lines', '--words'], operands: NO_OPERANDS },
+};
+
+/**
+ * Whether a filter part reads only its standard input and writes only its standard output: echo with any words,
+ * jq by `jqFilterPart`, and the rest by `FILTER_SPECS`. Options that read a file (`grep -f`, `jq -f`,
+ * `--files0-from`), write one (`sort -o`) or run a program (`sort --compress-program`) are not listed, so they refuse
+ * the part.
+ */
+function filterPart(program: string, args: readonly string[]): boolean {
+  if (program === 'echo') return true;
+  if (program === 'jq') return jqFilterPart(args);
+  const spec = FILTER_SPECS[program];
+  return spec !== undefined && filterOptionsAllowed(spec, args);
+}
+
+function filterOptionsAllowed(spec: FilterSpec, args: readonly string[]): boolean {
+  let operands = 0;
+  let patternGiven = false;
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (word === '-' || !word.startsWith('-')) {
+      operands++;
+      continue;
+    }
+    if (word === '--') {
+      operands += args.length - at - 1;
+      break;
+    }
+    if (word.startsWith('--')) {
+      const equals = word.indexOf('=');
+      const name = equals === -1 ? word : word.slice(0, equals);
+      if (spec.longValued?.includes(name)) {
+        if (equals === -1) {
+          if (at + 1 >= args.length) return false;
+          at++;
+        }
+      } else if (!spec.long?.includes(name) || (equals !== -1 && !spec.optionalValue?.includes(name))) {
+        return false;
+      }
+      if (spec.pattern?.includes(name)) patternGiven = true;
+      continue;
+    }
+    if (spec.numberFlag && /^-\d+$/.test(word)) continue;
+    for (let letter = 1; letter < word.length; letter++) {
+      const flag = word[letter] as string;
+      if (spec.flags.includes(flag)) continue;
+      if (!spec.valued?.includes(flag)) return false;
+      if (spec.pattern?.includes(`-${flag}`)) patternGiven = true;
+      // The rest of the word is the value; with none, the next word is.
+      if (letter === word.length - 1) {
+        if (at + 1 >= args.length) return false;
+        at++;
+      }
+      break;
+    }
+  }
+  return spec.operands(operands, patternGiven);
 }
 
 /**
@@ -561,6 +787,14 @@ const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{~]/;
  * here-document character may appear, nor a leading `~` or a backslash-newline.
  */
 export function readGrantScript(script: string): string[][] | null {
+  return plainScript(script, GRANT_PROGRAMS, GRANT_REFUSED_QUOTED_CHARACTER);
+}
+
+/**
+ * `readGrantScript`'s grammar with the first word of each command from `programs` and the characters `quotedRefused`
+ * refuses inside double quotes. Shared by the read grant and the login route's scanned-words rule.
+ */
+function plainScript(script: string, programs: ReadonlySet<string>, quotedRefused: RegExp): string[][] | null {
   const commands: string[][] = [];
   let words: { raw: string; value: string }[] = [];
   let raw = '';
@@ -578,7 +812,7 @@ export function readGrantScript(script: string): string[][] | null {
     endWord();
     if (words.length === 0) return false;
     const [first] = words;
-    if (!first || first.raw !== first.value || !GRANT_PROGRAMS.has(first.value)) return false;
+    if (!first || first.raw !== first.value || !programs.has(first.value)) return false;
     commands.push(words.map(word => word.value));
     words = [];
     operandDue = false;
@@ -617,7 +851,7 @@ export function readGrantScript(script: string): string[][] | null {
       let end = at + 1;
       for (; end < script.length && script[end] !== '"'; end++) {
         const quoted = script[end] as string;
-        if (GRANT_REFUSED_QUOTED_CHARACTER.test(quoted)) return null;
+        if (quotedRefused.test(quoted)) return null;
         if (quoted === '\\') {
           const escaped = script[end + 1];
           if (escaped === undefined || escaped === '\n') return null;
@@ -977,9 +1211,11 @@ export function namesGhAuth(scan: ShellScan): boolean {
  * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
  * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
  * not let it. `store-unsafe` and `global-install`: an npm-family install that cannot run inside (sandboxInstalls.ts
- * `installDecision`). Append-only: the approval log records these.
+ * `installDecision`). `gh-call-shape`: the call's shape is not one that gets the login (`githubLoginAllowed`), and
+ * the app does not know the login to be missing; `gh-credentials` then means that no login could be read. Append-only:
+ * the approval log records these.
  */
-export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDeferral;
+export type ProxyDeferral = 'gh-credentials' | 'gh-call-shape' | 'store-outside-roots' | InstallDeferral;
 
 /**
  * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
@@ -1184,14 +1420,22 @@ export function installCallFacts(
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
-  options: { github: boolean; installs?: InstallDecision | null; pipTarget?: boolean } = { github: false },
+  options: {
+    github: boolean;
+    /** `githubLoginAllowed` refused the call's shape, and the login is not known to be missing. */
+    githubShapeRefused?: boolean;
+    installs?: InstallDecision | null;
+    pipTarget?: boolean;
+  } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   remotes?: GitRemoteUrls
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
   if (namesGhAuth(scan)) return 'gh-credentials';
-  if (!options.github && githubLoginUse(scan, remotes) === 'required') return 'gh-credentials';
+  if (!options.github && githubLoginUse(scan, remotes) === 'required') {
+    return options.githubShapeRefused ? 'gh-call-shape' : 'gh-credentials';
+  }
   for (const { program, args } of parts) {
     if (options.pipTarget && pipTargetInstall(program, args)) continue;
     const manager = storeManager(program, args);

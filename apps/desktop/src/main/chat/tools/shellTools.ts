@@ -872,23 +872,30 @@ export async function shellApproval(
     !(gitGrantFetches(scan) && (await githubUrlsRewritten(scan))) &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
+  const loginCandidate =
+    routable && !npmPack && !pipTarget && !githubRead && githubLoginUse(scan, remoteConfig) !== 'none';
+  const loginShapeAllowed = loginCandidate && githubLoginAllowed(scan, command);
   const githubLogin =
-    routable &&
-    !npmPack &&
-    !pipTarget &&
-    !githubRead &&
-    githubLoginUse(scan, remoteConfig) !== 'none' &&
-    githubLoginAllowed(scan, command) &&
+    loginShapeAllowed &&
     // No login for a call that runs code this session set up, nor for one that could not be checked.
     !sessionHooks &&
     !sessionCode &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
+  // Logged only: a call kept outside for its shape alone says so (`gh-call-shape`) rather than reading as a missing
+  // login. gh is not run to find out: only a login the app already knows is missing keeps `gh-credentials`.
+  const githubShapeRefused =
+    loginCandidate &&
+    !loginShapeAllowed &&
+    githubLoginUse(scan, remoteConfig) === 'required' &&
+    !namesGhAuth(scan) &&
+    context.sandboxNetwork?.githubLoginKnownMissing?.() !== true &&
+    proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null;
   const proxyDeferred = proxyCandidate
     ? proxyDeferral(
         scan,
         context.roots,
-        { github: githubLogin || githubRead, installs, pipTarget },
+        { github: githubLogin || githubRead, githubShapeRefused, installs, pipTarget },
         undefined,
         undefined,
         remoteConfig

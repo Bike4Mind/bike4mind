@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest';
+import { githubLoginAllowed, proxyDeferral } from './sandboxRouting';
+import { scanShell, type ShellScan } from './shellScan';
+
+/** The login rule over a real scan, as shellTools.ts runs it. */
+async function allowed(command: string): Promise<boolean> {
+  const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+  return scan !== null && githubLoginAllowed(scan, command);
+}
+
+describe('githubLoginAllowed: gh with read-only text filters', () => {
+  it.each([
+    'gh label list | grep bug',
+    'gh pr view 12 --json body | head -40',
+    'gh pr checks 12 | tail -5',
+    'gh pr view 12; echo ---; gh pr checks 12',
+    'gh pr list --json number | jq ".[] | .number" | head -5',
+    "gh pr list --json number | jq -r '.[].number'",
+    'gh pr checks 12 | sort | uniq -c | sort -rn',
+    "gh pr checks 12 | cut -d' ' -f1 | tr a-z A-Z | wc -l",
+    'gh pr checks 12 2>&1 | grep -iE "fail|error"',
+    'gh pr list 2>/dev/null | head -n 3',
+    'gh pr checks 12 | grep -c pass',
+    'gh pr checks 12 | grep -v -e skip -e pass',
+    'gh pr checks 12 | grep --max-count=3 --color=never fail',
+    'gh pr checks 12 | tail -n +2 | head -1',
+    'gh pr view 12 | grep -A3 Reviewers',
+    'gh pr view 12 | grep -B 2 -i status',
+    'gh run list | head -20 | sort -k2,2 -t, -u',
+    'gh issue list | uniq -c -f 1',
+    'gh pr list | tr -d "\\r"',
+    'cd sub && gh pr list | grep x',
+    "gh pr view 12 --json files --jq '.files[].path' | grep -F '*.ts'",
+  ])('%s is eligible', async command => {
+    expect(await allowed(command)).toBe(true);
+  });
+
+  it.each([
+    // Programs outside the list, including the two that can run code.
+    ['awk', "gh pr checks 12 | awk '{print $1}'"],
+    ['sed', "gh pr checks 12 | sed 's/x/y/'"],
+    ['printf', 'gh pr list; printf done'],
+    ['cat', 'gh pr list | cat'],
+    ['tee writes a file', 'gh pr list | tee out.txt'],
+    ['xargs runs a program', 'gh pr list | xargs echo'],
+    // Options that read or run a file.
+    ['jq -f', 'gh pr list | jq -f prog.jq'],
+    ['jq --from-file', 'gh pr list | jq --from-file prog.jq'],
+    ['jq --rawfile', 'gh pr list | jq --rawfile x secret.txt .'],
+    ['jq --slurpfile', 'gh pr list | jq --slurpfile x secret.json .'],
+    ['jq -L module path', 'gh pr list | jq -L lib .'],
+    ['jq import', 'gh pr list | jq \'import "x" as x; .\''],
+    ['grep -f', 'gh pr list | grep -f patterns.txt'],
+    ['grep --file', 'gh pr list | grep --file=patterns.txt'],
+    ['grep -f in a cluster', 'gh pr list | grep -if patterns.txt'],
+    ['grep -r', 'gh pr list | grep -r token'],
+    ['grep --include', 'gh pr list | grep --include=*.env x'],
+    ['grep -d', 'gh pr list | grep -d recurse x'],
+    ['quoted option', 'gh pr list | grep "-f" patterns.txt'],
+    ['sort --files0-from', 'gh pr list | sort --files0-from=list'],
+    ['sort --compress-program', 'gh pr list | sort --compress-program=sh'],
+    ['sort -T', 'gh pr list | sort -T /tmp'],
+    ['wc --files0-from', 'gh pr list | wc --files0-from=list'],
+    ['tail -f', 'gh pr list | tail -f'],
+    // File operands, read instead of standard input or written.
+    ['grep file operand', 'gh pr list | grep token secret.txt'],
+    ['grep -e with a file operand', 'gh pr list | grep -e token secret.txt'],
+    ['head file operand', 'gh pr list; head secret.txt'],
+    ['wc file operand', 'gh pr list; wc -l secret.txt'],
+    ['uniq output operand', 'gh pr list | uniq - out.txt'],
+    ['sort -o', 'gh pr list | sort -o out.txt'],
+    ['sort --output', 'gh pr list | sort --output=out.txt'],
+    // Redirects to or from files.
+    ['output redirect', 'gh pr list | head > out.txt'],
+    ['append redirect', 'gh pr list | head >> out.txt'],
+    ['stderr to a file', 'gh pr list 2> err.txt | head'],
+    ['input redirect', 'gh pr list | grep x < secret.txt'],
+    ['here-string', 'gh pr list | grep x <<< "abc"'],
+    ['fd redirect', 'gh pr list | head <&3'],
+    // Expansions, which could carry the token or run code.
+    ['echo of the token', 'gh pr list; echo "$GH_TOKEN"'],
+    ['echo of a variable', 'gh pr list; echo $HOME'],
+    ['indirect expansion', 'n=GH_TOKEN; gh pr list; echo ${!n}'],
+    ['command substitution', 'gh pr list | echo $(cat secret.txt)'],
+    ['backticks', 'gh pr list | echo `cat secret.txt`'],
+    ['jq env', "gh pr list | jq 'env.GH_TOKEN'"],
+    ['jq $ENV', "gh pr list | jq '$ENV'"],
+    ['gh --jq env', "gh pr list --json number --jq 'env' | head"],
+    ['gh -q env attached', "gh pr list --json number -q'$ENV' | head"],
+    // Other shapes.
+    ['filters alone', 'echo hi | grep h'],
+    ['a wrapper', 'env gh pr list | head'],
+    ['an assignment', 'GH_HOST=ghe.example.com gh pr list | head'],
+    ['a function', 'grep() { cat secret.txt; }; gh pr list | grep x'],
+    ['an alias', "alias head='cat secret.txt'; gh pr list | head"],
+    ['background', 'gh pr list | head &'],
+    ['stderr pipe', 'gh pr list |& head'],
+    ['gh by path', './gh pr list | head'],
+    ['filter by path', 'gh pr list | ./grep x'],
+    ['gh auth', 'gh auth token | head -c 3'],
+    ['gh outside the list', 'gh extension exec x | head'],
+    // Item 2 of the issue (literal here-document bodies) is not in this change.
+    ['here-document body', 'gh pr review 1 --comment --body "$(cat <<\'EOF\'\nok\nEOF\n)"'],
+  ])('refuses %s: %s', async (_shape, command) => {
+    expect(await allowed(command)).toBe(false);
+  });
+});
+
+it('refuses filters beside git, which keeps its own rule', () => {
+  // A hand-built scan: scanning a real git fetch reads the repository's config, which is slow.
+  const text = 'git fetch git@github.com:o/r.git 2>&1 | tail -3';
+  const scan = {
+    commands: ['git fetch git@github.com:o/r.git', 'tail -3'].map(part => ({
+      text: part,
+      always: part,
+      coverable: true,
+      words: part,
+    })),
+    directories: [],
+    ungranted: [],
+    envFiles: [],
+    outbound: [],
+    potentialOutbound: false,
+    sends: [],
+    readOnly: false,
+    writes: [],
+    writtenTrees: [],
+  } as ShellScan;
+  expect(githubLoginAllowed(scan, text)).toBe(false);
+  expect(githubLoginAllowed({ ...scan, commands: scan.commands.slice(0, 1) }, 'git fetch git@github.com:o/r.git')).toBe(
+    true
+  );
+});
+
+describe('githubLoginAllowed: token and assignment checks run on scanned words', () => {
+  it.each([
+    // Each was refused by a check over the raw script that matched literal text inside a quoted argument.
+    "gh api graphql -f query='query { viewer { login } }'",
+    "gh pr review 12 --comment --body 'Please set the env var before running.'",
+    'gh pr comment 12 --body "gh reads GH_TOKEN from the environment"',
+    "gh issue create --title 'x' --body 'FOO=bar is an assignment'",
+  ])('%s is eligible', async command => {
+    expect(await allowed(command)).toBe(true);
+  });
+
+  it.each([
+    ['token in double quotes', 'gh pr comment 12 --body "$GH_TOKEN"'],
+    ['token unquoted', 'gh api -f t=$GH_TOKEN user'],
+    ['token in braces', 'gh api -f t=${GITHUB_TOKEN} user'],
+    ['gh --jq env', "gh api user --jq 'env.GH_TOKEN'"],
+    ['gh --template env', "gh api user --template '{{ env }}'"],
+    ['assignment before gh', 'GH_HOST=ghe.example.com gh pr list'],
+    ['PATH before gh', 'PATH=/tmp:$PATH gh pr list'],
+    ['export', 'export GH_HOST=ghe.example.com; gh pr list'],
+  ])('refuses %s: %s', async (_shape, command) => {
+    expect(await allowed(command)).toBe(false);
+  });
+
+  it("keeps today's rule for calls outside the words grammar", async () => {
+    // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.
+    expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(true);
+    expect(await allowed('gh pr view 12 --json title --jq ".title"')).toBe(true);
+  });
+});
+
+describe('proxyDeferral: gh-call-shape', () => {
+  const scanOf = async (command: string) => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    if (!scan) throw new Error('no scan');
+    return scan;
+  };
+
+  it('names the shape when the login could be read but the call shape is refused', async () => {
+    const scan = await scanOf("gh pr checks 12 | awk '{print $1}'");
+    expect(proxyDeferral(scan, [process.cwd()], { github: false, githubShapeRefused: true })).toBe('gh-call-shape');
+  });
+
+  it('keeps gh-credentials when no login could be read', async () => {
+    const scan = await scanOf('gh pr list');
+    expect(proxyDeferral(scan, [process.cwd()], { github: false })).toBe('gh-credentials');
+  });
+
+  it('keeps gh-credentials for gh auth, whatever the shape', async () => {
+    const scan = await scanOf('gh auth status | head');
+    expect(proxyDeferral(scan, [process.cwd()], { github: false, githubShapeRefused: true })).toBe('gh-credentials');
+  });
+
+  it('defers nothing for a call that gets the login', async () => {
+    const scan = await scanOf('gh pr list | head');
+    expect(proxyDeferral(scan, [process.cwd()], { github: true, githubShapeRefused: false })).toBeNull();
+  });
+});
