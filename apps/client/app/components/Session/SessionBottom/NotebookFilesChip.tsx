@@ -92,7 +92,16 @@ const NotebookFilesChip: FC<NotebookFilesChipProps> = ({
               startDecorator: icon,
               // The arrow says it opens; dropped with the words when the line runs out of room.
               endDecorator: compact ? undefined : (
-                <KeyboardArrowDown sx={{ fontSize: 14, color: 'inherit', mx: '-3px' }} />
+                <KeyboardArrowDown
+                  sx={{
+                    fontSize: 14,
+                    color: 'inherit',
+                    mx: '-3px',
+                    // Points up at the panel while it is open.
+                    transform: open ? 'rotate(180deg)' : 'none',
+                    transition: 'transform 0.2s ease',
+                  }}
+                />
               ),
             },
           }}
@@ -107,6 +116,8 @@ const NotebookFilesChip: FC<NotebookFilesChipProps> = ({
       <Menu
         ref={menuRef}
         placement="top-start"
+        // 8px clear of the chip.
+        modifiers={[{ name: 'offset', options: { offset: [0, 8] } }]}
         autoFocus
         sx={{
           zIndex: 1400,
