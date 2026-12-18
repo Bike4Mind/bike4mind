@@ -4,7 +4,11 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { campaignSenderSaveProblem } from '@bike4mind/server-utils/utils/mailer/sender';
+import {
+  campaignSenderSaveProblem,
+  describeCampaignSender,
+  resolveSendingPolicy,
+} from '@bike4mind/server-utils/utils/mailer/sender';
 import {
   assertMayChangeLiveCampaignContent,
   campaignSenderOf,
@@ -62,7 +66,7 @@ const handler = adminApi({
       throw new NotFoundError('Template not found');
     }
 
-    return res.json(template);
+    return res.json({ ...template, resolvedSender: describeCampaignSender(template, await resolveSendingPolicy()) });
   })
   .put(async (req, res) => {
     const { id } = req.query as { id: string };

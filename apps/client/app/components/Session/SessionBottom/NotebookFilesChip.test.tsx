@@ -44,21 +44,21 @@ describe('NotebookFilesChip', () => {
 
   it('counts the files, singular for one', () => {
     const { rerender } = render(<Harness count={1} />);
-    expect(screen.getByTestId('session-files-btn')).toHaveTextContent('1 notebook file');
+    expect(screen.getByTestId('session-files-btn')).toHaveTextContent('1 file');
     rerender(<Harness count={3} />);
-    expect(screen.getByTestId('session-files-btn')).toHaveTextContent('3 notebook files');
+    expect(screen.getByTestId('session-files-btn')).toHaveTextContent('3 files');
   });
 
   it('opens the files panel on desktop, under a header that says what these files are', async () => {
     render(<Harness count={3} />);
     fireEvent.click(screen.getByTestId('session-files-btn'));
-    expect(screen.getByTestId('notebook-files-header')).toHaveTextContent('Notebook files');
+    expect(screen.getByTestId('notebook-files-header')).toHaveTextContent('Files in this chat');
     expect(screen.getByTestId('files-section')).toBeInTheDocument();
     fireEvent.mouseOver(screen.getByTestId('notebook-files-info-btn'));
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(/with every message in this notebook/);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/with every message in this chat/);
   });
 
-  it('opens the Session Files modal on a phone', () => {
+  it('opens the files modal on a phone', () => {
     render(<Harness count={3} isMobile />);
     fireEvent.click(screen.getByTestId('session-files-btn'));
     expect(hoisted.setSessionFilesOpen).toHaveBeenCalledWith(true);

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact } from './PublishedArtifactModel';
 import { runExploreScores } from './runExploreScores';
+import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -87,5 +88,40 @@ describe('runExploreScores', () => {
 
     expect((await statsOf(page.publicId))!.day.views).toBe(0);
     expect((await PublishedArtifact.findById(page._id).lean())!.updatedAt).toEqual(updatedAt);
+  });
+
+  it('counts reactions into each period and rewrites the all-time totals from the rows', async () => {
+    const page = await make({ dailyViews: [], reactionCounts: { hot: 9, useful: 9, beautiful: 9, mindblown: 9 } });
+    const react = (type: string, userId: string, iso: string) =>
+      PublishedArtifactReaction.collection.insertOne({
+        publicId: page.publicId,
+        userId,
+        type,
+        createdAt: new Date(iso),
+      });
+    await react('hot', 'u1', '2026-12-17T10:00:00Z'); // today
+    await react('useful', 'u1', '2026-12-16T00:00:00Z'); // yesterday: still "today"
+    await react('useful', 'u2', '2026-12-12T23:00:00Z'); // this week
+    await react('hot', 'u2', '2026-11-18T00:00:00Z'); // day 30: this month
+    await react('mindblown', 'u3', '2026-01-01T00:00:00Z'); // all time only
+
+    await runExploreScores({ now: NOW });
+
+    const stored = (await PublishedArtifact.findOne({ publicId: page.publicId }).lean())!;
+    expect(stored.reactionCounts).toEqual({ hot: 2, useful: 2, beautiful: 0, mindblown: 1 });
+    expect(stored.exploreStats!.day).toMatchObject({ hot: 1, useful: 1, views: 0, score: 10 });
+    expect(stored.exploreStats!.week).toMatchObject({ hot: 1, useful: 2, score: 15 });
+    expect(stored.exploreStats!.month).toMatchObject({ hot: 2, useful: 2, mindblown: 0, score: 20 });
+  });
+
+  it('gives a page with no reactions zero totals', async () => {
+    const page = await make();
+    await runExploreScores({ now: NOW });
+    expect((await PublishedArtifact.findOne({ publicId: page.publicId }).lean())!.reactionCounts).toEqual({
+      hot: 0,
+      useful: 0,
+      beautiful: 0,
+      mindblown: 0,
+    });
   });
 });

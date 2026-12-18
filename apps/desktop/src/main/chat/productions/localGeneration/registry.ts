@@ -2,6 +2,8 @@ import { localDirectSteps, usableDirectModes, type DirectStepModes } from '@shar
 import { hyperframesClipGenerator } from './hyperframesClipGenerator';
 import { kokoroVoiceoverGenerator } from './kokoroVoiceoverGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
+import { localDiffusionGenerator } from './localDiffusionGenerator';
+import { renderedFrameGenerator } from './renderedFrameGenerator';
 import { musicGenerator } from './audio/MusicGenerator';
 import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
 
@@ -10,6 +12,8 @@ import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
  * import line and one entry here. Test fakes stay in test files and are passed in as `generators`.
  */
 export const localGenerators: LocalGenerator[] = [
+  localDiffusionGenerator,
+  renderedFrameGenerator,
   hyperframesClipGenerator,
   kokoroVoiceoverGenerator,
   musicGenerator,

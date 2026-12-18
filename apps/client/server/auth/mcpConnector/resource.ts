@@ -28,6 +28,22 @@ export const connectorClientHost = (clientId: string): string | null => {
 };
 
 /**
+ * Where a registered connector's code goes, for the consent screen: a dynamic registration names itself, so this is
+ * what the user can check. `scheme://authority` for a custom scheme (cursor://, vscode://), the host otherwise, without
+ * a loopback port, which changes per sign-in.
+ */
+export const redirectUriHost = (redirectUri: string): string | null => {
+  try {
+    const url = new URL(redirectUri);
+    if (url.protocol === 'https:') return url.host || null;
+    if (url.protocol === 'http:') return url.hostname || null;
+    return url.host ? `${url.protocol}//${url.host}` : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * The challenge a 403 from the MCP endpoint carries when a connector's grant lacks a tool's scope. `scopes` is the
  * full set to ask for, so the client's step-up authorization requests everything it needs at once.
  */

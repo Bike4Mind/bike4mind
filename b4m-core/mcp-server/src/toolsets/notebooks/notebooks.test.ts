@@ -137,7 +137,7 @@ describe('notebooks toolset', () => {
     expect(withCursor.isError).toBe(true);
     expect(transport.call).not.toHaveBeenCalled();
     const broke = await client.callTool({ name: 'search_notebooks', arguments: { query: 'x' } });
-    expect(resultText(broke)).toMatch(/Not enough credits/);
+    expect(resultText(broke)).toMatch(/Not enough credits.*, or omit query to list recent notebooks\./);
   });
 
   it('search_notebooks shows the server reason when the key is at its monthly spend cap', async () => {
@@ -147,6 +147,7 @@ describe('notebooks toolset', () => {
     const res = await client.callTool({ name: 'search_notebooks', arguments: { query: 'x' } });
     expect(res.isError).toBe(true);
     expect(resultText(res)).toContain(error);
+    expect(resultText(res)).toContain('Omit query to list recent notebooks.');
     expect(resultText(res)).not.toMatch(/Try again shortly/);
   });
 

@@ -5,7 +5,7 @@ import { GROUNDED_ANSWERS_STEPS } from '../grounded-answers/steps';
 import { FIRST_STEPS_STEPS } from './steps';
 
 // The steps that ask about a file just added scope their anchor to the composer with its status line, so the card
-// leaves the "1 notebook file" chip in view. Only this ties that scope to the client: a renamed testid would drop
+// leaves the "1 file" chip in view. Only this ties that scope to the client: a renamed testid would drop
 // the chip from the card's target with every placement test still green.
 const repoRoot = path.resolve(__dirname, '../../../../../..');
 const SESSION_BOTTOM = 'apps/client/app/components/Session/SessionBottom/SessionBottom.tsx';

@@ -34,7 +34,7 @@ A message confirms the upload, for example "Uploaded: 3 files". The files stay i
 3. Switch the view to **List**, then select each document you uploaded. Selecting a file again clears it.
 4. Select **Add 3 Files to Notebook** (the number matches your selection). The file browser closes and a message lists the files you added.
 
-The files now belong to this chat. Once the chat has notebook files, the line below the message box shows a chip such as **3 notebook files**. Its tooltip reads "Kept with this notebook and sent with every message". Select the chip to see the list in the **Notebook files** panel.
+The files now belong to this chat. Once the chat has files, the line above the message box shows a paperclip pill such as **3 files**. Its tooltip reads "Files in this chat, sent with every message". Select the pill to see the list in the **Files in this chat** panel.
 
 You can also add library files from the message box: select the **+** button (**Add files and more**), then **Add from File Browser**.
 

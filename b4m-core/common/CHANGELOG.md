@@ -1,5 +1,31 @@
 # @bike4mind/common
 
+## 35.12.0
+
+### Minor Changes
+
+- [#10651](https://github.com/Bike4Mind/bike4mind/pull/10651) [`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff) Thanks [@jebie](https://github.com/jebie)! - accept MCP keys, new_session and tool_mode on POST /api/v1/turns
+
+- [#10687](https://github.com/Bike4Mind/bike4mind/pull/10687) [`3fc2808`](https://github.com/Bike4Mind/bike4mind/commit/3fc2808931c431527e51b934fc772988ef67a3ae) Thanks [@onoya](https://github.com/onoya)! - store whether a page is listed in Explore
+
+- [#10689](https://github.com/Bike4Mind/bike4mind/pull/10689) [`9dbd306`](https://github.com/Bike4Mind/bike4mind/commit/9dbd306e982e9703c58ac7b63909ca149c16c3f8) Thanks [@onoya](https://github.com/onoya)! - internal staff audience and send safeguards
+
+- [#10690](https://github.com/Bike4Mind/bike4mind/pull/10690) [`3f76124`](https://github.com/Bike4Mind/bike4mind/commit/3f761244c0698379ea8e6dbe615df0987c37f378) Thanks [@onoya](https://github.com/onoya)! - plain-text part, one-click unsubscribe and per-campaign sender
+
+- [#10693](https://github.com/Bike4Mind/bike4mind/pull/10693) [`8cf8724`](https://github.com/Bike4Mind/bike4mind/commit/8cf8724ec4b10816642ebcd85c991b47edd0e040) Thanks [@onoya](https://github.com/onoya)! - add the listing API and ranking job
+
+- [#10698](https://github.com/Bike4Mind/bike4mind/pull/10698) [`ce686e7`](https://github.com/Bike4Mind/bike4mind/commit/ce686e776fa651beea1765aaf731b1af4e54bd70) Thanks [@onoya](https://github.com/onoya)! - active users audience
+
+- [#10705](https://github.com/Bike4Mind/bike4mind/pull/10705) [`2796a8a`](https://github.com/Bike4Mind/bike4mind/commit/2796a8a97c4dbef1de8693c598c90edc07c6aacd) Thanks [@onoya](https://github.com/onoya)! - add reactions to listed pages
+
+- [#10707](https://github.com/Bike4Mind/bike4mind/pull/10707) [`d79ba1d`](https://github.com/Bike4Mind/bike4mind/commit/d79ba1d09951ecbe277b884ec5f61155904c5be6) Thanks [@onoya](https://github.com/onoya)! - name unsubscribe categories by what is sent and mark the email's own
+
+- [#10708](https://github.com/Bike4Mind/bike4mind/pull/10708) [`68d6c7d`](https://github.com/Bike4Mind/bike4mind/commit/68d6c7d09037f1370aca035208fcd3fdd108fc76) Thanks [@onoya](https://github.com/onoya)! - email campaign permissions, scoped API key and internal-only sends for keys
+
+### Patch Changes
+
+- [#10715](https://github.com/Bike4Mind/bike4mind/pull/10715) [`28e916a`](https://github.com/Bike4Mind/bike4mind/commit/28e916a934ea37a811add1561de069f09b574d7c) Thanks [@jebie](https://github.com/jebie)! - admit signed-in native app sessions on the paid-subscription gate
+
 ## 35.11.0
 
 ### Minor Changes

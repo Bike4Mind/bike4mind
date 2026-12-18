@@ -157,7 +157,8 @@ const baseUrl = (req: Request) => resolveDocOrigin(req.headers.host, req.headers
 /**
  * For a connector grant calling a tool its scopes hide, the scope set a step-up authorization should ask for: the
  * grant's scopes plus the tool's. Null for an API key (which keeps the unknown-tool answer), for a tool whose scope
- * no connector may request, and for a paid scope on an account without paid standing: consent would refuse both.
+ * no connector may request, and for a paid scope on a grant whose account lacks paid standing or whose client
+ * registration is unverified: consent would refuse or narrow it away.
  */
 function stepUpScopes(req: Request, toolsets: ToolContext['toolsets']): string[] | null {
   const info = req.apiKeyInfo;

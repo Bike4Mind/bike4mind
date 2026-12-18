@@ -9,6 +9,7 @@ import {
   type ExploreQuery,
   type ExploreRail,
   type ExploreReactionCounts,
+  type ExploreReactionType,
   type ExploreResponse,
   type ExploreStats,
   type PublishScopeTier,
@@ -16,6 +17,7 @@ import {
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { exploreListedFilter } from '@bike4mind/database/models/content/exploreListedFilter';
+import { PublishedArtifactReaction } from '@bike4mind/database/models/content/PublishedArtifactReactionModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { getBrandName } from '@client/config/general';
 import { pickSharedByName } from '@client/app/utils/shareFooter';
@@ -45,23 +47,40 @@ type ExplorePageDoc = {
   sha256Index?: string | null;
   thumbnail?: { key?: string; versionId?: string } | null;
   exploreStats?: ExploreStats;
+  reactionCounts?: ExploreReactionCounts;
 };
 
 const ITEM_FIELDS =
-  'publicId tier scopeId slug title description tags source.kind renderedBody publishedAt viewCount dailyViews ownerId sha256Index thumbnail exploreStats';
+  'publicId tier scopeId slug title description tags source.kind renderedBody publishedAt viewCount dailyViews ownerId sha256Index thumbnail exploreStats reactionCounts';
 
+const NO_REACTIONS: ExploreReactionCounts = { hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
 const EMPTY_PERIOD: ExplorePeriodStats = { views: 0, score: 0, hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
 
 function periodStats(page: Pick<ExplorePageDoc, 'exploreStats'>, period: ExplorePeriod): ExplorePeriodStats {
   return page.exploreStats?.[period] ?? EMPTY_PERIOD;
 }
 
-/** The stored stat a tab ranks by. On New, a lens ranks by the month's counts. */
-function rankedStat(query: ExploreQuery): { period: ExplorePeriod; stat: keyof ExplorePeriodStats } | null {
-  if (query.lens) return { period: query.tab === 'new' ? 'month' : query.period, stat: query.lens };
-  if (query.tab === 'views') return { period: query.period, stat: 'views' };
-  if (query.tab === 'trending') return { period: query.period, stat: 'score' };
+/** The stored field a tab ranks by, or null for New's newest-first. On New, a lens ranks by all-time counts. */
+function rankedField(query: ExploreQuery): string | null {
+  if (query.lens) {
+    return query.tab === 'new' ? `reactionCounts.${query.lens}` : `exploreStats.${query.period}.${query.lens}`;
+  }
+  if (query.tab === 'views') return `exploreStats.${query.period}.views`;
+  if (query.tab === 'trending') return `exploreStats.${query.period}.score`;
   return null;
+}
+
+async function loadMyReactions(
+  viewerId: string,
+  publicIds: readonly string[]
+): Promise<Map<string, ExploreReactionType[]>> {
+  if (publicIds.length === 0) return new Map();
+  const rows = await PublishedArtifactReaction.find({ userId: viewerId, publicId: { $in: [...publicIds] } })
+    .select('publicId type')
+    .lean<Array<{ publicId: string; type: ExploreReactionType }>>();
+  const byPage = new Map<string, ExploreReactionType[]>();
+  for (const row of rows) byPage.set(row.publicId, [...(byPage.get(row.publicId) ?? []), row.type].sort());
+  return byPage;
 }
 
 export function explorePagePath(
@@ -85,6 +104,25 @@ async function loadBylines(ownerIds: readonly string[]): Promise<Map<string, str
     .select('name username')
     .lean<Array<{ _id: unknown; name?: string; username?: string }>>();
   return new Map(owners.map(owner => [String(owner._id), pickSharedByName(owner) ?? '']));
+}
+
+const OBJECT_ID_HEX = /^[0-9a-f]{24}$/i;
+
+/**
+ * Owners of listed pages whose byline matches `q`. Matches only the name a card shows
+ * (pickSharedByName), so a login or an email that a byline hides can never be searched.
+ */
+async function matchCreatorOwnerIds(listed: Record<string, unknown>, q: string): Promise<string[]> {
+  const ownerIds: unknown[] = await PublishedArtifact.distinct('ownerId', listed);
+  const candidates = ownerIds.filter((id): id is string => typeof id === 'string' && OBJECT_ID_HEX.test(id));
+  if (candidates.length === 0) return [];
+  const owners = await User.find({ _id: { $in: candidates }, name: { $regex: escapeRegex(q), $options: 'i' } })
+    .select('name username')
+    .lean<Array<{ _id: unknown; name?: string; username?: string }>>();
+  const needle = q.toLowerCase();
+  return owners
+    .filter(owner => pickSharedByName(owner)?.toLowerCase().includes(needle))
+    .map(owner => String(owner._id));
 }
 
 function userPublisher(ownerId: string, names: Map<string, string>): ExploreItem['publisher'] {
@@ -146,15 +184,11 @@ async function toItem(
   query: ExploreQuery,
   viewerId: string,
   names: Map<string, string>,
+  myReactions: Map<string, ExploreReactionType[]>,
   now: Date
 ): Promise<ExploreItem> {
   const stats = periodStats(page, query.period);
-  const reactionCounts: ExploreReactionCounts = {
-    hot: stats.hot,
-    useful: stats.useful,
-    beautiful: stats.beautiful,
-    mindblown: stats.mindblown,
-  };
+  const reactionCounts: ExploreReactionCounts = { ...NO_REACTIONS, ...page.reactionCounts };
   const rawTitle = page.title ?? '';
   const thumbnailUrl = await signExploreThumbnailUrl(page);
   return {
@@ -169,7 +203,7 @@ async function toItem(
     periodViews: stats.views,
     dailyViews: viewsForLastDays(page.dailyViews, now, SPARKLINE_DAYS),
     reactionCounts,
-    myReactions: [],
+    myReactions: myReactions.get(page.publicId) ?? [],
     isOwn: page.ownerId === viewerId,
     publisher: userPublisher(page.ownerId, names),
     ...(thumbnailUrl ? { thumbnailUrl } : {}),
@@ -196,15 +230,23 @@ export async function listExplorePages(input: {
   if (query.tag) narrowing.push({ tags: normalizePublishTag(query.tag) });
   if (query.q) {
     const pattern = { $regex: escapeRegex(query.q), $options: 'i' };
-    narrowing.push({ $or: [{ title: pattern }, { description: pattern }, { tags: pattern }] });
+    const creatorIds = await matchCreatorOwnerIds(base, query.q);
+    narrowing.push({
+      $or: [
+        { title: pattern },
+        { description: pattern },
+        { tags: pattern },
+        ...(creatorIds.length > 0 ? [{ ownerId: { $in: creatorIds } }] : []),
+      ],
+    });
   }
   const filter = narrowing.length > 0 ? { $and: [base, ...narrowing] } : base;
 
-  const ranked = rankedStat(query);
+  const ranked = rankedField(query);
   // New and Trending match the partial indexes on PublishedArtifactSchema. Most viewed and the lenses
   // have none: Mongo sorts the listed set, keeping only the top skip + limit rows.
   const sort: Record<string, 1 | -1> = ranked
-    ? { [`exploreStats.${ranked.period}.${ranked.stat}`]: -1, publishedAt: -1, publicId: 1 }
+    ? { [ranked]: -1, publishedAt: -1, publicId: 1 }
     : { publishedAt: -1, publicId: 1 };
   const pagePlusOne = await PublishedArtifact.find(filter)
     .sort(sort)
@@ -216,12 +258,19 @@ export async function listExplorePages(input: {
   const hasMore = pagePlusOne.length > query.limit;
   const pages = pagePlusOne.slice(0, query.limit);
 
-  const rail = query.skip === 0 ? await loadRail(base, query.period) : undefined;
+  // The viewer's reactions depend on neither the rail nor the bylines, so they ride alongside the rail.
+  const [rail, myReactions] = await Promise.all([
+    query.skip === 0 ? loadRail(base, query.period) : undefined,
+    loadMyReactions(
+      viewerId,
+      pages.map(page => page.publicId)
+    ),
+  ]);
   const names = await loadBylines([
     ...pages.map(page => page.ownerId),
     ...(rail?.creators.map(creator => creator.ownerId) ?? []),
   ]);
-  const items = await Promise.all(pages.map(page => toItem(page, query, viewerId, names, now)));
+  const items = await Promise.all(pages.map(page => toItem(page, query, viewerId, names, myReactions, now)));
 
   return {
     items,
