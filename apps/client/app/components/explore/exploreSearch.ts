@@ -1,4 +1,6 @@
 import {
+  EXPLORE_SEARCH_MAX_LENGTH,
+  EXPLORE_TAG_MAX_LENGTH,
   ExplorePeriodSchema,
   ExploreReactionTypeSchema,
   ExploreTabSchema,
@@ -19,17 +21,16 @@ export type ExploreSearch = {
 
 export const DEFAULT_EXPLORE_TAB: ExploreTab = 'trending';
 export const DEFAULT_EXPLORE_PERIOD: ExplorePeriod = 'day';
-const TEXT_MAX_LENGTH = 100;
 
 function validOne<T extends string>(raw: unknown, schema: z.ZodType<T>): T | undefined {
   const parsed = schema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
 }
 
-function validText(raw: unknown): string | undefined {
+function validText(raw: unknown, maxLength: number): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const text = raw.trim();
-  return text && text.length <= TEXT_MAX_LENGTH ? text : undefined;
+  return text && text.length <= maxLength ? text : undefined;
 }
 
 /** Route `validateSearch`: keeps known values, drops the rest, so a stale or hand-edited link still opens. */
@@ -38,8 +39,8 @@ export function validateExploreSearch(search: Record<string, unknown>): ExploreS
     tab: validOne(search.tab, ExploreTabSchema),
     period: validOne(search.period, ExplorePeriodSchema),
     lens: validOne(search.lens, ExploreReactionTypeSchema),
-    tag: validText(search.tag),
-    q: validText(search.q),
+    tag: validText(search.tag, EXPLORE_TAG_MAX_LENGTH),
+    q: validText(search.q, EXPLORE_SEARCH_MAX_LENGTH),
   };
 }
 

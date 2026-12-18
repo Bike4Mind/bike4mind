@@ -20,6 +20,9 @@ describe('validateExploreSearch', () => {
 
   it('drops text longer than the API accepts', () => {
     expect(validateExploreSearch({ q: 'x'.repeat(101) }).q).toBeUndefined();
+    expect(validateExploreSearch({ q: 'x'.repeat(100) }).q).toHaveLength(100);
+    expect(validateExploreSearch({ tag: 't'.repeat(61) }).tag).toBeUndefined();
+    expect(validateExploreSearch({ tag: 't'.repeat(60) }).tag).toHaveLength(60);
   });
 
   it('round-trips through compactExploreSearch', () => {

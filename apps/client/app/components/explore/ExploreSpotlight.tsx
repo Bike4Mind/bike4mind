@@ -97,6 +97,7 @@ export function ExploreSpotlight({ item, period }: { item: ExploreItem; period: 
             {...NEW_TAB_LINK}
             endDecorator={<OpenInNewIcon />}
             data-testid="explore-spotlight-open-btn"
+            aria-label={`Open ${item.title}`}
           >
             Open page
           </Button>

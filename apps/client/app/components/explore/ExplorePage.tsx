@@ -17,6 +17,7 @@ import LocalFireDepartmentOutlinedIcon from '@mui/icons-material/LocalFireDepart
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import type { ExploreItem, ExplorePeriod, ExploreTab } from '@bike4mind/common';
+import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
 import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
 import { useExplorePages } from '@client/app/hooks/data/explore';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
@@ -141,7 +142,13 @@ function ExploreHeader({ text, onTextChange }: { text: string; onTextChange: (va
         onChange={event => onTextChange(event.target.value)}
         sx={{ width: { xs: '100%', sm: '22.5rem' }, maxWidth: '100%', ml: { sm: 'auto' } }}
         slotProps={{
-          input: { ref: inputRef, 'aria-label': 'Search Explore', 'data-testid': 'explore-search-input' },
+          input: {
+            ref: inputRef,
+            // The URL drops a longer q, which would then clear the box mid-typing.
+            maxLength: EXPLORE_SEARCH_MAX_LENGTH,
+            'aria-label': 'Search Explore',
+            'data-testid': 'explore-search-input',
+          },
         }}
       />
     </Box>
@@ -311,7 +318,12 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
     }
     if (items.length === 0) {
       if (!hasFilters) return <ExploreEmpty />;
-      return <ExploreNoResults term={search.q ?? (search.tag ? `#${search.tag}` : '')} onClear={clearFilters} />;
+      return (
+        <ExploreNoResults
+          term={[search.q, search.tag && `#${search.tag}`].filter(Boolean).join(' ')}
+          onClear={clearFilters}
+        />
+      );
     }
     return (
       <TwoColumns
@@ -399,6 +411,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       {/* Stale results stay on screen, dimmed and inert, while a new filter loads. */}
       <Box
         aria-busy={isPlaceholderData}
+        inert={isPlaceholderData || undefined}
         sx={{ opacity: isPlaceholderData ? 0.6 : 1, pointerEvents: isPlaceholderData ? 'none' : undefined }}
       >
         {renderBody()}

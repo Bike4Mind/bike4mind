@@ -138,6 +138,18 @@ describe('ExplorePage', () => {
       expect(screen.getByText('Nothing matches "#charts"')).toBeTruthy();
     });
 
+    it('names both the search and the tag when both filter', () => {
+      mockQuery({ data: pages([]) });
+      renderPage({ q: 'orbit', tag: 'charts' });
+      expect(screen.getByText('Nothing matches "orbit #charts"')).toBeTruthy();
+    });
+
+    it('caps the search box at the length the API accepts', () => {
+      mockQuery({ data: pages([item('a')]) });
+      renderPage({});
+      expect((screen.getByTestId('explore-search-input') as HTMLInputElement).maxLength).toBe(100);
+    });
+
     it('shows the error state and retries the query', () => {
       mockQuery({ isError: true });
       renderPage();
