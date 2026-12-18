@@ -3,29 +3,34 @@ import type { ResolvedCampaignSender } from '@client/app/hooks/data/emailMarketi
 
 interface EmailCampaignSenderSummaryProps {
   resolvedSender?: ResolvedCampaignSender;
+  /** Prefix for the data-testids, so a second copy (the send confirmation dialog) stays addressable. */
+  testIdPrefix?: string;
 }
 
 /** The From and Reply-To a campaign sends with, as the server resolves them for its template. */
-export default function EmailCampaignSenderSummary({ resolvedSender }: EmailCampaignSenderSummaryProps) {
+export default function EmailCampaignSenderSummary({
+  resolvedSender,
+  testIdPrefix = 'email-job-sender',
+}: EmailCampaignSenderSummaryProps) {
   if (!resolvedSender) return null;
   const { from, replyTo, source, ignoredReason } = resolvedSender;
   return (
-    <Stack spacing={0.5} data-testid="email-job-sender">
+    <Stack spacing={0.5} data-testid={testIdPrefix}>
       <Stack direction="row" spacing={1} alignItems="center">
         <Typography level="body-sm">
-          From: <span data-testid="email-job-sender-from">{from || 'Not configured'}</span>
+          From: <span data-testid={`${testIdPrefix}-from`}>{from || 'Not configured'}</span>
         </Typography>
         {source === 'global' && (
-          <Chip size="sm" variant="soft" data-testid="email-job-sender-global-chip">
+          <Chip size="sm" variant="soft" data-testid={`${testIdPrefix}-global-chip`}>
             Global sender
           </Chip>
         )}
       </Stack>
       <Typography level="body-sm">
-        Reply-to: <span data-testid="email-job-sender-replyto">{replyTo || 'Same as From'}</span>
+        Reply-to: <span data-testid={`${testIdPrefix}-replyto`}>{replyTo || 'Same as From'}</span>
       </Typography>
       {ignoredReason && (
-        <Alert size="sm" color="warning" variant="soft" data-testid="email-job-sender-ignored">
+        <Alert size="sm" color="warning" variant="soft" data-testid={`${testIdPrefix}-ignored`}>
           The template&apos;s sender is ignored: {ignoredReason}
         </Alert>
       )}

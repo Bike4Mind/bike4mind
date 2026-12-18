@@ -197,6 +197,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   // Fetch selected template for preview
   const { data: selectedTemplateData } = useEmailTemplate(formData.templateId);
+  // Schedule sends the saved job, so its confirmation shows the saved template's sender.
+  const { data: savedTemplateData } = useEmailTemplate(job?.templateId ?? '');
 
   // Recipients list state
   const [viewUsersSearch, setViewUsersSearch] = useState('');
@@ -1409,7 +1411,14 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           setConfirmAction(null);
         }}
         data-testid="email-job-send-confirm-dialog"
-      />
+      >
+        <EmailCampaignSenderSummary
+          resolvedSender={
+            (confirmAction?.kind === 'schedule' ? savedTemplateData : selectedTemplateData)?.resolvedSender
+          }
+          testIdPrefix="email-job-confirm-sender"
+        />
+      </ActionDialog>
 
       {/* Email Preview Modal */}
       <EmailPreviewModal

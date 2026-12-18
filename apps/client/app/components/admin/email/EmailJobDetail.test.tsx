@@ -566,6 +566,8 @@ describe('EmailJobDetail', () => {
 
       expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
       expect(m.send).not.toHaveBeenCalled();
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+      expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
       fireEvent.change(typedInput(), { target: { value: '29' } });
       expect(confirmButton()).toBeDisabled();
 
@@ -586,6 +588,7 @@ describe('EmailJobDetail', () => {
 
       await screen.findByTestId('email-job-send-confirm-dialog');
       expect(m.schedule).not.toHaveBeenCalled();
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
       fireEvent.change(typedInput(), { target: { value: '30' } });
       fireEvent.click(confirmButton());
 
