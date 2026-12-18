@@ -26,8 +26,21 @@ export function installsRunInside(): boolean {
   return false;
 }
 
-/** What a call's npm-family parts get while `installsRunInside` is off: the outside route, with no proxied attempt. */
-export const INSTALLS_DEFERRED: InstallDecision = { kind: 'deferred', reason: 'install-deferred' };
+/**
+ * `npm pack` only downloads a tarball into the working folder and always ran inside, so it is not an install here.
+ * A misread option before the subcommand counts as an install, which errs towards the outside route.
+ */
+function isPackPart(part: NpmFamilyPart): boolean {
+  return part.manager === 'npm' && part.args.find(arg => !arg.startsWith('-')) === 'pack';
+}
+
+/**
+ * What `installsRunInside` being off decides for a call's npm-family parts: any install, add, ci or runner keeps the
+ * outside route with no proxied attempt; null for a call with none (including `npm pack`).
+ */
+export function installsKeptOutside(parts: readonly NpmFamilyPart[]): InstallDecision | null {
+  return parts.some(part => !isPackPart(part)) ? { kind: 'deferred', reason: 'install-deferred' } : null;
+}
 
 /**
  * `stores`: the real paths of the user's pnpm stores the run may write, besides Desktop's caches (none when the store
