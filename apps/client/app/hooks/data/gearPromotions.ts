@@ -1,0 +1,155 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '@client/app/contexts/ApiContext';
+
+/**
+ * Client side of the campaign-bonus admin API (apps/client/pages/api/admin/gear-promotions/*).
+ * The response types mirror CampaignPromotionsView in apps/client/server/services/gears/promotionAdmin.ts;
+ * keep the two in sync.
+ */
+
+export type CampaignChannel = 'email';
+export type CampaignRef = { channel: CampaignChannel; id: string };
+export type CampaignBonusStatus = 'draft' | 'active' | 'paused' | 'ended';
+export type CampaignBonusTransition = 'activate' | 'pause' | 'resume' | 'end';
+
+export type CampaignBonusTrigger = { kind: 'action'; action: string; params: Record<string, unknown> };
+export type CampaignBonusReward = { kind: 'credits'; amount: number };
+
+export type CampaignBonusStats = {
+  recipients: number;
+  clicks: number;
+  claims: number;
+  queued: number;
+  paidCredits: number;
+  maxSpend: number;
+  fullyClaimed: boolean;
+};
+
+export type CampaignBonus = {
+  id: string;
+  key: string;
+  campaignRef: CampaignRef;
+  trigger: CampaignBonusTrigger;
+  reward: CampaignBonusReward;
+  firstN: number | null;
+  startsAt: string;
+  endsAt: string;
+  status: CampaignBonusStatus;
+  title: string | null;
+  blurb: string | null;
+  createdBy: string | null;
+  activatedBy: string | null;
+  createdAt: string;
+  stats: CampaignBonusStats;
+};
+
+export type CampaignBonuses = {
+  campaignRef: CampaignRef;
+  campaignName: string;
+  bonuses: CampaignBonus[];
+  summary: {
+    bonuses: number;
+    active: number;
+    drafts: number;
+    recipients: number;
+    totalMaxCredits: number;
+    activeMaxCredits: number;
+    perPersonMaxCredits: number | null;
+  };
+  actions: { action: string; gearKey: string }[];
+};
+
+export type CreateCampaignBonusInput = {
+  key?: string;
+  campaignRef: CampaignRef;
+  trigger: CampaignBonusTrigger;
+  reward: CampaignBonusReward;
+  firstN?: number | null;
+  startsAt?: string;
+  endsAt: string;
+  title?: string | null;
+  blurb?: string | null;
+};
+
+export type UpdateCampaignBonusInput = Partial<Omit<CreateCampaignBonusInput, 'campaignRef'>>;
+
+const BASE = '/api/admin/gear-promotions';
+
+export const campaignBonusesKey = (ref: CampaignRef) => ['gear-promotions', ref.channel, ref.id] as const;
+
+export const useCampaignBonuses = (ref: CampaignRef | null) =>
+  useQuery<CampaignBonuses>({
+    queryKey: ref ? campaignBonusesKey(ref) : ['gear-promotions', 'none'],
+    queryFn: async () => {
+      if (!ref) throw new Error('No campaign');
+      const response = await api.get(BASE, { params: { channel: ref.channel, campaignId: ref.id } });
+      return response.data as CampaignBonuses;
+    },
+    enabled: ref !== null,
+  });
+
+/** Every write refetches the campaign's list, since stats and totals are computed server-side. */
+const useInvalidateBonuses = (ref: CampaignRef) => {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: campaignBonusesKey(ref) });
+};
+
+export const useCreateCampaignBonus = (ref: CampaignRef) => {
+  const invalidate = useInvalidateBonuses(ref);
+  return useMutation({
+    mutationFn: async (input: CreateCampaignBonusInput) =>
+      (await api.post(BASE, input)).data as { id: string; key: string },
+    onSettled: invalidate,
+  });
+};
+
+export const useUpdateCampaignBonus = (ref: CampaignRef) => {
+  const invalidate = useInvalidateBonuses(ref);
+  return useMutation({
+    mutationFn: async ({ id, patch }: { id: string; patch: UpdateCampaignBonusInput }) =>
+      (await api.patch(`${BASE}/${encodeURIComponent(id)}`, patch)).data as { id: string; status: CampaignBonusStatus },
+    onSettled: invalidate,
+  });
+};
+
+export const useRemoveCampaignBonus = (ref: CampaignRef) => {
+  const invalidate = useInvalidateBonuses(ref);
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`${BASE}/${encodeURIComponent(id)}`);
+    },
+    onSettled: invalidate,
+  });
+};
+
+export const useTransitionCampaignBonus = (ref: CampaignRef) => {
+  const invalidate = useInvalidateBonuses(ref);
+  return useMutation({
+    mutationFn: async ({
+      id,
+      transition,
+      confirmMaxSpend,
+    }: {
+      id: string;
+      transition: CampaignBonusTransition;
+      confirmMaxSpend?: number;
+    }) =>
+      (
+        await api.post(
+          `${BASE}/${encodeURIComponent(id)}/${transition}`,
+          transition === 'activate' ? { confirmMaxSpend } : {}
+        )
+      ).data as { id: string; status: CampaignBonusStatus; maxSpend: number | null },
+    onSettled: invalidate,
+  });
+};
+
+export const useSetCampaignBonusCeiling = (ref: CampaignRef) => {
+  const invalidate = useInvalidateBonuses(ref);
+  return useMutation({
+    mutationFn: async (perPersonMaxCredits: number | null) =>
+      (await api.put(`${BASE}/campaigns/${ref.channel}/${encodeURIComponent(ref.id)}`, { perPersonMaxCredits }))
+        .data as { perPersonMaxCredits: number | null },
+    onSettled: invalidate,
+  });
+};
