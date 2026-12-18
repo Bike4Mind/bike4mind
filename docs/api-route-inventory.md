@@ -801,7 +801,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/data-lakes/public` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/research-assist` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/rlm-answer` | POST | jwt+key | `datalake:query` | - | no | - | 0 |
-| `/api/data-lakes/semantic-search` | POST | jwt+key | `datalake:query` | - | no | - | 0 |
+| `/api/data-lakes/semantic-search` | POST | jwt+key | `datalake:query` | - | no | - | 1: `components/Session/RealtimeVoice/userDataLookup.ts` |
 | `/api/data-lakes/slug-preview` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/tag-counts` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 0 |
 | `/api/data-lakes/transitional` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -1556,7 +1556,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/sessions/download` | GET | jwt+key | - | - | no | - | 0 |
 | `/api/sessions/favorites` | GET | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/recent-proactive-messages` | GET | jwt+key | - | - | no | - | 1: `hooks/useUnreadProactiveMessages.ts` |
-| `/api/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | `/api/v1/sessions/semantic-search` | 1: `hooks/data/semanticSearch.ts` |
+| `/api/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | `/api/v1/sessions/semantic-search` | 2: `components/Session/RealtimeVoice/userDataLookup.ts`, `hooks/data/semanticSearch.ts` |
 | `/api/sessions/shared` | GET | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 
 ### settings
@@ -2047,6 +2047,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/voice/realtime/memory` | POST | jwt | - | - | no | - | 2: `components/Session/RealtimeVoice/callerMemory.ts`, `components/Session/RealtimeVoice/userDataLookup.ts` |
 | `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
 | `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
