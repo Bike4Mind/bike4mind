@@ -241,6 +241,10 @@ The table below remains the literal-update inventory, not proof that all databas
 | FabFile | `status` | enum | `content/FabFileModel.ts#FabFileRepository.markUploaded` | schema | `packages/database/src/models/content/FabFileModel.ts#rejectOutOfEnumStatusUpdate` | pre-update hook rejects out-of-enum values on every writer |
 | Friendship | `status` | enum | `social/FriendshipModel.ts#FriendshipRepository.updateStatus` | route-schema | `b4m-core/services/src/friendshipService/respondToFriendRequest.ts#respondToFriendRequest` | Only caller picks the ACCEPTED or REJECTED enum constant from a boolean |
 | GearStamp | `key` | maxlength | `content/GearStampModel.ts#GearStampRepository.stamp` | route-schema | `apps/client/pages/api/gears/stamp.ts#BodySchema` | API key is zod enum; stampGear callers pass short literal keys |
+| GearPromotion | `granted.claims` | min | `content/GearPromotionModel.ts#GearPromotionRepository.reserve` | schema | `runValidators` | update call passes runValidators |
+| GearPromotion | `granted.credits` | min | `content/GearPromotionModel.ts#GearPromotionRepository.reserve` | schema | `runValidators` | update call passes runValidators |
+| GearPromotionEarning | `campaignRef.channel` | enum | `content/GearPromotionEarningModel.ts#GearPromotionEarningRepository.reserve` | schema | `runValidators` | update call passes runValidators |
+| GearPromotionEarning | `credits` | min | `content/GearPromotionEarningModel.ts#GearPromotionEarningRepository.reserve` | schema | `runValidators` | update call passes runValidators |
 | HeldCreditReward | `status` | enum | `billing/HeldCreditRewardModel.ts#hold` | repository-check | `literal` | writes "held" |
 | HeldCreditReward | `status` | enum | `billing/HeldCreditRewardModel.ts#pauseForUser` | repository-check | `literal` | writes "paused" |
 | HeldCreditReward | `status` | enum | `billing/HeldCreditRewardModel.ts#pauseOne` | repository-check | `literal` | writes "paused" |
@@ -459,4 +463,5 @@ The table below remains the literal-update inventory, not proof that all databas
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | repository-check | `packages/database/src/models/auth/UserUsagePatternSignalsModel.ts#markSkipped` | Writer always sets signals to empty array literal |
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.upsertLatest` | route-schema | `b4m-core/services/src/userService/usagePatternSignals.ts#computeUsagePatternSignals` | Signals built by fixed signal functions with literal ids |
 | UserUsagePatternSignals | `skipped` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | route-schema | `apps/workers/src/cron/usagePatternSignals.ts#markSkipped` | Sole caller passes literal paid |
+| VoiceCall | `connectedSeconds` | min | `billing/VoiceCallModel.ts#VoiceCallRepository.recordEnded` | schema | `runValidators` | update call passes runValidators |
 | WebhookDelivery | `status` | enum | `infra/webhooks/WebhookDeliveryModel.ts#WebhookDeliveryRepository.writeAttempt` | schema | `runValidators` | update call passes runValidators |
