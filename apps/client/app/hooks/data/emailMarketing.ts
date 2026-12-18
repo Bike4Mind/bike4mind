@@ -291,6 +291,27 @@ export const useSendEmailJob = () => {
   });
 };
 
+/** Audience-free test: one [TEST] copy per address, or to the signed-in admin when none is given. */
+export const useTestSendEmailJob = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, testRecipients }: { id: string; testRecipients?: string[] }) => {
+      const response = await api.post<{ success: boolean; testRecipients: string[] }>(
+        `/api/admin/email/jobs/${id}/test-send`,
+        testRecipients?.length ? { testRecipients } : {}
+      );
+      return response.data;
+    },
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['email-job', id] });
+      queryClient.invalidateQueries({ queryKey: ['email-job-summary', id] });
+      queryClient.invalidateQueries({ queryKey: ['email-job-history', id] });
+    },
+  });
+};
+
 // ================== JOB SUMMARY ==================
 
 interface JobSummary {
