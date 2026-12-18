@@ -108,14 +108,14 @@ Uploaded images are public and permanent. Anyone with the URL can open them, and
 
 #### Checking images before sending
 
-Select **Check images** to check every image in the current **HTML Content**, including unsaved edits. The check reads each `<img>` tag's `src` and every `srcset` entry, and checks up to 50 distinct URLs. An image passes only when its URL uses `https`, is on this deployment's own CDN or app host on the default https port, and answers with a successful response and an image content type. Images hosted anywhere else fail without being fetched.
+Select **Check images** to check every image in the current **HTML Content**, including unsaved edits. The check reads each `<img>` tag's `src` and every `srcset` entry, and checks up to 50 distinct URLs. An image passes only when its URL uses `https`, is on this deployment's own CDN or app host and port, and answers with a successful response and an image content type. Images hosted anywhere else fail without being fetched.
 
 The result shows "All N images OK." or the number of problems, then lists each URL with **OK** or the reason it failed:
 
 | Reason | Meaning |
 |--------|---------|
 | **Not an https URL** | The URL is not an absolute `https` URL, such as an `http`, `data:`, `cid:` or relative URL. |
-| **Not hosted on this site's CDN or app host** | The image is on another host, or names a port. Upload it with **Upload image** instead. |
+| **Not hosted on this site's CDN or app host** | The image is on another host, or on a port the CDN or app address does not use. Upload it with **Upload image** instead. |
 | **Contains a template variable** | The URL contains `{{` or `}}`, so it cannot be checked until it is sent. |
 | **Not reachable (HTTP N)** | The server answered with a non-success status, for example 403 or 404 for an image that does not exist. |
 | **Not an image (type)** | The URL answered, but not with an image. SVG images also fail here. |

@@ -5,8 +5,6 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { preflightEmailImages } from '@server/email/emailImagePreflight';
 
 export const MAX_PREFLIGHT_HTML_CHARS = 500_000;
-// Must stay above the JSON body of MAX_PREFLIGHT_HTML_CHARS three-byte UTF-8 characters, or Next's 413 fires
-// before the schema's 400 for multibyte HTML under the character limit.
 
 const bodySchema = z.object({ html: z.string().min(1).max(MAX_PREFLIGHT_HTML_CHARS) });
 
@@ -24,6 +22,8 @@ const handler = adminApi({
   return res.json(result);
 });
 
+// sizeLimit must stay above the JSON body of MAX_PREFLIGHT_HTML_CHARS three-byte UTF-8 characters, or Next's 413
+// fires before the schema's 400 for multibyte HTML under the character limit.
 export const config = { api: { externalResolver: true, bodyParser: { sizeLimit: '1600kb' } } };
 
 export default handler;

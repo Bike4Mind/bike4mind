@@ -71,6 +71,16 @@ describe('preflightEmailImages', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['https://self.example.com:8443/a.png', true],
+    ['https://self.example.com/a.png', false],
+    ['https://self.example.com:9443/a.png', false],
+  ])('pins %s to the configured port (ok: %s)', async (src, ok) => {
+    const fetcher = fetcherOf(() => respond(200, 'image/png'));
+    const result = await preflightEmailImages(img(src), { fetcher, allowedHosts: ['self.example.com:8443'] });
+    expect(result.ok).toBe(ok);
+  });
+
   it('accepts an explicit default https port', async () => {
     const fetcher = fetcherOf(() => respond(200, 'image/png'));
     const result = await preflightEmailImages(img('https://cdn.example.com:443/a.png'), {
@@ -150,6 +160,12 @@ describe('getEmailImageAllowedHosts', () => {
     expect(
       getEmailImageAllowedHosts({ NEXT_PUBLIC_CDN_URL: '/api/app-files/serve', APP_URL: 'https://self.example.com' })
     ).toEqual(['self.example.com']);
+  });
+
+  it('keeps a non-default port so only that port is allowed', () => {
+    expect(
+      getEmailImageAllowedHosts({ NEXT_PUBLIC_CDN_URL: '/serve', APP_URL: 'https://self.example.com:8443' })
+    ).toEqual(['self.example.com:8443']);
   });
 
   it('allows nothing when neither is resolvable', () => {

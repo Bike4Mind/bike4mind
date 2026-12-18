@@ -31,9 +31,9 @@ const CONCURRENCY = 5;
 const FETCH_TIMEOUT_MS = 5000;
 
 /**
- * Hostnames an email image may live on: this stage's CDN and app host. A relative CDN base
- * (self-host, personal dev stages) resolves against APP_URL, the same way the upload route builds
- * its URL in pages/api/admin/email/assets.ts.
+ * Hosts (hostname plus any non-default port) an email image may live on: this stage's CDN and app
+ * host. A relative CDN base (self-host, personal dev stages) resolves against APP_URL, the same way
+ * the upload route builds its URL in pages/api/admin/email/assets.ts.
  */
 export function getEmailImageAllowedHosts(env: Record<string, string | undefined> = process.env): string[] {
   const hosts = new Set<string>();
@@ -41,7 +41,7 @@ export function getEmailImageAllowedHosts(env: Record<string, string | undefined
   for (const candidate of [env.NEXT_PUBLIC_CDN_URL, appUrl]) {
     if (!candidate) continue;
     try {
-      hosts.add(new URL(candidate, appUrl).hostname.toLowerCase());
+      hosts.add(new URL(candidate, appUrl).host.toLowerCase());
     } catch {
       // Relative CDN base with no APP_URL: nothing to allow.
     }
@@ -66,9 +66,9 @@ export function extractEmailImageSources(html: string): string[] {
   return [...new Set(sources.map(s => s.trim()))];
 }
 
-// Default https port only, so the check cannot be pointed at other ports on an allowed host.
+// Matches host plus port, so the check cannot be pointed at a port the configured URL does not name.
 function isAllowedImageUrl(url: URL, allowedHosts: Set<string>): boolean {
-  return url.protocol === 'https:' && url.port === '' && allowedHosts.has(url.hostname.toLowerCase());
+  return url.protocol === 'https:' && allowedHosts.has(url.host.toLowerCase());
 }
 
 async function checkOne(src: string, allowedHosts: Set<string>, fetcher: EmailImageFetcher): Promise<EmailImageResult> {
