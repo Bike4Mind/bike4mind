@@ -213,6 +213,21 @@ describe('RewardSection', () => {
     );
   });
 
+  it('names the paused state in its locks and offers Resume, and leaves an ended bonus read-only', async () => {
+    const ended = bonus({ id: 'b3', status: 'ended', stats: { ...activeBonus.stats, fullyClaimed: true } });
+    renderSection(listing([{ ...activeBonus, status: 'paused' }, ended]));
+    const paused = await openBonus('b1');
+    expect(within(paused).getAllByText('Locked while the bonus is paused.').length).toBeGreaterThanOrEqual(3);
+    expect(within(paused).getByText('Can be extended while paused.')).toBeInTheDocument();
+    expect(within(paused).getByTestId('email-job-reward-resume-btn')).toBeEnabled();
+
+    const done = await openBonus('b3');
+    expect(within(done).getByTestId('email-job-reward-bonus-b3-ended-note')).toBeInTheDocument();
+    expect(within(done).getByTestId('email-job-reward-ends-input')).toBeDisabled();
+    expect(within(done).queryByTestId('email-job-reward-end-btn')).not.toBeInTheDocument();
+    expect(within(done).getByTestId('email-job-reward-stat-claims')).toHaveTextContent('214');
+  });
+
   it('disables Activate, Pause and End with the reason when the admin lacks email:send', async () => {
     user.current = { isAdmin: false, adminPermissions: ['email:manage'] };
     renderSection(listing([activeBonus, draftBonus]));

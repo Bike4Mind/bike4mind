@@ -27,6 +27,7 @@ import {
   isEditable,
   isRunning,
   maxSpendOf,
+  maxSpendWorking,
   statusOf,
   type BonusForm,
   type FieldErrors,
@@ -34,8 +35,6 @@ import {
 
 export const SEND_PERMISSION_REASON = 'Activating a bonus needs the email send permission.';
 export const SAVE_FIRST_REASON = 'Save the bonus before activating it.';
-
-const LOCKED_HELPER = 'Locked while the bonus is active.';
 
 /** A control the admin cannot use right now, with the reason on hover and focus. */
 function Gated({ reason, children }: { reason: string | null; children: (disabled: boolean) => ReactNode }) {
@@ -150,7 +149,7 @@ export function BonusCard({
   const fullyClaimed = Boolean(bonus?.stats.fullyClaimed && isRunning(status));
   const editable = (field: keyof BonusForm) => !readOnly && isEditable(status, field);
   const lockedHelper = (field: keyof BonusForm) =>
-    isRunning(status) && !isEditable(status, field) ? LOCKED_HELPER : null;
+    isRunning(status) && !isEditable(status, field) ? `Locked while the bonus is ${status}.` : null;
   const set = (field: keyof BonusForm) => (value: string) => onChange({ ...form, [field]: value });
 
   const meta = [
@@ -230,6 +229,11 @@ export function BonusCard({
 
       {expanded && (
         <Stack gap={2} sx={{ px: 2, pb: 2, pt: 2, borderTop: '1px solid', borderColor: 'admin.border' }}>
+          {status === 'ended' && (
+            <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid={`${testId}-ended-note`}>
+              This bonus has ended, so its settings can no longer change.
+            </Typography>
+          )}
           {error && (
             <Alert color="danger" variant="soft" data-testid={`${testId}-error`}>
               {error}
@@ -252,7 +256,9 @@ export function BonusCard({
               ))}
             </Select>
             <FormHelperText>
-              {errors.action ?? lockedHelper('action') ?? 'Only actions the server can verify are listed.'}
+              {errors.action ??
+                lockedHelper('action') ??
+                (status === 'draft' ? 'Only actions the server can verify are listed.' : null)}
             </FormHelperText>
           </FormControl>
 
@@ -300,7 +306,8 @@ export function BonusCard({
                 }}
               />
               <FormHelperText>
-                {errors.firstN ?? 'Set it for an early-bird offer. Can be raised while active.'}
+                {errors.firstN ??
+                  (status === 'ended' ? null : 'Set it for an early-bird offer. Can be raised while active.')}
               </FormHelperText>
             </FormControl>
           </Box>
@@ -333,9 +340,7 @@ export function BonusCard({
                     {formatCredits(maxSpend)}
                   </Typography>{' '}
                   <Typography component="span" sx={{ color: 'admin.inkMuted' }}>
-                    {live.limitedByFirstN
-                      ? `= first ${formatNumber(live.people)} people x ${formatNumber(live.amount)}`
-                      : `= ${formatNumber(live.people)} recipients x ${formatNumber(live.amount)}`}
+                    {maxSpendWorking(live)}
                   </Typography>
                 </>
               ) : (
@@ -377,7 +382,7 @@ export function BonusCard({
                 slotProps={{ input: { 'aria-label': 'Ends', 'data-testid': 'email-job-reward-ends-input' } }}
               />
               {(errors.endsAt || isRunning(status)) && (
-                <FormHelperText>{errors.endsAt ?? 'Can be extended while active.'}</FormHelperText>
+                <FormHelperText>{errors.endsAt ?? `Can be extended while ${status}.`}</FormHelperText>
               )}
             </FormControl>
           </Box>

@@ -4,6 +4,7 @@ import {
   createBody,
   formFieldOf,
   maxSpendOf,
+  maxSpendWorking,
   newBonusForm,
   patchBody,
   statusOf,
@@ -39,8 +40,11 @@ describe('maxSpendOf', () => {
     expect(maxSpendOf(form({ amount: '10' }), 100_000).maxSpend).toBe(1_000_000);
   });
 
-  it('never drops below what a running bonus already paid', () => {
-    expect(maxSpendOf(form({ amount: '10', firstN: '1' }), 2400, 5_000).maxSpend).toBe(5_000);
+  it('never drops below what a running bonus already paid, and says so', () => {
+    const live = maxSpendOf(form({ amount: '10', firstN: '1' }), 2400, 5_000);
+    expect(live.maxSpend).toBe(5_000);
+    expect(maxSpendWorking(live)).toBe('= already paid out');
+    expect(maxSpendWorking(maxSpendOf(form({ amount: '100', firstN: '500' }), 2400))).toBe('= first 500 people x 100');
   });
 });
 

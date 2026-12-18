@@ -129,12 +129,23 @@ export function maxSpendOf(form: BonusForm, recipients: number, alreadyPaid = 0)
   const amount = wholeOrNull(form.amount) ?? 0;
   const firstN = form.firstN.trim() ? wholeOrNull(form.firstN) : null;
   const people = firstN === null ? recipients : Math.min(recipients, firstN);
+  const offered = amount * Math.max(people, 1);
   return {
     amount,
     people,
     limitedByFirstN: firstN !== null && firstN < recipients,
-    maxSpend: Math.max(amount * Math.max(people, 1), alreadyPaid),
+    /** A running bonus never caps below what it already paid (updateGearPromotion keeps that floor). */
+    flooredAtPaid: alreadyPaid > offered,
+    maxSpend: Math.max(offered, alreadyPaid),
   };
+}
+
+/** The "= ..." working shown after a max spend. */
+export function maxSpendWorking(live: ReturnType<typeof maxSpendOf>): string {
+  if (live.flooredAtPaid) return '= already paid out';
+  return live.limitedByFirstN
+    ? `= first ${formatNumber(live.people)} people x ${formatNumber(live.amount)}`
+    : `= ${formatNumber(live.people)} recipients x ${formatNumber(live.amount)}`;
 }
 
 function triggerOf(form: BonusForm) {
