@@ -475,8 +475,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const canSchedule = isEditing && job?.status === EmailJobStatus.DRAFT;
   // Reusable campaigns can be edited anytime except when actively sending
   const canEdit = !job || !isSending;
-  // The server refuses audience and test-mode edits from schedule until the orchestrator reads the job
-  // (jobs/[id]/index.ts).
+  // The server refuses template, audience and test-mode edits from schedule until the orchestrator reads the
+  // job (jobs/[id]/index.ts).
   const audienceLocked =
     job?.status === EmailJobStatus.SCHEDULED ||
     job?.status === EmailJobStatus.QUEUED ||
@@ -694,7 +694,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="Select a template..."
-                    disabled={!canEdit}
+                    disabled={!canEditAudience}
+                    slotProps={{ button: { 'data-testid': 'email-job-template-select' } }}
                     renderValue={option => {
                       if (!option) return null;
                       const tmpl = templates?.data?.find((t: IEmailTemplateDocument) => t.id === option.value);
@@ -782,8 +783,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               <Stack spacing={3} sx={{ pt: 1 }}>
                 {audienceLocked && (
                   <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                    Recipients and test mode are locked while the campaign is scheduled or queued. Cancel the schedule
-                    to change them.
+                    The template, recipients and test mode are locked while the campaign is scheduled or queued. Cancel
+                    the schedule to change them.
                   </Typography>
                 )}
 

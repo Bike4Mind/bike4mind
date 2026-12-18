@@ -291,6 +291,19 @@ describe('EmailJobDetail', () => {
     await waitFor(() => expect(m.preview).toHaveBeenCalled());
   });
 
+  it('locks the template with the audience while the job is scheduled', () => {
+    m.job = { ...draftJob(), status: EmailJobStatus.SCHEDULED };
+    renderDetail('job1');
+    expect(screen.getByTestId('email-job-template-select')).toBeDisabled();
+    expect(screen.getByDisplayValue('Draft job')).not.toBeDisabled();
+  });
+
+  it('leaves the template editable on a draft', () => {
+    m.job = draftJob();
+    renderDetail('job1');
+    expect(screen.getByTestId('email-job-template-select')).not.toBeDisabled();
+  });
+
   it('never sends or schedules while browsing the recipients', async () => {
     renderDetail('job1');
     const dialog = await openViewAll();
