@@ -197,6 +197,43 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
+   * Atomically move a DRAFT job to SCHEDULED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Matching the timestamp (not the filter subdocument) is immune to key order and catches any
+   * concurrent edit. Returns null when nothing matched.
+   */
+  async claimForSchedule(
+    id: string,
+    expectedUpdatedAt: Date,
+    updates: Partial<IEmailJob>
+  ): Promise<IEmailJobDocument | null> {
+    return this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.DRAFT, updatedAt: expectedUpdatedAt },
+      { $set: { status: EmailJobStatus.SCHEDULED, ...updates } },
+      { returnDocument: 'after', runValidators: true }
+    );
+  }
+
+  /** Atomically move a SCHEDULED job to QUEUED. Returns the updated doc, or null if it is no longer scheduled. */
+  async claimScheduledForQueue(id: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.SCHEDULED },
+      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return doc ? doc.toJSON() : null;
+  }
+
+  /** Moves a job from one status to another only while it is still in `from`; returns whether it matched. */
+  async transitionStatus(id: string, from: EmailJobStatus, to: EmailJobStatus): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, status: from },
+      { $set: { status: to } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /**
    * Completes a send run from a recount. Matches only while the job is not cancelled, has not been
    * re-claimed for a newer send since `runStartedAt` (its lastSentAt) was read, and is still at
    * `version` (no other recount wrote since); returns whether it matched.

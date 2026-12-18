@@ -1,7 +1,7 @@
 import { emailJobRepository } from '@bike4mind/database';
 import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   assertCampaignSendAllowed,
@@ -53,13 +53,13 @@ const handler = adminApi({
     confirmRecipientCount: confirmResult.data,
   });
 
-  // Update status to scheduled
-  const updated = await emailJobRepository.update({
-    id,
-    status: EmailJobStatus.SCHEDULED,
+  const updated = await emailJobRepository.claimForSchedule(id, job.updatedAt, {
     scheduledAt: scheduledDate,
     confirmedRecipientCount: sendCheck.internalOnly ? null : sendCheck.recipientCount,
   });
+  if (!updated) {
+    throw new ConflictError('The campaign changed while it was being scheduled. Review it and schedule again.');
+  }
 
   await recordAdminActionFromRequest(req, {
     action: 'email.job.scheduled',

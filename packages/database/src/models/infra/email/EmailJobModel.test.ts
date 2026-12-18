@@ -120,3 +120,37 @@ describe('EmailJobRepository.completeRun', () => {
     expect(await emailJobRepository.completeRun(job.id, undefined, 1, recount)).toBe(true);
   });
 });
+
+describe('EmailJobRepository scheduling claims', () => {
+  it('claimForSchedule matches only a draft job at the expected updatedAt', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const staleAt = new Date(job.updatedAt.getTime() - 1000);
+
+    expect(await emailJobRepository.claimForSchedule(job.id, staleAt, { scheduledAt: new Date() })).toBeNull();
+
+    const claimed = await emailJobRepository.claimForSchedule(job.id, job.updatedAt, { confirmedRecipientCount: 4 });
+    expect(claimed?.status).toBe(EmailJobStatus.SCHEDULED);
+    expect(claimed?.confirmedRecipientCount).toBe(4);
+    expect(await emailJobRepository.claimForSchedule(job.id, job.updatedAt, {})).toBeNull();
+  });
+
+  it('claimScheduledForQueue matches only a scheduled job', async () => {
+    const cancelled = await createJob(EmailJobStatus.CANCELLED);
+    expect(await emailJobRepository.claimScheduledForQueue(cancelled.id)).toBeNull();
+
+    const scheduled = await createJob(EmailJobStatus.SCHEDULED);
+    const claimed = await emailJobRepository.claimScheduledForQueue(scheduled.id);
+    expect(claimed?.status).toBe(EmailJobStatus.QUEUED);
+    expect(claimed?.startedBy).toBe('scheduler');
+  });
+
+  it('transitionStatus moves a job only while it is in the from status', async () => {
+    const job = await createJob(EmailJobStatus.QUEUED);
+
+    expect(await emailJobRepository.transitionStatus(job.id, EmailJobStatus.SCHEDULED, EmailJobStatus.FAILED)).toBe(
+      false
+    );
+    expect(await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.FAILED)).toBe(true);
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.FAILED);
+  });
+});

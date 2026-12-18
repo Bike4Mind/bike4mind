@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   update: vi.fn(),
   claimForSending: vi.fn(),
   claimForStart: vi.fn(),
+  claimForSchedule: vi.fn(),
   sendToQueue: vi.fn(),
   assertCampaignSendAllowed: vi.fn(),
 }));
@@ -34,6 +35,7 @@ vi.mock('@bike4mind/database', () => ({
     update: h.update,
     claimForSending: h.claimForSending,
     claimForStart: h.claimForStart,
+    claimForSchedule: h.claimForSchedule,
   },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
@@ -50,6 +52,7 @@ vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOrig
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
 }));
 
+import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import sendHandler from '../send';
 import startHandler from '../start';
 import scheduleHandler from '../schedule';
@@ -73,6 +76,7 @@ const draftJob = {
   recipientFilter: storedFilter,
   testEmailAddresses: [],
   status: 'draft',
+  updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
 const future = () => new Date(Date.now() + 3_600_000).toISOString();
 
@@ -82,6 +86,11 @@ beforeEach(() => {
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
   h.claimForSending.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
+  h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
+    ...draftJob,
+    status: 'scheduled',
+    ...input,
+  }));
   h.sendToQueue.mockResolvedValue(undefined);
   h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: 3, internalOnly: false });
 });
@@ -124,6 +133,7 @@ describe('send safeguards on the enqueue routes', () => {
     expect(h.claimForSending).not.toHaveBeenCalled();
     expect(h.claimForStart).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.claimForSchedule).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
@@ -168,6 +178,18 @@ describe('send safeguards on the enqueue routes', () => {
   });
 });
 
+describe('schedule claim', () => {
+  it('returns 409 and records nothing when the job changed after the checks', async () => {
+    h.claimForSchedule.mockResolvedValue(null);
+
+    await expect(call(scheduleHandler, { scheduledAt: future(), confirmRecipientCount: 3 })).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(h.update).not.toHaveBeenCalled();
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('audience lock between schedule and send', () => {
   it.each([
     [3, false, 3],
@@ -179,8 +201,10 @@ describe('audience lock between schedule and send', () => {
 
       await call(scheduleHandler, { scheduledAt: future(), confirmRecipientCount: 3 });
 
-      expect(h.update).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 'scheduled', confirmedRecipientCount: stored })
+      expect(h.claimForSchedule).toHaveBeenCalledWith(
+        'job-1',
+        draftJob.updatedAt,
+        expect.objectContaining({ confirmedRecipientCount: stored })
       );
     }
   );

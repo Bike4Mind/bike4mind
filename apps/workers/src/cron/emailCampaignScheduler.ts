@@ -2,6 +2,8 @@ import { Context } from 'aws-lambda';
 import { randomUUID } from 'crypto';
 import { emailJobRepository, connectDB } from '@bike4mind/database';
 import { EmailJobStatus } from '@bike4mind/common';
+import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
+import { InternalStaffDomainsNotConfiguredError } from '@bike4mind/server-utils/email/emailRecipients';
 import { Logger } from '@bike4mind/observability';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { Resource } from 'sst';
@@ -35,9 +37,21 @@ export async function handler(event: never, context: Context) {
 
   logger.info(`Found ${dueJobs.length} scheduled campaigns due for processing`);
 
-  for (const job of dueJobs) {
-    // The fourth emailJobQueue producer: it runs the send checks too, at fire time. A refused job is
-    // marked failed rather than left scheduled, so it is not retried every five minutes.
+  for (const due of dueJobs) {
+    // Claim first so a concurrent cancel cannot be overwritten; QUEUED is audience-locked, so the
+    // checks below run against the audience that will actually be sent.
+    let job;
+    try {
+      job = await emailJobRepository.claimScheduledForQueue(due.id);
+    } catch (error) {
+      logger.error(`Failed to claim scheduled campaign ${due.id}:`, error);
+      continue;
+    }
+    if (!job) {
+      logger.info(`Scheduled campaign ${due.id} is no longer scheduled; skipping`);
+      continue;
+    }
+
     try {
       const sendCheck = await assertScheduledCampaignSendAllowed(job);
       logger.info(`Scheduled campaign ${job.id} passed the send checks`, {
@@ -46,22 +60,26 @@ export async function handler(event: never, context: Context) {
         internalOnly: sendCheck.internalOnly,
       });
     } catch (error) {
-      logger.error(`Scheduled campaign ${job.id} refused by the send checks; marking it failed:`, error);
+      const refused =
+        error instanceof BadRequestError ||
+        error instanceof ConflictError ||
+        error instanceof InternalStaffDomainsNotConfiguredError;
+      const next = refused ? EmailJobStatus.FAILED : EmailJobStatus.SCHEDULED;
+      logger.error(
+        refused
+          ? `Scheduled campaign ${job.id} refused by the send checks; marking it failed:`
+          : `Send checks errored for scheduled campaign ${job.id}; returning it to scheduled for the next run:`,
+        error
+      );
       try {
-        await emailJobRepository.update({ id: job.id, status: EmailJobStatus.FAILED });
+        await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, next);
       } catch (updateError) {
-        logger.error(`Failed to mark refused scheduled campaign ${job.id} as failed:`, updateError);
+        logger.error(`Failed to move scheduled campaign ${job.id} to ${next}:`, updateError);
       }
       continue;
     }
 
     try {
-      await emailJobRepository.update({
-        id: job.id,
-        status: EmailJobStatus.QUEUED,
-        startedBy: 'scheduler',
-      });
-
       await sendToQueue(Resource.emailJobQueue.url, {
         jobId: job.id,
       });
