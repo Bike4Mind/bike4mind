@@ -1,5 +1,7 @@
 import type { ChatMessage, ChatToolCall } from '@shared/chat';
+import { isWebMirroredId } from '@shared/claudeImport';
 import { delegatedTaskParts } from '@shared/taskPreamble';
+import { stripCitationMarkers } from '@shared/webCitations';
 import { noticeChildId } from './childCardLayout';
 import { presentReply } from './codeStream';
 import { displayText } from './relayRows';
@@ -67,6 +69,14 @@ export function toolSegmentTexts(call: ChatToolCall): Record<ToolPart, string> {
 }
 
 /**
+ * A reply round's text as MessageThread draws it, before presentReply. A synced web reply's `[N]`
+ * markers have no source to link to here, so they are stripped; the stored text keeps them.
+ */
+export function drawnRoundText(message: ChatMessage, text: string): string {
+  return message.web || isWebMirroredId(message.id) ? stripCitationMarkers(text) : text;
+}
+
+/**
  * The text a message renders, segment by segment, in the order it is drawn; must stay in step
  * with MessageThread's turn(). A skill turn's body is left out: what it shows is the invocation,
  * and the body is someone else's instructions folded behind a toggle.
@@ -85,7 +95,7 @@ function messageSegments(message: ChatMessage, messageIndex: number): FindSegmen
   const toolCalls = message.toolCalls ?? [];
   const segments: FindSegment[] = [];
   roundsOf(message).forEach((round, index) => {
-    const text = presentReply(round.text, false).text;
+    const text = presentReply(drawnRoundText(message, round.text), false).text;
     if (text) segments.push({ ...base, scope: roundScope(message.id, index), text });
     for (const call of callsIn(round, toolCalls)) {
       const texts = toolSegmentTexts(call);
