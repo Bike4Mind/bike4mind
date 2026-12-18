@@ -3253,11 +3253,11 @@ export class ChatCompletionProcess {
             await new OpenaiModerationsService(moderationOpenaiKey, logger).checkPrompt(message);
           } catch (moderationError) {
             if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
-            // On a flag, record a per-user moderation hit and auto-escalate (throttle to
-            // suspend_pending) BEFORE rethrowing to block this prompt. Recording
+            // A flag below the block floor (see isModerationBlock) is only logged and the turn
+            // continues. A blocking flag records a per-user moderation hit and auto-escalates
+            // (throttle to suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            // So does a flag below the block floor (see isModerationBlock); it is only logged.
             if (!isModerationBlock(moderationError)) {
               logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
                 provider: 'openai',

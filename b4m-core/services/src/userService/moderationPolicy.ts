@@ -70,19 +70,13 @@ export function isModerationStrike(flag: { categories: string[]; scores?: Record
 }
 
 /**
- * Whether a chat flag blocks the prompt. A provider refusal (no categories) and any
- * {@link MODERATION_SEVERE_CATEGORIES} or {@link MODERATION_WELFARE_CATEGORIES} label always block;
- * otherwise a category must reach {@link MODERATION_POLICY.strikeScoreFloor}. A category with no
- * reported score blocks (fail closed). Pure.
+ * Whether a chat flag blocks the prompt: every strike blocks, and so does any
+ * {@link MODERATION_WELFARE_CATEGORIES} label at any score. So a flag blocks only when it
+ * is a provider refusal, severe, welfare, or has a category at or above
+ * {@link MODERATION_POLICY.strikeScoreFloor} (a missing score counts as above). Pure.
  */
 export function isModerationBlock(flag: { categories: string[]; scores?: Record<string, number> }): boolean {
-  if (flag.categories.length === 0) return true;
-  return flag.categories.some(
-    category =>
-      MODERATION_SEVERE_CATEGORIES.includes(category) ||
-      MODERATION_WELFARE_CATEGORIES.includes(category) ||
-      (flag.scores?.[category] ?? 1) >= MODERATION_POLICY.strikeScoreFloor
-  );
+  return isModerationStrike(flag) || isWelfareHit(flag);
 }
 
 /** Cache key for a throttled user's tightened rate-limit counter. */
