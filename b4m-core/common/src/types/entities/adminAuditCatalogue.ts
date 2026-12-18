@@ -295,6 +295,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'email.job.cloned': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.scheduled': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.cancelled': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.uploaded': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.created': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.updated': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.deleted': { category: 'support', severity: 'notice', write: 'bestEffort' },
