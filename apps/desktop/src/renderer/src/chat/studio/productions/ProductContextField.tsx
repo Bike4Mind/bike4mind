@@ -4,14 +4,18 @@ import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { ProductionsApi } from '@shared/productions';
+import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { CloseIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { LibraryThumb } from './LibraryThumb';
+import { ProjectReview } from './ProjectReview';
 
 export type ContextFile = { fileId: string; name: string; image: boolean };
 
-type ContextApi = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+type ContextApi = Pick<
+  ProductionsApi,
+  'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder' | 'projectScan' | 'importProject'
+>;
 
 /** Product context for Direct: one control for files and a folder, by native dialog or drop, with a removable list. */
 export function ProductContextField({
@@ -20,16 +24,22 @@ export function ProductContextField({
   disabled = false,
   onChange,
   onBusyChange,
+  onProjectBrief,
+  onProjectImported,
 }: {
   productionId: string;
   api: ContextApi;
   disabled?: boolean;
   onChange: (files: ContextFile[]) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** Takes the brief text the user accepted from the linked folder's scan; without it the review is not shown. */
+  onProjectBrief?: (brief: string) => void;
+  onProjectImported?: (detail: ProductionDetail) => void;
 }) {
   const [files, setFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [projectBusy, setProjectBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const live = useRef(true);
@@ -46,6 +56,11 @@ export function ProductContextField({
     };
   }, [readFolder, productionId]);
 
+  const working = busy || projectBusy;
+  useEffect(() => {
+    onBusyChange?.(working);
+  }, [onBusyChange, working]);
+
   if (!addContext) return null;
 
   const updateFiles = (next: ContextFile[]) => {
@@ -55,7 +70,6 @@ export function ProductContextField({
 
   const add = async (paths?: string[]) => {
     setBusy(true);
-    onBusyChange?.(true);
     setError(null);
     try {
       const result = await addContext({ id: productionId, ...(paths ? { paths } : {}) });
@@ -76,14 +90,13 @@ export function ProductContextField({
       if (live.current) setError(cause instanceof Error ? cause.message : 'Adding the files failed.');
     } finally {
       if (live.current) setBusy(false);
-      onBusyChange?.(false);
     }
   };
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     setDragging(false);
-    if (disabled || busy) return;
+    if (disabled || working) return;
     const paths = Array.from(event.dataTransfer.files)
       .map(file => window.b4m.files.pathFor(file))
       .filter(Boolean);
@@ -118,7 +131,7 @@ export function ProductContextField({
           variant="outlined"
           color="neutral"
           loading={busy}
-          disabled={disabled}
+          disabled={disabled || projectBusy}
           onClick={() => void add()}
           data-testid="studio-production-direct-context-add-btn"
         >
@@ -138,7 +151,7 @@ export function ProductContextField({
               <IconButton
                 size="sm"
                 variant="plain"
-                disabled={disabled || busy}
+                disabled={disabled || working}
                 aria-label="Remove folder"
                 onClick={() => void removeFolder()}
                 data-testid="studio-production-direct-context-folder-remove-btn"
@@ -178,6 +191,17 @@ export function ProductContextField({
             </Stack>
           ))}
         </Stack>
+      )}
+      {folder && onProjectBrief && (
+        <ProjectReview
+          productionId={productionId}
+          folder={folder}
+          api={api}
+          disabled={disabled || busy}
+          onBrief={onProjectBrief}
+          {...(onProjectImported ? { onImported: onProjectImported } : {})}
+          onBusyChange={setProjectBusy}
+        />
       )}
       {busy && (
         <Typography

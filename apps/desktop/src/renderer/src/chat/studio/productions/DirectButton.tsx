@@ -26,7 +26,7 @@ import {
   type DirectStepModes,
 } from '@shared/directSteps';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
-import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
+import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
@@ -169,11 +169,15 @@ export function useDirectLauncher({
   onDirected,
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
+  onProjectImported,
 }: {
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+    Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
+  /** The production as saved after the user applied the linked folder's scan to the brand kit. */
+  onProjectImported?: (detail: ProductionDetail) => void;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
@@ -296,6 +300,8 @@ export function useDirectLauncher({
                       disabled={starting}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
+                      onProjectBrief={setBrief}
+                      {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
                       Images become the product photo. Other files and a project folder give the director ideas for the

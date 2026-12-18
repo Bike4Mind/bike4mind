@@ -11,6 +11,7 @@ import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
+import { configureProjectRefsStore } from './productions/projectRefs';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
@@ -396,6 +397,7 @@ export function registerChat(
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
+  configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();

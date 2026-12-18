@@ -314,6 +314,45 @@ export interface ProductionsPlanningApi {
   clearLinkedFolder?(ref: ProductionRef): Promise<ProductionsResult<null>>;
   /** The production's linked folder, or null. */
   linkedFolder?(ref: ProductionRef): Promise<ProductionsResult<string | null>>;
+  /** What the local scan of the linked folder found, for the user to review; null when no folder is linked. */
+  projectScan?(ref: ProductionRef): Promise<ProductionsResult<ProductionProjectScan | null>>;
+  /** Saves the reviewed scan into the brand kit, uploading the logo and page screenshots it asks for. */
+  importProject?(request: ProductionProjectImport): Promise<ProductionsResult<ProductionProjectImported>>;
+  /** The project screenshots uploaded for this production, best first. */
+  projectScreens?(ref: ProductionRef): Promise<ProductionsResult<string[]>>;
+}
+
+export interface ProductionProjectScan {
+  name?: string;
+  tagline?: string;
+  summary?: string;
+  copy: string[];
+  /** #RRGGBB. */
+  colors: string[];
+  fontFamily?: string;
+  /** The logo's file name, when the folder has one. */
+  logoName?: string;
+  /** Whether a static page was found to screenshot. */
+  hasPage: boolean;
+}
+
+export const productionProjectImportSchema = z
+  .object({
+    id: productionIdSchema,
+    colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(STUDIO_COMPOSITION_LIMITS.brandColorsMax),
+    fontFamily: z.string().trim().min(1).max(100).optional(),
+    logo: z.boolean(),
+    screenshots: z.boolean(),
+  })
+  .strict();
+export type ProductionProjectImport = z.infer<typeof productionProjectImportSchema>;
+
+export interface ProductionProjectImported {
+  screenFileIds: string[];
+  logoFileId: string | null;
+  /** Why a screenshot or the logo was left out, one line each. */
+  skipped: string[];
+  detail: ProductionDetail;
 }
 
 export const productionContextRequestSchema = z
