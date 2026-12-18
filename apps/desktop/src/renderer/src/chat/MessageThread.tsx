@@ -43,6 +43,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { ExportReplyButton } from './ExportReplyButton';
 import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
@@ -564,6 +565,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onContinue,
   onRegenerate,
   regenerateWarns = false,
+  onExportReply,
   sessionId,
   status,
   live = false,
@@ -575,6 +577,8 @@ const AssistantTurn = memo(function AssistantTurn({
   onRegenerate?: () => void;
   /** The reply's tools changed things, so Regenerate asks first. */
   regenerateWarns?: boolean;
+  /** Absent where no toast can report the outcome; see MessageThread. */
+  onExportReply?: (messageId: string) => void;
   /** The open conversation, for the controls a stopped turn offers; absent with none open. */
   sessionId?: string | null;
   onRespond: RespondToApproval;
@@ -702,6 +706,9 @@ const AssistantTurn = memo(function AssistantTurn({
               text={withSourcesBlock(message.content, sources)}
               testId="chat-message-assistant-copy-btn"
             />
+          )}
+          {message.content.trim().length > 0 && onExportReply && (
+            <ExportReplyButton onExport={() => onExportReply(message.id)} />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
         </Box>
@@ -1220,6 +1227,7 @@ export function MessageThread({
   liveTurn = null,
   onEditMessage,
   onRegenerate,
+  onExportReply,
   findable = false,
   childSessions,
   seedPrompt,
@@ -1277,6 +1285,8 @@ export function MessageThread({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean>;
   /** Drop the last reply and run its prompt again; absent, there is no Regenerate. */
   onRegenerate?: () => void;
+  /** Save a finished reply to a file; absent, replies have no Export. Keep it stable: every turn is memoized. */
+  onExportReply?: (messageId: string) => void;
   /** Mod+F opens a find bar over this thread. Only one thread on screen should take it. */
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
@@ -1400,6 +1410,7 @@ export function MessageThread({
             ? { onContinue, sessionId }
             : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
+          {...(onExportReply ? { onExportReply } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
           {...(statsRail ? { rail: true } : {})}

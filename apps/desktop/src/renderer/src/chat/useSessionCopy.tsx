@@ -1,7 +1,12 @@
 import Button from '@mui/joy/Button';
 import Snackbar from '@mui/joy/Snackbar';
 import { useCallback, useState } from 'react';
-import { CHAT_SESSION_EXPORT_FORMAT_NOUNS, type ChatModelOption, type ChatSessionExportFormat } from '@shared/chat';
+import {
+  CHAT_SESSION_EXPORT_FORMAT_NOUNS,
+  type ChatModelOption,
+  type ChatReplyExportFormat,
+  type ChatSessionExportFormat,
+} from '@shared/chat';
 import { isMac } from './platform';
 import { formatSessionDebugInfo } from './sessionDebugInfo';
 
@@ -89,6 +94,23 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
     }
   }, []);
 
+  /** As exportSession, for one reply; the main process reports a failed write instead of throwing it. */
+  const exportReply = useCallback(async (sessionId: string, messageId: string) => {
+    let failed: ChatReplyExportFormat = 'md';
+    try {
+      const result = await window.b4m.chat.exportReply(sessionId, messageId);
+      if (result.saved && result.path) {
+        setNotice({ kind: 'saved', text: `Saved "${baseName(result.path)}"`, path: result.path });
+        return;
+      }
+      if (!result.failed) return;
+      failed = result.failed;
+    } catch {
+      // A rejected call never reached the save dialog, so no format was picked.
+    }
+    setNotice({ kind: 'failed', text: `Could not export the reply as ${CHAT_SESSION_EXPORT_FORMAT_NOUNS[failed]}.` });
+  }, []);
+
   const revealSaved = useCallback((path: string) => {
     setNotice(null);
     window.b4m.chat.revealExport(path).catch(() => setNotice({ kind: 'failed', text: "Couldn't show the file" }));
@@ -122,5 +144,5 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
     </Snackbar>
   );
 
-  return { copy, copyText, exportSession, notifyFailure, engineOf, toast };
+  return { copy, copyText, exportSession, exportReply, notifyFailure, engineOf, toast };
 }

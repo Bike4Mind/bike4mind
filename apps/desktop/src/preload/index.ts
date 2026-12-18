@@ -405,6 +405,8 @@ const api: DesktopApi = {
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
     exportSession: (sessionId: string, format: ChatSessionExportFormat) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId, format),
+    exportReply: (sessionId: string, messageId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatExportReply, sessionId, messageId),
     revealExport: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRevealExport, path),
     sessionMarkdown: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSessionMarkdown, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),

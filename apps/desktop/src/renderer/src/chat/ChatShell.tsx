@@ -530,7 +530,13 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const sessionCopy = useSessionCopy(catalog.models);
-  const { copyText, engineOf, notifyFailure } = sessionCopy;
+  const { copyText, engineOf, notifyFailure, exportReply } = sessionCopy;
+  const onExportReply = useCallback(
+    (messageId: string) => {
+      if (ipcSessionId) void exportReply(ipcSessionId, messageId);
+    },
+    [ipcSessionId, exportReply]
+  );
   const agentDevTools = useMemo(() => ({ copyText, engineOf, notifyFailure }), [copyText, engineOf, notifyFailure]);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
@@ -2405,6 +2411,7 @@ export function ChatShell({
                       onRegenerate: () => void conversation.regenerate(),
                     })}
                     {...(capabilities.background && { onMove: background.moveToBackground })}
+                    {...(ipcSessionId ? { onExportReply } : {})}
                     {...(capabilities.desktopChat && {
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
