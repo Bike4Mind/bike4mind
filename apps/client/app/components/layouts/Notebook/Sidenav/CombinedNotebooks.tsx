@@ -478,6 +478,7 @@ const CombinedNotebooks = () => {
           overflowY: 'auto',
           flexGrow: 1,
           minHeight: 0,
+          scrollbarGutter: 'stable',
           ...scrollbarStyles,
         }}
         onScroll={debounceFetch}
