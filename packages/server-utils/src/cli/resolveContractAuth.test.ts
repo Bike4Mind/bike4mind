@@ -33,6 +33,13 @@ describe('resolveContractAuth', () => {
     expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowExchangeKeys: undefined }));
   });
 
+  it('passes allowMcpKeys through only when the caller sets it', async () => {
+    await resolveContractAuth(headers, chatContract, { allowMcpKeys: true });
+    expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowMcpKeys: true }));
+    await resolveContractAuth(headers, chatContract);
+    expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowMcpKeys: undefined }));
+  });
+
   it('falls back to undefined requiredScopes when the contract declares none', async () => {
     // A synthetic apiKeyOrJwt contract with no scopes must not send an empty array
     // (verifyApiKey treats [] and its default differently).

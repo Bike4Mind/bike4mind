@@ -111,7 +111,8 @@ export async function purgeOwnerPublishedArtifacts(
   for (const artifact of transferred) {
     await PublishedArtifact.updateOne(
       { publicId: artifact.publicId, ownerId, deletedAt: null },
-      { $set: { ownerId: artifact.ownerId } }
+      // The new owner has not agreed to be shown in Explore.
+      { $set: { ownerId: artifact.ownerId, listedInExplore: false } }
     );
   }
 

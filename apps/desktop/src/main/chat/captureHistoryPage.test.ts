@@ -13,7 +13,7 @@ const model: BrowserPageModel = {
   claims: [],
   truncated: false,
 };
-const enabled = { historyEnabled: true } as ChatSession;
+const enabled = { historyEnabled: true, mode: 'chat' } as ChatSession;
 
 function setup() {
   const history = { capturePage: vi.fn(), revision: () => 0 };
@@ -34,7 +34,7 @@ describe('page history capture', () => {
     const dependencies = setup();
     await captureHistoryPage('owner', model, dependencies);
     expect(dependencies.store.get).toHaveBeenCalledWith('owner');
-    expect(dependencies.history.capturePage).toHaveBeenCalledWith('owner', model, 0);
+    expect(dependencies.history.capturePage).toHaveBeenCalledWith('owner', model, 0, { mode: 'chat', archived: false });
     expect(dependencies.history.capturePage.mock.calls[0][1]).toBe(model);
   });
 

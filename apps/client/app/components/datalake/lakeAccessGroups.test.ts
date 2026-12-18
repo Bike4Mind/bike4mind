@@ -46,4 +46,12 @@ describe('lakeAccessReasonTooltip', () => {
     expect(lakeAccessReasonTooltip('followed')).toBeUndefined();
     expect(lakeAccessReasonTooltip(undefined)).toBeUndefined();
   });
+
+  it('names the Space for a shared lake, and only for the shared reason', () => {
+    const space = { name: 'Research' };
+    expect(lakeAccessReasonTooltip('shared', space)).toBe('Shared via Research');
+    expect(lakeAccessReasonTooltip('organization', space)).toBe('Shared through your organization');
+    expect(lakeAccessReasonTooltip('owner', space)).toBeUndefined();
+    expect(lakeAccessReasonTooltip('shared', undefined)).toBe('Shared with you');
+  });
 });

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
-import { promoteInlineLatexDollars, replaceInlineSpans, unescapedDelimiter } from './remarkPlugins';
+import { promoteInlineLatexDollars, replaceInlineSpans, unescapedDelimiter } from './latexPromotion';
 
 describe('promoteInlineLatexDollars', () => {
   describe('math spans get promoted to $$...$$', () => {

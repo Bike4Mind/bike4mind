@@ -3,14 +3,17 @@
 import { globSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildRemoteImagePatterns } from './config/remoteImagePatterns.mjs';
+import { listTranspilePackages } from './scripts/premium-packages.mjs';
 
 // Service Worker (Serwist):
 // - Using @serwist/turbopack with route handler at app/serwist/[path]/route.ts
 // - SerwistProvider wraps the app in layout.tsx
 
 // Pin monorepo root for both Turbopack and output file tracing (must match)
-const monorepoRoot = new URL('../../', import.meta.url).pathname;
+// fileURLToPath, not URL.pathname: the latter stays percent-encoded (a space becomes %20).
+const monorepoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 // Self-host build only (open-core #9313): alias `sst` → the env-backed
 // `@bike4mind/resource` shim, so the app resolves config from plain env vars
@@ -161,63 +164,61 @@ const nextConfig = {
   },
 
   transpilePackages: [
-    'react-syntax-highlighter',
-    '@icons-pack/react-simple-icons',
-    'pdfjs-dist',
-    // Source-only TS workspace package (exports point at src/*.ts). Without this the pages router
-    // externalizes it and Node require()s raw .ts at route load.
-    '@bike4mind/server-utils',
-    // Source-only React package (exports point at src/*.ts and .tsx); the app bundles it.
-    '@bike4mind/status-ui',
-    // ESM-only packages that need transpilation for API routes. An entry here can be retired
-    // once check-api-routes-cjs-require.mjs reports the built route still loads without it; that
-    // probe runs on the built standalone tree and is what proves the bundler inlined it.
-    // sanitize-html require()s ESM-only htmlparser2. This entry bundles the pair; the
-    // dual-published-htmlparser2 override in root package.json is the backstop. Dropping this
-    // entry alone still loads (the override covers it); dropping both makes the two importing
-    // routes (/api/feedback and /api/admin/email/whats-new-content) 500 with ERR_REQUIRE_ESM at
-    // module load, which check-api-routes-cjs-require.mjs reproduces against the built standalone
-    // tree, naming both.
-    'sanitize-html',
-    // All D3 packages
-    'd3-shape',
-    'd3-scale',
-    'd3-scale-chromatic',
-    'd3-delaunay',
-    'd3-interpolate',
-    'd3-color',
-    'd3-format',
-    'd3-time',
-    'd3-time-format',
-    'd3-array',
-    'd3-collection',
-    'd3-dispatch',
-    'd3-drag',
-    'd3-ease',
-    'd3-force',
-    'd3-hierarchy',
-    'd3-path',
-    'd3-polygon',
-    'd3-quadtree',
-    'd3-random',
-    'd3-selection',
-    'd3-timer',
-    'd3-transition',
-    'd3-zoom',
+    ...new Set([
+      'react-syntax-highlighter',
+      '@icons-pack/react-simple-icons',
+      'pdfjs-dist',
+      // Source-only TS workspace package (exports point at src/*.ts). Without this the pages router
+      // externalizes it and Node require()s raw .ts at route load.
+      '@bike4mind/server-utils',
+      // Source-only React package (exports point at src/*.ts and .tsx); the app bundles it.
+      '@bike4mind/status-ui',
+      // ESM-only packages that need transpilation for API routes. An entry here can be retired
+      // once check-api-routes-cjs-require.mjs reports the built route still loads without it; that
+      // probe runs on the built standalone tree and is what proves the bundler inlined it.
+      // sanitize-html require()s ESM-only htmlparser2. This entry bundles the pair; the
+      // dual-published-htmlparser2 override in root package.json is the backstop. Dropping this
+      // entry alone still loads (the override covers it); dropping both makes the two importing
+      // routes (/api/feedback and /api/admin/email/whats-new-content) 500 with ERR_REQUIRE_ESM at
+      // module load, which check-api-routes-cjs-require.mjs reproduces against the built standalone
+      // tree, naming both.
+      'sanitize-html',
+      // All D3 packages
+      'd3-shape',
+      'd3-scale',
+      'd3-scale-chromatic',
+      'd3-delaunay',
+      'd3-interpolate',
+      'd3-color',
+      'd3-format',
+      'd3-time',
+      'd3-time-format',
+      'd3-array',
+      'd3-collection',
+      'd3-dispatch',
+      'd3-drag',
+      'd3-ease',
+      'd3-force',
+      'd3-hierarchy',
+      'd3-path',
+      'd3-polygon',
+      'd3-quadtree',
+      'd3-random',
+      'd3-selection',
+      'd3-timer',
+      'd3-transition',
+      'd3-zoom',
 
-    // Premium overlay packages — source packages transpiled by the Next.js bundler
-    '@bike4mind/premium-libreoncology',
-    '@bike4mind/premium-overwatch',
-    // optihashi added for the B1 worker-bundling spike: its client route +
-    // web worker (new Worker(new URL(...))) must be run through the Next.js
-    // loaders so the bundler (Turbopack in Next 16) emits the worker chunk.
-    // Retained through M1a.
-    '@bike4mind/premium-optihashi',
-    // interactive-meetings: same reason as optihashi. Its /meetings route is a client
-    // component and it spawns a solver-race web worker via new Worker(new URL(...)),
-    // both of which must run through the Next.js loaders for the bundler to emit the
-    // worker chunk.
-    '@bike4mind/premium-interactive-meetings',
+      // Premium overlay packages - source packages transpiled by the Next.js bundler. Overlays that
+      // set b4mContributions.nextTranspile in their package.json are appended below.
+      '@bike4mind/premium-libreoncology',
+      '@bike4mind/premium-overwatch',
+      // interactive-meetings: its /meetings route is a client component and it spawns a solver-race web worker via
+      // new Worker(new URL(...)), both of which must run through the Next.js loaders for the
+      // bundler to emit the worker chunk.
+      '@bike4mind/premium-interactive-meetings',
+      ...listTranspilePackages(monorepoRoot),
+    ]),
   ],
 
   serverExternalPackages: [

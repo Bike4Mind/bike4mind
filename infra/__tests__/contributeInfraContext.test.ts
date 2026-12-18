@@ -61,6 +61,11 @@ describe('contributeInfra context', () => {
     soleMatch(config, /\bcontribute\w*Infra\(infrastructureContext\);/g, 'context contribution');
   });
 
+  it("hands the alarm topic to Bob's infra contribution", () => {
+    const call = soleMatch(config, /\bcontributeBobInfra\(\{/g, 'Bob infra contribution');
+    expect(balanced(config, call.index, '{', '}')).toMatch(/\balarmTopic: dlqAlarmTopic,/);
+  });
+
   it('hands in the mail body grants core queue subscribers get, on the app files bucket', () => {
     soleMatch(
       config,

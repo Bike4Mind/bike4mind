@@ -99,6 +99,8 @@ const ALLOWED_CONTRACTS = new Set([
   'searchWeb',
   'fetchWebPage',
   'getCurrentWeather',
+  // Declares ai:generate for ordinary keys; verifyApiKey refuses an exchange key because its route passes no `allowExchangeKeys`.
+  'createSessionTurn',
   // Listed because they declare ai:generate; their handlers refuse an exchange key (REFUSING_ROUTES).
   'createDelegation',
   'getDelegation',
@@ -209,6 +211,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/tools/web-search',
   'POST /api/v1/transcriptions',
   'POST /api/v1/transcriptions/uploads',
+  'POST /api/v1/turns',
   'POST /api/v1/video-generations/:id/cancel',
   'POST /api/v1/voice/sessions',
   'POST /api/v1/voice/sessions/:id/end',

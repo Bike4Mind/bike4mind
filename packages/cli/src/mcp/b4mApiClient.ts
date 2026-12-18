@@ -339,6 +339,15 @@ export class B4mApiClient {
     return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
   }
 
+  /** GET /api/v1/data-lakes/{id}/feed: what is new on a lake, reader view, cursor-paginated. */
+  async listLakeFeed(lakeId: string, args: { limit: number; cursor?: string }) {
+    const result = await this.sdk.call('listDataLakeFeed', {
+      params: { id: lakeId },
+      query: { limit: args.limit, ...(args.cursor ? { cursor: args.cursor } : {}) },
+    });
+    return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
+  }
+
   async followLake(lakeId: string) {
     return this.sdk.call('followDataLake', { params: { id: lakeId } });
   }

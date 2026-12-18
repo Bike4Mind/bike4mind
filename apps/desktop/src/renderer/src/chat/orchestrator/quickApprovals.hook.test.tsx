@@ -70,9 +70,9 @@ describe('useQuickApprovals', () => {
     const agents = [agentFixture('a', 'needs-you'), agentFixture('b', 'needs-you')];
     await render({ enabled: true, agents, parent: { status: 'needs-action' } });
     expect(seen).toEqual([
-      { id: 'p-root', sessionId: 'root', label: 'bash_execute $ touch x' },
-      { id: 'p-a', sessionId: 'a', label: 'bash_execute $ ls' },
-      { id: 'p-b', sessionId: 'b', label: 'bash_execute $ pwd' },
+      { id: 'p-root', sessionId: 'root', label: 'Run touch x' },
+      { id: 'p-a', sessionId: 'a', label: 'Run ls' },
+      { id: 'p-b', sessionId: 'b', label: 'Run pwd' },
     ]);
 
     getSession.mockClear();
@@ -129,7 +129,7 @@ describe('quickApprovals', () => {
   const call = (approvalId: string, extra: Partial<ChatToolCall> = {}): ChatToolCall =>
     ({
       id: `call-${approvalId}`,
-      name: 'bash',
+      name: 'bash_execute',
       input: { command: 'pnpm test' },
       status: 'awaiting-approval',
       approvalId,
@@ -143,7 +143,7 @@ describe('quickApprovals', () => {
   describe('quickApprovalsIn', () => {
     it('lists the calls the menu bar could answer, with its one-line summary', () => {
       expect(quickApprovalsIn('a', [message([call('p1')])])).toEqual([
-        { id: 'p1', sessionId: 'a', label: 'bash pnpm test' },
+        { id: 'p1', sessionId: 'a', label: 'Run pnpm test' },
       ]);
     });
 

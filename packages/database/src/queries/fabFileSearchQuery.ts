@@ -299,13 +299,7 @@ export function buildSessionSummaryExclusionFilter(): Record<string, unknown> {
   };
 }
 
-/** True for a file `buildSessionSummaryExclusionFilter` keeps out of a browse. */
-export function isExcludedSessionSummary(file: {
-  sessionId?: unknown;
-  tags?: ReadonlyArray<{ name: string }> | null;
-}): boolean {
-  return file.sessionId != null && !(file.tags ?? []).some(tag => tag.name === 'curated-notebook');
-}
+export { isExcludedSessionSummary } from '@bike4mind/common';
 
 /**
  * The lake-membership $or arms for a set of access buckets - one arm per `lakeMemberships` scope,

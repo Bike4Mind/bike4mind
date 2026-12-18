@@ -371,7 +371,7 @@ describe('bulk deleting from the sidebar', () => {
       rowOf(OTHER.id).closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.click()
     );
     await act(async () => el('chat-bulk-delete-btn').click());
-    expect(el('bulk-delete-dialog').textContent).toContain('2 conversations');
+    expect(el('bulk-delete-dialog').textContent).toContain('Delete 2 chats?');
     expect(deleteSession).not.toHaveBeenCalled();
 
     await act(async () => el('bulk-delete-confirm-btn').click());
@@ -382,6 +382,53 @@ describe('bulk deleting from the sidebar', () => {
     expect(inspectWorktreeRemoval).not.toHaveBeenCalled();
     expect(query('chat-session-item')).toBeNull();
     expect(query('chat-session-title')).toBeNull();
+  });
+
+  it('skips a selected chat that is already being deleted instead of counting it as a failure', async () => {
+    nestedSessions = [OTHER];
+    await openSession();
+    let resolve!: () => void;
+    deleteSession.mockReturnValueOnce(new Promise<void>(done => (resolve = done)));
+    await act(async () => {
+      rowOf(OPEN.id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
+    });
+    await act(async () =>
+      rowOf(OTHER.id).closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.click()
+    );
+    await act(async () => el('chat-delete-session-btn').click());
+    await act(async () => el('delete-session-confirm-btn').click());
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith(OTHER.id, expect.any(Boolean));
+    await act(async () => {
+      rowOf(OTHER.id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
+    });
+
+    await act(async () => el('sidebar-selection-delete-btn').click());
+    expect(el('bulk-delete-dialog').textContent).toContain('Delete 2 chats?');
+    await act(async () => el('bulk-delete-confirm-btn').click());
+    await act(async () => undefined);
+    expect(deleteSession).toHaveBeenCalledTimes(2);
+    expect(deleteSession).toHaveBeenLastCalledWith(OPEN.id, false);
+    expect(query('sidebar-selection-error')).toBeNull();
+    await act(async () => resolve());
+  });
+
+  it('keeps a chat that failed to delete selected and counts it in one sidebar alert', async () => {
+    nestedSessions = [OTHER];
+    await openSession();
+    deleteSession.mockImplementation(async id => {
+      if (id === OTHER.id) throw new Error('host offline');
+    });
+    for (const id of [OPEN.id, OTHER.id]) {
+      await act(async () => {
+        rowOf(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
+      });
+    }
+    await act(async () => el('sidebar-selection-delete-btn').click());
+    await act(async () => el('bulk-delete-confirm-btn').click());
+    await act(async () => undefined);
+
+    expect(el('sidebar-selection-error').textContent).toBe('Could not delete 1 of 2 chats. Try again.');
+    expect(rowOf(OTHER.id).dataset.multiSelected).toBe('true');
   });
 });
 

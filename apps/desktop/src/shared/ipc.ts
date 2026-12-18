@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -73,6 +74,7 @@ import type {
   CreationTool,
   ChatHeldRelay,
   ChatSessionMode,
+  ChatSessionExportFormat,
   ChatSessionExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
@@ -233,6 +235,15 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  bobAvailability: 'bob:availability',
+  bobStart: 'bob:start',
+  bobRead: 'bob:read',
+  bobQuota: 'bob:quota',
+  bobScreenshot: 'bob:screenshot',
+  bobWatch: 'bob:watch',
+  bobUnwatch: 'bob:unwatch',
+  /** main -> renderer push of a watched run's progress. */
+  bobRunChanged: 'bob:run-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -325,9 +336,14 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatRevealExport: 'chat:reveal-export',
+  chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatTemporaryLeave: 'chat:temporary-leave',
+  chatTemporaryUndo: 'chat:temporary-undo',
+  chatTemporaryCommit: 'chat:temporary-commit',
   chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
@@ -866,6 +882,8 @@ export interface CreateSessionRequest {
    * web sync is on and the send can be a web turn, and starts a local chat otherwise.
    */
   web?: NewWebChatRequest;
+  /** A Chat session that is deleted once the user leaves it; main never starts a web chat for one. */
+  temporary?: boolean;
 }
 
 /**
@@ -926,6 +944,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
@@ -1144,13 +1163,23 @@ export interface DesktopApi {
      * with; null when they cancel. Local only, whichever host the session lives on.
      */
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
-    /** Save a conversation as Markdown or JSON, by the extension picked in the save dialog. Rejects on a write failure. */
-    exportSession(sessionId: string): Promise<ChatSessionExportResult>;
+    /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
+    exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
+    /** Show a file `exportSession` just saved in the OS file manager. Rejects for any other path. */
+    revealExport(path: string): Promise<void>;
+    /** The conversation as Markdown, the same text the Markdown export saves. */
+    sessionMarkdown(sessionId: string): Promise<string>;
     /** Export this account's local conversations, their files, and project memories into a selected folder. */
     exportLocalData(): Promise<ChatSessionExportResult>;
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /** The user left a temporary chat: it is hidden and waits to be deleted. False when it is not a temporary chat. */
+    leaveTemporarySession(sessionId: string): Promise<boolean>;
+    /** Undo a leave; true when the chat was still there to keep. */
+    undoTemporaryLeave(sessionId: string): Promise<boolean>;
+    /** The Undo window closed: delete the chat. A no-op once it was undone. */
+    commitTemporaryDeletion(sessionId: string): Promise<void>;
     /**
      * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
      * `attachmentIds`: the refused send's files, copied into the new conversation.

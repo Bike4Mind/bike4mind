@@ -8,6 +8,9 @@ const NOT_FOUND_RETRY_MS = 5 * 60_000;
 const MAX_BUFFER = 16 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 2_000;
 
+export const HYPERFRAMES_NOT_INSTALLED =
+  'The HyperFrames CLI is not installed (install it with `npm install -g hyperframes`).';
+
 export interface HyperframesCommand {
   command: string;
   args: string[];
@@ -52,9 +55,14 @@ export async function findHyperframes(): Promise<{ command: string; args: string
   return result ? { command: result.command, args: [...result.args] } : null;
 }
 
-export function resetHyperframesLookupForTests(): void {
+/** Drops the cached lookup, found or missing, so the next findHyperframes looks again. */
+export function forgetHyperframes(): void {
   found = undefined;
   notFoundUntil = 0;
+}
+
+export function resetHyperframesLookupForTests(): void {
+  forgetHyperframes();
   lookup = undefined;
 }
 
@@ -73,7 +81,7 @@ export async function runHyperframes(
 ): Promise<{ stdout: string; stderr: string }> {
   opts.signal.throwIfAborted();
   const cli = await findHyperframes();
-  if (!cli) throw new Error('The HyperFrames CLI is not installed (install it with `npm install -g hyperframes`).');
+  if (!cli) throw new Error(HYPERFRAMES_NOT_INSTALLED);
   const path = await resolveUserPath();
   return new Promise((resolve, reject) => {
     execFile(

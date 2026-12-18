@@ -195,4 +195,49 @@ describe('UnsubscribePage', () => {
       await waitFor(() => expect(screen.queryByTestId('unsubscribe-marketing')).toBeNull());
     });
   });
+
+  describe('category labels', () => {
+    const allCategories = {
+      ...PREFERENCES,
+      categories: [
+        EmailCategory.MARKETING,
+        EmailCategory.PRODUCT_UPDATE,
+        EmailCategory.NEWSLETTER,
+        EmailCategory.ANNOUNCEMENT,
+        EmailCategory.TRANSACTIONAL,
+      ],
+    };
+
+    it('names each category with the shared label and description, and never offers account emails', async () => {
+      api.get.mockResolvedValue({ data: allCategories });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      expect(await screen.findByText('Product updates')).toBeTruthy();
+      expect(screen.getByText('New features and changes to the product')).toBeTruthy();
+      expect(screen.getByText('The newsletter: product news, tips and highlights')).toBeTruthy();
+      expect(screen.queryByText('Weekly digest and curated content')).toBeNull();
+      expect(screen.queryByTestId('unsubscribe-transactional')).toBeNull();
+      expect(
+        screen.getByText(/Account emails \(sign-in codes, receipts and account notices\) are always sent\./)
+      ).toBeTruthy();
+    });
+
+    it("lists the email's own category first and marks it", async () => {
+      api.get.mockResolvedValue({ data: { ...allCategories, category: EmailCategory.NEWSLETTER } });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      await screen.findByTestId('unsubscribe-this-email-chip');
+      const buttons = screen.getAllByTestId(/^unsubscribe-(marketing|product_update|newsletter|announcement)$/);
+      expect(buttons[0].getAttribute('data-testid')).toBe('unsubscribe-newsletter');
+      expect(screen.getAllByTestId('unsubscribe-this-email-chip')).toHaveLength(1);
+    });
+
+    it('marks nothing when the campaign behind the link is gone', async () => {
+      api.get.mockResolvedValue({ data: allCategories });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      await screen.findByText('Product updates');
+      expect(screen.queryByTestId('unsubscribe-this-email-chip')).toBeNull();
+    });
+  });
 });
