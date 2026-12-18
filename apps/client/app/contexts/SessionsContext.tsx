@@ -718,7 +718,8 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
     // Only disable if we actually switched sessions (not on initial load or new session creation)
     // Skip if the session ID hasn't changed
     // Skip if previousSessionId is null - this is a NEW session, not a switch
-    if (previousSessionId === currentSessionId || previousSessionId === null) {
+    // Skip an optimistic id too: a new chat swaps it for the saved id after the first send
+    if (previousSessionId === currentSessionId || previousSessionId === null || isOptimisticId(previousSessionId)) {
       // Update the ref for next time but don't disable tools
       previousSessionIdRef.current = currentSessionId;
       return;

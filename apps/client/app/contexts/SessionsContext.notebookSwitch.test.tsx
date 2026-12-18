@@ -116,6 +116,18 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     expect(toastMessages(toastListener)).toEqual([DEEP_RESEARCH_TOAST]);
   });
 
+  it('keeps deep_research when a new chat swaps its optimistic id for the saved one', () => {
+    mockTools = ['deep_research', 'web_search'];
+    const { result } = setup();
+
+    act(() => result.current.setCurrentSessionId('optimistic-session-1234'));
+    act(() => result.current.setCurrentSessionId('notebook-a'));
+    act(() => vi.advanceTimersByTime(5000));
+
+    expect(mockSetLLM).not.toHaveBeenCalled();
+    expect(toastListener).not.toHaveBeenCalled();
+  });
+
   it('leaves the tools alone and shows no toast when deep_research is not enabled', () => {
     mockTools = ['web_search'];
     const { result } = setup();
