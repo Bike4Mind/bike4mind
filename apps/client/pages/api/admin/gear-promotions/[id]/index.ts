@@ -1,5 +1,6 @@
 import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { adminApi } from '@server/middlewares/adminApi';
 import {
   UpdateGearPromotionSchema,
@@ -12,6 +13,7 @@ import { auditPromotionChange, parseBody, promotionAuditTarget } from '@server/s
  * PATCH  /api/admin/gear-promotions/:id
  *   Edits a bonus. A draft takes any field; a running (active or paused) one only a later Ends, a
  *   first-N no lower than its claims, and its texts (409 gear_promotion_field_locked otherwise).
+ *   Raising a running bonus's max spend also needs email:send.
  * DELETE /api/admin/gear-promotions/:id
  *   Removes a draft. A bonus that ran is ended instead, so its claims keep their record.
  */
@@ -23,7 +25,7 @@ const handler = adminApi({
   .patch(async (req, res) => {
     const { id } = req.query as { id: string };
     const patch = parseBody(UpdateGearPromotionSchema, req.body);
-    const change = await updateGearPromotion(id, patch);
+    const change = await updateGearPromotion(id, patch, campaignSenderOf(req));
     if (change.after !== change.before) {
       await auditPromotionChange(req, 'settings.gear_promotion.updated', 'updated', change);
     }
