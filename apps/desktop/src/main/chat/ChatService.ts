@@ -4532,7 +4532,8 @@ export class ChatService {
           session_id: sourceId,
           message: prompt,
           model: session.model,
-          ...(organizationId ? { organization_id: organizationId } : {}),
+          // Always sent: an omitted organization_id makes /api/v1/turns bill the caller's home org.
+          organization_id: organizationId,
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),

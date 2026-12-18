@@ -49,6 +49,7 @@ import {
   useScheduleEmailJob,
   usePreviewRecipients,
   useSendEmailJob,
+  useTestSendEmailJob,
   useCancelPendingEmails,
   useInternalStaffAudienceCount,
 } from '@client/app/hooks/data/emailMarketing';
@@ -171,6 +172,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const createMutation = useCreateEmailJob();
   const updateMutation = useUpdateEmailJob();
   const sendMutation = useSendEmailJob();
+  const testSendMutation = useTestSendEmailJob();
   const cancelMutation = useCancelEmailJob();
   const cancelPendingMutation = useCancelPendingEmails();
   const scheduleMutation = useScheduleEmailJob();
@@ -182,6 +184,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [testSentTo, setTestSentTo] = useState<string[] | null>(null);
   const [recipientPreviewData, setRecipientPreviewData] = useState<{
     totalCount: number;
     eligibleCount: number;
@@ -385,14 +388,12 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     setScheduleError(null);
   };
 
-  const handleSend = async (confirmRecipientCount?: number) => {
-    clearActionErrors();
-    let targetJobId = jobId;
+  // Auto-saves the form (create new or update existing) and returns the job id to send, or null on error.
+  const saveForSend = async (): Promise<string | null> => {
     const testEmailAddresses = parseTestEmails();
     const recipientFilter = buildRecipientFilter();
-
-    // Auto-save before sending (create new or update existing)
     try {
+      let targetJobId = jobId ?? null;
       if (isEditing && jobId) {
         await updateMutation.mutateAsync({
           id: jobId,
@@ -415,11 +416,31 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         targetJobId = newJob.id;
       }
       setHasUnsavedChanges(false);
+      return targetJobId;
     } catch (error) {
       setActionError(getErrorMessage(error));
-      return;
+      return null;
     }
+  };
 
+  const handleSendMeTest = async () => {
+    clearActionErrors();
+    setTestSentTo(null);
+    const targetJobId = await saveForSend();
+    if (!targetJobId) return;
+    try {
+      const result = await testSendMutation.mutateAsync({ id: targetJobId });
+      setTestSentTo(result.testRecipients);
+    } catch (error) {
+      setActionError(getErrorMessage(error));
+    }
+  };
+
+  const handleSend = async (confirmRecipientCount?: number) => {
+    clearActionErrors();
+    const testEmailAddresses = parseTestEmails();
+    const recipientFilter = buildRecipientFilter();
+    const targetJobId = await saveForSend();
     if (!targetJobId) return;
 
     try {
@@ -504,6 +525,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     (!formData.isTestMode || parseTestEmails().length > 0);
 
   const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount);
+  // The audience-free test needs only a name and a template.
+  const canSendMeTest = Boolean(formData.name && formData.templateId);
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
     : recipientPreviewData?.eligibleCount === 0
@@ -1078,6 +1101,20 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       </Button>
                     )}
 
+                    {!isSending && (
+                      <Button
+                        variant="outlined"
+                        color="neutral"
+                        startDecorator={<SendIcon />}
+                        onClick={handleSendMeTest}
+                        loading={testSendMutation.isPending}
+                        disabled={!canSendMeTest || isSaving || sendMutation.isPending}
+                        data-testid="email-job-send-me-test-btn"
+                      >
+                        Send me a test
+                      </Button>
+                    )}
+
                     {canSchedule && !isSending && (
                       <Button
                         variant="soft"
@@ -1126,6 +1163,12 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     <Typography level="body-xs" sx={{ color: 'neutral.500' }} data-testid="email-job-send-hint">
                       {sendBlockedHint}
                     </Typography>
+                  )}
+
+                  {testSentTo && !actionError && (
+                    <Alert color="success" variant="soft" data-testid="email-job-test-sent-notice">
+                      Test sent to {testSentTo.join(', ')}. It arrives with [TEST] in the subject.
+                    </Alert>
                   )}
 
                   {actionError && (
