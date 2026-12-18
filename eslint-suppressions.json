@@ -3434,11 +3434,6 @@
   "apps/workers/src/organizations/retentionCleanup.ts": {
     "b4m/require-update-validators": { "count": 7 }
   },
-  "apps/workers/src/queueHandlers/emailJobOrchestrator.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/workers/src/queueHandlers/notebookCuration.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3

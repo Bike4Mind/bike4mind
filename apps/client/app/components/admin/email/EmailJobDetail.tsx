@@ -33,6 +33,7 @@ import PeopleIcon from '@mui/icons-material/People';
 import PersonIcon from '@mui/icons-material/Person';
 import GroupIcon from '@mui/icons-material/Group';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import BadgeIcon from '@mui/icons-material/Badge';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import StopIcon from '@mui/icons-material/Stop';
@@ -49,14 +50,21 @@ import {
   usePreviewRecipients,
   useSendEmailJob,
   useCancelPendingEmails,
+  useInternalStaffAudienceCount,
 } from '@client/app/hooks/data/emailMarketing';
-import { EmailJobStatus, EmailJobOverallStatus, IEmailTemplateDocument } from '@bike4mind/common';
+import {
+  EmailJobStatus,
+  EmailJobOverallStatus,
+  type EmailRecipientFilter,
+  IEmailTemplateDocument,
+} from '@bike4mind/common';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
 import { parseTestEmailAddresses } from './parseTestEmailAddresses';
+import { ActionDialog } from '../shared/ActionDialog';
 import { AdminDialog } from '../shared/AdminDialog';
 import { DataTable, type DataColumn } from '../shared/DataTable';
 import { EmptyState } from '../shared/EmptyState';
@@ -74,13 +82,14 @@ interface EmailAttempt {
   isTestSend?: boolean;
 }
 
-type RecipientType = 'all_users' | 'all_subscribers' | 'both' | 'specific_emails';
+type RecipientType = 'internal_staff' | 'all_users' | 'all_subscribers' | 'both' | 'specific_emails';
 
 interface JobFormData {
   name: string;
   templateId: string;
   subject: string;
-  recipientType: RecipientType;
+  /** Null until the admin picks one: no audience is preselected. */
+  recipientType: RecipientType | null;
   specificEmails: string;
   isTestMode: boolean;
   testEmailAddresses: string;
@@ -90,13 +99,18 @@ const initialFormData: JobFormData = {
   name: '',
   templateId: '',
   subject: '',
-  recipientType: 'all_users',
+  recipientType: null,
   specificEmails: '',
   isTestMode: false,
   testEmailAddresses: '',
 };
 
 const RECIPIENT_TYPE_INFO: Record<RecipientType, { label: string; description: string; icon: ReactNode }> = {
+  internal_staff: {
+    label: 'Internal staff',
+    description: 'Everyone with an email on a staff domain',
+    icon: <BadgeIcon />,
+  },
   all_users: {
     label: 'All Users',
     description: 'All registered users with email addresses',
@@ -132,6 +146,18 @@ const recipientColumns: DataColumn<RecipientPreview>[] = [
 ];
 const getRecipientId = (r: RecipientPreview) => r.email;
 
+/** Maps a stored filter back to the picker; null when it holds no audience the picker offers. */
+const recipientTypeOf = (filter: EmailRecipientFilter | undefined): RecipientType | null => {
+  if (filter?.segment === 'internal_staff') return 'internal_staff';
+  if (filter?.specificEmails?.length) return 'specific_emails';
+  if (filter?.allUsers && filter?.allSubscribers) return 'both';
+  if (filter?.allSubscribers || filter?.all) return 'all_subscribers';
+  if (filter?.allUsers) return 'all_users';
+  return null;
+};
+
+type ConfirmAction = { kind: 'send' | 'schedule'; recipientCount: number };
+
 interface EmailJobDetailProps {
   jobId?: string; // undefined for create mode
   onBack: () => void;
@@ -162,7 +188,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     excludedCount: number;
     recipients: RecipientPreview[];
     hasMore: boolean;
+    internalOnly: boolean;
   } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [selectedPreviewRecipient, setSelectedPreviewRecipient] = useState<RecipientPreview | null>(null);
 
@@ -202,19 +230,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   // Load job data when editing
   useEffect(() => {
     if (job) {
-      let recipientType: RecipientType = 'all_users';
-      let specificEmails = '';
-
-      if (job.recipientFilter?.specificEmails?.length) {
-        recipientType = 'specific_emails';
-        specificEmails = job.recipientFilter.specificEmails.join('\n');
-      } else if (job.recipientFilter?.allUsers && job.recipientFilter?.allSubscribers) {
-        recipientType = 'both';
-      } else if (job.recipientFilter?.allSubscribers || job.recipientFilter?.all) {
-        recipientType = 'all_subscribers';
-      } else if (job.recipientFilter?.allUsers) {
-        recipientType = 'all_users';
-      }
+      const recipientType = recipientTypeOf(job.recipientFilter);
+      const specificEmails = job.recipientFilter?.specificEmails?.join('\n') ?? '';
 
       setFormData({
         name: job.name,
@@ -241,7 +258,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   // Auto-fetch recipients when template and recipient type are set
   useEffect(() => {
-    if (!formData.templateId) return;
+    // No audience yet: nothing to preview, and the picker offers no way back to "none" once one is picked.
+    if (!formData.templateId || !formData.recipientType) return;
 
     if (formData.recipientType === 'specific_emails') {
       // For specific_emails, use debounced value to prevent excessive API calls
@@ -258,8 +276,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       // For other recipient types, fetch immediately
       handlePreviewRecipients();
     }
+    // templates: the preview needs the template's category, which arrives once the list has loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formData.templateId, formData.recipientType, debouncedSpecificEmails]);
+  }, [formData.templateId, formData.recipientType, debouncedSpecificEmails, templates?.data]);
 
   const selectedTemplate = templates?.data?.find((t: IEmailTemplateDocument) => t.id === formData.templateId);
 
@@ -293,12 +312,10 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       .filter(e => e.length > 0 && e.includes('@'));
   };
 
-  const buildRecipientFilter = (): {
-    allUsers?: boolean;
-    allSubscribers?: boolean;
-    specificEmails?: string[];
-  } => {
+  const buildRecipientFilter = (): EmailRecipientFilter | undefined => {
     switch (formData.recipientType) {
+      case 'internal_staff':
+        return { segment: 'internal_staff' };
       case 'all_users':
         return { allUsers: true };
       case 'all_subscribers':
@@ -308,7 +325,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       case 'specific_emails':
         return { specificEmails: parseEmailList(formData.specificEmails) };
       default:
-        return {};
+        return undefined;
     }
   };
 
@@ -326,9 +343,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+          recipientFilter: audienceLocked ? undefined : recipientFilter,
+          isTestMode: audienceLocked ? undefined : formData.isTestMode,
+          testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
       } else {
         await createMutation.mutateAsync({
@@ -350,14 +367,15 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   const handlePreviewRecipients = async () => {
     const recipientFilter = buildRecipientFilter();
+    const category = selectedTemplate?.category;
+    if (!recipientFilter || !category) return;
 
     try {
-      const result = await previewRecipientsMutation.mutateAsync({
-        recipientFilter,
-        category: selectedTemplate?.category,
-      });
+      const result = await previewRecipientsMutation.mutateAsync({ recipientFilter, category });
       setRecipientPreviewData(result);
     } catch (error) {
+      // Drop the last audience's numbers so Send never offers a count this audience did not produce.
+      setRecipientPreviewData(null);
       console.error('Failed to preview recipients:', error);
     }
   };
@@ -367,7 +385,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     setScheduleError(null);
   };
 
-  const handleSend = async () => {
+  const handleSend = async (confirmRecipientCount?: number) => {
     clearActionErrors();
     let targetJobId = jobId;
     const testEmailAddresses = parseTestEmails();
@@ -381,9 +399,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+          recipientFilter: audienceLocked ? undefined : recipientFilter,
+          isTestMode: audienceLocked ? undefined : formData.isTestMode,
+          testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
       } else {
         const newJob = await createMutation.mutateAsync({
@@ -411,6 +429,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         testRecipients: formData.isTestMode ? testEmailAddresses : undefined,
         testSubjectIndicator: formData.isTestMode, // Only add [TEST] prefix when in test mode
         recipientFilter,
+        confirmRecipientCount,
       });
     } catch (error) {
       setActionError(getErrorMessage(error));
@@ -445,13 +464,14 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     return recipients.filter(r => r.email.toLowerCase().includes(term) || r.name?.toLowerCase().includes(term));
   }, [recipientPreviewData?.recipients, viewUsersSearch]);
 
-  const handleSchedule = async () => {
+  const handleSchedule = async (confirmRecipientCount?: number) => {
     if (!jobId || !scheduleDate) return;
     clearActionErrors();
     try {
       await scheduleMutation.mutateAsync({
         id: jobId,
         scheduledAt: new Date(scheduleDate),
+        confirmRecipientCount,
       });
       setShowSchedule(false);
     } catch (error) {
@@ -469,12 +489,50 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const canSchedule = isEditing && job?.status === EmailJobStatus.DRAFT;
   // Reusable campaigns can be edited anytime except when actively sending
   const canEdit = !job || !isSending;
+  // The server refuses audience and test-mode edits from schedule until the orchestrator reads the job
+  // (jobs/[id]/index.ts).
+  const audienceLocked =
+    job?.status === EmailJobStatus.SCHEDULED ||
+    job?.status === EmailJobStatus.QUEUED ||
+    job?.status === EmailJobStatus.PROCESSING;
+  const canEditAudience = canEdit && !audienceLocked;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const canSave =
     formData.name &&
     formData.templateId &&
     (formData.recipientType !== 'specific_emails' || parseEmailList(formData.specificEmails).length > 0) &&
     (!formData.isTestMode || parseTestEmails().length > 0);
+
+  const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount);
+  const sendBlockedHint = !formData.recipientType
+    ? 'Pick an audience to send.'
+    : recipientPreviewData?.eligibleCount === 0
+      ? 'This audience has no eligible recipients.'
+      : null;
+
+  // A send outside the staff domains is confirmed by typing its recipient count; test sends go only to
+  // the typed test addresses. The server enforces the same rule (campaignSendSafeguards).
+  const requestConfirmed = (kind: ConfirmAction['kind'], run: () => Promise<void>) => {
+    // Both buttons wait for the preview, so the count to type is always the resolved one.
+    if (!recipientPreviewData) return;
+    // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
+    const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
+    const needsTypedCount = !testMode && !recipientPreviewData.internalOnly;
+    if (needsTypedCount) {
+      setConfirmAction({ kind, recipientCount: recipientPreviewData.eligibleCount });
+      return;
+    }
+    void run();
+  };
+
+  const recipientSelectPlaceholder = formData.recipientType ? 'Loading recipients...' : 'Pick an audience first';
+
+  const internalStaffCount = useInternalStaffAudienceCount(selectedTemplate?.category);
+  const recipientTypeLabel = (value: RecipientType, label: string) => {
+    if (value !== 'internal_staff') return label;
+    if (internalStaffCount.isError) return `${label} (unavailable)`;
+    return internalStaffCount.data ? `${label} (${internalStaffCount.data.eligibleCount})` : label;
+  };
 
   // Get preview subject with variable replacement
   const previewSubject = formData.subject || selectedTemplateData?.subject || '';
@@ -707,9 +765,18 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               </AccordionSummary>
               <AccordionDetails>
                 <Stack spacing={3} sx={{ pt: 1 }}>
+                  {audienceLocked && (
+                    <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
+                      Recipients and test mode are locked while the campaign is scheduled or queued. Cancel the schedule
+                      to change them.
+                    </Typography>
+                  )}
+
                   <RadioGroup
-                    value={formData.recipientType}
+                    value={formData.recipientType ?? ''}
+                    data-testid="email-job-audience-picker"
                     onChange={e => {
+                      if (!canEditAudience) return;
                       setFormData({ ...formData, recipientType: e.target.value as RecipientType });
                       setHasUnsavedChanges(true);
                     }}
@@ -717,27 +784,30 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => (
                       <Sheet
                         key={value}
+                        data-testid={`email-job-audience-${value}`}
                         variant={formData.recipientType === value ? 'soft' : 'outlined'}
                         sx={{
                           p: 2,
                           borderRadius: 'md',
                           mb: 1,
-                          cursor: canEdit ? 'pointer' : 'default',
-                          opacity: canEdit ? 1 : 0.7,
-                          '&:hover': canEdit ? { bgcolor: 'background.level1' } : {},
+                          cursor: canEditAudience ? 'pointer' : 'default',
+                          opacity: canEditAudience ? 1 : 0.7,
+                          '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
                         }}
                         onClick={() => {
-                          if (canEdit) {
+                          if (canEditAudience) {
                             setFormData({ ...formData, recipientType: value as RecipientType });
                             setHasUnsavedChanges(true);
                           }
                         }}
                       >
                         <Stack direction="row" spacing={2} alignItems="flex-start">
-                          <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEdit} />
+                          <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEditAudience} />
                           <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
                           <Box>
-                            <Typography level="title-sm">{label}</Typography>
+                            <Typography level="title-sm">
+                              {recipientTypeLabel(value as RecipientType, label)}
+                            </Typography>
                             <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
                               {description}
                             </Typography>
@@ -759,7 +829,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                         placeholder="john@example.com&#10;jane@example.com&#10;..."
                         minRows={4}
                         maxRows={8}
-                        disabled={!canEdit}
+                        disabled={!canEditAudience}
                       />
                       <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
                         {parseEmailList(formData.specificEmails).length} valid email(s) - separate with commas or
@@ -881,7 +951,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       setFormData({ ...formData, isTestMode: e.target.checked });
                       setHasUnsavedChanges(true);
                     }}
-                    disabled={!canEdit}
+                    disabled={!canEditAudience}
                   />
                   <Typography level="body-sm" sx={{ color: 'neutral.600' }}>
                     When enabled, emails are composed for the actual recipients (to preview personalization) but
@@ -901,7 +971,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                           placeholder="test@example.com&#10;qa@example.com&#10;..."
                           minRows={3}
                           maxRows={6}
-                          disabled={!canEdit}
+                          disabled={!canEditAudience}
                         />
                         <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
                           {parseTestEmails().length} valid test email(s)
@@ -998,9 +1068,10 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                         variant="solid"
                         color="success"
                         startDecorator={<SendIcon />}
-                        onClick={handleSend}
+                        onClick={() => requestConfirmed('send', () => handleSend())}
                         loading={sendMutation.isPending || createMutation.isPending || updateMutation.isPending}
-                        disabled={!canSave || !recipientPreviewData?.eligibleCount}
+                        disabled={!canSend || previewRecipientsMutation.isPending}
+                        data-testid="email-job-send-btn"
                       >
                         {formData.isTestMode ? 'Send Test' : 'Send Campaign'}
                         {(hasUnsavedChanges || !isEditing) && ' (Save & Send)'}
@@ -1051,6 +1122,12 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     )}
                   </Stack>
 
+                  {!isSending && sendBlockedHint && (
+                    <Typography level="body-xs" sx={{ color: 'neutral.500' }} data-testid="email-job-send-hint">
+                      {sendBlockedHint}
+                    </Typography>
+                  )}
+
                   {actionError && (
                     <Alert color="danger" variant="soft" data-testid="email-job-action-error">
                       {actionError}
@@ -1099,9 +1176,14 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                             variant="solid"
                             color="primary"
                             startDecorator={<ScheduleIcon />}
-                            onClick={handleSchedule}
+                            onClick={() => requestConfirmed('schedule', () => handleSchedule())}
                             loading={scheduleMutation.isPending}
-                            disabled={!scheduleDate || new Date(scheduleDate) <= new Date()}
+                            disabled={
+                              !scheduleDate ||
+                              new Date(scheduleDate) <= new Date() ||
+                              !recipientPreviewData ||
+                              previewRecipientsMutation.isPending
+                            }
                           >
                             Schedule
                           </Button>
@@ -1161,7 +1243,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               placeholder={
                 recipientPreviewData
                   ? `Select recipient (${recipientPreviewData.eligibleCount} total)...`
-                  : 'Loading recipients...'
+                  : recipientSelectPlaceholder
               }
               disabled={!recipientPreviewData || recipientPreviewData.recipients.length === 0}
               value={selectedPreviewRecipient?.email || ''}
@@ -1290,6 +1372,42 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         </>
       )}
 
+      <ActionDialog
+        open={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.kind === 'schedule' ? 'Schedule campaign' : 'Send campaign'}
+        description={
+          confirmAction &&
+          `This ${confirmAction.kind === 'schedule' ? 'schedules an email to' : 'emails'} ${confirmAction.recipientCount} recipients, including people outside the team.`
+        }
+        reasonPresets={[]}
+        reasonRequired={false}
+        confirmLabel={
+          confirmAction?.kind === 'schedule'
+            ? `Schedule for ${confirmAction.recipientCount} recipients`
+            : `Send to ${confirmAction?.recipientCount ?? 0} recipients`
+        }
+        tone="danger"
+        typedConfirm={
+          confirmAction
+            ? {
+                expected: String(confirmAction.recipientCount),
+                noun: 'recipient count',
+                lead: 'Sent email cannot be recalled.',
+              }
+            : undefined
+        }
+        pending={sendMutation.isPending || scheduleMutation.isPending}
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          const { kind, recipientCount } = confirmAction;
+          // Both handlers report their own failures in place, so the dialog closes either way.
+          await (kind === 'schedule' ? handleSchedule(recipientCount) : handleSend(recipientCount));
+          setConfirmAction(null);
+        }}
+        data-testid="email-job-send-confirm-dialog"
+      />
+
       {/* Email Preview Modal */}
       <EmailPreviewModal
         open={emailPreviewModalOpen}
@@ -1349,7 +1467,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
             placeholder={
               recipientPreviewData
                 ? `Select recipient (${recipientPreviewData.eligibleCount} total)...`
-                : 'Loading recipients...'
+                : recipientSelectPlaceholder
             }
             disabled={!recipientPreviewData || recipientPreviewData.recipients.length === 0}
             value={selectedPreviewRecipient?.email || ''}
