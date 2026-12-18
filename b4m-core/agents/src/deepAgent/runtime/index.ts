@@ -14,9 +14,12 @@ export { noopRunAct } from './runAct';
 export {
   resolveToolbeltProfile,
   registerToolbelts,
+  registerToolbeltAdditions,
+  listToolbeltProfiles,
   TOOLBELT_PROFILES,
   DEFAULT_TOOLBELT_ROLE,
   type ToolbeltProfile,
+  type ToolbeltAddition,
 } from './toolbelts';
 export {
   createAgentExtensionRegistry,

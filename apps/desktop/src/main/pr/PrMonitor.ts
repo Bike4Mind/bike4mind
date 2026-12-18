@@ -283,6 +283,11 @@ export class PrMonitor {
     return this.state(sessionId, binding);
   }
 
+  /** The stored binding as it stands, without reading GitHub or scheduling a poll. */
+  async bindingOf(sessionId: string): Promise<PrBinding | null> {
+    return (await this.deps.store.get(sessionId)) ?? null;
+  }
+
   /** A window closed. */
   unwatch(viewer: number): void {
     const previous = this.onScreen.get(viewer);
@@ -353,22 +358,28 @@ export class PrMonitor {
    * The agent, at the user's word: bindManual's guards, plus `owner/repo#N` and a bare `#N`
    * resolved in the repo of the PR bound now.
    */
-  async bindForAgent(sessionId: string, target: string): Promise<PrBindOutcome> {
-    return this.bindExplicit(sessionId, 'agent', current => {
-      const ref = parsePullRequestTarget(target, current);
-      if (ref) return ref;
-      const digits = /^#?(\d+)$/.exec(target.trim())?.[1];
-      if (!current && digits && isPrNumber(Number(digits))) {
-        return 'No pull request is bound yet, so a bare number names no repository. Give the full URL or owner/repo#N.';
-      }
-      return 'That is not a GitHub pull request URL, owner/repo#N, or #N.';
-    });
+  async bindForAgent(sessionId: string, target: string, role?: PrRole): Promise<PrBindOutcome> {
+    return this.bindExplicit(
+      sessionId,
+      'agent',
+      current => {
+        const ref = parsePullRequestTarget(target, current);
+        if (ref) return ref;
+        const digits = /^#?(\d+)$/.exec(target.trim())?.[1];
+        if (!current && digits && isPrNumber(Number(digits))) {
+          return 'No pull request is bound yet, so a bare number names no repository. Give the full URL or owner/repo#N.';
+        }
+        return 'That is not a GitHub pull request URL, owner/repo#N, or #N.';
+      },
+      role
+    );
   }
 
   private async bindExplicit(
     sessionId: string,
     source: 'manual' | 'agent',
-    resolve: (current: PrBinding | null) => PrRef | string
+    resolve: (current: PrBinding | null) => PrRef | string,
+    role?: PrRole
   ): Promise<PrBindOutcome> {
     if (!(await this.deps.chat.isCode(sessionId))) {
       return { ok: false, error: 'Pull requests can only be added to a Code conversation.' };
@@ -376,10 +387,15 @@ export class PrMonitor {
     const current = await this.deps.store.get(sessionId);
     const ref = resolve(current);
     if (typeof ref === 'string') return { ok: false, error: ref };
-    if (current?.autoMerge && !samePullRequest(current, ref)) {
-      return { ok: false, error: `Turn off auto-merge on #${current.number} before binding another PR.` };
+    if (current?.autoMerge) {
+      if (!samePullRequest(current, ref)) {
+        return { ok: false, error: `Turn off auto-merge on #${current.number} before binding another PR.` };
+      }
+      if (role && current.role !== role) {
+        return { ok: false, error: `Turn off auto-merge on #${current.number} before changing its role.` };
+      }
     }
-    await this.bind(sessionId, ref, source);
+    await this.bind(sessionId, ref, source, role);
     return { ok: true, pr: ref };
   }
 
@@ -389,12 +405,14 @@ export class PrMonitor {
    * armed - it must not silently abandon an auto-merge the user switched on - nor one the user
    * or agent chose, until that one is merged or closed.
    */
-  protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource): Promise<void> {
-    // Any other bind, kept or not, says this session works on `ref` as its author, not as a reviewer.
-    if (source !== 'review') this.deps.reviews?.observeBinding(sessionId, ref);
+  protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource, role?: PrRole): Promise<void> {
     const current = await this.deps.store.get(sessionId);
     const explicit = isExplicitBinding(source);
-    if (current && samePullRequest(current, ref)) {
+    const same = current && samePullRequest(current, ref);
+    if (source !== 'review' && (role ?? (same ? current.role : undefined)) !== 'reviewer') {
+      this.deps.reviews?.observeBinding(sessionId, ref);
+    }
+    if (current && same && (!role || current.role === role)) {
       if (!explicit) return;
       const undismiss = current.dismissed === true;
       if (undismiss || !isExplicitBinding(current.source)) {
@@ -423,7 +441,7 @@ export class PrMonitor {
       this.deps.logger.debug(`PR: kept #${current.number} on ${sessionId}; it has automation armed or was chosen`);
       return;
     }
-    const binding: PrBinding = { ...ref, source, boundAt: new Date(this.now()).toISOString() };
+    const binding: PrBinding = { ...ref, source, boundAt: new Date(this.now()).toISOString(), ...(role && { role }) };
     await this.deps.store.set(sessionId, binding);
     this.disarm(sessionId);
     this.live.delete(sessionId);
@@ -1026,8 +1044,10 @@ export class PrMonitor {
         wantsReviews(binding)
       );
       this.gh = 'ok';
-      // Re-bound to another PR while gh ran: this answer is about a PR the conversation left.
-      if (!samePullRequest(await this.deps.store.get(sessionId), binding)) return;
+      const current = await this.deps.store.get(sessionId);
+      if (this.live.get(sessionId) !== live || !samePullRequest(current, binding) || current?.role !== binding.role) {
+        return;
+      }
       live.snapshot = snapshot;
       live.failures = 0;
       delete live.error;

@@ -7,6 +7,7 @@ import {
   KnowledgeType,
 } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { FabFile, fabFileChunkRepository, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
@@ -237,7 +238,9 @@ async function createSeed(req: TutorialRequest, seed: SeedFile, tag: string, id:
           users: User,
           organizations: organizationRepository,
           dataLakes: dataLakeRepository,
+          dataLakeAccessGrants: dataLakeAccessGrantRepository,
         },
+        dropRefusedPrefixArmJoins: true,
         logger: req.logger,
         storage: {
           upload: async (filepath, content, option) => {

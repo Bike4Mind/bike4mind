@@ -101,6 +101,37 @@ export const FILE_READ_TOOL_NAMES = [
   'edit_image',
 ] as const satisfies readonly B4MLLMTools[];
 
+/**
+ * Tools a chat turn made with an MCP key (hosted or stdio) is never offered, even with tools enabled: they reach the
+ * open web, publish, or delegate to agents. server/chatCompletion/turns/chatTurnRoute.ts denies them; user MCP
+ * servers and connectors are withheld there too, through disableUserIntegrations.
+ */
+export const HOSTED_MCP_DENIED_TOOL_NAMES = [
+  'web_search',
+  'web_fetch',
+  'deep_research',
+  'blog_publish',
+  'blog_edit',
+  'blog_draft',
+  'delegate_to_agent',
+] as const satisfies readonly B4MLLMTools[];
+
+/**
+ * Chat tools that render media and spend generation credits. server/chatCompletion/turns/chatTurnRoute.ts denies
+ * them on a turn made with an MCP key that lacks ai:generate, so a chat-only key cannot generate through send_message.
+ */
+export const MEDIA_GENERATION_TOOL_NAMES = [
+  'image_generation',
+  'edit_image',
+  'music_generation',
+  'audio_generation',
+  'video_generation',
+  'production_storyboard',
+  'production_generate_shot',
+  'production_add_audio',
+  'production_assemble',
+] as const satisfies readonly B4MLLMTools[];
+
 /** Every data-lake tool - offered, trimmed and paired together (see resolveEnabledTools in services). */
 export const DATA_LAKE_TOOL_NAMES = [
   ...DATA_LAKE_READ_TOOL_NAMES,
@@ -169,6 +200,17 @@ export const RechartsChartTypeSchema = z.enum([
 export type RechartsChartType = z.infer<typeof RechartsChartTypeSchema>;
 
 export const RechartsChartTypeList = RechartsChartTypeSchema.enum;
+
+/** A Research Mode configuration's generation settings, also stored on each result it produced. */
+export const ResearchModeParametersSchema = z.object({
+  temperature: z.number().optional(),
+  maxTokens: z.number().optional(),
+  topP: z.number().optional(),
+  presencePenalty: z.number().optional(),
+  frequencyPenalty: z.number().optional(),
+});
+
+export type ResearchModeParameters = z.infer<typeof ResearchModeParametersSchema>;
 
 /**
  * Schema for LLM model fallback information

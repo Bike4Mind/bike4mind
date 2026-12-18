@@ -66,8 +66,8 @@ import {
   TierChip,
   VisibilityChip,
   formatCount,
-  isEscapeFromOpenListbox,
 } from './parts';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import { SELF_APPROVED_LABEL } from './ScanResult';
 
 const REPORT_REASONS: Array<{ value: SkillListingReportReason; label: string }> = [

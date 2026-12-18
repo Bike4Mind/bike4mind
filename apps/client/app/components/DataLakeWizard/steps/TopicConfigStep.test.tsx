@@ -6,6 +6,9 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import TopicConfigStep, { DRAFT_SCHEDULE_NOTICE } from './TopicConfigStep';
 
+const nav = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => nav.navigate }));
+
 const prefixClash = vi.hoisted(() => ({ current: undefined as { name: string; fileTagPrefix: string } | undefined }));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useDuplicatePrefixLake: () => prefixClash.current,
@@ -32,6 +35,7 @@ const renderStep = (onRetry = vi.fn(), onDone = vi.fn()) =>
 describe('TopicConfigStep', () => {
   beforeEach(() => {
     prefixClash.current = undefined;
+    nav.navigate.mockClear();
     const store = useDataLakeWizardStore.getState();
     store.openWizard();
     store.setCreateSource('topic');
@@ -59,6 +63,33 @@ describe('TopicConfigStep', () => {
 
     act(() => useDataLakeWizardStore.getState().setTopic({ cadence: 'off' }));
     expect(screen.queryByTestId('topic-draft-schedule-notice')).toBeNull();
+  });
+
+  it('lists the sub-daily schedules and disables the ones under 6 hours for web search', () => {
+    renderStep();
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    expect(screen.getByTestId('topic-cadence-option-hourly').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_4_hours').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_6_hours').getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_8_hours').textContent).toBe('Every 8 hours');
+  });
+
+  it('enables the sub-6-hour schedules when the topic source is a feed', () => {
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+    renderStep();
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    expect(screen.getByTestId('topic-cadence-option-hourly').getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_4_hours').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('lets the floor note receive hover and keeps the schedule when a disabled label is clicked', () => {
+    renderStep();
+    const before = screen.getByTestId('topic-cadence-select').textContent;
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    const label = screen.getByTestId('topic-cadence-option-hourly').querySelector('span') as HTMLElement;
+    expect(getComputedStyle(label).pointerEvents).toBe('auto');
+    fireEvent.click(label);
+    expect(screen.getByTestId('topic-cadence-select').textContent).toBe(before);
   });
 
   it('keeps the tag prefix under More options', () => {
@@ -120,5 +151,39 @@ describe('TopicConfigStep', () => {
 
     act(() => useDataLakeWizardStore.getState().updateTopicProgress({ lakeStatus: 'draft' }));
     expect(screen.getByTestId('topic-draft-schedule-notice')).toBeInTheDocument();
+  });
+
+  it('Done closes the manager and opens the new lake on What is new', () => {
+    const onDone = vi.fn(() => useDataLakeWizardStore.getState().resetWizard());
+    act(() => {
+      useDataLakeWizardStore.getState().openManager();
+      useDataLakeWizardStore.getState().updateTopicProgress({ status: 'complete', lakeId: 'lake-1' });
+    });
+    renderStep(vi.fn(), onDone);
+
+    fireEvent.click(screen.getByTestId('topic-create-done-btn'));
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(useDataLakeWizardStore.getState().isManagerOpen).toBe(false);
+    expect(nav.navigate).toHaveBeenCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-1' },
+      search: { tab: 'new' },
+    });
+  });
+
+  it('Done without a lake id only resets the wizard', () => {
+    const onDone = vi.fn();
+    act(() => {
+      useDataLakeWizardStore.getState().openManager();
+      useDataLakeWizardStore.getState().updateTopicProgress({ status: 'complete' });
+    });
+    renderStep(vi.fn(), onDone);
+
+    fireEvent.click(screen.getByTestId('topic-create-done-btn'));
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(useDataLakeWizardStore.getState().isManagerOpen).toBe(true);
+    expect(nav.navigate).not.toHaveBeenCalled();
   });
 });

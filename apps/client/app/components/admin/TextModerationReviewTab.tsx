@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Button, ListDivider, MenuItem, Stack, Typography } from '@mui/joy';
+import {
+  Button,
+  FormControl,
+  FormLabel,
+  Input,
+  LinearProgress,
+  ListDivider,
+  MenuItem,
+  Stack,
+  Typography,
+} from '@mui/joy';
+import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   MODERATION_SEVERE_CATEGORIES,
@@ -11,13 +22,17 @@ import {
 import {
   ActionDialog,
   ADMIN_REASON_PRESETS,
+  AdminDialog,
+  AdminDialogFooter,
   AdminPageHeader,
   AdminPermissionAction,
   DataTable,
   EmptyState,
+  ErrorState,
   StatusChip,
   formatUtc,
   relativeTime,
+  useMissingAdminPermission,
   type DataColumn,
 } from './shared';
 import { RowActionsMenu } from './shared/RowActionsMenu';
@@ -27,9 +42,12 @@ import { useAdminUserUpdate } from './Users/Profile/actions/useAdminUserUpdate';
 import { adminActionCountsQueryKey } from '@client/app/hooks/data/adminActionCounts';
 import {
   TEXT_MODERATION_REVIEW_QUERY_KEY,
+  useFlaggedMessage,
   useTextModerationReview,
   type TextModerationReviewRow,
 } from '@client/app/hooks/data/textModerationReview';
+import { FLAGGED_MESSAGE_GONE } from '@client/shared/flaggedMessage';
+import { isValidSupportCase, SUPPORT_CASE_MAX_LENGTH } from '@client/shared/supportCase';
 
 /** How many of a user's retained hits the list shows, newest first. */
 const HITS_SHOWN = 3;
@@ -86,7 +104,12 @@ const isSevere = (hit: Pick<IModerationHit, 'categories'>) =>
 
 const displayName = (row: TextModerationReviewRow) => row.name || row.email || row.id;
 
-const HitList: React.FC<{ hits: IModerationHit[]; now: number }> = ({ hits, now }) => {
+/** `onView` is set only for a reviewer who may read the message (`support:read`). */
+const HitList: React.FC<{ hits: IModerationHit[]; now: number; onView?: (questId: string) => void }> = ({
+  hits,
+  now,
+  onView,
+}) => {
   if (hits.length === 0) return <Typography sx={{ color: 'admin.inkMuted' }}>-</Typography>;
   return (
     <Stack spacing={0.5}>
@@ -103,6 +126,20 @@ const HitList: React.FC<{ hits: IModerationHit[]; now: number }> = ({ hits, now 
             </Typography>
             {' - '}
             {MODERATION_SOURCE_LABELS[hit.source] ?? hit.source}
+            {onView && hit.questId && (
+              <>
+                {' - '}
+                <Button
+                  variant="plain"
+                  size="sm"
+                  sx={{ minHeight: 0, px: 0.5, py: 0 }}
+                  onClick={() => onView(hit.questId as string)}
+                  data-testid={`text-moderation-view-message-btn-${hit.questId}`}
+                >
+                  View flagged message
+                </Button>
+              </>
+            )}
           </Typography>
         );
       })}
@@ -128,7 +165,7 @@ const ReviewRowActions: React.FC<{ row: TextModerationReviewRow; onDecide: (deci
           ariaLabel={`Actions for ${displayName(row)}`}
           disabled={missing}
         >
-          {(status !== 'active' || row.hasUnreviewedSevereHit) && item('active')}
+          {(status !== 'active' || row.hasUnreviewedSevereHit || row.hasUnreviewedWelfareHit) && item('active')}
           {status !== 'suspended' && item('throttled')}
           {status !== 'suspended' && <ListDivider />}
           {status !== 'suspended' && item('suspended')}
@@ -170,14 +207,109 @@ const DecisionDialog: React.FC<{
 };
 
 /**
+ * Reads the one quest a hit names. The read is audited against a support case, so the case is
+ * asked for first and nothing is fetched until it is named.
+ */
+const FlaggedMessageDialog: React.FC<{ row: TextModerationReviewRow; questId: string; onClose: () => void }> = ({
+  row,
+  questId,
+  onClose,
+}) => {
+  const [caseInput, setCaseInput] = useState('');
+  const [supportCase, setSupportCase] = useState<string | null>(null);
+  const message = useFlaggedMessage(row.id, questId, supportCase);
+  const canOpen = isValidSupportCase(caseInput);
+  const gone = isAxiosError(message.error) && message.error.response?.status === 404;
+  const quest = message.data?.message;
+  const reply = quest?.reply ?? quest?.replies?.filter(Boolean).join('\n\n');
+
+  return (
+    <AdminDialog
+      onClose={onClose}
+      title={`Flagged message from ${displayName(row)}`}
+      width={640}
+      anchorTop
+      data-testid="text-moderation-message-dialog"
+    >
+      {supportCase === null ? (
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            if (canOpen) setSupportCase(caseInput.trim());
+          }}
+        >
+          <Stack spacing={1}>
+            <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
+              Reading the message is recorded against a support case.
+            </Typography>
+            <FormControl required>
+              <FormLabel>Support case</FormLabel>
+              <Input
+                autoFocus
+                value={caseInput}
+                onChange={event => setCaseInput(event.target.value)}
+                slotProps={{
+                  input: { maxLength: SUPPORT_CASE_MAX_LENGTH, 'data-testid': 'text-moderation-message-case-input' },
+                }}
+              />
+            </FormControl>
+          </Stack>
+          <AdminDialogFooter>
+            <Button variant="plain" color="neutral" onClick={onClose} data-testid="text-moderation-message-cancel-btn">
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!canOpen} data-testid="text-moderation-message-open-btn">
+              Open message
+            </Button>
+          </AdminDialogFooter>
+        </form>
+      ) : message.isPending ? (
+        <LinearProgress size="sm" data-testid="text-moderation-message-loading" />
+      ) : gone ? (
+        <Typography sx={{ color: 'admin.inkMuted' }} data-testid="text-moderation-message-gone">
+          {FLAGGED_MESSAGE_GONE}
+        </Typography>
+      ) : message.error || !quest ? (
+        <ErrorState message="Couldn't load the message." onRetry={() => void message.refetch()} />
+      ) : (
+        <Stack spacing={2} data-testid="text-moderation-message">
+          <Stack spacing={0.5}>
+            <Typography level="title-sm">Prompt</Typography>
+            <Typography level="body-sm" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {quest.prompt}
+            </Typography>
+          </Stack>
+          <Stack spacing={0.5}>
+            <Typography level="title-sm">Reply</Typography>
+            {reply ? (
+              <Typography level="body-sm" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {reply}
+              </Typography>
+            ) : (
+              <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
+                No reply was recorded.
+              </Typography>
+            )}
+          </Stack>
+        </Stack>
+      )}
+    </AdminDialog>
+  );
+};
+
+/**
  * Users whose text prompts were flagged and who need a human decision: throttled or pending
- * suspension, or with a severe-category hit no admin has acted on since. Decisions go through
+ * suspension, or with a severe-category or self-harm (welfare) hit no admin has acted on since. Decisions go through
  * PUT /api/users/[id]/update so they are audited like any other status change.
  */
 export const TextModerationReviewTab: React.FC = () => {
   const review = useTextModerationReview();
   const [now] = useState(() => Date.now());
   const [pending, setPending] = useState<{ row: TextModerationReviewRow; decision: Decision } | null>(null);
+  const [viewing, setViewing] = useState<{ row: TextModerationReviewRow; questId: string } | null>(null);
+  // Reading the message is a content read, gated on support:read itself; the page's own read
+  // permission also admits users:moderate, which sees the hits but not what was said.
+  const canReadMessages = useMissingAdminPermission('support:read') === null;
   const rows = review.data ?? [];
 
   const columns: DataColumn<TextModerationReviewRow>[] = [
@@ -216,6 +348,7 @@ export const TextModerationReviewTab: React.FC = () => {
           <Stack spacing={0.5} alignItems="flex-start">
             <StatusChip tone={tone} label={label} />
             {row.hasUnreviewedSevereHit && <StatusChip tone="bad" label="Severe category" />}
+            {row.hasUnreviewedWelfareHit && <StatusChip tone="warn" label="Welfare" />}
           </Stack>
         );
       },
@@ -225,7 +358,13 @@ export const TextModerationReviewTab: React.FC = () => {
       id: 'hits',
       label: 'Recent hits',
       wrap: true,
-      render: row => <HitList hits={row.moderation.hits ?? []} now={now} />,
+      render: row => (
+        <HitList
+          hits={row.moderation.hits ?? []}
+          now={now}
+          onView={canReadMessages ? questId => setViewing({ row, questId }) : undefined}
+        />
+      ),
       sortValue: row => (row.moderation.lastHitAt ? new Date(row.moderation.lastHitAt).getTime() : 0),
     },
     {
@@ -295,6 +434,14 @@ export const TextModerationReviewTab: React.FC = () => {
           row={pending.row}
           decision={pending.decision}
           onClose={() => setPending(null)}
+        />
+      )}
+      {viewing && (
+        <FlaggedMessageDialog
+          key={`${viewing.row.id}-${viewing.questId}`}
+          row={viewing.row}
+          questId={viewing.questId}
+          onClose={() => setViewing(null)}
         />
       )}
     </Stack>

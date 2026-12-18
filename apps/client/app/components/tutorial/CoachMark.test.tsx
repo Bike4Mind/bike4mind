@@ -11,6 +11,7 @@ import {
   LATEST_ANSWER_SELECTOR,
   dockCard,
   dockPhoneCard,
+  holdCard,
   phoneCardTop,
   placeCard,
   type Rect,
@@ -122,6 +123,46 @@ describe('placeCard', () => {
       const { left, top } = placed;
       expect(left >= 16 && top >= 16 && left + 340 <= 1424 && top + 221 <= 724).toBe(true);
     });
+  });
+});
+
+describe('holdCard', () => {
+  const held = rect(24, 700, 364, 870);
+
+  it('keeps the previous spot when it is clear of the target and obstacles', () => {
+    const target = rect(900, 100, 1000, 140);
+    expect(holdCard({ held, target, obstacles: [rect(900, 600, 1200, 700)], card, viewport })).toEqual({
+      left: 24,
+      top: 700,
+    });
+  });
+
+  it('keeps it with no target, as a step docked in a corner', () => {
+    expect(holdCard({ held, target: null, obstacles: [], card, viewport })).toEqual({ left: 24, top: 700 });
+  });
+
+  it('keeps the bottom edge when a taller card would cover an obstacle below its top', () => {
+    const tall = { width: 340, height: 200 };
+    expect(holdCard({ held, target: null, obstacles: [rect(0, 880, 500, 936)], card: tall, viewport })).toEqual({
+      left: 24,
+      top: 670,
+    });
+  });
+
+  it('gives way when the spot would cover the target', () => {
+    expect(holdCard({ held, target: rect(100, 760, 200, 800), obstacles: [], card, viewport })).toBeNull();
+  });
+
+  it('gives way when the spot would cover something the step avoids', () => {
+    expect(holdCard({ held, target: null, obstacles: [rect(0, 800, 500, 936)], card, viewport })).toBeNull();
+  });
+
+  it('gives way when the spot is off screen for the card as it is now', () => {
+    expect(holdCard({ held: rect(24, 800, 364, 936), target: null, obstacles: [], card, viewport })).toBeNull();
+  });
+
+  it('has nothing to keep before any card has been shown', () => {
+    expect(holdCard({ held: null, target: null, obstacles: [], card, viewport })).toBeNull();
   });
 });
 
@@ -313,6 +354,97 @@ describe('CoachMark', () => {
     );
     const cardEl = screen.getByTestId('tutorial-coach-card');
     await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', bottom: `${765 - 652 + 12}px` }));
+  });
+
+  describe('keepPosition', () => {
+    const setup = () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 765 });
+      boxes.set('anchor', rect(1200, 80, 1300, 120));
+      // Where the first step's card sits once shown: the bottom-left corner.
+      boxes.set('tutorial-coach-card', rect(24, 590, 364, 740));
+      stubRects();
+    };
+    const first = () => (
+      <>
+        <button data-testid="anchor">Open</button>
+        <CoachMark stepKey="first" body="One." placement="left" onLeave={() => undefined} />
+      </>
+    );
+    const second = (keepPosition: boolean) => (
+      <>
+        <button data-testid="anchor">Open</button>
+        <CoachMark
+          stepKey="second"
+          body="Two."
+          anchor="anchor"
+          placement="below"
+          keepPosition={keepPosition}
+          onLeave={() => undefined}
+        />
+      </>
+    );
+
+    it('stays where the previous step left the card, not beside the new anchor', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
+    });
+
+    it('holds the spot carried in from the previous step, not its own latest one', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: '590px' }));
+      // The card now measures elsewhere, as it does after following an anchor: the next render of this step
+      // holds the spot carried in from the previous step, not wherever the card last sat.
+      boxes.set('tutorial-coach-card', rect(700, 300, 1040, 450));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
+    });
+
+    it('moves beside the new anchor without it', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${120 + 6 + 12}px` }));
+    });
+
+    it('gives way when the previous spot would cover the new anchor', async () => {
+      setup();
+      boxes.set('anchor', rect(100, 600, 200, 640));
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).not.toHaveStyle({ top: '590px', left: '24px' }));
+    });
+
+    it('docks to the phone edge instead of holding a spot from before the window narrowed', async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      boxes.set('anchor', rect(16, 600, 374, 640));
+      // Saved on the wide screen; it still fits and clears the anchor once narrowed, so only the phone check stops the hold.
+      boxes.set('tutorial-coach-card', rect(24, 300, 364, 450));
+      stubRects();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '16px' }));
+      expect(cardEl).not.toHaveStyle({ top: '300px' });
+    });
   });
 
   it('keeps clear of an avoided element beside its anchor, as a status line over the composer', async () => {

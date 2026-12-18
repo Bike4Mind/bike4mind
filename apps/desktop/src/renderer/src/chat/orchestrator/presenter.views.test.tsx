@@ -227,6 +227,7 @@ describe('presenter', () => {
     background: { running: 1, label: `${SECRET} command` },
     oneClickDecision: true,
     redacted: true,
+    debug: { effort: 'high', approvalMode: 'ask', workingFolder: `/${SECRET}/folder`, messageCount: 1 },
   };
 
   const FULL_PARENT: { [K in keyof Required<ParentView>]: ParentView[K] } = {
@@ -363,6 +364,7 @@ describe('presenter', () => {
     updatedAt: 'keep',
     // Derived from activity and the last reply, both dropped; only a setup step's fixed label could remain.
     now: 'drop',
+    verifying: 'drop',
     decision: 'replace',
     plan: 'drop',
     pr: 'drop',

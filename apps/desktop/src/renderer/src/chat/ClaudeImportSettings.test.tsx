@@ -32,7 +32,7 @@ const ready: ClaudeImportState = {
   },
   chat: { watchFolder: null, running: false, lastImport: null },
   web: {
-    settings: { enabled: false },
+    settings: { choice: 'off', enabled: false },
     running: false,
     lastSyncAt: null,
     lastSyncMs: null,
@@ -131,8 +131,9 @@ describe('opened from a sidebar sync hint', () => {
         expect(host.querySelector(`[data-testid="claude-import-${id}-explainer"]`)?.textContent).toContain('read-only');
       }
       // Messages sent in a synced web chat go to the web session, so that one is two-way.
-      expect(host.querySelector('[data-testid="claude-import-web-explainer"]')?.textContent).toContain(
-        'sync both ways'
+      expect(host.querySelector('[data-testid="claude-import-web-explainer"]')?.textContent?.trim()).toBe(
+        'On by default when you sign in. Mirrors your Bike4Mind web chats here. Messages you send here are added to ' +
+          'the same Bike4Mind web chat and sync both ways.'
       );
       expect(scrolled).toEqual(['claude-import-web-section']);
     } finally {

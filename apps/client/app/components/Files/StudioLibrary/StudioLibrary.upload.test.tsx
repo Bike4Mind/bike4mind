@@ -60,7 +60,10 @@ vi.mock('@client/app/hooks/data/fileStars', () => ({
   useToggleFileStar: () => ({ mutate: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/data/sessions', () => ({ useUpdateSession: () => ({ mutate: vi.fn() }) }));
-vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({
+  MODEL_CATALOG_QUERY_KEY: ['llm', 'models'] as const,
+  useModelInfo: () => ({ data: [] }),
+}));
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => vi.fn() }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'u1' } }) }));
 vi.mock('@client/app/contexts/LLMContext', () => ({

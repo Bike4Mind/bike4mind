@@ -4,6 +4,7 @@ import {
   ApiErrorSchema,
   BadGatewayError,
   BadRequestError,
+  HTTPError,
   StorageLimitError,
   TooManyRequestsError,
   ServiceUnavailableError,
@@ -362,5 +363,17 @@ describe('admin search error logging', () => {
     expect(JSON.stringify([...req.logger.warn.mock.calls, ...req.logger.error.mock.calls])).toContain(
       '/api/admin/search'
     );
+  });
+});
+
+describe('errorHandler - a 2xx carried as an error', () => {
+  it('answers with the bare additionalInfo and logs nothing', () => {
+    const { req, res, status, json } = makeReqRes();
+    const body = { status: 'needs_confirmation', confirmation_id: 'c1' };
+    errorHandler(new HTTPError(202, 'confirm', body), req, res);
+    expect(status).toHaveBeenCalledWith(202);
+    expect(json).toHaveBeenCalledWith(body);
+    expect(req.logger.warn).not.toHaveBeenCalled();
+    expect(req.logger.error).not.toHaveBeenCalled();
   });
 });

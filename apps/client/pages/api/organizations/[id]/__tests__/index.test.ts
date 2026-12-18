@@ -117,6 +117,11 @@ vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({
   SubscriptionOwnerType: { Organization: 'organization' },
 }));
 
+const stripeCustomersUpdate = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
+  stripe: { customers: { update: stripeCustomersUpdate } },
+}));
+
 const recordOrganizationRead = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@server/utils/orgReadAudit', () => ({ recordOrganizationRead }));
 
@@ -427,5 +432,62 @@ describe('PUT /api/organizations/[id] - settings audit', () => {
     await mockRefs.putHandler!(req, res);
 
     expect(credits.recordAdminAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('PUT /api/organizations/[id] - billing contact mirrored to Stripe', () => {
+  const warn = vi.fn();
+  const putBillingContact = async (billingContact: string) => {
+    const { req, res } = mocks({ id: 'owner1', isAdmin: false }, 'PUT');
+    Object.assign(req, { body: { billingContact }, logger: { warn } });
+    await mockRefs.putHandler!(req, res);
+    return res;
+  };
+  const stored = (fields: Record<string, unknown>) => ({ id: 'org1', userId: 'owner1', name: 'Acme', ...fields });
+
+  beforeEach(() => {
+    stripeCustomersUpdate.mockReset();
+    warn.mockReset();
+    credits.findById.mockReset();
+    credits.findById.mockResolvedValueOnce(
+      stored({ billingContact: 'old@acme.com', stripeCustomerId: 'cus_1' }) as never
+    );
+  });
+
+  it('sets the Stripe customer email to the new billing contact', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('finance@acme.com');
+
+    expect(stripeCustomersUpdate).toHaveBeenCalledWith('cus_1', { email: 'finance@acme.com' });
+  });
+
+  it('leaves Stripe alone when the contact did not change', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'old@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('old@acme.com');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('leaves Stripe alone when the organization has no Stripe customer yet', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com' }) as never);
+    await putBillingContact('finance@acme.com');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Stripe email when the contact is cleared', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: '', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('still saves the contact and logs a warning when Stripe refuses the update', async () => {
+    stripeCustomersUpdate.mockRejectedValueOnce(new Error('stripe down'));
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    const res = await putBillingContact('finance@acme.com');
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('org1'), { error: 'stripe down' });
   });
 });

@@ -63,35 +63,6 @@ describe('B4mApiClient', () => {
     client = new B4mApiClient('http://localhost:3000', undefined, 'b4m_live_key');
   });
 
-  it('lists notebooks with search + pagination and normalizes the envelope', async () => {
-    mockGet.mockResolvedValue({ data: [{ id: 'n1' }], hasMore: true });
-
-    const result = await client.listNotebooks({ search: 'foo', limit: 10 });
-
-    expect(mockGet).toHaveBeenCalledWith('/api/sessions', {
-      params: { search: 'foo', pagination: { page: 1, limit: 10 } },
-    });
-    expect(result).toEqual({ data: [{ id: 'n1' }], hasMore: true });
-  });
-
-  it('threads an explicit page through session pagination so hasMore is reachable', async () => {
-    mockGet.mockResolvedValue({ data: [{ id: 'n3' }], hasMore: false });
-
-    await client.listNotebooks({ limit: 10, page: 2 });
-
-    expect(mockGet).toHaveBeenCalledWith('/api/sessions', {
-      params: { pagination: { page: 2, limit: 10 } },
-    });
-  });
-
-  it('normalizes a bare-array session response to { data, hasMore:false }', async () => {
-    mockGet.mockResolvedValue([{ id: 'n1' }, { id: 'n2' }]);
-
-    const result = await client.listNotebooks({ limit: 25 });
-
-    expect(result).toEqual({ data: [{ id: 'n1' }, { id: 'n2' }], hasMore: false });
-  });
-
   it('gets a notebook by id (url-encoded)', async () => {
     mockFetch.mockResolvedValue(jsonResponse({ id: 'n 1' }));
     await expect(client.getNotebook('n 1')).resolves.toEqual({ id: 'n 1' });
@@ -115,24 +86,18 @@ describe('B4mApiClient', () => {
     const prompt = { id: 'p 1', name: 'Summarize', promptText: 'Hi' };
     mockGet.mockResolvedValue({ prompt });
     await expect(client.getBriefcasePrompt('p 1')).resolves.toEqual(prompt);
-    expect(mockGet).toHaveBeenCalledWith('/api/briefcase/prompts/p%201');
-  });
-
-  it('bounds the startup solver catalog fetch well below the default request timeout', async () => {
-    mockGet.mockResolvedValue({});
-    await client.getSolverCatalog();
-    expect(mockGet).toHaveBeenCalledWith('/api/premium-optihashi/quantum/solve', { timeout: 5000 });
+    expect(mockGet).toHaveBeenCalledWith('http://localhost:3000/api/briefcase/prompts/p%201');
   });
 
   it('reads the scopes of its own active key by stored prefix, and none when it cannot be found', async () => {
     mockGet.mockResolvedValue([
       { keyPrefix: 'b4m_live_aaaaaaaa', status: 'active', scopes: ['notebooks:read'] },
-      { keyPrefix: 'b4m_live_bbbbbbbb', status: 'revoked', scopes: ['optihashi:read'] },
-      { keyPrefix: 'b4m_live_cccccccc', status: 'active', scopes: ['optihashi:read', 'optihashi:compute'] },
+      { keyPrefix: 'b4m_live_bbbbbbbb', status: 'revoked', scopes: ['example:read'] },
+      { keyPrefix: 'b4m_live_cccccccc', status: 'active', scopes: ['example:read', 'example:write'] },
     ]);
     const own = (key: string) => new B4mApiClient('http://localhost:3000', undefined, key).getOwnKeyScopes();
 
-    await expect(own('b4m_live_cccccccc0123')).resolves.toEqual(['optihashi:read', 'optihashi:compute']);
+    await expect(own('b4m_live_cccccccc0123')).resolves.toEqual(['example:read', 'example:write']);
     await expect(own('b4m_live_bbbbbbbb0123')).resolves.toEqual([]);
     await expect(own('b4m_live_zzzzzzzz0123')).resolves.toEqual([]);
     expect(mockGet).toHaveBeenCalledWith('/api/user-api-keys', { timeout: 5000 });
@@ -141,16 +106,16 @@ describe('B4mApiClient', () => {
   it('prefers the longest matching stored prefix over a shorter legacy one', async () => {
     mockGet.mockResolvedValue([
       { keyPrefix: 'b4m_live_abc', status: 'active', scopes: ['notebooks:read'] },
-      { keyPrefix: 'b4m_live_abcdef01', status: 'active', scopes: ['optihashi:read', 'optihashi:compute'] },
+      { keyPrefix: 'b4m_live_abcdef01', status: 'active', scopes: ['example:read', 'example:write'] },
     ]);
     const own = new B4mApiClient('http://localhost:3000', undefined, 'b4m_live_abcdef012345');
 
-    await expect(own.getOwnKeyScopes()).resolves.toEqual(['optihashi:read', 'optihashi:compute']);
+    await expect(own.getOwnKeyScopes()).resolves.toEqual(['example:read', 'example:write']);
   });
 
   it('refuses to guess between two active keys with equally long matching prefixes', async () => {
     mockGet.mockResolvedValue([
-      { keyPrefix: 'b4m_live_abc', status: 'active', scopes: ['optihashi:read', 'optihashi:compute'] },
+      { keyPrefix: 'b4m_live_abc', status: 'active', scopes: ['example:read', 'example:write'] },
       { keyPrefix: 'b4m_live_abc', status: 'active', scopes: ['notebooks:read'] },
     ]);
     const own = new B4mApiClient('http://localhost:3000', undefined, 'b4m_live_abc999999999');
@@ -204,7 +169,7 @@ describe('B4mApiClient', () => {
     ['a non-string prefix', [{ status: 'active', keyPrefix: 42, scopes: [] }]],
     [
       'a scope string instead of a list',
-      [{ status: 'active', keyPrefix: 'b4m_live_', scopes: 'optihashi:read optihashi:compute' }],
+      [{ status: 'active', keyPrefix: 'b4m_live_', scopes: 'example:read example:write' }],
     ],
     ['a non-string scope', [{ status: 'active', keyPrefix: 'b4m_live_', scopes: [42] }]],
   ])('rejects malformed key metadata: %s', async (_label, response) => {
@@ -214,17 +179,10 @@ describe('B4mApiClient', () => {
 
   it('ignores missing and empty prefixes even on active scoped keys', async () => {
     mockGet.mockResolvedValue([
-      { status: 'active', scopes: ['optihashi:read', 'optihashi:compute'] },
-      { status: 'active', keyPrefix: '', scopes: ['optihashi:read', 'optihashi:compute'] },
+      { status: 'active', scopes: ['example:read', 'example:write'] },
+      { status: 'active', keyPrefix: '', scopes: ['example:read', 'example:write'] },
     ]);
     await expect(client.getOwnKeyScopes()).resolves.toEqual([]);
-  });
-
-  it('forwards solver race arguments to the solver route', async () => {
-    const body = { problem: {}, solverIds: ['greedy'], timeoutMs: 100, includeTrace: true };
-    mockPost.mockResolvedValue({ winner: { solverId: 'greedy' } });
-    await expect(client.runSolverRace(body)).resolves.toEqual({ winner: { solverId: 'greedy' } });
-    expect(mockPost).toHaveBeenCalledWith('/api/premium-optihashi/quantum/solve', body);
   });
 
   it('creates a notebook with only the provided fields', async () => {
@@ -236,63 +194,6 @@ describe('B4mApiClient', () => {
       body: { name: 'My NB' },
       redirect: undefined,
     });
-  });
-
-  it('creates one image job with an idempotency key and returns it', async () => {
-    const job = {
-      id: 'j1',
-      object: 'image_generation',
-      state: 'pending',
-      model: 'gpt-image-1',
-      mode: 'generate',
-      prompt: 'a lighthouse',
-      group_id: 'g1',
-      source: 'api',
-      error: null,
-      output: null,
-      credits: { reserved: null, settled: null },
-      created_at: 'x',
-      updated_at: 'x',
-    };
-    mockFetch.mockResolvedValue(jsonResponse({ group_id: 'g1', data: [job] }, { status: 202 }));
-
-    const created = await client.createImageJob({ prompt: 'a lighthouse', model: 'gpt-image-1' }, 'key-1');
-
-    expect(created.id).toBe('j1');
-    expect(sent()).toMatchObject({
-      url: 'http://localhost:3000/api/v1/image-jobs',
-      method: 'POST',
-      body: { model: 'gpt-image-1', mode: 'generate', prompt: 'a lighthouse', count: 1 },
-    });
-    expect(new Headers(mockFetch.mock.calls[0][1]?.headers).get('idempotency-key')).toBe('key-1');
-  });
-
-  it('forwards size on an image job only when set', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ group_id: 'g1', data: [] }, { status: 202 }));
-
-    await client.createImageJob({ prompt: 'p', model: 'gpt-image-1', size: '1024x1024' }, 'k').catch(() => undefined);
-
-    expect(sent().body).toEqual({
-      model: 'gpt-image-1',
-      mode: 'generate',
-      prompt: 'p',
-      count: 1,
-      size: '1024x1024',
-    });
-  });
-
-  it('reads an image job by id', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'x' }));
-
-    await expect(client.getImageJob('j1')).rejects.toThrow();
-    expect(sent()).toMatchObject({ url: 'http://localhost:3000/api/v1/image-jobs/j1', method: 'GET' });
-  });
-
-  it('cancels an image job by POSTing to its cancel path', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'x' }));
-
-    await expect(client.cancelImageJob('j1')).rejects.toThrow();
-    expect(sent()).toMatchObject({ url: 'http://localhost:3000/api/v1/image-jobs/j1/cancel', method: 'POST' });
   });
 
   it('forwards dataLakeId on create only when set', async () => {
@@ -323,16 +224,6 @@ describe('B4mApiClient', () => {
     });
   });
 
-  it('stops one turn via POST .../chat/stop-reply with its quest id and a short timeout', async () => {
-    mockPost.mockResolvedValue({ status: 'cancelled' });
-    await client.stopReply(NB_ID, 'q1');
-    expect(mockPost).toHaveBeenCalledWith(
-      `/api/sessions/${NB_ID}/chat/stop-reply`,
-      { questId: 'q1' },
-      { timeout: 10_000 }
-    );
-  });
-
   it('deletes a notebook via DELETE without following redirects', async () => {
     mockFetch.mockResolvedValue(jsonResponse({ newLastNotebookId: null }));
     await expect(client.deleteNotebook(NB_ID)).resolves.toEqual({ newLastNotebookId: null });
@@ -341,6 +232,23 @@ describe('B4mApiClient', () => {
       method: 'DELETE',
       redirect: 'manual',
     });
+  });
+
+  it('reports a notebook delete held for the owner approval instead of returning it as done', async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse(
+        {
+          status: 'needs_confirmation',
+          confirmation_id: 'c1',
+          confirm_url: 'https://app.example.com/confirm-agent-action/c1',
+          expires_at: '2026-12-15T00:00:00.000Z',
+        },
+        { status: 202 }
+      )
+    );
+    await expect(client.deleteNotebook(NB_ID)).rejects.toThrow(
+      "Deleting this notebook needs the owner's approval first: https://app.example.com/confirm-agent-action/c1"
+    );
   });
 
   // '' or '.' would reach DELETE /api/sessions (delete-all) after the trailing-slash redirect.
@@ -353,87 +261,6 @@ describe('B4mApiClient', () => {
       expect(mockFetch).not.toHaveBeenCalled();
     }
   );
-
-  it('lists data lakes with flat limit/cursor params and maps next_cursor', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ data: [{ id: 'l1', name: 'Lake', slug: 'lake' }], next_cursor: 'c2' }));
-    const result = await client.listDataLakes({ limit: 10, cursor: 'c1' });
-    expect(sent().url).toBe('http://localhost:3000/api/v1/data-lakes?limit=10&cursor=c1');
-    expect(result).toEqual({ data: [{ id: 'l1', name: 'Lake', slug: 'lake' }], nextCursor: 'c2' });
-  });
-
-  it('sends public_lakes when listing data lakes with it', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ data: [], next_cursor: null }));
-    await client.listDataLakes({ limit: 25, public_lakes: 'followed' });
-    expect(sent().url).toBe('http://localhost:3000/api/v1/data-lakes?limit=25&public_lakes=followed');
-  });
-
-  it('omits cursor when listing the first page of data lakes', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ data: [], next_cursor: null }));
-    const result = await client.listDataLakes({ limit: 25 });
-    expect(sent().url).toBe('http://localhost:3000/api/v1/data-lakes?limit=25');
-    expect(result).toEqual({ data: [], nextCursor: null });
-  });
-
-  it('sends a chat message with wait:false and maps notebookId to sessionId', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'q1', status: 'queued' }));
-    await client.sendChat({ notebookId: 'nb1', message: 'hi', model: 'gpt' });
-    expect(sent()).toMatchObject({ url: 'http://localhost:3000/api/chat', method: 'POST' });
-    expect(sent().body).toEqual({
-      sessionId: 'nb1',
-      message: 'hi',
-      model: 'gpt',
-      wait: false,
-    });
-  });
-
-  it('starts a new conversation when no notebookId is supplied', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'q1', status: 'queued', sessionId: 'fresh-nb' }));
-    await client.sendChat({ message: 'hi' });
-    expect(sent().body).toEqual({
-      newConversation: true,
-      message: 'hi',
-      wait: false,
-    });
-  });
-
-  it('forwards a supplied systemPrompt in the chat body', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'q1', status: 'queued' }));
-    await client.sendChat({ notebookId: 'nb1', message: 'hi', systemPrompt: 'Reply only in haiku.' });
-    expect(sent().body).toEqual({
-      sessionId: 'nb1',
-      message: 'hi',
-      systemPrompt: 'Reply only in haiku.',
-      wait: false,
-    });
-  });
-  it('omits systemPrompt entirely from the body when not supplied', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'q1', status: 'queued' }));
-    await client.sendChat({ notebookId: 'nb1', message: 'hi' });
-    expect(sent().body).toEqual({ sessionId: 'nb1', message: 'hi', wait: false });
-  });
-
-  it('polls the v1 quest route', async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ id: 'q 1', status: 'done', sessionId: 's1' }));
-    await expect(client.getQuest('q 1')).resolves.toMatchObject({ status: 'done' });
-    expect(sent()).toMatchObject({ url: 'http://localhost:3000/api/v1/quests/q%201', method: 'GET' });
-  });
-
-  it('searches the knowledge base via semantic-search and returns scores', async () => {
-    mockPost.mockResolvedValue({
-      sessionIds: ['s1'],
-      count: 1,
-      scores: [{ sessionId: 's1', maxSimilarity: 0.9, matchingMessages: 2 }],
-    });
-
-    const result = await client.searchKnowledgeBase({ query: 'q', limit: 5, minSimilarity: 0.4 });
-
-    expect(mockPost).toHaveBeenCalledWith('/api/sessions/semantic-search', {
-      query: 'q',
-      topK: 5,
-      minSimilarity: 0.4,
-    });
-    expect(result).toEqual([{ sessionId: 's1', maxSimilarity: 0.9, matchingMessages: 2 }]);
-  });
 
   it('lists files via /api/files/search', async () => {
     mockGet.mockResolvedValue({ data: [{ id: 'f1' }], hasMore: false });
@@ -456,7 +283,7 @@ describe('B4mApiClient', () => {
   it('gets a file by id', async () => {
     mockGet.mockResolvedValue({ id: 'f1' });
     await client.getFile('f1');
-    expect(mockGet).toHaveBeenCalledWith('/api/files/f1');
+    expect(mockGet).toHaveBeenCalledWith('http://localhost:3000/api/files/f1');
   });
 
   it('generates a sound effect with base64 encoding and parses the JSON body', async () => {
@@ -715,7 +542,7 @@ describe('B4mApiClient', () => {
   it('gets a project by id (url-encoded)', async () => {
     mockGet.mockResolvedValue({ id: 'p 1' });
     await client.getProject('p 1');
-    expect(mockGet).toHaveBeenCalledWith('/api/projects/p%201');
+    expect(mockGet).toHaveBeenCalledWith('http://localhost:3000/api/projects/p%201');
   });
 
   const v1Project = {
@@ -851,7 +678,7 @@ describe('B4mApiClient', () => {
 
     const result = await client.getArtifact('a 1');
 
-    expect(mockGet).toHaveBeenCalledWith('/api/artifacts/a%201', {
+    expect(mockGet).toHaveBeenCalledWith('http://localhost:3000/api/artifacts/a%201', {
       params: { includeContent: 'true' },
     });
     expect(result).toEqual({ artifact: { id: 'a 1' }, content: { content: 'hello' } });
@@ -946,6 +773,17 @@ describe('mapApiError', () => {
     expect(msg).not.toContain('recommended scope');
   });
 
+  it.each([
+    ['public_sharing_blocked', 'Your organization does not allow public links for this content.'],
+    ['external_sharing_blocked', 'Your organization only allows sharing with members and approved email domains.'],
+  ])(
+    'surfaces an organization sharing policy refusal (%s) on a publish 403, not the key-scope hint',
+    (errorCode, error) => {
+      const msg = mapApiError(axiosError(403, { data: { error, errorCode } }), 'http://x', 'artifacts:publish');
+      expect(msg).toBe(error);
+    }
+  );
+
   it('keeps the API-key scope fallback for a non-CSRF 403 that carries a server body', () => {
     expect(mapApiError(axiosError(403, { data: { error: 'Insufficient scope' } }), 'http://x', 'files:read')).toBe(
       "API key forbidden: check the key's scopes and account access (recommended scope: files:read)"
@@ -1036,51 +874,6 @@ describe('B4mApiClient publish', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens a draft and finalizes it through the authenticated client', async () => {
-    mockPost.mockResolvedValueOnce({ draftId: 'd1', uploadUrls: [] }).mockResolvedValueOnce({ publicId: 'p1' });
-    const request = {
-      tier: 'user' as const,
-      scopeId: 'u1',
-      slug: 'chart-abc',
-      title: 'Chart',
-      files: [{ path: 'index.html', size: 3, mimeType: 'text/html' }],
-    };
-
-    await client.requestPublishUpload(request);
-    await client.finalizePublish('d1');
-
-    expect(mockPost).toHaveBeenNthCalledWith(1, '/api/publish/artifact/upload-url', request);
-    expect(mockPost).toHaveBeenNthCalledWith(2, '/api/publish/artifact/finalize', { draftId: 'd1' });
-  });
-
-  it('looks up an existing publication by the caller of an artifact', async () => {
-    const page = { publicId: 'p1', tier: 'user', scopeId: 'u1', slug: 'chart-1', visibility: 'public' };
-    mockGet.mockResolvedValueOnce({ artifacts: [page] }).mockResolvedValueOnce({ artifacts: [] });
-
-    await expect(client.findPublishedArtifact('artifact_1')).resolves.toEqual(page);
-    await expect(client.findPublishedArtifact('artifact_2')).resolves.toBeNull();
-
-    expect(mockGet).toHaveBeenNthCalledWith(1, '/api/publish/artifacts', {
-      params: { sourceArtifactId: 'artifact_1', limit: 1 },
-    });
-  });
-
-  it('PUTs draft bytes with plain fetch so no auth header breaks a presigned signature', async () => {
-    globalFetch.mockResolvedValue(new Response(null, { status: 200 }));
-
-    await client.uploadPublishDraftFile(
-      { url: 'https://bucket.s3.amazonaws.com/drafts/d1/index.html?X-Amz=1' },
-      '<p/>',
-      'text/html'
-    );
-
-    expect(mockPut).not.toHaveBeenCalled();
-    expect(mockFetch).not.toHaveBeenCalled();
-    const [url, init] = globalFetch.mock.calls[0];
-    expect(String(url)).toBe('https://bucket.s3.amazonaws.com/drafts/d1/index.html?X-Amz=1');
-    expect(init).toEqual({ method: 'PUT', headers: { 'Content-Type': 'text/html' }, body: '<p/>' });
-  });
-
   it('presigns a single file through the batch endpoint and PUTs hosted bytes without credentials', async () => {
     mockPost.mockResolvedValue({ files: [{ fileId: 'f1', url: 'https://s3.example/put' }] });
     globalFetch.mockResolvedValue(new Response(null, { status: 200 }));
@@ -1122,38 +915,24 @@ describe('B4mApiClient publish', () => {
 
   it('deletes a file through the files route', async () => {
     await client.deleteFile('f1');
-    expect(mockDelete).toHaveBeenCalledWith('/api/files/f1');
+    expect(mockDelete).toHaveBeenCalledWith('http://localhost:3000/api/files/f1');
+  });
+
+  it.each(['', '.', '..', 'a%2Fb', 'a/b'])('refuses id %j on every id-bearing route without a request', async id => {
+    await expect(client.getFile(id)).rejects.toThrow('Invalid path parameter');
+    await expect(client.deleteFile(id)).rejects.toThrow('Invalid path parameter');
+    await expect(client.attachFileToProject('f1', id)).rejects.toThrow('Invalid path parameter');
+    await expect(client.getProject(id)).rejects.toThrow('Invalid path parameter');
+    await expect(client.getArtifact(id)).rejects.toThrow('Invalid path parameter');
+    await expect(client.getBriefcasePrompt(id)).rejects.toThrow('Invalid path parameter');
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
   it('attaches an uploaded file through the project write route', async () => {
     await client.attachFileToProject('f1', 'p1');
-    expect(mockPost).toHaveBeenCalledWith('/api/projects/p1/files', { fileIds: ['f1'] });
-  });
-
-  it('resolves a self-host relative proxy URL against the base URL and sends its token header', async () => {
-    globalFetch.mockResolvedValue(new Response(null, { status: 200 }));
-
-    await client.uploadPublishDraftFile(
-      { url: '/api/publish/artifact/draft-upload?draftId=d1&path=index.html', headers: { 'x-upload-token': 't' } },
-      '<p/>',
-      'text/html'
-    );
-
-    const [url, init] = globalFetch.mock.calls[0];
-    expect(String(url)).toBe('http://localhost:3000/api/publish/artifact/draft-upload?draftId=d1&path=index.html');
-    expect(init).toEqual({
-      method: 'PUT',
-      headers: { 'x-upload-token': 't', 'Content-Type': 'text/html' },
-      body: '<p/>',
-    });
-  });
-
-  it('fails loudly when the upload is rejected', async () => {
-    globalFetch.mockResolvedValue(new Response(null, { status: 403 }));
-
-    await expect(client.uploadPublishDraftFile({ url: 'https://s3/x' }, '<p/>', 'text/html')).rejects.toThrow(
-      'publish upload failed (403)'
-    );
+    expect(mockPost).toHaveBeenCalledWith('http://localhost:3000/api/projects/p1/files', { fileIds: ['f1'] });
   });
 });
 

@@ -40,6 +40,7 @@ export * from './flagDisputePending';
 export * from './setThrottleTier';
 export * from './requestModerationAppeal';
 export * from './usagePatternSignals';
+export * from './fastKeyFarming';
 export * from './signupClusterKeys';
 export * from './signupCohorts';
 export * from './signupBurstDetector';

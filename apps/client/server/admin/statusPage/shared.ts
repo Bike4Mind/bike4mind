@@ -17,7 +17,8 @@ import {
   type PublicTextField,
   type StatusIncidentDoc,
 } from '@bike4mind/common/status';
-import { StatusComponent } from '@bike4mind/database';
+import { StatusComponent, StatusProduct } from '@bike4mind/database';
+import { productIntervalKey } from '@bike4mind/server-utils/status/ecosystem';
 import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
 import {
   publishNow,
@@ -134,13 +135,43 @@ export async function resolveComponentSlugs(
   });
 }
 
-/** For audit entries and responses: the slug an admin recognises in place of the stored key. */
+/** A product key has no slug an edit could send, so replacing a draft's components keeps the product ones. */
+export async function replaceComponents(
+  before: readonly IncidentComponentInput[],
+  inputs: readonly { slug: string; impact: IncidentComponentInput['impact'] }[]
+): Promise<IncidentComponentInput[]> {
+  const prefix = productIntervalKey('');
+  return [
+    ...(await resolveComponentSlugs(inputs)),
+    ...before
+      .filter(c => c.componentKey.startsWith(prefix))
+      .map(({ componentKey, impact }) => ({ componentKey, impact })),
+  ];
+}
+
+/**
+ * For audit entries and responses: the slug an admin recognises in place of the stored key. A product
+ * auto-draft lists `product:<key>`, which reads as the product's name.
+ */
 export async function slugsForKeys(keys: readonly string[]): Promise<Map<string, string>> {
   if (keys.length === 0) return new Map();
-  const rows = await StatusComponent.find({ key: { $in: [...new Set(keys)] } })
-    .select('key publicSlug')
-    .lean<{ key: string; publicSlug: string }[]>();
-  return new Map(rows.map(row => [row.key, row.publicSlug]));
+  const unique = [...new Set(keys)];
+  const prefix = productIntervalKey('');
+  const productKeys = unique.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+  const [rows, products] = await Promise.all([
+    StatusComponent.find({ key: { $in: unique } })
+      .select('key publicSlug')
+      .lean<{ key: string; publicSlug: string }[]>(),
+    productKeys.length === 0
+      ? Promise.resolve([])
+      : StatusProduct.find({ key: { $in: productKeys } })
+          .select('key name')
+          .lean<{ key: string; name: string }[]>(),
+  ]);
+  return new Map([
+    ...rows.map(row => [row.key, row.publicSlug] as const),
+    ...products.map(product => [productIntervalKey(product.key), product.name] as const),
+  ]);
 }
 
 export const describeComponents = (

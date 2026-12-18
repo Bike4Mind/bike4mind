@@ -368,7 +368,7 @@ class AbuseEvalSetRepository {
           runs: { $each: [{ ...run, ranBy: new Types.ObjectId(run.ranBy) }], $slice: -ABUSE_EVAL_MAX_RUNS },
         },
       },
-      { new: true, projection: { runs: { $slice: -2 } } }
+      { returnDocument: 'after', projection: { runs: { $slice: -2 } } }
     )
       .lean<LeanAbuseEvalSet>()
       .exec();

@@ -106,6 +106,9 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
+vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
+  revokeAppAdapters: () => ({ kind: 'revoke' }),
+}));
 vi.mock('@bike4mind/services', () => ({
   artifactService: {
     get: mockGet,
@@ -530,7 +533,11 @@ describe('DELETE /api/v1/artifacts/{id}', () => {
 
     expect(res._getStatusCode()).toBe(204);
     expect(res._getData()).toBe('');
-    expect(mockDelete).toHaveBeenCalledWith('u1', { id: ARTIFACT_ID, hardDelete: false }, expect.anything());
+    expect(mockDelete).toHaveBeenCalledWith(
+      'u1',
+      { id: ARTIFACT_ID, hardDelete: false },
+      expect.objectContaining({ installedApps: { kind: 'revoke' } })
+    );
   });
 
   it.each([

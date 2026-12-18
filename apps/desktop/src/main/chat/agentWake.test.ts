@@ -136,6 +136,18 @@ describe('AgentWakeLedger', () => {
     expect(ledger.claim('p')).toEqual({ ok: true, agents: [agent('b'), agent('a')] });
   });
 
+  it('knows which parent has a pending report for which agent, until it is claimed', () => {
+    const ledger = new AgentWakeLedger();
+    ledger.record('p', agent('a'));
+
+    expect(ledger.hasPendingFor('p', 'a')).toBe(true);
+    expect(ledger.hasPendingFor('p', 'b')).toBe(false);
+    expect(ledger.hasPendingFor('other', 'a')).toBe(false);
+    const claim = ledger.claim('p');
+    expect(claim.ok).toBe(true);
+    expect(ledger.hasPendingFor('p', 'a')).toBe(false);
+  });
+
   it('wakes a stopped parent for nothing until it is released', () => {
     const ledger = new AgentWakeLedger();
     ledger.record('p', agent('a'));
@@ -163,6 +175,12 @@ describe('agentsSettledNotice', () => {
     expect(text).toContain('- "Overlay" (b): failed.');
     expect(text).toContain('- "Wiring" (c): stopped.');
     expect(text).toContain('write the final summary for the user now.');
+  });
+
+  it('says an archived agent was archived, keeping its last turn as context', () => {
+    const text = agentsSettledNotice([agent('a', { title: 'Catalog', lastReply: null, archived: true })]);
+    expect(text).toContain('- "Catalog" (a): archived by the user (its last turn: done).');
+    expect(agentsSettledSummary([agent('a', { archived: true }), agent('b')])).toBe('2 agents: 1 archived, 1 done');
   });
 
   it('puts an agent scene name in front of its title', () => {

@@ -69,8 +69,14 @@ const updateRoute = nextRouteForContract(updateArtifactContract, {
 const deleteRoute = nextRouteForContract(deleteArtifactContract, {
   rateLimit: perUserRateLimit('DELETE /api/v1/artifacts/[id]'),
 }).delete(async (req, res) => {
+  // Loaded on delete only, so the route's other methods do not pull in bundle storage.
+  const { revokeAppAdapters } = await import('@bike4mind/server-utils/installedApps/installedAppAdapters');
   await hideArtifactDenial(
-    artifactService.delete(req.user.id, { id: req.validatedParams.id, hardDelete: false }, { db: ARTIFACT_DB })
+    artifactService.delete(
+      req.user.id,
+      { id: req.validatedParams.id, hardDelete: false },
+      { db: ARTIFACT_DB, installedApps: revokeAppAdapters() }
+    )
   );
   return res.status(204).end();
 });

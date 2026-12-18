@@ -79,7 +79,62 @@ describe('sanitizeReportHtml', () => {
   });
 });
 
+describe('sanitizeReportHtml with allowDataImages', () => {
+  const opts = { allowDataImages: true };
+  const svg = 'data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E';
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('keeps a data: SVG image', () => {
+    const result = sanitizeReportHtml(`<img src="${svg}" alt="chart">`, opts);
+    expect(result).toContain(`src="${svg}"`);
+    expect(result).toContain('alt="chart"');
+  });
+
+  it('keeps data: PNG, JPEG, GIF and WebP images', () => {
+    for (const type of ['png', 'jpeg', 'gif', 'webp']) {
+      const src = `data:image/${type};base64,AAAA`;
+      expect(sanitizeReportHtml(`<img src="${src}">`, opts)).toContain(`src="${src}"`);
+    }
+    expect(sanitizeReportHtml(`<img src="${png}">`, opts)).toContain(png);
+  });
+
+  it('drops the src of a data: URL that is not an image type, keeping the tag', () => {
+    for (const src of ['data:text/html,<script>alert(1)</script>', 'data:application/xhtml+xml,x', 'data:,plain']) {
+      const result = sanitizeReportHtml(`<img src="${src}" alt="x">`, opts);
+      expect(result).toContain('<img');
+      expect(result).not.toContain('src=');
+    }
+  });
+
+  it('checks the type the way a browser reads the URL, ignoring whitespace and case', () => {
+    expect(sanitizeReportHtml('<img src=" DATA:text/html,x">', opts)).not.toContain('src=');
+    expect(sanitizeReportHtml('<img src="da\nta:text/html,x">', opts)).not.toContain('src=');
+    expect(sanitizeReportHtml('<img src="DATA:IMAGE/PNG;base64,AAAA">', opts)).toContain('src=');
+  });
+
+  it('still refuses data: links and javascript: images', () => {
+    const result = sanitizeReportHtml(`<a href="${svg}">x</a><img src="javascript:alert(1)">`, opts);
+    expect(result).not.toContain('data:');
+    expect(result).not.toContain('javascript:');
+  });
+
+  it('still keeps https images', () => {
+    expect(sanitizeReportHtml('<img src="https://example.com/a.png">', opts)).toContain('https://example.com/a.png');
+  });
+
+  it("is off by default, for the what's-new emails", () => {
+    expect(sanitizeReportHtml(`<img src="${svg}">`)).not.toContain('data:');
+    expect(renderAndSanitize(`<img src="${png}">`)).not.toContain('data:');
+  });
+});
+
 describe('renderAndSanitize', () => {
+  it('passes allowDataImages through to the sanitizer', () => {
+    const md = '<figure class="chart"><img src="data:image/png;base64,AAAA" alt="Spend by week"></figure>';
+    expect(renderAndSanitize(md, { allowDataImages: true })).toContain('src="data:image/png;base64,AAAA"');
+    expect(renderAndSanitize(md)).not.toContain('data:');
+  });
+
   it('is byte-identical to manual render+sanitize pipeline', () => {
     const md = '## XSS Test\n\n<script>alert(1)</script>\n\nSafe **content**.';
     const manual = sanitizeReportHtml(renderMarkdown(md));

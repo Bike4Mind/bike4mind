@@ -110,6 +110,17 @@ describe('the hosted build prunes test routes via postbuild', () => {
     expect(routePrune).toBeLessThan(postbuild.indexOf('pruneServerTrace.mjs'));
   });
 
+  it('collapses identical server chunks between the route prune and the trace prune', () => {
+    // After the route prune, so no deleted test route keeps a copy alive; before the trace prune,
+    // so it keys every chunk by the name that ships.
+    const { postbuild } = (JSON.parse(read('apps/client/package.json')) as { scripts: Record<string, string> }).scripts;
+    const dedupe = postbuild.indexOf(
+      'dedupeServerChunks.mjs --if-standalone --standalone-next=.next/standalone/apps/client/.next .next'
+    );
+    expect(dedupe).toBeGreaterThan(postbuild.indexOf('pruneTestRoutes.mjs'));
+    expect(dedupe).toBeLessThan(postbuild.indexOf('pruneServerTrace.mjs'));
+  });
+
   it('enables pre/post lifecycle scripts, or postbuild above never fires', () => {
     const npmrc = read('.npmrc');
     expect(npmrc).toMatch(/^enable-pre-post-scripts=true$/m);

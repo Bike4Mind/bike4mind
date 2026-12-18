@@ -12,7 +12,6 @@ import { useStudioCompositions } from '@client/app/hooks/data/studioCompositions
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { addCharacters, removeCharacter, renameCharacter } from './characterEdits';
-import FieldSaveStatus from './FieldSaveStatus';
 import LibraryThumb from './LibraryThumb';
 import { useFieldAutosave } from './useFieldAutosave';
 import { useLibraryPicker } from './useLibraryPicker';
@@ -57,7 +56,7 @@ const hasContent = (kit: StudioBrandKit) =>
  * id. A kit is reused by copying it from another of the user's productions.
  */
 const BrandKitPanel = ({ composition }: { composition: StudioCompositionResponse }) => {
-  const { value: kit, set, status } = useFieldAutosave(composition.id, 'brandKit', composition.brandKit);
+  const { value: kit, set } = useFieldAutosave(composition.id, 'brandKit', composition.brandKit);
   const { pick, picker } = useLibraryPicker();
   const [newColor, setNewColor] = useState(DEFAULT_NEW_COLOR);
 
@@ -103,10 +102,7 @@ const BrandKitPanel = ({ composition }: { composition: StudioCompositionResponse
 
   return (
     <StudioPanel testId="production-brand-kit-panel" aria-label="Brand kit">
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <StudioSectionLabel>Brand kit</StudioSectionLabel>
-        <FieldSaveStatus status={status} testId="production-brand-kit-save-status" />
-      </Stack>
+      <StudioSectionLabel>Brand kit</StudioSectionLabel>
       <CopyKitFrom compositionId={composition.id} onCopy={source => set(source)} />
 
       <Stack spacing={0.5}>

@@ -1,4 +1,4 @@
-import React, { ComponentProps, CSSProperties, ReactNode, createContext, useContext, useMemo } from 'react';
+import React, { ComponentProps, CSSProperties, createContext, useContext, useMemo } from 'react';
 import type { Components, ExtraProps } from 'react-markdown';
 import ImageContainer from '@client/app/components/Session/ImageContainer';
 
@@ -7,9 +7,8 @@ import ImageContainer from '@client/app/components/Session/ImageContainer';
  *
  * The governing choice: elements render as bare semantic HTML and
  * `observatory.css` styles them by descendant selector. An override earns its
- * place here only by doing work CSS cannot - search highlighting, invalid-
- * nesting repair, or the cross-row analysis a table needs before a cell can
- * know how to set itself.
+ * place here only by doing work CSS cannot - invalid-nesting repair, or the
+ * cross-row analysis a table needs before a cell can know how to set itself.
  */
 
 /* --------------------------------------------------------------------------
@@ -164,19 +163,8 @@ export const analyseTable = (table: HastNode): TableMeta => {
  * component map
  * ------------------------------------------------------------------------ */
 
-export interface MarkdownComponentsOptions {
-  /** Wraps matching runs of a search term in <mark>; identity when no search is active. */
-  highlightText: (node: ReactNode[] | string) => ReactNode;
-}
-
-const highlightStrings = (children: ReactNode, highlightText: MarkdownComponentsOptions['highlightText']): ReactNode =>
-  React.Children.map(children, child => (typeof child === 'string' ? highlightText(child) : child));
-
-/**
- * Builds the components map for one reply. A factory rather than a constant
- * because `highlightText` closes over the session's current search term.
- */
-export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOptions): Components => {
+/** Builds the components map for one reply. */
+export const createMarkdownComponents = (): Components => {
   const Paragraph: Components['p'] = ({ node, children, color, ...props }) => {
     const childArray = React.Children.toArray(children);
     // An image-only paragraph is unwrapped: ImageContainer renders a <div>, and
@@ -194,7 +182,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
 
     return (
       <p {...props} data-testid="ai-response">
-        {highlightStrings(children, highlightText)}
+        {children}
       </p>
     );
   };
@@ -232,7 +220,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
     const { className } = useCellMeta(node);
     return (
       <th {...props} className={joinClass(props.className, className)}>
-        {highlightStrings(children, highlightText)}
+        {children}
       </th>
     );
   };
@@ -247,7 +235,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
       bar === undefined ? props.style : ({ ...props.style, '--b4m-md-bar': bar.toFixed(4) } as CSSProperties);
     return (
       <td {...props} className={joinClass(props.className, className)} style={style}>
-        {highlightStrings(children, highlightText)}
+        {children}
       </td>
     );
   };

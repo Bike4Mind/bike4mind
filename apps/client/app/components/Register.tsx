@@ -85,6 +85,17 @@ const Register: React.FC = () => {
   const { botFields, honeypotProps } = useSignupBotFields();
   const rateLimit = useOtcRateLimit();
   const { mutateAsync: verifyOTC, isPending: isVerifying } = useVerifyOTC();
+  const otcInputRef = useRef<HTMLInputElement>(null);
+  // The code input is disabled while verifying, which drops its focus; refocus it once it is enabled again.
+  const refocusOtcAfterVerifyRef = useRef(false);
+  const [otcRefocusRequest, setOtcRefocusRequest] = useState(0);
+  useEffect(() => {
+    if (isVerifying || !refocusOtcAfterVerifyRef.current) return;
+    refocusOtcAfterVerifyRef.current = false;
+    const input = otcInputRef.current;
+    input?.focus();
+    input?.select();
+  }, [isVerifying, otcRefocusRequest]);
 
   const [createError, setCreateError] = React.useState<string | null>(null);
   const [serverUsernameError, setServerUsernameError] = React.useState<string | null>(null);
@@ -102,6 +113,10 @@ const Register: React.FC = () => {
   // account (the user forgot they registered, or a prior attempt created it), and that
   // login can demand MFA. Mirrors MultiStepLogin.
   const hasRedirectedRef = useRef(false);
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const focusUsernameOnFormRef = useRef(false);
+  const inviteInputRef = useRef<HTMLInputElement>(null);
+  const focusInviteOnFormRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
@@ -184,6 +199,19 @@ const Register: React.FC = () => {
     url.searchParams.delete('code');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
+
+  // The form unmounts on the code step, so returning to it (Back, or a refused invite code) lands on
+  // a fresh form and focus would fall to BODY.
+  useEffect(() => {
+    if (currentStep !== 'form') return;
+    if (focusInviteOnFormRef.current) {
+      focusInviteOnFormRef.current = false;
+      inviteInputRef.current?.focus();
+    } else if (focusUsernameOnFormRef.current) {
+      focusUsernameOnFormRef.current = false;
+      usernameInputRef.current?.focus();
+    }
+  }, [currentStep]);
 
   // Cleanup cooldown timer
   useEffect(() => {
@@ -368,11 +396,14 @@ const Register: React.FC = () => {
       if ((error as { field?: string })?.field === 'inviteCode') {
         dismissOtcCodeSentToast();
         setServerInviteError(errorMessage);
+        focusInviteOnFormRef.current = true;
         setCurrentStep('form');
         setOtcCode('');
         setPendingToken(null);
         return;
       }
+      refocusOtcAfterVerifyRef.current = true;
+      setOtcRefocusRequest(n => n + 1);
       toast.error(errorMessage);
     }
   };
@@ -607,6 +638,7 @@ const Register: React.FC = () => {
                           error={usernameShowError || !!serverUsernameError}
                           slotProps={{
                             input: {
+                              ref: usernameInputRef,
                               'aria-invalid': usernameShowError || !!serverUsernameError,
                               'aria-describedby': 'register-username-error',
                             },
@@ -689,6 +721,7 @@ const Register: React.FC = () => {
                         slotProps={{
                           input: {
                             id: 'register-invite-code',
+                            ref: inviteInputRef,
                             'aria-invalid': !!serverInviteError,
                           },
                         }}
@@ -854,6 +887,8 @@ const Register: React.FC = () => {
                       <Typography sx={{ color: 'text.tertiary', fontSize: '14px' }}>
                         {t('auth.haveAccount')}{' '}
                         <Link
+                          component="button"
+                          type="button"
                           className="register-login-link"
                           data-testid="register-login-btn"
                           color="primary"
@@ -893,7 +928,7 @@ const Register: React.FC = () => {
                   type="text"
                   // Joy's Input forwards autoComplete to the <input> but not inputMode (that lands on the
                   // root div), so the numeric keypad hint has to go through the input slot.
-                  slotProps={{ input: { inputMode: 'numeric', pattern: '[0-9]*' } }}
+                  slotProps={{ input: { ref: otcInputRef, inputMode: 'numeric', pattern: '[0-9]*' } }}
                   placeholder={OTC_CODE_PLACEHOLDER}
                   value={otcCode}
                   onChange={e => {
@@ -941,8 +976,11 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '20px', gap: 2 }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="resend-code-link"
                   data-testid="register-resend-btn"
+                  aria-disabled={resendBlockedSeconds > 0}
                   color="primary"
                   onClick={handleResendCode}
                   sx={{
@@ -968,8 +1006,12 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="back-to-form-link"
+                  data-testid="register-back-btn"
                   onClick={() => {
+                    focusUsernameOnFormRef.current = true;
                     setCurrentStep('form');
                     setOtcCode('');
                     setPendingToken(null);

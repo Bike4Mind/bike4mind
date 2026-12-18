@@ -1,7 +1,7 @@
 import { FeedbackAiModel, FeedbackTextModel } from '@bike4mind/database';
 import { FeedbackStatus, FeedbackType } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import type { FeedbackListFilterParams } from '@client/app/components/admin/Feedback/types';
 import { feedbackReceivedSince } from '@client/app/components/admin/Feedback/feedbackTrends';
 import { feedbackAiVisible } from '@server/admin/ai/feedbackVisibility';
@@ -12,10 +12,12 @@ export async function buildFeedbackListFilter(
     type?: FeedbackType | FeedbackType[];
     organization?: string | string[];
   },
-  readable: FilterQuery<unknown>,
-  isAdmin: boolean
-): Promise<FilterQuery<unknown>> {
-  const clauses: FilterQuery<unknown>[] = [readable];
+  readable: QueryFilter<unknown>,
+  isAdmin: boolean,
+  /** Whose reports `mine` means. Under impersonation this is the impersonated user, matching the rest of the view. */
+  viewerId?: string
+): Promise<QueryFilter<unknown>> {
+  const clauses: QueryFilter<unknown>[] = [readable];
   for (const key of ['userId', 'sessionId', 'questId', 'organizationId', 'subject'] as const) {
     if (query[key]) clauses.push({ [key]: query[key] });
   }
@@ -37,6 +39,8 @@ export async function buildFeedbackListFilter(
       clauses.push({ _id: { $in: matches.map(row => row.feedbackId) } });
     }
   }
+  // No viewer means nothing is "mine": fail closed rather than drop the filter.
+  if (query.mine) clauses.push(viewerId ? { assigneeId: viewerId } : { _id: { $in: [] } });
   if (query.resolution) clauses.push({ status: FeedbackStatus.Closed, resolution: query.resolution });
   for (const key of ['organization', 'status'] as const) {
     const value = query[key];
@@ -46,6 +50,7 @@ export async function buildFeedbackListFilter(
   const types = query.type === undefined ? [] : Array.isArray(query.type) ? query.type : [query.type];
   if (types.length > 0)
     clauses.push({ type: { $in: types.includes(FeedbackType.FEEDBACK) ? [...types, null] : types } });
+  if (query.bugReason) clauses.push({ bugReason: query.bugReason });
   if (query.received) clauses.push({ createdAt: { $gt: feedbackReceivedSince(query.received, new Date()) } });
   if (query.createdFrom || query.createdTo) {
     clauses.push({
@@ -64,7 +69,7 @@ export async function buildFeedbackListFilter(
   if (query.search) {
     const pattern = new RegExp(escapeRegex(query.search), 'i');
     const matchingText = await FeedbackTextModel.find({ content: pattern }).select('_id').lean();
-    const searchClauses: FilterQuery<unknown>[] = [{ username: pattern }, { userEmail: pattern }];
+    const searchClauses: QueryFilter<unknown>[] = [{ username: pattern }, { userEmail: pattern }];
     if (matchingText.length > 0) searchClauses.push({ _id: { $in: matchingText.map(text => text._id) } });
     clauses.push({ $or: searchClauses });
   }

@@ -568,7 +568,7 @@ describe('getDynamicDataLakeAccess - the #3055 gate-excluded-lake count', () => 
         dataLakes: {
           findActiveByUserTagsAndEntitlements: vi.fn().mockResolvedValue([]),
           countGateExcludedLakes,
-          findIdsCreatedBy: vi.fn().mockResolvedValue(['lake-transferred']),
+          findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'lake-transferred', ownerKind: undefined }]),
         } as never,
         organizations: { findMembershipOrgIds: vi.fn().mockResolvedValue([]) },
         dataLakeAccessGrants: {
@@ -1332,7 +1332,13 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
   const grantCtx = (
     lakes: IDataLakeDocument[],
     rows: unknown[],
-    over: { enforce?: boolean | undefined; organizationIds?: string[]; orgRows?: Record<string, unknown[]> } = {}
+    over: {
+      enforce?: boolean | undefined;
+      organizationIds?: string[];
+      orgRows?: Record<string, unknown[]>;
+      spaceIds?: string[];
+      spaceLakes?: { dataLakeId: string; lakeOrganizationId: string | null }[];
+    } = {}
   ): DataLakeAccessContext => ({
     db: {
       dataLakes: {
@@ -1350,7 +1356,11 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
         listByPrincipal: vi.fn(async (type: string, id: string) =>
           type === 'user' ? rows : (over.orgRows?.[id] ?? [])
         ),
+        listSpaceReaderLakes: vi.fn(async () => over.spaceLakes ?? []),
       } as never,
+      ...(over.spaceIds === undefined
+        ? {}
+        : { spaceMembership: { liveSpaceIdsForUser: vi.fn().mockResolvedValue(over.spaceIds) } }),
       ...(over.enforce === undefined
         ? {}
         : { adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(over.enforce) } as never }),
@@ -1431,6 +1441,41 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
     );
     // And the in-memory pass restores it past its own gate, as the id arm's counterpart.
     expect(res.dataLakeTags).toEqual(['datalake:theirs-in-a']);
+  });
+
+  it('reaches a lake granted reader to a Space the caller belongs to, under enforce', async () => {
+    const spaceLake = { dataLakeId: 'theirs', lakeOrganizationId: null };
+    const ctxWithSpaceGrant = grantCtx([theirGatedLake], [], {
+      enforce: true,
+      spaceIds: ['s1'],
+      spaceLakes: [spaceLake],
+    });
+
+    const res = await getDynamicDataLakeAccess(ctxWithSpaceGrant);
+
+    expect(ctxWithSpaceGrant.db.spaceMembership!.liveSpaceIdsForUser).toHaveBeenCalledWith('grantee');
+    expect(ctxWithSpaceGrant.db.dataLakes!.findActiveByUserTagsAndEntitlements).toHaveBeenCalledWith(
+      [],
+      [],
+      [],
+      'grantee',
+      { grantedLakeIds: ['theirs'], orgGrantedLakes: {}, supersededOwnLakeIds: [] }
+    );
+    expect(res.dataLakeTags).toEqual(['datalake:theirs']);
+  });
+
+  it('does not resolve Space membership while reader grants are held back', async () => {
+    const spaceLake = { dataLakeId: 'theirs', lakeOrganizationId: null };
+    const ctxOff = grantCtx([theirGatedLake], [], {
+      enforce: false,
+      spaceIds: ['s1'],
+      spaceLakes: [spaceLake],
+    });
+
+    const res = await getDynamicDataLakeAccess(ctxOff);
+
+    expect(ctxOff.db.spaceMembership!.liveSpaceIdsForUser).not.toHaveBeenCalled();
+    expect(res.dataLakeTags).toEqual([]);
   });
 
   it('never asks about an org the caller is not a member of', async () => {
@@ -1720,6 +1765,18 @@ describe('getDynamicDataLakeAccess - publicOnlyReach label', () => {
     } as never;
     const res = await getDynamicDataLakeAccess(context);
     expect(labelled(res)).toEqual({ pub: false });
+  });
+
+  it('does not label an unreleased public platform lake, and labels it once released', async () => {
+    const platform = { ownerKind: 'platform', isPublic: true } as const;
+    const run = async (extra: object) =>
+      labelled(
+        await getDynamicDataLakeAccess(
+          ctx([dbLake({ id: 'pf', ...platform, ...extra } as never)], { user: { id: 'u1', tags: [] } })
+        )
+      );
+    expect(await run({})).toEqual({ pf: false });
+    expect(await run({ releasedAt: new Date('2026-01-01') })).toEqual({ pf: true });
   });
 
   it('never labels a registry lake', async () => {

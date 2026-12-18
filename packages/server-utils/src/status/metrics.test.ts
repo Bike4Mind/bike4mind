@@ -8,6 +8,7 @@ import {
   impairmentMetric,
   noopMetricSink,
   publishSucceededMetric,
+  externalCheckAgeMetric,
   STATUS_PAGE_METRICS,
   STATUS_PAGE_NAMESPACE,
 } from './metrics';
@@ -18,12 +19,14 @@ describe('status metrics', () => {
   it('uses the namespace and names the alarms read', () => {
     expect(STATUS_PAGE_NAMESPACE).toBe('Lumina5/StatusPage');
     expect(STATUS_PAGE_METRICS).toEqual({
+      ExternalCheckAgeSeconds: 'ExternalCheckAgeSeconds',
       PublishSucceeded: 'PublishSucceeded',
       UnacknowledgedImpairments: 'UnacknowledgedImpairments',
     });
   });
 
-  it('builds the two datapoints', () => {
+  it('builds the datapoints', () => {
+    expect(externalCheckAgeMetric(42)).toEqual({ name: 'ExternalCheckAgeSeconds', value: 42 });
     expect(impairmentMetric(0)).toEqual({ name: 'UnacknowledgedImpairments', value: 0 });
     expect(impairmentMetric(4)).toEqual({ name: 'UnacknowledgedImpairments', value: 4 });
     expect(publishSucceededMetric()).toEqual({ name: 'PublishSucceeded', value: 1 });

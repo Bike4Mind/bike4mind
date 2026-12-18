@@ -42,10 +42,12 @@ export type WorldMapProps = {
   label: string;
   formatValue: (value: number) => string;
   testId: string;
+  /** Pointer shortcut only; the table beside the map is the keyboard path to the same action. */
+  onSelectCountry?: (country: string) => void;
 };
 
 /** Choropleth of `values`; loaded lazily (CountryMap.tsx) so d3-geo and the atlas stay out of the admin bundle. */
-export default function WorldMap({ values, max, label, formatValue, testId }: WorldMapProps) {
+export default function WorldMap({ values, max, label, formatValue, testId, onSelectCountry }: WorldMapProps) {
   const countries = countryShapes();
   return (
     <svg
@@ -57,6 +59,8 @@ export default function WorldMap({ values, max, label, formatValue, testId }: Wo
     >
       {countries.map(shape => {
         const value = shape.alpha2 ? (values[shape.alpha2] ?? 0) : 0;
+        const alpha2 = shape.alpha2;
+        const select = alpha2 && onSelectCountry ? () => onSelectCountry(alpha2) : undefined;
         return (
           <path
             key={shape.id}
@@ -65,6 +69,8 @@ export default function WorldMap({ values, max, label, formatValue, testId }: Wo
             stroke={BORDER}
             strokeWidth={0.5}
             data-country={shape.alpha2 ?? undefined}
+            onClick={select}
+            style={select ? { cursor: 'pointer' } : undefined}
           >
             {shape.alpha2 && <title>{`${countryName(shape.alpha2)}: ${formatValue(value)}`}</title>}
           </path>

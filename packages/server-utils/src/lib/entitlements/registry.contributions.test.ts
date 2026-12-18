@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PremiumEntitlementGrants } from '@bike4mind/common';
+import { DATA_LAKES, type PremiumEntitlementGrants } from '@bike4mind/common';
 
 const GENERATED = '../../premium-generated/premiumEntitlementGrants.generated';
 
@@ -83,7 +83,7 @@ describe('registry resolution with contributed rows', () => {
   });
 
   it.each([false, true])(
-    'keeps external grants on an overlapping staff domain (contribution: %s)',
+    'keeps only the external grant on an overlapping staff domain (contribution: %s)',
     async contributed => {
       vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example.com');
       vi.stubEnv(
@@ -91,14 +91,42 @@ describe('registry resolution with contributed rows', () => {
         JSON.stringify([{ domain: 'staff.example.com', entitlements: ['external:pro'] }])
       );
       const registry = await loadRegistry(contributed ? CONTRIBUTION : {});
-      const expected = contributed ? ['external:pro', 'example:staff'] : ['external:pro'];
+      const keys = registry.entitlementsForEmail('a@staff.example.com', true);
 
-      expect([...registry.entitlementsForEmail('a@staff.example.com', true)]).toEqual(expected);
+      expect([...keys]).toEqual(['external:pro']);
       expect(registry.entitlementsForEmail('a@staff.example.com', false).size).toBe(0);
-      expect(registry.signupCreditsForKeys(expected)).toBe(contributed ? 1000 : 0);
+      expect(registry.signupCreditsForKeys(keys)).toBe(0);
       expect(registry.__registryRows.domainGrantRows.filter(row => row.domain === 'staff.example.com')).toHaveLength(1);
     }
   );
+
+  it('keeps contributed rows for a key an env domain row also grants', async () => {
+    vi.stubEnv(
+      'NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS',
+      JSON.stringify([{ domain: 'acme.example.com', entitlements: ['acme:pro'] }])
+    );
+    const registry = await loadRegistry({
+      tagGrants: [{ tag: 'acme', entitlements: ['acme:pro'] }],
+      impliedEntitlements: [{ ifHeld: 'acme:pro', alsoGrant: ['questmaster:pro'] }],
+    });
+
+    expect(registry.__registryRows.rejectedContributions).toEqual([]);
+    expect(registry.entitlementsForTags(['Acme'])).toContain('acme:pro');
+    expect(registry.applyImpliedEntitlements(['acme:pro'])).toEqual(['acme:pro', 'questmaster:pro']);
+    expect([...registry.entitlementsForEmail('a@acme.example.com', true)]).toEqual(['acme:pro']);
+  });
+
+  it('accepts a contributed implication into the curated lake entitlement', async () => {
+    const lakeKey = DATA_LAKES.find(lake => lake.id === 'opti-knowledge')?.requiredEntitlement;
+    expect(lakeKey).toBeDefined();
+    const registry = await loadRegistry({
+      tagGrants: [{ tag: 'example', entitlements: ['example:pro'] }],
+      impliedEntitlements: [{ ifHeld: 'example:pro', alsoGrant: [lakeKey] }],
+    });
+
+    expect(registry.__registryRows.rejectedContributions).toEqual([]);
+    expect(registry.applyImpliedEntitlements(['example:pro'])).toEqual(['example:pro', lakeKey]);
+  });
 
   it('does not add contributed staff keys to an external-only domain', async () => {
     vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example.com');

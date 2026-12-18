@@ -38,7 +38,7 @@ describe('secrets-at-rest Decrypt grant', () => {
 
   it('tags every role with the stage through a global role transform', () => {
     const config = read('sst.config.ts');
-    const start = config.indexOf('$transform(aws.iam.Role');
+    const start = config.indexOf('$transform(aws.iam.Role', config.indexOf('if (secretsAtRestKey) {'));
     const transform = config.slice(start, config.indexOf('\n      });', start));
     expect(transform).toContain('secretsAtRestRoleTags(');
     expect(transform).toContain('args.tags');
@@ -50,7 +50,7 @@ describe('secrets-at-rest Decrypt grant', () => {
 
   it('leaves the sandbox role untagged, by the logical name the role is declared with', () => {
     const transform = read('sst.config.ts');
-    const start = transform.indexOf('$transform(aws.iam.Role');
+    const start = transform.indexOf('$transform(aws.iam.Role', transform.indexOf('if (secretsAtRestKey) {'));
     const body = transform.slice(start, transform.indexOf('\n      });', start));
     expect(body).toContain("if (name === 'CallableFunctionRuntimeRole') return;");
     expect(body.indexOf("if (name === 'CallableFunctionRuntimeRole') return;")).toBeLessThan(body.indexOf('args.tags'));

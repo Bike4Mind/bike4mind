@@ -28,6 +28,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
+vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
+  revokeAppAdapters: () => ({ kind: 'revoke' }),
+}));
 vi.mock('@bike4mind/services', () => ({
   artifactService: { get: vi.fn(), update: mockUpdate, delete: mockDelete },
 }));
@@ -52,6 +55,46 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockUpdate.mockResolvedValue({ id: 'a1' });
   mockDelete.mockResolvedValue({ id: 'a1' });
+});
+
+describe('PUT /api/artifacts/[id] exposure ceiling', () => {
+  const putAs = (body: Record<string, unknown>, exposureCeiling?: 'private' | 'organization' | 'public') => {
+    const { req, res } = createMocks({ method: 'PUT', query: { id: 'a1' }, body });
+    Object.assign(req, {
+      user: { id: 'u1' },
+      apiKeyInfo: { scopes: [ApiKeyScope.WRITE_NOTEBOOKS], ...(exposureCeiling && { exposureCeiling }) },
+    });
+    return handlers['1:put'](req, res);
+  };
+
+  it.each([
+    [{ visibility: 'public' }, 'public'],
+    [{ visibility: 'project' }, 'organization'],
+    [{ permissions: { canWrite: ['u2'] } }, 'organization'],
+  ])('refuses %j from a private-ceiling key and changes nothing', async (body, audience) => {
+    await expect(putAs(body, 'private')).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'exposure_ceiling_exceeded', exposure_ceiling: 'private', audience },
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('lets a private-ceiling key edit content and narrow sharing', async () => {
+    await putAs({ title: 'Renamed' }, 'private');
+    await putAs({ visibility: 'private', permissions: { isPublic: false, canRead: [] } }, 'private');
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets an organization-ceiling key share with people but not publicly', async () => {
+    await putAs({ visibility: 'organization' }, 'organization');
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    await expect(putAs({ visibility: 'public' }, 'organization')).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets a key without a ceiling make an artifact public', async () => {
+    await putAs({ visibility: 'public' });
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('artifact by-id routes declare notebooks scopes', () => {

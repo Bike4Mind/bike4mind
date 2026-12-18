@@ -47,7 +47,9 @@ describe('childWaiting', () => {
       role: 'assistant',
       content: '',
       createdAt: new Date().toISOString(),
-      toolCalls: [{ id: 'call-1', name: 'bash', input: { command }, status: 'awaiting-approval', approvalId: 'a1' }],
+      toolCalls: [
+        { id: 'call-1', name: 'bash_execute', input: { command }, status: 'awaiting-approval', approvalId: 'a1' },
+      ],
     });
     return { parent, child };
   }
@@ -62,7 +64,7 @@ describe('childWaiting', () => {
 
     await vi.waitFor(async () => expect(await noticesIn(parent.id)).toHaveLength(1));
     const [notice] = await noticesIn(parent.id);
-    expect(notice?.childWaiting).toEqual({ sessionId: child.id, reason: 'approval', summary: 'bash gh pr merge 12' });
+    expect(notice?.childWaiting).toEqual({ sessionId: child.id, reason: 'approval', summary: 'Run gh pr merge 12' });
     // The model's copy is unchanged.
     expect(notice?.content).toContain('is waiting on the user for an approval');
     const name = sceneNamesOf(await store.list(), parent.id).get(child.id);
@@ -76,7 +78,7 @@ describe('childWaiting', () => {
       origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'review the PR' },
     });
     // The turn's live events, as trackLive keeps them; nothing is stored until the turn settles.
-    const call = { id: 'call-9', name: 'bash', input: { command: 'gh pr checks 7' } };
+    const call = { id: 'call-9', name: 'bash_execute', input: { command: 'gh pr checks 7' } };
     (service as unknown as { live: Map<string, { events: ChatStreamEvent[] }> }).live.set(child.id, {
       events: [
         {
@@ -91,7 +93,7 @@ describe('childWaiting', () => {
     service.sessionStatusChanged(events.at(-1)!);
 
     await vi.waitFor(async () => expect(await noticesIn(parent.id)).toHaveLength(1));
-    expect((await noticesIn(parent.id))[0]?.childWaiting?.summary).toBe('bash gh pr checks 7');
+    expect((await noticesIn(parent.id))[0]?.childWaiting?.summary).toBe('Run gh pr checks 7');
   });
 
   it('leaves one notice per wait, not per status event', async () => {

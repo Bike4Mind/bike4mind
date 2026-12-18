@@ -364,6 +364,161 @@ describe('runSubscriptionReconciliation', () => {
   });
 });
 
+describe('duplicate live subscriptions', () => {
+  const DAY = 86_400;
+  const withProduct = (id: string, product: string, overrides: Record<string, unknown> = {}) => {
+    const sub = stripeSub(id, overrides);
+    return {
+      ...sub,
+      items: { data: sub.items.data.map(item => ({ ...item, price: { ...item.price, product } })) },
+    };
+  };
+
+  it('flags every live sub but the oldest on one customer and product, referencing its row', async () => {
+    mocks.findRows.mockResolvedValue([row('sub_second')]);
+    mocks.list.mockReturnValue(
+      listing([
+        withProduct('sub_second', 'prod_pro', { created: OLD }),
+        withProduct('sub_first', 'prod_pro', { created: OLD - 30 * DAY }),
+      ])
+    );
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(findings).toEqual([
+      // The oldest has no row: still the orphan it always was.
+      expect.objectContaining({ stripeSubscriptionId: 'sub_first', kind: 'orphan_stripe' }),
+      {
+        stripeSubscriptionId: 'sub_second',
+        kind: 'duplicate_live',
+        subscriptionRowId: 'row_sub_second',
+        ownerType: 'User',
+        ownerId: 'user_1',
+        stripeCustomerId: 'cus_1',
+        fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_first' }],
+        stripeStatus: 'active',
+      },
+    ]);
+    expect(mocks.metric).toHaveBeenCalledWith(
+      'Lumina5/Billing',
+      'DuplicateLiveSubscription',
+      1,
+      { Stage: 'test' },
+      'Count'
+    );
+    expect(mocks.slack.mock.calls[0][0]).toContain('duplicate of sub_first');
+  });
+
+  it('flags a row-less duplicate with no row reference', async () => {
+    mocks.list.mockReturnValue(
+      listing([withProduct('sub_a', 'prod_pro', { created: OLD - DAY }), withProduct('sub_b', 'prod_pro')])
+    );
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(findings.map(f => [f.stripeSubscriptionId, f.kind, f.subscriptionRowId])).toEqual([
+      ['sub_a', 'orphan_stripe', null],
+      ['sub_b', 'duplicate_live', null],
+    ]);
+  });
+
+  it.each([
+    ['different products', [withProduct('sub_a', 'prod_pro'), withProduct('sub_b', 'prod_other')]],
+    [
+      'different customers',
+      [withProduct('sub_a', 'prod_pro'), withProduct('sub_b', 'prod_pro', { customer: 'cus_2' })],
+    ],
+    ['a canceled pair', [withProduct('sub_a', 'prod_pro'), withProduct('sub_b', 'prod_pro', { status: 'canceled' })]],
+  ])('does not flag %s', async (_label, subs) => {
+    mocks.findRows.mockResolvedValue([row('sub_a'), row('sub_b')]);
+    mocks.list.mockReturnValue(listing(subs));
+    mocks.retrieve.mockImplementation(async (id: string) => subs.find(sub => sub.id === id));
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(findings.filter(f => f.kind === 'duplicate_live')).toEqual([]);
+    expect(mocks.metric).toHaveBeenCalledWith(
+      'Lumina5/Billing',
+      'DuplicateLiveSubscription',
+      0,
+      { Stage: 'test' },
+      'Count'
+    );
+  });
+
+  it('keeps the finding open while both stay live, and resolves it once one is canceled', async () => {
+    mocks.findRows.mockResolvedValue([row('sub_first'), row('sub_second')]);
+    const first = withProduct('sub_first', 'prod_pro', { created: OLD - DAY });
+    mocks.list.mockReturnValue(listing([first, withProduct('sub_second', 'prod_pro')]));
+
+    await runSubscriptionReconciliation(undefined, NOW);
+    expect(mocks.resolveMissing).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seenIds: ['sub_second'], completeListing: true })
+    );
+    expect(mocks.resolveMissing.mock.lastCall?.[0].coveredIds).toContain('sub_second');
+
+    // The admin canceled the second one: Stripe no longer lists it, its row is retrieved and agrees.
+    mocks.findRows.mockResolvedValue([row('sub_first'), row('sub_second', { status: 'canceled' })]);
+    mocks.list.mockReturnValue(listing([first]));
+    mocks.openIds.mockResolvedValue(['sub_second']);
+    mocks.retrieve.mockResolvedValue(withProduct('sub_second', 'prod_pro', { status: 'canceled', canceled_at: OLD }));
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(findings).toEqual([]);
+    expect(mocks.resolveMissing).toHaveBeenLastCalledWith(
+      expect.objectContaining({ coveredIds: expect.arrayContaining(['sub_second']), seenIds: [] })
+    );
+  });
+
+  it('flags nothing on a truncated listing, where the pair may be unread', async () => {
+    mocks.list.mockReturnValue(listing([withProduct('sub_a', 'prod_pro'), withProduct('sub_b', 'prod_pro')]));
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW, Date.now() - 1);
+
+    expect(findings).toEqual([]);
+    expect(mocks.resolveMissing).toHaveBeenCalledWith(expect.objectContaining({ completeListing: false }));
+  });
+
+  it('flags two live subscriptions on rungs of the plan ladder even when Stripe files them under different products', async () => {
+    const onPlan = (id: string, product: string, created: number) => {
+      const sub = stripeSub(id, { created });
+      return {
+        ...sub,
+        items: {
+          data: sub.items.data.map(item => ({
+            ...item,
+            price: { ...item.price, id: 'price_test_professional', product },
+          })),
+        },
+      };
+    };
+    mocks.list.mockReturnValue(listing([onPlan('sub_a', 'prod_a', OLD - DAY), onPlan('sub_b', 'prod_b', OLD)]));
+
+    const { findings } = await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        stripeSubscriptionId: 'sub_b',
+        kind: 'duplicate_live',
+        fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_a' }],
+      })
+    );
+  });
+
+  it('lets only a complete listing replace an open duplicate with another kind', async () => {
+    mocks.list.mockReturnValue(listing([withProduct('sub_orphan', 'prod_pro')]));
+
+    await runSubscriptionReconciliation(undefined, NOW);
+
+    expect(mocks.upsertOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ stripeSubscriptionId: 'sub_orphan', kind: 'orphan_stripe' }),
+      NOW,
+      { replaceDuplicate: true }
+    );
+  });
+});
+
 describe('handler', () => {
   it('skips when Stripe is not configured', async () => {
     mocks.configured.mockReturnValue(false);

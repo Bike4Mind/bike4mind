@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import type { MongoMemoryServer } from 'mongodb-memory-server';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { SessionEvents } from '@bike4mind/common';
-// createMongoServer is not exported from the package barrel / dist; deep-import the source.
-import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
+// createMongoReplSet is not exported from the package barrel / dist; deep-import the source.
+import {
+  createMongoReplSet,
+  settleAutoIndexBuilds,
+  MONGO_TEST_TIMEOUT_MS,
+} from '../../../../packages/database/src/__test__/createMongoServer';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { CounterLog } from '@bike4mind/database/models/infra/ops/CounterLogModel';
@@ -20,11 +24,12 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
  * are seeded through the driver so this file registers neither model itself.
  */
 
-let mongoServer: MongoMemoryServer;
+let mongoServer: MongoMemoryReplSet;
 
 beforeAll(async () => {
-  mongoServer = await createMongoServer();
-  await mongoose.connect(mongoServer.getUri());
+  mongoServer = await createMongoReplSet();
+  await mongoose.connect(mongoServer.getUri(), { autoIndex: false });
+  await settleAutoIndexBuilds(mongoose);
 });
 
 afterAll(async () => {

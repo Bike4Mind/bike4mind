@@ -71,6 +71,24 @@ describe('host badge', () => {
     expect(byTestId('host-panel-action-disconnect-btn')).not.toBeNull();
   });
 
+  it('says in the panel why a retrying host failed, and offers to review a key it does not know', async () => {
+    const unknownKey = {
+      kind: 'sshFailed',
+      detail: 'Host key verification failed.',
+      stderrTail: 'No ED25519 host key is known for devbox and you have requested strict checking.\n',
+    } as const;
+    await mountWith(
+      { status: 'reconnecting', attempt: 3, nextRetryAt: Date.now(), lastFailure: unknownKey },
+      <HostBadge hostId={HOST_ID} />
+    );
+    await click('host-badge');
+    await settle();
+    expect(textOf('host-panel-state')).toBe('Reconnecting');
+    expect(textOf('host-panel-retry-failure-message')).toContain('No ED25519 host key is known');
+    expect(byTestId('host-panel-retry-failure-command')).toBeNull();
+    expect(byTestId('host-panel-action-reviewHostKey-btn')).not.toBeNull();
+  });
+
   it('marks the portaled panel no-drive, so an agent cannot disconnect or reconnect a host', async () => {
     await mountWith(connected, <HostBadge hostId={HOST_ID} />);
     await click('host-badge');

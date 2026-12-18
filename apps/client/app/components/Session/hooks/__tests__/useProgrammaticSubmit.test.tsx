@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -308,5 +309,42 @@ describe('useProgrammaticSubmit › programmaticLaunch', () => {
     act(() => void vi.advanceTimersByTime(150));
 
     expect(props.handleSendClick).not.toHaveBeenCalled();
+  });
+
+  it('keeps a launch queued when the composer unmounts before the send, so the next mount sends it once', () => {
+    h.store.state.programmaticLaunch = launch();
+    const props = baseProps();
+
+    renderSubmit(props).unmount();
+    expect(h.store.state.programmaticLaunch).not.toBeNull();
+
+    renderSubmit(props);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick).toHaveBeenCalledTimes(1);
+    expect(h.store.state.programmaticLaunch).toBeNull();
+  });
+
+  it('sends a queued launch once under StrictMode, whose replayed mount effect clears the first timer', () => {
+    h.store.state.programmaticLaunch = launch();
+    const props = baseProps();
+
+    renderHook((p: Props) => useProgrammaticSubmit(p), { initialProps: props, wrapper: StrictMode });
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick).toHaveBeenCalledTimes(1);
+    expect(h.store.state.programmaticLaunch).toBeNull();
+  });
+
+  it('sends a launch scheduled by two mounted composers only once', () => {
+    h.store.state.programmaticLaunch = launch();
+    const first = baseProps();
+    const second = baseProps();
+
+    renderSubmit(first);
+    renderSubmit(second);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(first.handleSendClick.mock.calls.length + second.handleSendClick.mock.calls.length).toBe(1);
   });
 });

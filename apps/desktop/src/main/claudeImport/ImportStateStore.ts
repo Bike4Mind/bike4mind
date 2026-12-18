@@ -1,12 +1,13 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import type {
   ClaudeChatImportSummary,
   ClaudeCodeImportSettings,
   SyncHintId,
+  WebSyncChoice,
   WebSyncSettings,
 } from '@shared/claudeImport';
-import { isSyncHintId } from '@shared/claudeImport';
+import { isSyncHintId, webSyncSettings } from '@shared/claudeImport';
 import { assertScopeKey } from '../chat/sessionScope';
 import type { CodeMapState } from './claudeCodeMapper';
 
@@ -22,7 +23,7 @@ export const DEFAULT_SETTINGS: ClaudeImportSettings = {
   code: { enabled: false, sourceFolder: null, projects: 'all', includeSubagents: false },
   chatWatchFolder: null,
   chatWatchSince: 0,
-  web: { enabled: false },
+  web: webSyncSettings(null),
 };
 
 /** 'pending' is indexed but not read yet; 'removed' was deleted by the user and stays gone. */
@@ -104,6 +105,31 @@ function absoluteOrNull(value: unknown): string | null {
   return typeof value === 'string' && isAbsolute(value) ? value : null;
 }
 
+/** The stored choice, or undefined for a file from before it existed (only `enabled` was stored). */
+export function storedWebChoice(raw: unknown): WebSyncChoice | undefined {
+  const web = raw && typeof raw === 'object' ? (raw as { web?: unknown }).web : undefined;
+  if (!web || typeof web !== 'object' || !('choice' in web)) return undefined;
+  const { choice } = web as { choice: unknown };
+  return choice === 'on' || choice === 'off' ? choice : null;
+}
+
+/**
+ * A file from before the choice stored `enabled: false` both for "never chose" and "turned it
+ * off". It counts as turned off when web sync ever ran on this device, in any account.
+ */
+export function legacyWebChoice(raw: unknown, syncedBefore: boolean): WebSyncChoice {
+  const web = raw && typeof raw === 'object' ? (raw as { web?: unknown }).web : undefined;
+  if (web && typeof web === 'object' && (web as { enabled?: unknown }).enabled === true) return 'on';
+  return syncedBefore ? 'off' : null;
+}
+
+function scopeSyncedWeb(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const { webNotebooks, webLastSyncAt } = raw as Partial<ScopeImportState>;
+  const hasCursor = !!webNotebooks && typeof webNotebooks === 'object' && Object.keys(webNotebooks).length > 0;
+  return hasCursor || typeof webLastSyncAt === 'string';
+}
+
 export function sanitizeSettings(raw: unknown): ClaudeImportSettings {
   const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<ClaudeImportSettings>;
   const code = (value.code && typeof value.code === 'object' ? value.code : {}) as Partial<ClaudeCodeImportSettings>;
@@ -119,7 +145,7 @@ export function sanitizeSettings(raw: unknown): ClaudeImportSettings {
     chatWatchFolder: absoluteOrNull(value.chatWatchFolder),
     chatWatchSince:
       typeof value.chatWatchSince === 'number' && Number.isFinite(value.chatWatchSince) ? value.chatWatchSince : 0,
-    web: { enabled: !!value.web && typeof value.web === 'object' && value.web.enabled === true },
+    web: webSyncSettings(storedWebChoice(value) ?? null),
   };
 }
 
@@ -139,6 +165,7 @@ async function readJson(path: string): Promise<unknown> {
 
 export class ImportStateStore {
   private settings: ClaudeImportSettings | null = null;
+  private settingsLoading: Promise<ClaudeImportSettings> | null = null;
   /** Promises, not values: two first reads racing must share one object, or one's writes are lost. */
   private readonly scopes = new Map<string, Promise<ScopeImportState>>();
   private readonly loaded = new Map<string, ScopeImportState>();
@@ -151,10 +178,40 @@ export class ImportStateStore {
 
   async readSettings(): Promise<ClaudeImportSettings> {
     if (this.settings) return this.settings;
-    const loaded = sanitizeSettings(await readJson(this.settingsPath));
+    this.settingsLoading ??= this.loadSettings();
+    const loaded = await this.settingsLoading;
     // A write that landed while the file was being read is newer than what was read.
     this.settings ??= loaded;
     return this.settings;
+  }
+
+  /**
+   * Migrates a file from before the web choice and writes the answer back at once: after the first
+   * default-on sync the scope state would read as "synced before" and flip the answer to off.
+   */
+  private async loadSettings(): Promise<ClaudeImportSettings> {
+    const raw = await readJson(this.settingsPath);
+    const settings = sanitizeSettings(raw);
+    if (raw === null || storedWebChoice(raw) !== undefined) return settings;
+    const migrated = { ...settings, web: webSyncSettings(legacyWebChoice(raw, await this.anyScopeSyncedWeb())) };
+    if (!this.settings) {
+      // A failed write-back still answers this launch; the next launch migrates again.
+      await this.queue(() => atomicWrite(this.settingsPath, JSON.stringify(migrated, null, 2))).catch(() => undefined);
+    }
+    return migrated;
+  }
+
+  private async anyScopeSyncedWeb(): Promise<boolean> {
+    let names: string[];
+    try {
+      names = await readdir(this.stateDirectory);
+    } catch {
+      return false; // No state directory: nothing ever synced on this device.
+    }
+    const scopes = await Promise.all(
+      names.filter(name => name.endsWith('.json')).map(name => readJson(join(this.stateDirectory, name)))
+    );
+    return scopes.some(scopeSyncedWeb);
   }
 
   async writeSettings(next: ClaudeImportSettings): Promise<ClaudeImportSettings> {

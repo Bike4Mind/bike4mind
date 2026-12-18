@@ -34,7 +34,18 @@ export enum HttpStatus {
   GatewayTimeout = 504,
 }
 
+// Shared by every loaded copy of this package. The ChatCompletion service runs under tsx and loads both the CJS and
+// the ESM build (apps/client/server/chatCompletion/esmWorkspacePackages.mjs), so an error thrown from server-utils
+// would otherwise fail `instanceof HTTPError` in apps/client code and be answered as a 500.
+const HTTP_ERROR_BRAND = Symbol.for('bike4mind.httpError');
+
 export class HTTPError extends Error {
+  /** Also matches an HTTPError from another copy of this package. Subclass checks keep the plain prototype test. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    if (Function.prototype[Symbol.hasInstance].call(this, value)) return true;
+    return this === HTTPError && typeof value === 'object' && value !== null && HTTP_ERROR_BRAND in value;
+  }
+
   /**
    * Set on a 5xx that reports a third party's failure the server handled correctly (a source site
    * timing out), so `errorHandler` logs it at warn rather than paging as a server fault.
@@ -48,7 +59,36 @@ export class HTTPError extends Error {
   ) {
     super(message);
     this.name = 'HTTPError';
+    Object.defineProperty(this, HTTP_ERROR_BRAND, { value: true });
   }
+}
+
+export const COMPLETION_USAGE_RECORDING_ERROR_MESSAGE =
+  'The completion failed and usage recording could not be confirmed. Do not retry this request.';
+
+export class CompletionUsageRecordingError extends HTTPError {
+  constructor(
+    readonly providerError: unknown,
+    readonly recordingError: unknown
+  ) {
+    const status =
+      (providerError as { statusCode?: number; status?: number } | undefined)?.statusCode ??
+      (providerError as { status?: number } | undefined)?.status;
+    super(
+      Number.isInteger(status) && status! >= 400 && status! <= 599 ? status! : 500,
+      COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+      { usageRecording: 'unconfirmed', providerRetryAllowed: false }
+    );
+    this.name = 'CompletionUsageRecordingError';
+    this.cause = new AggregateError([providerError, recordingError]);
+  }
+}
+
+export function isCompletionUsageRecordingError(error: unknown): error is CompletionUsageRecordingError {
+  return (
+    error instanceof CompletionUsageRecordingError ||
+    (error instanceof Error && error.name === 'CompletionUsageRecordingError')
+  );
 }
 
 export class InternalServerError extends HTTPError {
@@ -277,6 +317,21 @@ export class ConflictError extends HTTPError {
 }
 
 /**
+ * Thrown by a lake-memory writer while the lake's memory is being moved to a new owner. A 409 so a
+ * request route tells the caller to retry; a queue handler rethrows so the message is redelivered.
+ */
+export class LakeMemoryFencedError extends ConflictError {
+  constructor(additionalInfo?: Record<string, unknown>) {
+    super('Lake memory is being moved to a new owner; retry shortly', { retryable: true, ...additionalInfo });
+    this.name = 'LakeMemoryFencedError';
+  }
+}
+
+export function isLakeMemoryFencedError(err: unknown): err is LakeMemoryFencedError {
+  return err instanceof LakeMemoryFencedError || (err instanceof Error && err.name === 'LakeMemoryFencedError');
+}
+
+/**
  * Thrown by `BaseRepository.updateGuarded` when a version-guarded write matches no document because a
  * concurrent writer advanced the doc's `__v` since this caller read it - a lost optimistic-concurrency
  * race. Extends ConflictError so an uncaught one surfaces as a retryable 409 rather than a 500; a
@@ -339,6 +394,17 @@ export class TooManyRequestsError extends HTTPError {
   ) {
     super(HttpStatus.TooManyRequests, message, additionalInfo);
     this.name = 'TooManyRequestsError';
+  }
+}
+
+/**
+ * 429 from the content-moderation throttle. An expected, user-facing policy outcome, distinct
+ * from a provider rate limit so failure handling can classify it by type, not message text.
+ */
+export class ModerationThrottleError extends TooManyRequestsError {
+  constructor(message?: string, additionalInfo?: Record<string, unknown>) {
+    super(message, additionalInfo);
+    this.name = 'ModerationThrottleError';
   }
 }
 

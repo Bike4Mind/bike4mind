@@ -96,6 +96,7 @@ export const loopTool: ToolDefinition = {
       ].join('\n'),
       key: approvalKey(request),
       askInAuto: true,
+      effects: ['guarded'],
       allowOnce: true,
     };
   },

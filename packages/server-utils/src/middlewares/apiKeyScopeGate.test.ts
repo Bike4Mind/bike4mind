@@ -41,15 +41,15 @@ describe('parseStagedScopes', () => {
   });
 
   it('accepts real scope values and tolerates whitespace', () => {
-    const { staged, rejected } = parseStagedScopes(' optihashi:read , optihashi:compute ');
-    expect([...staged].sort()).toEqual(['optihashi:compute', 'optihashi:read']);
+    const { staged, rejected } = parseStagedScopes(' hearth:read , hearth:write ');
+    expect([...staged].sort()).toEqual(['hearth:read', 'hearth:write']);
     expect(rejected).toEqual([]);
   });
 
   it('reports a typo rather than staging it', () => {
-    const { staged, rejected } = parseStagedScopes('optihashi:reed');
+    const { staged, rejected } = parseStagedScopes('hearth:reed');
     expect([...staged]).toEqual([]);
-    expect(rejected).toEqual(['optihashi:reed']);
+    expect(rejected).toEqual(['hearth:reed']);
   });
 
   it('refuses to stage admin or dedicated-flow scopes', () => {
@@ -65,8 +65,8 @@ describe('parseStagedScopes', () => {
   });
 
   it('keeps the valid entries when one is rejected', () => {
-    const { staged, rejected } = parseStagedScopes(`${ApiKeyScope.OPTIHASHI_READ},${ApiKeyScope.ADMIN}`);
-    expect([...staged]).toEqual([ApiKeyScope.OPTIHASHI_READ]);
+    const { staged, rejected } = parseStagedScopes(`${ApiKeyScope.HEARTH_READ},${ApiKeyScope.ADMIN}`);
+    expect([...staged]).toEqual([ApiKeyScope.HEARTH_READ]);
     expect(rejected).toEqual([ApiKeyScope.ADMIN]);
   });
 });
@@ -125,28 +125,28 @@ describe('decideScopeGate', () => {
   });
 
   it('allows when the key holds any one of the required scopes', () => {
-    const required = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
-    expect(decideScopeGate(required, [ApiKeyScope.OPTIHASHI_COMPUTE], NONE)).toEqual({ outcome: 'allow' });
+    const required = [ApiKeyScope.HEARTH_READ, ApiKeyScope.HEARTH_WRITE];
+    expect(decideScopeGate(required, [ApiKeyScope.HEARTH_WRITE], NONE)).toEqual({ outcome: 'allow' });
   });
 
   it('denies when the key holds none of them and none are staged', () => {
-    expect(decideScopeGate([ApiKeyScope.OPTIHASHI_COMPUTE], [ApiKeyScope.AI_CHAT], NONE)).toEqual({
+    expect(decideScopeGate([ApiKeyScope.HEARTH_WRITE], [ApiKeyScope.AI_CHAT], NONE)).toEqual({
       outcome: 'deny',
     });
   });
 
   it('denies a key with no scopes at all', () => {
-    expect(decideScopeGate([ApiKeyScope.OPTIHASHI_READ], undefined, NONE)).toEqual({ outcome: 'deny' });
+    expect(decideScopeGate([ApiKeyScope.HEARTH_READ], undefined, NONE)).toEqual({ outcome: 'deny' });
   });
 
   it('denies an empty required list - "one of nothing" can satisfy nobody', () => {
-    expect(decideScopeGate([], [ApiKeyScope.ADMIN], new Set([ApiKeyScope.OPTIHASHI_READ]))).toEqual({
+    expect(decideScopeGate([], [ApiKeyScope.ADMIN], new Set([ApiKeyScope.HEARTH_READ]))).toEqual({
       outcome: 'deny',
     });
   });
 
   it('staged-allows only while every required scope is staged', () => {
-    const required = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+    const required = [ApiKeyScope.HEARTH_READ, ApiKeyScope.HEARTH_WRITE];
     const held = [ApiKeyScope.AI_CHAT];
 
     expect(decideScopeGate(required, held, new Set(required))).toEqual({
@@ -155,12 +155,12 @@ describe('decideScopeGate', () => {
     });
     // One alternative already enforced: a key that needs this route could have
     // been minted with it, so there is nothing to grandfather.
-    expect(decideScopeGate(required, held, new Set([ApiKeyScope.OPTIHASHI_READ]))).toEqual({ outcome: 'deny' });
+    expect(decideScopeGate(required, held, new Set([ApiKeyScope.HEARTH_READ]))).toEqual({ outcome: 'deny' });
   });
 
   it('prefers a real hold over staging, so the log stays a true backlog', () => {
     expect(
-      decideScopeGate([ApiKeyScope.OPTIHASHI_READ], [ApiKeyScope.OPTIHASHI_READ], new Set([ApiKeyScope.OPTIHASHI_READ]))
+      decideScopeGate([ApiKeyScope.HEARTH_READ], [ApiKeyScope.HEARTH_READ], new Set([ApiKeyScope.HEARTH_READ]))
     ).toEqual({ outcome: 'allow' });
   });
 
@@ -188,30 +188,30 @@ describe('decideScopeGate', () => {
 
   describe('alsoRequiredScopes (AND)', () => {
     it('allows when both the OR match and every AND scope are held', () => {
-      const also = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+      const also = [ApiKeyScope.HEARTH_READ, ApiKeyScope.HEARTH_WRITE];
       const held = [ApiKeyScope.AI_CHAT, ...also];
       expect(decideScopeGate([ApiKeyScope.AI_CHAT], held, NONE, also)).toEqual({ outcome: 'allow' });
     });
 
     it('denies when the OR list matches but an AND scope is missing', () => {
-      expect(decideScopeGate([ApiKeyScope.AI_CHAT], [ApiKeyScope.AI_CHAT], NONE, [ApiKeyScope.OPTIHASHI_READ])).toEqual(
-        { outcome: 'deny' }
-      );
+      expect(decideScopeGate([ApiKeyScope.AI_CHAT], [ApiKeyScope.AI_CHAT], NONE, [ApiKeyScope.HEARTH_READ])).toEqual({
+        outcome: 'deny',
+      });
     });
 
     it('denies for a missing AND scope even on an otherwise scope-less route', () => {
       // requiredScopes undefined would normally allow any ordinary key - the AND
       // gate must still hold even with no OR list declared.
-      expect(decideScopeGate(undefined, [ApiKeyScope.AI_CHAT], NONE, [ApiKeyScope.OPTIHASHI_READ])).toEqual({
+      expect(decideScopeGate(undefined, [ApiKeyScope.AI_CHAT], NONE, [ApiKeyScope.HEARTH_READ])).toEqual({
         outcome: 'deny',
       });
     });
 
     it('has no staging grace period - a staged AND scope still denies', () => {
-      const staged = new Set<string>([ApiKeyScope.OPTIHASHI_READ]);
-      expect(
-        decideScopeGate([ApiKeyScope.AI_CHAT], [ApiKeyScope.AI_CHAT], staged, [ApiKeyScope.OPTIHASHI_READ])
-      ).toEqual({ outcome: 'deny' });
+      const staged = new Set<string>([ApiKeyScope.HEARTH_READ]);
+      expect(decideScopeGate([ApiKeyScope.AI_CHAT], [ApiKeyScope.AI_CHAT], staged, [ApiKeyScope.HEARTH_READ])).toEqual({
+        outcome: 'deny',
+      });
     });
 
     it('is a no-op when omitted or empty, so every existing 3-arg call keeps its exact behavior', () => {
@@ -222,15 +222,15 @@ describe('decideScopeGate', () => {
     });
 
     it('still denies a confined key that lacks the AND scope, even on its own named route', () => {
-      const also = [ApiKeyScope.OPTIHASHI_READ];
+      const also = [ApiKeyScope.HEARTH_READ];
       expect(decideScopeGate([ApiKeyScope.EMBED_CHAT], [ApiKeyScope.EMBED_CHAT], NONE, also)).toEqual({
         outcome: 'deny',
       });
     });
 
     it('still allows a confined key on its own named route once the AND scope is also held', () => {
-      const also = [ApiKeyScope.OPTIHASHI_READ];
-      const held = [ApiKeyScope.EMBED_CHAT, ApiKeyScope.OPTIHASHI_READ];
+      const also = [ApiKeyScope.HEARTH_READ];
+      const held = [ApiKeyScope.EMBED_CHAT, ApiKeyScope.HEARTH_READ];
       expect(decideScopeGate([ApiKeyScope.EMBED_CHAT], held, NONE, also)).toEqual({ outcome: 'allow' });
     });
   });
@@ -322,6 +322,16 @@ describe('getApiKeyLegacyStatus', () => {
       legacy: false,
       legacyEndsAt: null,
     });
+  });
+
+  it('never reports an MCP key as legacy', () => {
+    expect(
+      getApiKeyLegacyStatus(
+        { ...ACTIVE, createdAt: before, scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true },
+        midWindow,
+        window
+      ).legacy
+    ).toBe(false);
   });
 
   it('never reports a confined or exchange key as legacy, as the gate never grandfathers one', () => {
@@ -458,10 +468,10 @@ describe('exchange keys', () => {
   const held = [ApiKeyScope.AI_GENERATE, ApiKeyScope.ME_READ];
 
   it('denies an exchange key on a scope-less route, staged or not', () => {
-    expect(decideScopeGate(undefined, held, NONE, undefined, { exchangeKey: true })).toEqual({ outcome: 'deny' });
+    expect(decideScopeGate(undefined, held, NONE, undefined, { explicitScopeOnly: true })).toEqual({ outcome: 'deny' });
     expect(
       decideScopeGate([ApiKeyScope.READ_NOTEBOOKS], held, new Set([ApiKeyScope.READ_NOTEBOOKS]), undefined, {
-        exchangeKey: true,
+        explicitScopeOnly: true,
       })
     ).toEqual({
       outcome: 'deny',
@@ -469,7 +479,7 @@ describe('exchange keys', () => {
   });
 
   it('allows an exchange key on a route that names one of its scopes', () => {
-    expect(decideScopeGate([ApiKeyScope.ME_READ], held, NONE, undefined, { exchangeKey: true })).toEqual({
+    expect(decideScopeGate([ApiKeyScope.ME_READ], held, NONE, undefined, { explicitScopeOnly: true })).toEqual({
       outcome: 'allow',
     });
   });
@@ -480,7 +490,7 @@ describe('exchange keys', () => {
 
   it('denies an exchange key on a grandfathered route, whatever it holds', () => {
     const required = [ApiKeyScope.READ_NOTEBOOKS];
-    expect(decideScopeGate(required, held, NONE, undefined, { exchangeKey: true, grandfathered: true })).toEqual({
+    expect(decideScopeGate(required, held, NONE, undefined, { explicitScopeOnly: true, grandfathered: true })).toEqual({
       outcome: 'deny',
     });
     expect(decideScopeGate(required, held, NONE, undefined, { grandfathered: true })).toEqual({
@@ -494,12 +504,12 @@ describe('exchange keys', () => {
     expect(isMintableConfinedScopeSet(both, { exchangeKey: true })).toBe(true);
     for (const contract of [invokeFunctionContract, createFunctionContract, chatContract]) {
       expect(
-        decideScopeGate([...contract.scopes], both, NONE, undefined, { exchangeKey: true }),
+        decideScopeGate([...contract.scopes], both, NONE, undefined, { explicitScopeOnly: true }),
         contract.path
       ).toEqual({ outcome: 'allow' });
     }
-    expect(decideScopeGate(undefined, both, NONE, undefined, { exchangeKey: true })).toEqual({ outcome: 'deny' });
-    expect(decideScopeGate([ApiKeyScope.READ_NOTEBOOKS], both, NONE, undefined, { exchangeKey: true })).toEqual({
+    expect(decideScopeGate(undefined, both, NONE, undefined, { explicitScopeOnly: true })).toEqual({ outcome: 'deny' });
+    expect(decideScopeGate([ApiKeyScope.READ_NOTEBOOKS], both, NONE, undefined, { explicitScopeOnly: true })).toEqual({
       outcome: 'deny',
     });
     // A dashboard key keeps the stricter rule: a functions scope shares a key only with the other one.
@@ -511,8 +521,41 @@ describe('exchange keys', () => {
 
   it('allows an exchange key that explicitly matches on a grandfathered route', () => {
     expect(
-      decideScopeGate([ApiKeyScope.ME_READ], held, NONE, undefined, { exchangeKey: true, grandfathered: true })
+      decideScopeGate([ApiKeyScope.ME_READ], held, NONE, undefined, { explicitScopeOnly: true, grandfathered: true })
     ).toEqual({ outcome: 'allow' });
+  });
+
+  it('confines an MCP key the same way: only a route naming a held scope admits it', () => {
+    const mcp = [ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS];
+    const options = { explicitScopeOnly: true };
+    expect(decideScopeGate(undefined, mcp, NONE, undefined, options)).toEqual({ outcome: 'deny' });
+    expect(decideScopeGate([ApiKeyScope.ME_READ], mcp, NONE, undefined, options)).toEqual({ outcome: 'allow' });
+    expect(decideScopeGate([ApiKeyScope.READ_FILES], mcp, NONE, undefined, options)).toEqual({ outcome: 'deny' });
+    // Staged and grandfathered routes never admit it.
+    expect(
+      decideScopeGate([ApiKeyScope.READ_FILES], mcp, new Set([ApiKeyScope.READ_FILES]), undefined, options)
+    ).toEqual({ outcome: 'deny' });
+    expect(
+      decideScopeGate([ApiKeyScope.READ_FILES], mcp, NONE, undefined, { ...options, grandfathered: true })
+    ).toEqual({ outcome: 'deny' });
+    // The AND scope is still checked first.
+    expect(decideScopeGate([ApiKeyScope.ME_READ], mcp, NONE, [ApiKeyScope.READ_FILES], options)).toEqual({
+      outcome: 'deny',
+    });
+  });
+
+  it('holdsApiKeyScope honors the MCP flag on the request', () => {
+    // A staged scope is where the flag changes the answer: an ordinary key rides the window, an MCP key never does.
+    vi.stubEnv(SCOPE_STAGING_ENV_VAR, ApiKeyScope.READ_NOTEBOOKS);
+    try {
+      const mcp = { keyId: 'k', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      const ordinary = { keyId: 'k', scopes: [ApiKeyScope.ME_READ] };
+      expect(holdsApiKeyScope({ apiKeyInfo: mcp }, [ApiKeyScope.ME_READ])).toBe(true);
+      expect(holdsApiKeyScope({ apiKeyInfo: mcp }, [ApiKeyScope.READ_NOTEBOOKS])).toBe(false);
+      expect(holdsApiKeyScope({ apiKeyInfo: ordinary }, [ApiKeyScope.READ_NOTEBOOKS])).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   describe('in-handler check', () => {

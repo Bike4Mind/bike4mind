@@ -7,3 +7,4 @@ export * from './sendSlackReport';
 export * from './utils';
 export * from './aiInsights';
 export * from './agnosticAiInsights';
+export * from './activityInsightsCompletion';

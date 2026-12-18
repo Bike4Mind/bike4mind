@@ -1,3 +1,4 @@
+import { TAVERN_DIALOGUE } from '../scene/dialogueTokens';
 import type { SceneDefinition } from '../scene/sceneDefinition';
 import { INNKEEPER_ART, TAVERN_BACKDROP, TAVERN_CAST } from './tavernArt';
 import { TAVERN_LAYOUT } from './tavernLayout';
@@ -78,6 +79,7 @@ export const TAVERN_SCENE: SceneDefinition = {
       ink: '#fbe9c8',
     },
     finale: 'tavern',
+    dialogue: TAVERN_DIALOGUE,
   },
   copy: {
     name: 'Tavern',

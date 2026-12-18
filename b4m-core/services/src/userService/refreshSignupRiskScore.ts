@@ -9,6 +9,7 @@ import {
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { anonymizingRelayOf } from './anonymizingRelays';
 import { isAdminBlockedEmailDomain, isDisposableEmail } from './disposableEmail';
 import { isInSignupBurst, signupDomain } from './signupBurstDetector';
 import { normalizeRegistrableDomain } from './signupClusterKeys';
@@ -86,6 +87,7 @@ export async function refreshSignupRiskScore(
         isDatacenter: user.signupMeta?.isDatacenter ?? null,
         wafAnonIp: user.signupMeta?.wafAnonIp ?? null,
         wafBotSignal: user.signupMeta?.wafBotSignal ?? null,
+        anonymizingRelay: user.signupMeta ? anonymizingRelayOf(user.signupMeta) !== null : null,
         minutesToFirstApiKey: firstKeyAt ? (firstKeyAt.getTime() - signedUpAt.getTime()) / MINUTE_MS : null,
         creditsSpentFirst24h,
         emailSubdomainSignups: subdomainSignups?.total ?? null,

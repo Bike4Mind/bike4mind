@@ -6,7 +6,6 @@ const quest = (id: string, over: Partial<IChatHistoryItem> = {}) =>
   ({ id, prompt: `prompt ${id}`, replies: [], status: 'done', ...over }) as IChatHistoryItem;
 
 const opts = (over: Partial<Parameters<typeof buildChatHistory>[1]> = {}) => ({
-  search: '',
   showPinnedOnly: false,
   activeStreamingQuestId: null,
   streamingMessageData: null,
@@ -31,11 +30,6 @@ describe('buildChatHistory', () => {
     it('keeps only pinned quests when the pinned filter is on', () => {
       const list = [quest('a', { pinned: true }), quest('b')];
       expect(ids(buildChatHistory(list, opts({ showPinnedOnly: true })))).toEqual(['a']);
-    });
-
-    it('matches the search term against prompt and replies', () => {
-      const list = [quest('a', { prompt: 'about badgers' }), quest('b', { replies: ['mentions badgers'] }), quest('c')];
-      expect(ids(buildChatHistory(list, opts({ search: 'BADGERS' })))).toEqual(['a', 'b']);
     });
   });
 
@@ -80,24 +74,14 @@ describe('buildChatHistory', () => {
   });
 
   // The seat must happen AFTER every filter. These are the cases that regress if the
-  // order is swapped back: the running turn is unpinned and its reply is not written
-  // yet, so both filters would drop it while the footer spinner still spins.
+  // order is swapped back: the running turn is unpinned, so the filter would drop it
+  // while the footer spinner still spins.
   describe('the streaming quest survives every filter', () => {
     it('survives the pinned filter', () => {
       const streaming = quest('b', { status: 'running', pinned: false });
       const result = buildChatHistory(
         [quest('a', { pinned: true }), quest('b')],
         opts({ showPinnedOnly: true, activeStreamingQuestId: 'b', streamingMessageData: streaming })
-      );
-
-      expect(ids(result)).toEqual(['b', 'a']);
-    });
-
-    it('survives a search term it cannot match', () => {
-      const streaming = quest('b', { status: 'running', prompt: 'unrelated', replies: [] });
-      const result = buildChatHistory(
-        [quest('a', { prompt: 'about badgers' }), quest('b')],
-        opts({ search: 'badgers', activeStreamingQuestId: 'b', streamingMessageData: streaming })
       );
 
       expect(ids(result)).toEqual(['b', 'a']);

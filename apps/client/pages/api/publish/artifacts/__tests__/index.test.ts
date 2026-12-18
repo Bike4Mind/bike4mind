@@ -42,6 +42,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
       {
         use: () => chain,
         get: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.GET = fns[fns.length - 1]), chain),
+        delete: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.DELETE = fns[fns.length - 1]), chain),
       }
     );
     return chain;
@@ -66,6 +67,16 @@ vi.mock('@server/services/publish', () => ({
   excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
 }));
 
+// listPublishedPages imports these per file rather than through the barrel above.
+vi.mock('@server/services/publish/buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('@server/services/publish/buildListQuery', () => ({
+  buildListQuery: (...a: unknown[]) => buildListQuery(...a),
+}));
+vi.mock('@server/services/publish/loadLiveOwner', () => ({
+  excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
+}));
 vi.mock('@server/services/publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: (publicId: string, key: string) => signOwnerThumbnailUrl(publicId, key),
 }));
@@ -558,7 +569,7 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     }
   });
 
-  it('reads search terms only for the owner listing and admins', async () => {
+  it('reads search terms only for owner-scoped listings and admins', async () => {
     withRows([]);
     await run({});
     expect('searchTerms' in projectStage()).toBe(false);
@@ -567,6 +578,10 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     expect(projectStage().searchTerms).toBe(1);
     aggregate.mockClear();
     await run({}, { id: USER, isAdmin: true });
+    expect(projectStage().searchTerms).toBe(1);
+    // One artifact's live pages are owner-scoped too: Page settings shows their top places.
+    aggregate.mockClear();
+    await run({ sourceArtifactId: 'artifact-1' });
     expect(projectStage().searchTerms).toBe(1);
   });
 

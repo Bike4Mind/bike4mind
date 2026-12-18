@@ -12,18 +12,23 @@ vi.mock('sst', () => ({
   Resource: { websocket: { managementEndpoint: 'https://ws.example.com/dev' } },
 }));
 
-const { connectFunc, disconnectFunc, subscribeFunc, unsubscribeFunc, reauthFunc } = vi.hoisted(() => ({
-  connectFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
-  disconnectFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
-  subscribeFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
-  unsubscribeFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
-  reauthFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
-}));
+const { connectFunc, disconnectFunc, subscribeFunc, unsubscribeFunc, reauthFunc, agentExecuteFunc, sendAgentEvent } =
+  vi.hoisted(() => ({
+    connectFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    disconnectFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    subscribeFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    unsubscribeFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    reauthFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    agentExecuteFunc: vi.fn().mockResolvedValue({ statusCode: 200 }),
+    sendAgentEvent: vi.fn().mockResolvedValue(undefined),
+  }));
 vi.mock('@server/websocket/connect', () => ({ func: connectFunc }));
 vi.mock('@server/websocket/disconnect', () => ({ func: disconnectFunc }));
 vi.mock('@server/websocket/dataSubscribeRequest', () => ({ func: subscribeFunc }));
 vi.mock('@server/websocket/dataUnsubscribeRequest', () => ({ func: unsubscribeFunc }));
 vi.mock('@server/websocket/reauthConnection', () => ({ func: reauthFunc }));
+vi.mock('@server/websocket/agentExecute', () => ({ func: agentExecuteFunc }));
+vi.mock('@bike4mind/server-utils/agentExecution/sendAgentEvent', () => ({ sendAgentEvent }));
 
 import handler from '../[action]';
 
@@ -59,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.B4M_SELF_HOST = 'true';
   process.env.INTERNAL_WS_SECRET = SECRET;
+  process.env.AGENT_EXECUTOR_SERVICE = 'http://agentexecutor:8080';
 });
 
 describe('self-host ws bridge: connect', () => {
@@ -131,5 +137,56 @@ describe('self-host ws bridge: message', () => {
     expect(reauthFunc.mock.calls[0][0]).toEqual({ requestContext: { connectionId: 'c4' }, body });
     expect(subscribeFunc).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(200);
+  });
+});
+
+describe('self-host ws bridge: agent_execute', () => {
+  it.each(['start', 'abort', 'permission_response', 'gate_response', 'reconnect'])(
+    'forwards a %s frame to the agent_execute handler',
+    async command => {
+      const body = JSON.stringify({ action: 'agent_execute', command, accessToken: 'jwt' });
+      const res = await callBridge('message', { connectionId: 'c5', body });
+
+      expect(agentExecuteFunc).toHaveBeenCalledOnce();
+      expect(agentExecuteFunc.mock.calls[0][0]).toEqual({ requestContext: { connectionId: 'c5' }, body });
+      expect(sendAgentEvent).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(200);
+      expect(res.body).not.toHaveProperty('ignored');
+    }
+  );
+
+  it('answers a start with agent_error on the management endpoint when no executor is configured', async () => {
+    delete process.env.AGENT_EXECUTOR_SERVICE;
+    const body = JSON.stringify({ action: 'agent_execute', command: 'start', accessToken: 'jwt' });
+    const res = await callBridge('message', { connectionId: 'c6', body });
+
+    expect(agentExecuteFunc).not.toHaveBeenCalled();
+    expect(sendAgentEvent).toHaveBeenCalledOnce();
+    expect(sendAgentEvent.mock.calls[0][0]).toBe('c6');
+    expect(sendAgentEvent.mock.calls[0][1]).toBe('https://ws.example.com/dev');
+    expect(sendAgentEvent.mock.calls[0][2]).toMatchObject({ action: 'agent_error' });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('still forwards a reconnect when no executor is configured', async () => {
+    delete process.env.AGENT_EXECUTOR_SERVICE;
+    const body = JSON.stringify({ action: 'agent_execute', command: 'reconnect', accessToken: 'jwt' });
+    await callBridge('message', { connectionId: 'c7', body });
+
+    expect(agentExecuteFunc).toHaveBeenCalledOnce();
+    expect(sendAgentEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not run the handler without the internal secret', async () => {
+    const req = {
+      query: { action: 'message' },
+      headers: { 'x-internal-ws-secret': 'nope' },
+      body: { connectionId: 'c8', body: JSON.stringify({ action: 'agent_execute', command: 'start' }) },
+    };
+    const res = makeRes();
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res);
+    expect(res.statusCode).toBe(401);
+    expect(agentExecuteFunc).not.toHaveBeenCalled();
+    expect(sendAgentEvent).not.toHaveBeenCalled();
   });
 });

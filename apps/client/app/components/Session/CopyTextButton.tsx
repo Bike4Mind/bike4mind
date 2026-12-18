@@ -4,7 +4,7 @@ import LibraryAddCheckIcon from '@mui/icons-material/LibraryAddCheck';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { chatActionButtonSx } from './chatActionButtonSx';
 
-const CopyTextButton: React.FC<{ text: string }> = ({ text }) => {
+const CopyTextButton: React.FC<{ text: string; testId?: string }> = ({ text, testId }) => {
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
 
   return (
@@ -21,6 +21,7 @@ const CopyTextButton: React.FC<{ text: string }> = ({ text }) => {
         variant="plain"
         color={copied ? 'success' : 'neutral'}
         onClick={() => handleCopyToClipboard(text)}
+        data-testid={testId}
       >
         {copied ? <LibraryAddCheckIcon /> : <ContentCopyIcon />}
       </IconButton>

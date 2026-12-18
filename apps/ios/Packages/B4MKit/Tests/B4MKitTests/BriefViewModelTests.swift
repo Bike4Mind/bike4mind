@@ -335,6 +335,7 @@ final class BriefViewModelDecisionTests: XCTestCase {
     let fetchCount = await api.fetchCount
     XCTAssertEqual(fetchCount, 2)
     XCTAssertEqual(model.brief?.decisions.first?.approval?.state, .approved)
+    XCTAssertEqual(model.hapticTrigger?.haptic, .finished)
   }
 
   func testExpiredRefetchesAndShowsLapsedInsteadOfAFailure() async {
@@ -348,6 +349,21 @@ final class BriefViewModelDecisionTests: XCTestCase {
     XCTAssertNil(model.approvalStates["d1"])
     XCTAssertEqual(model.brief?.decisions.first?.approval?.state, .lapsed)
     XCTAssertEqual(model.state, .loaded)
+    XCTAssertNil(model.hapticTrigger, "a lapsed approval clears without a tick")
+  }
+
+  func testReplacedOrAlreadyAnsweredClearsWithoutATick() async {
+    for failure in [PendingActionFailure.replaced, .alreadyResolved] {
+      let api = FakeBriefAPI()
+      let pending = FakePendingActionAPI()
+      await pending.set(.failure(failure))
+      let model = await loadedModel(
+        api, pending: pending,
+        fetches: [.success(briefWith(approvalDecision(.pending))), .success(briefWith(approvalDecision(.approved)))])
+      await model.decide(approvalDecision(.pending), .approve)
+      XCTAssertNil(model.approvalStates["d1"])
+      XCTAssertNil(model.hapticTrigger, "\(failure) clears without a tick")
+    }
   }
 
   func testRetryableFailureKeepsTheButtonsAndRefetches() async {
@@ -375,6 +391,7 @@ final class BriefViewModelDecisionTests: XCTestCase {
     await model.decide(approvalDecision(.pending), .approve)
     XCTAssertEqual(model.approvalStates["d1"]?.offersDecision, false)
     XCTAssertEqual(model.approvalStates["d1"]?.offersDeny, true)
+    XCTAssertEqual(model.hapticTrigger, HapticTrigger(haptic: .failed, sequence: 1))
     await model.decide(approvalDecision(.pending), .approve)
     await pending.set(.success(PendingActionResult(decision: .deny)))
     await model.decide(approvalDecision(.pending), .deny)
@@ -517,6 +534,7 @@ final class BriefViewModelOwnershipTests: XCTestCase {
     await first.value
     XCTAssertEqual(model.brief?.id, "b2")
     XCTAssertNil(model.approvalStates[decision.id])
+    XCTAssertNil(model.hapticTrigger, "a stale brief's answer does not tick")
     let fetches = await api.fetchCount
     XCTAssertEqual(fetches, 0)
   }

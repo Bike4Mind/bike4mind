@@ -128,6 +128,7 @@ export const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
   web: 'Web',
   desktop: 'Desktop',
   cli: 'CLI',
+  mcp: 'MCP',
   api: 'API',
 };
 
@@ -161,6 +162,11 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'orgs:manage': {
     label: 'Manage organizations',
     description: 'Create organizations, manage their membership and administer Spaces.',
+  },
+  'identity:manage': {
+    label: 'Manage identity',
+    description:
+      'View identity providers, OAuth clients and partner signup rules, edit existing OAuth clients and rotate their secrets, and create or edit partner signup rules that grant no credits, subscription, package or organization.',
   },
   'credits:self_grant': {
     label: 'Self-grant credits',

@@ -25,6 +25,7 @@ import {
   legacyQaTestRoute,
   statusHistoryRoute,
   statusIncidentRoute,
+  statusProductRoute,
   statusSplatRoute,
   newRoute,
   notebooksIndexRoute,
@@ -50,6 +51,9 @@ vi.mock('./routes/oauth/logout', () => ({ default: () => <div data-testid="oauth
 // Hoisted: router.tsx calls startPageBeacon() while it is being imported.
 const pageBeacon = vi.hoisted(() => ({ startPageBeacon: vi.fn(), beaconPage: vi.fn() }));
 vi.mock('./utils/pageBeacon', () => pageBeacon);
+
+// A stand-in, so a test can see the root mount it; the hook is tested in useQuestPageVisits.test.tsx.
+vi.mock('./hooks/useQuestPageVisits', () => ({ QuestPageVisits: () => <div data-testid="quest-page-visits" /> }));
 
 describe('page beacon wiring', () => {
   it('notes the landing at bootstrap, then reports each page the router settles on', () => {
@@ -503,6 +507,13 @@ describe('root route deletion-pending gate', () => {
     expect(await screen.findByTestId('probe-page')).toBeInTheDocument();
     expect(screen.queryByTestId('account-deletion-pending-screen')).not.toBeInTheDocument();
   });
+
+  it('mounts the Rounds page visits at the root, so a page outside the app shell counts too', async () => {
+    useUser.setState({ currentUser: { id: 'u1' } as never });
+    mountAt('/accept-policies');
+
+    expect(await screen.findByTestId('quest-page-visits')).toBeInTheDocument();
+  });
 });
 
 describe('public status routes', () => {
@@ -554,7 +565,7 @@ describe('public status routes', () => {
     };
     const guardFor = (path: string) => {
       const id = router.matchRoutes(path, {}).at(-1)!.routeId;
-      return [statusSplatRoute, statusHistoryRoute, statusIncidentRoute].find(r => r.id === id)!;
+      return [statusSplatRoute, statusHistoryRoute, statusIncidentRoute, statusProductRoute].find(r => r.id === id)!;
     };
 
     beforeEach(() => {
@@ -571,6 +582,7 @@ describe('public status routes', () => {
       ['/status?product=x', '/admin/qa'],
       ['/status/history', null],
       ['/status/incidents/k3v9q2m7xa', null],
+      ['/status/products/example-app', null],
       ['/status/runs/a/b', '/admin/qa'],
       ['/status/nope', null],
     ] as const)('%s goes to %s', (href, to) => {

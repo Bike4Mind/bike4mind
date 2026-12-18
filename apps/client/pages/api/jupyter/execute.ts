@@ -105,7 +105,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
                 'jupyterNotebook.startedAt': new Date(),
               },
             },
-            { new: true }
+            { returnDocument: 'after' }
           )
         : null;
 

@@ -1,11 +1,13 @@
 import Alert from '@mui/joy/Alert';
 import Button from '@mui/joy/Button';
+import Divider from '@mui/joy/Divider';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
-import { ExternalLinkIcon } from './icons';
+import { CopyMessageButton } from './CopyMessageButton';
 import type { AppUpdateController } from './useAppUpdate';
+import { WhatsNewSection } from './WhatsNewSection';
 
 function lastChecked(at: number | null): string {
   if (at === null) return 'Not checked yet';
@@ -64,8 +66,27 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
 
   return (
     <Stack spacing={1.5} data-testid="update-settings">
-      {/* The version is the section's own summary line, so only what that line cannot say is
-          repeated here. */}
+      {/* The summary line drops the version once an update is pending, and a bug report wants the
+          exact string, so it is always here to read or copy. */}
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+        <Typography level="body-sm" textColor="text.tertiary">
+          Version
+        </Typography>
+        <Typography
+          level="body-sm"
+          fontFamily="monospace"
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+          data-testid="update-current-version"
+        >
+          {state.currentVersion}
+        </Typography>
+        <CopyMessageButton
+          text={state.currentVersion}
+          label="Copy version"
+          testId="settings-about-copy-version-btn"
+          alwaysVisible
+        />
+      </Stack>
       {state.status !== 'unsupported' && (
         <Typography level="body-xs" textColor="text.tertiary" data-testid="update-last-checked">
           {lastChecked(state.checkedAt)}
@@ -79,19 +100,6 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
       )}
 
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ justifyContent: 'flex-end' }}>
-        {releaseUrl && (
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            endDecorator={<ExternalLinkIcon />}
-            onClick={() => void window.b4m.shell.openExternal(releaseUrl)}
-            sx={{ mr: 'auto' }}
-            data-testid="update-release-notes-btn"
-          >
-            Release notes
-          </Button>
-        )}
         {state.status !== 'unsupported' && !blockedBy && (
           <Button
             size="sm"
@@ -118,6 +126,9 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
           </Button>
         )}
       </Stack>
+
+      <Divider />
+      <WhatsNewSection currentVersion={state.currentVersion} releaseUrl={releaseUrl} />
     </Stack>
   );
 }

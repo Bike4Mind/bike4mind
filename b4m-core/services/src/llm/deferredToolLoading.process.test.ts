@@ -29,6 +29,8 @@ vi.mock('../userService/moderationPolicy', () => ({
   MODERATION_POLICY: {},
   moderationThrottleKey: vi.fn(),
   moderationEscalationAlert: vi.fn().mockReturnValue(null),
+  isModerationStrike: vi.fn().mockReturnValue(true),
+  moderationStrikeWarning: vi.fn().mockReturnValue(null),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -258,7 +260,10 @@ const runTurn = async (input: TurnInput): Promise<{ primary?: Call; hop?: Call }
     workspaceDeniedTools: {},
     workspaceSessionSettings: {},
   } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-  (service as unknown as { statusManager: unknown }).statusManager = { sendStatusUpdate: vi.fn() };
+  (service as unknown as { statusManager: unknown }).statusManager = {
+    sendStatusUpdate: vi.fn(),
+    setLiveToolSteps: vi.fn(),
+  };
   vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
   const internals = service as unknown as {
     loadAdminSettingsAsync: () => Promise<unknown>;

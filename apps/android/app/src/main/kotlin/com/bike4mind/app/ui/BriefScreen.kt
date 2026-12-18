@@ -1,6 +1,7 @@
 package com.bike4mind.app.ui
 
 import android.Manifest
+import android.content.res.Configuration
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,9 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -48,7 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.briefs.Brief
-import com.bike4mind.kit.briefs.BriefController
+import com.bike4mind.kit.briefs.BriefApprovalRef
 import com.bike4mind.kit.briefs.BriefDecision
 import com.bike4mind.kit.briefs.BriefDecisionEdit
 import com.bike4mind.kit.briefs.BriefDecisionOutcome
@@ -60,6 +63,7 @@ import com.bike4mind.kit.briefs.BriefStatus
 import com.bike4mind.kit.briefs.FollowUpKind
 import com.bike4mind.kit.briefs.FollowUpState
 import com.bike4mind.kit.briefs.mailtoUri
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -79,9 +83,14 @@ class BriefViewModel(graph: AppGraph, briefId: String?) : ViewModel() {
  * What needs the user comes first; an approval opens the chat that holds the existing approval card
  * ([onOpenSession]). Twin of apps/ios Features/Brief/BriefView.swift.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSession: (String) -> Unit) {
+fun BriefRoute(
+    graph: AppGraph,
+    briefId: String?,
+    onBack: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Scoped by AppRoot's ScreenScope: leaving the brief cancels a poll in flight.
     val model = viewModel(key = briefId) { BriefViewModel(graph, briefId) }
     val controller = model.controller
@@ -116,19 +125,52 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
         )
     }
 
+    BriefScreen(
+        state = state,
+        onBack = onBack,
+        onDictate = {
+            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (allowed) model.dictation.start() else microphone.launch(Manifest.permission.RECORD_AUDIO)
+        },
+        onLoad = controller::load,
+        onCompose = controller::compose,
+        onOpenSession = onOpenSession,
+        onResolveFollowUp = { decision, outcome -> controller.resolveFollowUp(decision, outcome, handOff) },
+        onEditFollowUp = { decision, edit, onSaved -> controller.editFollowUp(decision, edit, onSaved) },
+        onOpenMail = handOff,
+        modifier = modifier,
+    )
+}
+
+/**
+ * The brief with its top bar, drawn from [state] alone. [onDictate] starts a spoken follow-up; [onEditFollowUp]
+ * calls its last argument once the edit is saved, which closes the edit dialog.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BriefScreen(
+    state: BriefState,
+    onBack: () -> Unit,
+    onDictate: () -> Unit,
+    onLoad: () -> Unit,
+    onCompose: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    onResolveFollowUp: (BriefDecision, BriefDecisionOutcome) -> Unit,
+    onEditFollowUp: (BriefDecision, BriefDecisionEdit, () -> Unit) -> Unit,
+    onOpenMail: (BriefDraftReply) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.brief_title)) },
+                title = { TopBarTitle(stringResource(R.string.brief_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) },
                 actions = {
                     TopBarIconButton(
                         icon = R.drawable.ic_mic,
                         label = stringResource(R.string.brief_followup_dictate),
-                        onClick = {
-                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                            if (allowed) model.dictation.start() else microphone.launch(Manifest.permission.RECORD_AUDIO)
-                        },
+                        onClick = onDictate,
                         enabled = !state.composing,
                         modifier = Modifier.testTag("brief-followup-dictate-btn"),
                     )
@@ -136,53 +178,58 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
             )
         },
     ) { padding ->
+        val followUps = FollowUpActions(
+            busy = state.followUpBusy,
+            errors = state.followUpErrors,
+            onResolve = onResolveFollowUp,
+            onEdit = onEditFollowUp,
+            onOpenMail = onOpenMail,
+        )
         // The first load shows its own spinner; after that a pull reloads whatever is on screen.
         PullToRefreshBox(
             isRefreshing = state.refreshing && !state.loading,
-            onRefresh = controller::load,
+            onRefresh = rememberRefreshHaptic(state.refreshing && !state.loading, state.error != null, onLoad),
             modifier = Modifier.fillMaxSize().padding(padding).testTag("brief-pull-refresh"),
         ) {
             val brief = state.brief
             // Only a non-empty ready brief scrolls by itself; every other state is a notice.
             val scrolls = brief != null && brief.status == BriefStatus.READY && !brief.isEmpty
-            if (scrolls) BriefBody(state, controller, onOpenSession, handOff) else Pullable { BriefBody(state, controller, onOpenSession, handOff) }
+            if (scrolls) {
+                BriefBody(state, onLoad, onCompose, onOpenSession, followUps)
+            } else {
+                Pullable { BriefBody(state, onLoad, onCompose, onOpenSession, followUps) }
+            }
         }
     }
 }
 
 @Composable
-private fun BriefBody(state: BriefState, controller: BriefController, onOpenSession: (String) -> Unit, handOff: (BriefDraftReply) -> Unit) {
+private fun BriefBody(
+    state: BriefState,
+    onLoad: () -> Unit,
+    onCompose: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    followUps: FollowUpActions,
+) {
     val brief = state.brief
     when {
         state.loading && brief == null -> Centered(tag = "brief-loading") { CircularProgressIndicator() }
         brief == null && state.error != null -> Notice(
             title = stringResource(R.string.brief_load_failed),
             body = state.error,
-            action = stringResource(R.string.action_try_again) to controller::load,
+            action = stringResource(R.string.action_try_again) to onLoad,
             tag = "brief-error",
+            liveRegion = LiveRegionMode.Assertive,
             actionTag = "brief-retry-btn",
         )
         brief == null -> Notice(
             title = stringResource(R.string.brief_empty_title),
             body = stringResource(R.string.brief_empty_body),
-            action = stringResource(R.string.brief_compose) to controller::compose,
+            action = stringResource(R.string.brief_compose) to onCompose,
             tag = "brief-empty",
             actionTag = "brief-compose-btn",
         )
-        else -> BriefContent(
-            brief,
-            state,
-            onCompose = controller::compose,
-            onLoad = controller::load,
-            onOpenSession = onOpenSession,
-            followUps = FollowUpActions(
-                busy = state.followUpBusy,
-                errors = state.followUpErrors,
-                onResolve = { decision, outcome -> controller.resolveFollowUp(decision, outcome, handOff) },
-                onEdit = { decision, edit, onSaved -> controller.editFollowUp(decision, edit, onSaved) },
-                onOpenMail = handOff,
-            ),
-        )
+        else -> BriefContent(brief, state, onCompose = onCompose, onLoad = onLoad, onOpenSession = onOpenSession, followUps = followUps)
     }
 }
 
@@ -202,6 +249,7 @@ private fun BriefContent(
                 body = state.error,
                 action = stringResource(R.string.action_try_again) to onLoad,
                 tag = "brief-error",
+                liveRegion = LiveRegionMode.Assertive,
                 actionTag = "brief-retry-btn",
             )
         } else if (state.composeTimedOut) {
@@ -223,6 +271,7 @@ private fun BriefContent(
             body = stringResource(R.string.brief_failed_body),
             action = stringResource(R.string.action_try_again) to onCompose,
             tag = "brief-failed",
+            liveRegion = LiveRegionMode.Assertive,
             actionTag = "brief-failed-retry-btn",
         )
         BriefStatus.UNKNOWN -> Notice(
@@ -247,7 +296,7 @@ private fun BriefContent(
 @Composable
 private fun Ready(brief: Brief, error: String?, onOpenSession: (String) -> Unit, followUps: FollowUpActions) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.m).testTag("brief-content"),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m).testTag("brief-content"),
         verticalArrangement = Arrangement.spacedBy(Spacing.l),
     ) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -397,3 +446,121 @@ private fun Section(title: String, tag: String, content: @Composable () -> Unit)
 }
 
 private val PERIOD_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+
+private val PREVIEW_SINCE: Instant = Instant.parse("2026-12-16T08:00:00Z")
+
+private val PREVIEW_BRIEF = Brief(
+    id = "b1",
+    status = BriefStatus.READY,
+    createdAt = PREVIEW_SINCE,
+    periodStart = PREVIEW_SINCE,
+    periodEnd = null,
+    headline = "Two things need you, and the launch notes are done",
+    decisions = listOf(
+        BriefDecision(
+            id = "d1",
+            text = "The release agent wants to publish the changelog.",
+            approval = BriefApprovalRef(questId = "q1", sessionId = "s1", pendingActionTs = 0),
+        ),
+        BriefDecision(
+            id = "d2",
+            text = "Send the design review notes to the team.",
+            followUp = BriefFollowUp(FollowUpKind.FOLLOW_UP_EMAIL, FollowUpState.PENDING),
+            draftReply = BriefDraftReply(to = "team@example.com", subject = "Design review notes", body = "Here are the notes from today."),
+        ),
+        BriefDecision(
+            id = "d3",
+            text = "Check the beta feedback.",
+            followUp = BriefFollowUp(FollowUpKind.REMINDER, FollowUpState.APPROVED, remindAt = PREVIEW_SINCE.plusSeconds(86_400)),
+        ),
+    ),
+    handled = listOf(BriefItem("h1", "Drafted the launch notes."), BriefItem("h2", "Sorted 14 support emails.")),
+    happened = listOf(BriefItem("p1", "Three new files landed in Product docs.")),
+)
+
+@Composable
+private fun BriefPreview(state: BriefState) {
+    B4MTheme {
+        BriefScreen(
+            state = state,
+            onBack = {},
+            onDictate = {},
+            onLoad = {},
+            onCompose = {},
+            onOpenSession = {},
+            onResolveFollowUp = { _, _ -> },
+            onEditFollowUp = { _, _, _ -> },
+            onOpenMail = {},
+        )
+    }
+}
+
+@Preview(name = "Ready", showBackground = true)
+@Preview(name = "Ready, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun BriefReadyPreview() {
+    BriefPreview(BriefState(loading = false, brief = PREVIEW_BRIEF))
+}
+
+@Preview(name = "Follow-up in flight", showBackground = true)
+@Composable
+private fun BriefFollowUpBusyPreview() {
+    BriefPreview(BriefState(loading = false, brief = PREVIEW_BRIEF, followUpBusy = setOf("d2")))
+}
+
+@Preview(name = "Follow-up failed", showBackground = true)
+@Composable
+private fun BriefFollowUpFailedPreview() {
+    BriefPreview(BriefState(loading = false, brief = PREVIEW_BRIEF, followUpErrors = mapOf("d2" to "Could not save. Try again.")))
+}
+
+@Preview(name = "Composing", showBackground = true)
+@Preview(name = "Composing, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun BriefComposingPreview() {
+    BriefPreview(BriefState(loading = false, composing = true, brief = PREVIEW_BRIEF.copy(status = BriefStatus.COMPOSING)))
+}
+
+@Preview(name = "Compose timed out", showBackground = true)
+@Composable
+private fun BriefTimedOutPreview() {
+    BriefPreview(BriefState(loading = false, composeTimedOut = true, brief = PREVIEW_BRIEF.copy(status = BriefStatus.COMPOSING)))
+}
+
+@Preview(name = "Compose failed", showBackground = true)
+@Composable
+private fun BriefFailedPreview() {
+    BriefPreview(BriefState(loading = false, brief = PREVIEW_BRIEF.copy(status = BriefStatus.FAILED)))
+}
+
+@Preview(name = "Quiet", showBackground = true)
+@Composable
+private fun BriefQuietPreview() {
+    BriefPreview(
+        BriefState(
+            loading = false,
+            brief = PREVIEW_BRIEF.copy(headline = null, decisions = emptyList(), handled = emptyList(), happened = emptyList()),
+        ),
+    )
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun BriefLoadingPreview() {
+    BriefPreview(BriefState())
+}
+
+@Preview(name = "No brief yet", showBackground = true)
+@Preview(name = "No brief yet, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun BriefNoneYetPreview() {
+    BriefPreview(BriefState(loading = false))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun BriefLoadFailedPreview() {
+    BriefPreview(BriefState(loading = false, error = "You're offline."))
+}

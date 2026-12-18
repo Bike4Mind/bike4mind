@@ -1,5 +1,127 @@
 # @bike4mind/sdk
 
+## 7.11.0
+
+### Minor Changes
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
+## 7.10.0
+
+### Minor Changes
+
+- [#10429](https://github.com/Bike4Mind/bike4mind/pull/10429) [`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992) Thanks [@maconard](https://github.com/maconard)! - let callable functions use a platform connector for read-only tools
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+- [#10497](https://github.com/Bike4Mind/bike4mind/pull/10497) [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97) Thanks [@jjmarfa](https://github.com/jjmarfa)! - agents toolset with list_agents and run_agent
+
+- [#10509](https://github.com/Bike4Mind/bike4mind/pull/10509) [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - admin endpoints for platform lake access, release and budget
+
+- [#10516](https://github.com/Bike4Mind/bike4mind/pull/10516) [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4) Thanks [@ken-b4m](https://github.com/ken-b4m)! - transfer a personal lake to platform ownership
+
+- [#10561](https://github.com/Bike4Mind/bike4mind/pull/10561) [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde) Thanks [@julsanchez](https://github.com/julsanchez)! - meter and cap research runs started with an API key
+
+## 7.9.0
+
+### Minor Changes
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+### Patch Changes
+
+- [#10465](https://github.com/Bike4Mind/bike4mind/pull/10465) [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b) Thanks [@onoya](https://github.com/onoya)! - deprecate chat() and correct the API guides against the code
+
+## 7.8.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+## 7.7.0
+
+### Minor Changes
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
+## 7.6.1
+
+### Patch Changes
+
+- [#10323](https://github.com/Bike4Mind/bike4mind/pull/10323) [`07c0afe`](https://github.com/Bike4Mind/bike4mind/commit/07c0afeae14525753a7ebe8232f00b155871df53) Thanks [@vinchi777](https://github.com/vinchi777)! - request folder access in synced chats
+
+## 7.6.0
+
+### Minor Changes
+
+- [#10238](https://github.com/Bike4Mind/bike4mind/pull/10238) [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9) Thanks [@cgtorniado](https://github.com/cgtorniado)! - add skill tools for updating a skill and submitting a market version
+
+### Patch Changes
+
+- [#10220](https://github.com/Bike4Mind/bike4mind/pull/10220) [`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0) Thanks [@jebie](https://github.com/jebie)! - make /api/chat an adapter over the turns core and deprecate it
+
+## 7.5.0
+
+### Minor Changes
+
+- [#10023](https://github.com/Bike4Mind/bike4mind/pull/10023) [`7d44569`](https://github.com/Bike4Mind/bike4mind/commit/7d445691d525f68840a7ea7a5a3af70a859ce95e) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add v1 endpoints to create, list and revoke session share links
+
+- [#10027](https://github.com/Bike4Mind/bike4mind/pull/10027) [`4898920`](https://github.com/Bike4Mind/bike4mind/commit/4898920936fa9b0cb167674e8d6e03449c80f9ba) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - list and open a lake's files over the public API
+
+- [#10107](https://github.com/Bike4Mind/bike4mind/pull/10107) [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de) Thanks [@onoya](https://github.com/onoya)! - per-key monthly spend meter and cap at every settlement site
+
+- [#10111](https://github.com/Bike4Mind/bike4mind/pull/10111) [`6354162`](https://github.com/Bike4Mind/bike4mind/commit/635416252dc3d634e914a314cceb9657a88aa6d5) Thanks [@vinchi777](https://github.com/vinchi777)! - run local shell commands in web-synced chats
+
+- [#9401](https://github.com/Bike4Mind/bike4mind/pull/9401) [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07) Thanks [@onoya](https://github.com/onoya)! - installed-app records, bundles and org policy
+
+- [#9997](https://github.com/Bike4Mind/bike4mind/pull/9997) [`46f5689`](https://github.com/Bike4Mind/bike4mind/commit/46f56890a8dd1f0d3ea5878a3067fe7b8e4887d5) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add live artifact read and comment tools, triage prompt and resources
+
+## 7.4.0
+
+### Minor Changes
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9809](https://github.com/Bike4Mind/bike4mind/pull/9809) [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99) Thanks [@onoya](https://github.com/onoya)! - add the describe-for-medium route for Turn into prefill
+
+- [#9854](https://github.com/Bike4Mind/bike4mind/pull/9854) [`1fbb37b`](https://github.com/Bike4Mind/bike4mind/commit/1fbb37bc03502f3a9863acb3eb865945fe1f04dd) Thanks [@jjmarfa](https://github.com/jjmarfa)! - cancel agent executions over REST
+
+- [#9949](https://github.com/Bike4Mind/bike4mind/pull/9949) [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a new chat start as a temporary chat
+
+### Patch Changes
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
+## 7.3.0
+
+### Minor Changes
+
+- [#9760](https://github.com/Bike4Mind/bike4mind/pull/9760) [`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282) Thanks [@jjmarfa](https://github.com/jjmarfa)! - Live Artifact write tools, publish prompt and rules resource
+
+## 7.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+## 7.1.0
+
+### Minor Changes
+
+- [#9229](https://github.com/Bike4Mind/bike4mind/pull/9229) [`1b2377d`](https://github.com/Bike4Mind/bike4mind/commit/1b2377d18dc715c5e78679046e2d3432b5a1537d) Thanks [@onoya](https://github.com/onoya)! - platform pays for admin assistant turns within budget caps
+
+- [#9663](https://github.com/Bike4Mind/bike4mind/pull/9663) [`44a7393`](https://github.com/Bike4Mind/bike4mind/commit/44a73930a0f6d09c44cff70ced74261863c6ce88) Thanks [@onoya](https://github.com/onoya)! - remote host registry, relay tickets and device revoke
+
+- [#9675](https://github.com/Bike4Mind/bike4mind/pull/9675) [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef) Thanks [@maconard](https://github.com/maconard)! - call tools on MCP servers the user has connected
+
+- [#9694](https://github.com/Bike4Mind/bike4mind/pull/9694) [`dd4ad79`](https://github.com/Bike4Mind/bike4mind/commit/dd4ad7910e056f5ffe6b115c5a745e0375ea4935) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add sub-daily research schedules with a web search floor and split run caps
+
+### Patch Changes
+
+- [#9714](https://github.com/Bike4Mind/bike4mind/pull/9714) [`ade1a8c`](https://github.com/Bike4Mind/bike4mind/commit/ade1a8ce379787d37c7a99e9b9197fb64c81f582) Thanks [@dea0030](https://github.com/dea0030)! - treat a whitespace-only sidebar search as an empty box
+
 ## 7.0.0
 
 ### Major Changes

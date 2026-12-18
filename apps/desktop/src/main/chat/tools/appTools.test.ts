@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CdpTarget, SocketLike } from '../app/cdp';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
+import { reportedParts, shownParts } from '../permissions/decideInputs.testHelper';
 import { createAppTools, type AppDriverDeps } from './appTools';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
@@ -181,10 +182,24 @@ describe('app tools', () => {
     expect(prompt.detail).toContain('$ electron-vite dev');
   });
 
+  it('names the folder, command and script a card may remember for the project', async () => {
+    expect((await ask('app_launch', { command: 'pnpm dev' })).launch).toEqual({
+      directory: dir,
+      command: 'pnpm dev',
+      script: 'electron-vite dev',
+    });
+  });
+
+  it('leaves the script out of a launch that runs no package.json script', async () => {
+    const launch = (await ask('app_launch', { command: 'pnpm exec electron-vite dev' })).launch;
+
+    expect(launch).toEqual({ directory: dir, command: 'pnpm exec electron-vite dev' });
+  });
+
   it('stops Full access and allow rules too, as an unsandboxed bash_background does', async () => {
     const prompt = await ask('app_launch', { command: 'pnpm dev' });
-    // askInFull is what autoApproves checks before 'full' runs a call; the sandbox-escape code is
-    // what keeps a matching allow rule from running it (ChatService's rule check).
+    // The `escape` effect is what the decision kernel (permissions/decide.ts) reads: no allow rule
+    // covers it, and Approve for me asks for it.
     expect(prompt).toMatchObject({
       askInFull: true,
       reasonCodes: ['sandbox-escape'],
@@ -193,6 +208,14 @@ describe('app tools', () => {
     });
     expect(prompt.reasons).toHaveLength(1);
     expect(prompt.detail).toContain(prompt.reasons![0]);
+  });
+
+  it('reports a launch as leaving the sandbox, once', async () => {
+    const prompt = await ask('app_launch', { command: 'pnpm dev' });
+    expect(prompt.effects).toEqual(['escape']);
+    expect(reportedParts(prompt, 'app_launch')).toMatchObject([
+      { kind: 'call', effects: ['write', 'escape'], once: true },
+    ]);
   });
 
   it('does not run a script that changed after the user approved the launch', async () => {
@@ -224,7 +247,12 @@ describe('app tools', () => {
     const { key } = await ask('app_launch', { command: 'pnpm dev' });
     const result = await call('app_launch', { command: 'pnpm dev' }, { approvedKey: key });
     expect(registry.start).toHaveBeenCalledWith(
-      expect.objectContaining({ command: `pnpm dev --remoteDebuggingPort ${PORT}`, sandboxed: false, sessionId: 's1' })
+      expect.objectContaining({
+        command: `pnpm dev --remoteDebuggingPort ${PORT}`,
+        sandboxed: false,
+        sessionId: 's1',
+        longRunning: true,
+      })
     );
     expect(result).toContain('Launched app "bg1"');
     expect(result).toContain('Bike4Mind Dev');
@@ -261,6 +289,14 @@ describe('app tools', () => {
     await expect(call('app_click', { app: 'bg1', ref: '4' }, { approvedKey: prompt.key })).resolves.toContain(
       'clicked-4'
     );
+  });
+
+  it("reports a click on the app's own permission prompt as irreversible", async () => {
+    await launch();
+    app.refs.set('4', plain('Allow once', { approval: { request: 'bash_execute: ls' } }));
+    const prompt = await ask('app_click', { app: 'bg1', ref: '4' });
+    expect(prompt.effects).toEqual(['irreversible']);
+    expect(shownParts(reportedParts(prompt, 'app_click'))).toEqual(['call write irreversible']);
   });
 
   it('leaves the Auto-mode loop guard on for acting tools and off for the ones that only observe', async () => {

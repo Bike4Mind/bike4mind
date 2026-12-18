@@ -1,36 +1,27 @@
 import { hasDeveloperUserTag } from './schemas/user';
 import type { IChatHistoryItem, SessionTutorialMarker } from './types/entities/SessionTypes';
 
-/**
- * Client-safe product-surface name literals.
- *
- * The `session.surface` field (SessionTypes) scopes a session to a product
- * surface. These are the canonical values for OPEN surfaces whose names are not
- * guarded IP - currently just Opti (`/opti`, the datalake survivor). Both
- * client and server import from here, so the surface contract has one home with
- * zero bundle penalty (`@bike4mind/common` is already client-safe).
- *
- * NOTE: guarded product-surface tokens (the oncology module's surface, etc.)
- * deliberately do NOT live here. Their identity home stays inside the module's
- * owned namespace per the extraction boundary - shared core must never own a
- * guarded token, nor import from an owned namespace. The literal must not even
- * appear in this file (the boundary guard greps for it), which is why this note
- * names no token. See scripts/check-libonc-boundary.sh and the module's
- * EXTRACTION.md §4.
- */
-
-/** Product-surface tag stamped on Opti / OptiHashi (`/opti`) sessions. */
-export const OPTI_SURFACE = 'opti';
-
 /** A session's home: `null` is the main notebook list, a string is a product surface. */
 export type SurfaceId = string | null;
 
-export type WorkspaceSurfaceIconKey = 'notebook' | 'opti';
+/** Surface of the navigation/viewRegistry rows; it leaves core with those rows. Not a registered workspace. */
+export const OPTI_SURFACE = 'opti';
+
+/** Names the icon a client draws for a workspace; a client falls back to a generic icon for a key it does not know. */
+export type WorkspaceSurfaceIconKey = string;
+
+/** A workspace's entry in the primary sidebar navigation. */
+export interface WorkspacePrimaryNav {
+  label: string;
+  /** Whether the sidebar logo opens this workspace for a user who can see it. */
+  logoTarget?: boolean;
+}
 
 /**
- * A workspace a session can be copied or moved into. Only OPEN surfaces are registered; a
- * private surface whose name stays out of this repo is, by construction, never a move/copy
- * target and never movable out (see `checkSurfaceTransition`).
+ * A workspace a session can be copied or moved into. Core registers only the main list; every other
+ * workspace comes from a premium overlay's `workspaceSurfaces` contribution (see
+ * `buildWorkspaceSurfaces`). An unregistered surface is never a move/copy target and never movable out
+ * (see `checkSurfaceTransition`).
  */
 export interface WorkspaceSurface {
   id: SurfaceId;
@@ -38,6 +29,8 @@ export interface WorkspaceSurface {
   iconKey: WorkspaceSurfaceIconKey;
   /** Entitlement key required to use the workspace (admins and developers bypass); null = everyone. */
   requiredEntitlement: string | null;
+  /** User tags that also open the workspace on the client without waiting for the entitlement fetch. */
+  accessTags?: readonly string[];
   /** Whether sessions may be moved or copied into and out of this workspace. */
   movable: boolean;
   /** Route prefix of the workspace, so a client can hide one its build does not ship. */
@@ -48,9 +41,21 @@ export interface WorkspaceSurface {
   hideable: boolean;
   /** Name prefix of the LLM tools this workspace contributes, filtered while it is hidden (`isToolHiddenBySurface`). */
   toolNamePrefix?: string;
+  primaryNav?: WorkspacePrimaryNav;
 }
 
-export const WORKSPACE_SURFACES: readonly WorkspaceSurface[] = [
+/** The registered workspaces, core's main list first. Build one with `buildWorkspaceSurfaces`. */
+export type WorkspaceSurfaceTable = readonly WorkspaceSurface[];
+
+/** A workspace as an overlay declares it: plain data, `sessionHref` a path template holding one `{sessionId}`. */
+export type ContributedWorkspaceSurface = Omit<WorkspaceSurface, 'id' | 'sessionHref'> & {
+  id: string;
+  sessionHref: string;
+};
+
+const SESSION_ID_SLOT = '{sessionId}';
+
+export const CORE_WORKSPACE_SURFACES: WorkspaceSurfaceTable = [
   {
     id: null,
     label: 'Notebooks',
@@ -61,20 +66,25 @@ export const WORKSPACE_SURFACES: readonly WorkspaceSurface[] = [
     sessionHref: sessionId => `/notebooks/${encodeURIComponent(sessionId)}`,
     hideable: false,
   },
-  {
-    id: OPTI_SURFACE,
-    label: 'OptiHashi',
-    iconKey: 'opti',
-    // Must stay in sync with the server gate the surface's own routes enforce (admin || developer ||
-    // `optihashi:pro`) and with the client predicate in apps/client/app/hooks/data/opti.ts.
-    requiredEntitlement: 'optihashi:pro',
-    movable: true,
-    routePrefix: '/opti',
-    sessionHref: sessionId => `/opti?mode=canvas&session=${encodeURIComponent(sessionId)}`,
-    hideable: true,
-    toolNamePrefix: 'optihashi_',
-  },
 ];
+
+/**
+ * Core's main list plus the contributed workspaces. The generator (apps/client
+ * scripts/generate-premium-glue.mjs) validates each entry; this only turns the href template into a
+ * function and drops an entry that would shadow an id already registered.
+ */
+export function buildWorkspaceSurfaces(contributed: readonly ContributedWorkspaceSurface[]): WorkspaceSurfaceTable {
+  const table: WorkspaceSurface[] = [...CORE_WORKSPACE_SURFACES];
+  for (const entry of contributed) {
+    if (!entry.id || table.some(surface => surface.id === entry.id)) continue;
+    const template = entry.sessionHref;
+    table.push({
+      ...entry,
+      sessionHref: sessionId => template.replace(SESSION_ID_SLOT, encodeURIComponent(sessionId)),
+    });
+  }
+  return table;
+}
 
 /** Maps the stored representations of "no surface" (`undefined`, `null`, `''`) to `null`. */
 export function normalizeSurfaceId(surface: string | null | undefined): SurfaceId {
@@ -99,9 +109,12 @@ export function resolveWorkspaceDeniedTools(
 }
 
 /** The registered workspace for `surface`, or undefined for a surface this repo does not know. */
-export function getWorkspaceSurface(surface: string | null | undefined): WorkspaceSurface | undefined {
+export function getWorkspaceSurface(
+  surface: string | null | undefined,
+  surfaces: WorkspaceSurfaceTable
+): WorkspaceSurface | undefined {
   const id = normalizeSurfaceId(surface);
-  return WORKSPACE_SURFACES.find(entry => entry.id === id);
+  return surfaces.find(entry => entry.id === id);
 }
 
 /**
@@ -109,9 +122,13 @@ export function getWorkspaceSurface(surface: string | null | undefined): Workspa
  * never changes access, so route gates and `canUseSurface` deliberately ignore it. The main list
  * and any unregistered or non-hideable id are never hidden.
  */
-export function isSurfaceHidden(hiddenSurfaces: readonly string[] | undefined | null, id: SurfaceId): boolean {
+export function isSurfaceHidden(
+  hiddenSurfaces: readonly string[] | undefined | null,
+  id: SurfaceId,
+  surfaces: WorkspaceSurfaceTable
+): boolean {
   if (!id || !hiddenSurfaces?.includes(id)) return false;
-  return getWorkspaceSurface(id)?.hideable === true;
+  return getWorkspaceSurface(id, surfaces)?.hideable === true;
 }
 
 /**
@@ -121,16 +138,17 @@ export function isSurfaceHidden(hiddenSurfaces: readonly string[] | undefined | 
 export function isToolHiddenBySurface(
   toolName: string,
   hiddenSurfaces: readonly string[] | undefined | null,
-  activeSurface: string | null | undefined
+  activeSurface: string | null | undefined,
+  surfaces: WorkspaceSurfaceTable
 ): boolean {
   if (!hiddenSurfaces?.length) return false;
   const active = normalizeSurfaceId(activeSurface);
-  return WORKSPACE_SURFACES.some(
+  return surfaces.some(
     surface =>
       !!surface.toolNamePrefix &&
       surface.id !== active &&
       toolName.startsWith(surface.toolNamePrefix) &&
-      isSurfaceHidden(hiddenSurfaces, surface.id)
+      isSurfaceHidden(hiddenSurfaces, surface.id, surfaces)
   );
 }
 
@@ -149,8 +167,12 @@ export interface SurfaceAccessUser {
 }
 
 /** True when `surface` is registered and the user may use it. */
-export function canUseSurface(user: SurfaceAccessUser | null | undefined, surface: string | null | undefined): boolean {
-  const entry = getWorkspaceSurface(surface);
+export function canUseSurface(
+  user: SurfaceAccessUser | null | undefined,
+  surface: string | null | undefined,
+  surfaces: WorkspaceSurfaceTable
+): boolean {
+  const entry = getWorkspaceSurface(surface, surfaces);
   if (!entry || !user) return false;
   if (!entry.requiredEntitlement) return true;
   if (user.isAdmin || hasDeveloperUserTag(user.tags)) return true;
@@ -166,10 +188,11 @@ export function canUseSurface(user: SurfaceAccessUser | null | undefined, surfac
  */
 export function canCopyWithinSurface(
   user: SurfaceAccessUser | null | undefined,
-  surface: string | null | undefined
+  surface: string | null | undefined,
+  surfaces: WorkspaceSurfaceTable
 ): boolean {
-  if (canUseSurface(user, surface)) return true;
-  const entry = getWorkspaceSurface(surface);
+  if (canUseSurface(user, surface, surfaces)) return true;
+  const entry = getWorkspaceSurface(surface, surfaces);
   // A null id is the main list, which is ungated, so canUseSurface has already answered for it.
   if (!entry?.id || !user?.copyEntitlements) return false;
   const granted = user.copyEntitlements[entry.id];
@@ -192,17 +215,18 @@ export type SurfaceTransitionDenial = {
 export function checkSurfaceTransition(
   user: SurfaceAccessUser | null | undefined,
   from: string | null | undefined,
-  to: string | null | undefined
+  to: string | null | undefined,
+  surfaces: WorkspaceSurfaceTable
 ): { ok: true; target: SurfaceId } | SurfaceTransitionDenial {
-  const source = getWorkspaceSurface(from);
+  const source = getWorkspaceSurface(from, surfaces);
   if (!source || !source.movable) {
     return { ok: false, status: 400, message: 'This notebook cannot leave its workspace' };
   }
-  const target = getWorkspaceSurface(to);
+  const target = getWorkspaceSurface(to, surfaces);
   if (!target || !target.movable) {
     return { ok: false, status: 400, message: 'Unknown workspace' };
   }
-  if (!canUseSurface(user, target.id)) {
+  if (!canUseSurface(user, target.id, surfaces)) {
     return { ok: false, status: 403, message: 'You do not have access to that workspace' };
   }
   return { ok: true, target: target.id };

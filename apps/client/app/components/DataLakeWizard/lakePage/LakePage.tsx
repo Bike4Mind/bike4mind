@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Alert, Box, Button, Chip, CircularProgress, Stack, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -12,12 +12,16 @@ import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
 import { isBuiltInLake, lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
 import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
+import LakeDigestMenu from './LakeDigestMenu';
+import LakeDigestConfirm, { LakeDigestLinkClear } from './LakeDigestConfirm';
+import { skipDiscoveryThisLoad } from '@client/lib/gears/discovery';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
-import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
+import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
+import LakeResearchRunningBanner from './LakeResearchRunningBanner';
 import LakeSettingsSheet from './LakeSettingsSheet';
 
 // An sx display beats the UA [hidden] rule, so the inactive panel must restate display: none.
@@ -35,10 +39,22 @@ export default function LakePage({
   lakeId,
   tab,
   onTabChange,
+  settings,
+  onSettingsClose,
+  digest,
+  onDigestHandled,
 }: {
   lakeId: string;
   tab?: LakePageTab;
   onTabChange: (tab: LakePageTab) => void;
+  /** The settings sheet's deep link: open on this tab. */
+  settings?: LakeSettingsSheetTab;
+  /** Clears the deep link when the sheet closes. */
+  onSettingsClose?: () => void;
+  /** `on` is the deep link from the digest unsubscribe page: ask, then subscribe. */
+  digest?: 'on';
+  /** Clears the `digest` deep link once it has been acted on or ruled out. */
+  onDigestHandled?: () => void;
 }) {
   const {
     isLoading: settingsLoading,
@@ -48,7 +64,15 @@ export default function LakePage({
   } = useAdminSettingsCache();
   const settingsReady = !settingsLoading && (authedSettingsLoaded || !!settingsError);
   const lakesEnabled = settingsReady && isFeatureEnabled('EnableDataLakes');
-  const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
+  const { EnableLakeFollow: followEnabled, EnableLakeDigest: digestEnabled } = useFeatureFlags([
+    'EnableLakeFollow',
+    'EnableLakeDigest',
+  ]);
+
+  useEffect(() => {
+    // The digest prompt gets neither the gears promo nor What's New stacked after it this load.
+    if (digest === 'on') skipDiscoveryThisLoad();
+  }, [digest]);
 
   const lakeQuery = useGetDataLake(lakeId, lakesEnabled);
   const lake = lakeQuery.data;
@@ -82,6 +106,7 @@ export default function LakePage({
     lakeId: lake?.id ?? null,
     canManage,
     active: requestedTab === 'decisions',
+    runsActive: true,
   });
   const { proposals, panelProps } = useLakeProposalsPanelProps({
     lakeId: lake?.id ?? null,
@@ -120,6 +145,7 @@ export default function LakePage({
   }
 
   const { viewer } = lake;
+  const showDigest = digestEnabled && (lake.status ?? 'active') === 'active' && !isBuiltInLake(lake);
   const showFollow = followEnabled && !canManage && !viewer.isOwn && !!lake.isPublic;
 
   return (
@@ -154,6 +180,7 @@ export default function LakePage({
             Start chat
           </StartLakeChatButton>
           {showFollow && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed={!!viewer.isFollowed} />}
+          {showDigest && <LakeDigestMenu lakeId={lake.id} lakeName={lake.name} />}
           {canManage && editableLake && (
             <Button
               size="sm"
@@ -169,6 +196,16 @@ export default function LakePage({
           )}
         </Stack>
       </Box>
+
+      {digest === 'on' &&
+        onDigestHandled &&
+        (showDigest ? (
+          <LakeDigestConfirm lakeId={lake.id} lakeName={lake.name} onDone={onDigestHandled} />
+        ) : (
+          <LakeDigestLinkClear onDone={onDigestHandled} />
+        ))}
+
+      {canManage && <LakeResearchRunningBanner runs={research.researchRuns.data} />}
 
       <Tabs
         value={activeTab}
@@ -213,6 +250,7 @@ export default function LakePage({
               key={lake.id}
               lakeId={lake.id}
               lakeName={lake.name}
+              tagPrefix={lake.fileTagPrefix}
               canManage={canManage}
               canRebuild={!!viewer.canRebuild}
               onOpenDecisions={showDecisions ? () => onTabChange('decisions') : undefined}
@@ -232,8 +270,12 @@ export default function LakePage({
       </Tabs>
 
       <LakeSettingsSheet
-        lake={settingsOpen ? editableLake : null}
-        onClose={() => setSettingsOpen(false)}
+        lake={canManage && (settingsOpen || settings) ? editableLake : null}
+        initialTab={settings ?? 'settings'}
+        onClose={() => {
+          setSettingsOpen(false);
+          onSettingsClose?.();
+        }}
         onReviewProposals={showDecisions ? () => onTabChange('decisions') : undefined}
       />
     </Box>

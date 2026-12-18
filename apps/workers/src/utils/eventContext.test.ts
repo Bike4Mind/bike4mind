@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { EventBridgeEvent } from 'aws-lambda';
 import { EmptyConversationError } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 
@@ -75,5 +76,21 @@ describe('withEventContext', () => {
     await expect(wrap(error)(event)).rejects.toBe(error);
 
     expect(h.error).toHaveBeenCalled();
+  });
+});
+
+describe('EventBridge handler context', () => {
+  it('forwards stable event ID without changing event name or properties', async () => {
+    const callback = vi.fn().mockResolvedValue(undefined);
+    const detail = { requestId: 'quest-correlation' };
+    const event = { id: 'delivery-identity', 'detail-type': 'test-event', detail } as EventBridgeEvent<
+      string,
+      typeof detail
+    >;
+    await withEventContext(callback)(event);
+    expect(callback).toHaveBeenCalledWith(
+      { event: 'test-event', eventId: 'delivery-identity', properties: detail },
+      expect.anything()
+    );
   });
 });

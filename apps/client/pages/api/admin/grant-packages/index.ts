@@ -6,13 +6,26 @@ import {
   registrationInviteRepository,
   withTransaction,
 } from '@bike4mind/database';
-import { ApiKeyScope, createGrantPackageSchema, isGrantPackageExpired, requiresGrantReason } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  createGrantPackageSchema,
+  grantPackageUserTags,
+  isGrantPackageExpired,
+  requiresGrantReason,
+} from '@bike4mind/common';
+import { assertKnownEntitlements } from '@bike4mind/server-utils/entitlements/partnerRules';
 import {
   loadCreditGrantPolicy,
   parseAdminActionReason,
   recordAdminActionFromRequest,
 } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCapsConsistent, splitReason, toBadRequest } from '@server/credits/grantPackageAdmin';
+import {
+  assertCanEditAssignablePayout,
+  assertCapsConsistent,
+  assertInviterCapConsistent,
+  splitReason,
+  toBadRequest,
+} from '@server/credits/grantPackageAdmin';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { assertCanChangeManagedTags } from '@client/lib/entitlements/managedUserTags';
 import { assertCanChangeLakeGateTagsBetween } from '@server/admin/lakeGateTags';
@@ -21,6 +34,7 @@ import { z } from 'zod';
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  status: z.enum(['active', 'inactive', 'all']).default('all'),
   // A literal flag, not z.coerce.boolean(): that would read 'false' as true.
   usage: z.enum(['1']).optional(),
 });
@@ -51,7 +65,7 @@ async function withUsage(rows: ListedPackage[]) {
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
+  adminPermissions: { GET: ['support:read', 'identity:manage'], POST: 'settings:manage' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })
@@ -84,10 +98,14 @@ const handler = adminApi({
         toBadRequest(error);
       }
       assertCapsConsistent(data);
+      assertInviterCapConsistent(data);
+      assertCanEditAssignablePayout(req, null, data, Object.keys(data));
       // Editing a package may expire it immediately; creating one already expired is a mistake.
       if (isGrantPackageExpired(data)) throw new BadRequestError('expiresAt: must be in the future');
-      assertCanChangeManagedTags(req.user, [], data.tags);
-      await assertCanChangeLakeGateTagsBetween(req.user, [], data.tags);
+      if (data.entitlements) assertKnownEntitlements(data.entitlements);
+      const grantedTags = grantPackageUserTags(data);
+      assertCanChangeManagedTags(req.user, [], grantedTags);
+      await assertCanChangeLakeGateTagsBetween(req.user, [], grantedTags);
       const reasonRequired = requiresGrantReason(data, await loadCreditGrantPolicy());
       const reason = reasonRequired ? parseAdminActionReason(rawReason) : undefined;
 
@@ -102,11 +120,14 @@ const handler = adminApi({
             name: pkg.name,
             packageCredits: pkg.credits,
             storageMb: pkg.storageMb ?? null,
+            tags: pkg.tags ?? [],
+            entitlements: pkg.entitlements ?? [],
             totalCap: pkg.totalCap,
             dailyCap: pkg.dailyCap,
             active: pkg.active,
             expiresAt: pkg.expiresAt ?? null,
             landingPath: pkg.landingPath ?? null,
+            inviterDefaultPendingCap: pkg.inviterDefaultPendingCap ?? null,
             reasonRequired,
           },
         });

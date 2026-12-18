@@ -5,7 +5,7 @@ import { createOAuthClient, listOAuthClients } from '@bike4mind/database';
 import { ApiKeyScope, createOAuthClientSchema } from '@bike4mind/common';
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
+  adminPermissions: { GET: ['support:read', 'identity:manage'], POST: 'settings:manage' },
   fullAdminMethods: ['POST'],
   requiredScopes: [ApiKeyScope.ADMIN],
 })

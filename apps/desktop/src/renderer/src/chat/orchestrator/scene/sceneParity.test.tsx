@@ -178,7 +178,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       await render(props([agentFixture('n', 'needs-you')]));
       expect(el(`${id}-bubble-n-label`).textContent).toBe('Needs you!');
       await act(async () => el(`${id}-bubble-n-approve`).click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'always' });
     });
 
     it('denies a parked call inline from the bubble', async () => {
@@ -211,7 +211,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       // One place to answer: the bubbles keep only their marker.
       expect(query(`${id}-bubble-n1-approve`)).toBeNull();
       await key(box, 'a');
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'always' });
       // The answered request leaves at once and the next comes forward.
       expect(el('scene-dialogue-name').textContent).toContain(personas.get('n2')?.label);
     });
@@ -265,7 +265,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       chat.getSession.mockImplementation(async (sessionId: string) => bash(sessionId));
       await renderAsking();
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`${id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 
@@ -411,7 +411,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       const desk = { reply: { id: 'r1', snippet: 'All done.' }, onReadReply, conversationHidden: true };
       await render(props([agentFixture('w', 'working')], { desk }));
       expect(el(`${id}-reply-bubble`).textContent).toContain('All done.');
-      await act(async () => el(`${id}-reply-read-btn`).click());
+      await act(async () => el(`${id}-reply-text`).click());
       expect(onReadReply).toHaveBeenCalledWith('r1');
       expect(query(`${id}-reply-bubble`)).toBeNull();
 
@@ -419,6 +419,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       await render(props([agentFixture('w', 'working')], { desk: { ...desk, reply: { id: 'r2', snippet: 'More.' } } }));
       await act(async () => el(`${id}-reply-dismiss-btn`).click());
       expect(query(`${id}-reply-bubble`)).toBeNull();
+      expect(onReadReply).toHaveBeenCalledOnce();
     });
 
     it('says the parent needs you over its head, and counts it in the room summary', async () => {
@@ -463,11 +464,11 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
   });
 
   describe('empty stage', () => {
-    it('draws the scene with its own empty line and nobody in it', async () => {
+    it('draws the empty scene without a prompt below it', async () => {
       await renderStage([]);
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
-      expect(empty.textContent).toContain(copy.stage.empty);
+      expect(empty.textContent).not.toContain(copy.stage.empty);
       expect(query('orchestrator-archived-agents')).toBeNull();
     });
 

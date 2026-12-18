@@ -49,7 +49,7 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  organizationRepository: {},
+  organizationRepository: { findIdsWithAdminRights: vi.fn(async () => ['org-1']) },
   Session: { findById: vi.fn(async () => h.session) },
   User: { findById: h.userFindById },
   Quest: {
@@ -67,6 +67,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   fabFileRepository: { findOne: h.findOne },
   dataLakeRepository: { find: vi.fn(), findByDatalakeTag: h.findByDatalakeTag },
+  dataLakeAccessGrantRepository: {},
   adminSettingsRepository: {},
   // Scoped-override store the admission contract's lever (#1680) resolves through.
   scopedSettingsRepository: { findOverrides: vi.fn().mockResolvedValue([]) },
@@ -210,6 +211,28 @@ describe('sessionSummarization summary-file lookup', () => {
       expect.anything(),
       expect.objectContaining({ id: 'summary-1', fileName: '[Automatic summary] Notebook.txt' }),
       expect.anything()
+    );
+  });
+
+  it('drops unjoinable prefix-arm tags when creating a new summary file', async () => {
+    await run();
+
+    expect(h.createFabFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ dropRefusedPrefixArmJoins: true })
+    );
+  });
+
+  it("drops unjoinable prefix-arm tags on refresh and passes the user's admin orgs", async () => {
+    h.fabFileStore.push({ id: 'summary-1', userId: OWNER, sessionId: SESSION_ID, fileName: 'Notebook Summary.txt' });
+
+    await run();
+
+    expect(h.updateFabFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ dropRefusedPrefixArmJoins: true, administeredOrgIds: ['org-1'] })
     );
   });
 

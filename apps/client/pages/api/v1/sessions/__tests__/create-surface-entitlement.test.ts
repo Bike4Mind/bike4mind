@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ADMIN_ASSISTANT_SURFACE, ForbiddenError, OPTI_SURFACE } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, ForbiddenError } from '@bike4mind/common';
 
 /**
  * A registered product surface is entitlement-gated at create time, the same rule clone/fork/move
@@ -67,6 +67,12 @@ vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig =>
 vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
 import handler from '../index';
+import { FIXTURE_WORKSPACE_ID } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const makeRes = () => {
   const json = vi.fn();
@@ -84,21 +90,21 @@ describe('POST /api/v1/sessions - surface entitlement', () => {
     h.getRequestEntitlements.mockResolvedValue(['base']);
   });
 
-  it('403s an opti session for a caller without the entitlement', async () => {
-    await expect(run(post({ name: 'N', surface: OPTI_SURFACE }))).rejects.toBeInstanceOf(ForbiddenError);
+  it('403s a workspace session for a caller without the entitlement', async () => {
+    await expect(run(post({ name: 'N', surface: FIXTURE_WORKSPACE_ID }))).rejects.toBeInstanceOf(ForbiddenError);
     expect(h.createSession).not.toHaveBeenCalled();
   });
 
-  it('creates an opti session for an entitled caller', async () => {
-    h.getRequestEntitlements.mockResolvedValue(['base', 'optihashi:pro']);
+  it('creates a workspace session for an entitled caller', async () => {
+    h.getRequestEntitlements.mockResolvedValue(['base', 'acme:pro']);
 
-    await run(post({ name: 'N', surface: OPTI_SURFACE }));
+    await run(post({ name: 'N', surface: FIXTURE_WORKSPACE_ID }));
 
-    expect(h.createSession.mock.calls[0][1]).toMatchObject({ surface: OPTI_SURFACE });
+    expect(h.createSession.mock.calls[0][1]).toMatchObject({ surface: FIXTURE_WORKSPACE_ID });
   });
 
-  it('lets an admin create an opti session without the entitlement', async () => {
-    await run(post({ name: 'N', surface: OPTI_SURFACE }, { id: 'u1', isAdmin: true }));
+  it('lets an admin create a workspace session without the entitlement', async () => {
+    await run(post({ name: 'N', surface: FIXTURE_WORKSPACE_ID }, { id: 'u1', isAdmin: true }));
 
     expect(h.createSession).toHaveBeenCalled();
   });

@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { act, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudioImageJob } from '@client/app/hooks/data/studioImageJobs';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-type FileState = { data?: { fileUrl?: string; moderationStatus?: string }; isError?: boolean };
+type FileState = { data?: { fileUrl?: string; moderationStatus?: string }; isError?: boolean; error?: unknown };
 
 const h = vi.hoisted(() => ({
   file: {} as FileState,
@@ -118,5 +119,28 @@ describe('ImageJobCard preview', () => {
     h.file = { isError: true };
     renderCard();
     expect(screen.getByTestId('image-job-image-unavailable')).toBeInTheDocument();
+  });
+
+  const httpError = (status: number) =>
+    new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status,
+      statusText: '',
+      data: {},
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    });
+
+  it('says the image was deleted, not to reload, when the file is gone', () => {
+    h.file = { isError: true, error: httpError(404) };
+    renderCard();
+    expect(screen.getByTestId('image-job-image-deleted')).toHaveTextContent('This image was deleted.');
+    expect(screen.queryByTestId('image-job-image-unavailable')).not.toBeInTheDocument();
+  });
+
+  it('still offers a reload for a file read that fails for another reason', () => {
+    h.file = { isError: true, error: httpError(500) };
+    renderCard();
+    expect(screen.getByTestId('image-job-image-unavailable')).toHaveTextContent('Reload the page');
+    expect(screen.queryByTestId('image-job-image-deleted')).not.toBeInTheDocument();
   });
 });

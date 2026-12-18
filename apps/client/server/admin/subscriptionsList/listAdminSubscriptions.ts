@@ -365,6 +365,7 @@ export async function adminSubscriptionsSummary(
       lastSeenAt: counts.lastSeenAt?.toISOString() ?? null,
       orphans: orphans.map(finding => ({
         stripeSubscriptionId: finding.stripeSubscriptionId,
+        kind: finding.kind === 'duplicate_live' ? 'duplicate_live' : 'orphan_stripe',
         ownerType: finding.ownerType,
         ownerId: finding.ownerId,
         stripeStatus: finding.stripeStatus,

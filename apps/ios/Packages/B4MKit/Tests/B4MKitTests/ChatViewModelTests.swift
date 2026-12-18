@@ -29,6 +29,24 @@ final class ChatViewModelTests: XCTestCase {
     XCTAssertEqual(model.messages.first?.text, "Plan my week")
   }
 
+  func testExportAfterLoadAllReachesTheNewestPageAndTheLiveTurn() async {
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1", prompt: "first")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2", prompt: "second")], nextCursor: "c3"),
+      "c3": Page(items: [Samples.quest("3", prompt: "newest page")], nextCursor: nil),
+    ])
+    let live = QuestTurn(id: "live", prompt: "just sent", reply: "just answered", status: .done, createdAt: Date())
+    let model = ChatViewModel(sessionID: "s1", api: api, realtime: nil, firstTurn: live)
+    await model.transcript.load()
+
+    let complete = await model.transcript.loadAll()
+    let text = TranscriptExport.text(title: "Chat", turns: model.turns)
+
+    XCTAssertTrue(complete)
+    XCTAssertTrue(text.contains("You:\n\nnewest page"))
+    XCTAssertTrue(text.hasSuffix("You:\n\njust sent\n\nAssistant:\n\njust answered"))
+  }
+
   private func frame(
     _ questID: String = "quest-1", session: String = "s1", reply: String?, status: QuestTurn.Status? = .running,
     prompt: String? = nil, pendingAction: PendingAction? = nil
@@ -75,6 +93,17 @@ final class ChatViewModelTests: XCTestCase {
     XCTAssertTrue(sent.isEmpty)
   }
 
+  func testAPromptThatFailedToSendIsLeftOutOfTheExport() async {
+    await api.setSendResult(.failure(.offline))
+    let model = makeModel(realtime: FakeRealtime())
+    model.draft = "Never delivered"
+    await model.send()
+
+    XCTAssertEqual(model.turns.map(\.prompt), ["Never delivered"])
+    XCTAssertTrue(model.exportTurns.isEmpty)
+    XCTAssertEqual(TranscriptExport.text(title: "Chat", turns: model.exportTurns), "# Chat")
+  }
+
   func testFailedSendIsShownAndRetryable() async throws {
     await api.setSendResult(.failure(.offline))
     let model = makeModel(realtime: FakeRealtime())
@@ -87,7 +116,11 @@ final class ChatViewModelTests: XCTestCase {
     XCTAssertEqual(model.hapticTrigger?.haptic, .failed)
 
     await api.setSendResult(.success(ChatSendReceipt(questID: "quest-2", sessionID: "s1")))
+    let before = try XCTUnwrap(model.hapticTrigger?.sequence)
+    await model.retry(questID: "no-such-quest")
+    XCTAssertEqual(model.hapticTrigger?.sequence, before, "a retry its guard refuses does not tick")
     await model.retry(questID: failed.id)
+    XCTAssertEqual(model.hapticTrigger, HapticTrigger(haptic: .tap, sequence: before + 1))
 
     XCTAssertNil(model.sendFailure(forQuestID: failed.id))
     XCTAssertEqual(model.liveTurns.map(\.id), ["quest-2"])

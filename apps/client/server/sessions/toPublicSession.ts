@@ -22,6 +22,7 @@ export function toPublicSession(session: ISessionDocument): SessionResponse {
     includeLibraryFiles: redacted.includeLibraryFiles,
     promptCacheTtl: redacted.promptCacheTtl,
     lastUsedModel: redacted.lastUsedModel,
+    retentionMode: redacted.retentionMode,
     firstCreated: redacted.firstCreated,
     lastUpdated: redacted.lastUpdated,
     updatedAt: session.updatedAt,

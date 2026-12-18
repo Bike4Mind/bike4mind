@@ -1,10 +1,14 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyScope } from '@bike4mind/common';
-import type { CreateUserApiKeyResponse, RotateCallbackSigningSecretResponse } from '@client/app/hooks/data/userApiKeys';
+import type {
+  CreateUserApiKeyResponse,
+  RotateCallbackSigningSecretResponse,
+  RotateUserApiKeyResponse,
+} from '@client/app/hooks/data/userApiKeys';
 import UserApiKeysTab, { keyTestPath } from './UserApiKeysTab';
 
 /**
@@ -46,6 +50,12 @@ const h = vi.hoisted(() => ({
   revokeMutate: vi.fn(),
   createResult: { key: 'b4m_live_newkey123' } as Partial<CreateUserApiKeyResponse>,
   createMutate: vi.fn(),
+  rotateResult: {
+    id: 'key-1',
+    name: 'CI key',
+    keyPrefix: 'b4m_live_abc',
+    key: 'b4m_live_rotated456',
+  } as RotateUserApiKeyResponse,
   signingSecretMutate: vi.fn(),
   signingSecretResult: {
     id: 'key-1',
@@ -53,7 +63,7 @@ const h = vi.hoisted(() => ({
     callbackSigningSecret: 'whsec_rotated999',
     callbackSigningSecretCreatedAt: new Date('2026-03-01'),
   } as RotateCallbackSigningSecretResponse,
-  hasOptiAccess: false,
+  hasOverwatchAccess: true,
   scopeBypass: false,
   eligibility: { canCreate: true, message: null, refusedOrgIds: [] } as {
     canCreate: boolean;
@@ -64,12 +74,11 @@ const h = vi.hoisted(() => ({
   functionsEnabled: false,
 }));
 
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
 vi.mock('@client/app/hooks/data/callableFunctions', () => ({
   useCallableFunctionsEnabled: () => h.functionsEnabled,
 }));
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
-  useOverwatchAccess: () => true,
+  useOverwatchAccess: () => h.hasOverwatchAccess,
   useHearthEnabled: () => true,
   useApiKeyScopeEntitlements: () => ({ bypass: h.scopeBypass, entitlements: new Set<string>() }),
 }));
@@ -83,9 +92,13 @@ vi.mock('@client/app/hooks/data/userApiKeys', () => ({
     },
     isPending: false,
   }),
-  useRotateUserApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useRotateUserApiKey: ({ onSuccess }: { onSuccess?: (result: RotateUserApiKeyResponse) => void } = {}) => ({
+    mutate: () => onSuccess?.(h.rotateResult),
+    isPending: false,
+  }),
   useRevokeUserApiKey: () => ({ mutate: h.revokeMutate, isPending: false }),
   useDeleteUserApiKey: () => ({ mutate: h.deleteMutate, isPending: false }),
+  useSetApiKeyMonthlySpendCap: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useBillingOrganizations: () => ({ data: h.billingOrgs, isLoading: false }),
   useApiKeyEligibility: () => ({ data: h.eligibility }),
   useRotateCallbackSigningSecret: ({
@@ -277,12 +290,12 @@ describe('UserApiKeysTab - Functions access level', () => {
   });
 
   it('keeps the Functions selection when the offered scopes change after it was picked', () => {
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     try {
       const view = renderTab();
       fireEvent.click(screen.getByText('Create API Key'));
       fireEvent.click(functionsChip());
-      h.hasOptiAccess = true;
+      h.hasOverwatchAccess = false;
       view.rerender(
         <CssVarsProvider theme={appTheme}>
           <UserApiKeysTab />
@@ -298,7 +311,7 @@ describe('UserApiKeysTab - Functions access level', () => {
         ApiKeyScope.FUNCTIONS_INVOKE,
       ]);
     } finally {
-      h.hasOptiAccess = false;
+      h.hasOverwatchAccess = true;
     }
   });
 });
@@ -361,6 +374,20 @@ describe('UserApiKeysTab - callback signing secret', () => {
 
     fireEvent.click(screen.getByTestId('project-api-keys-created-signing-secret-visibility-btn'));
     expect(screen.getByDisplayValue('whsec_fresh123')).toBeInTheDocument();
+  });
+
+  it('lets the key created dialog scroll so its actions stay reachable on a short window', () => {
+    h.createResult = { key: 'b4m_live_newkey123', callbackSigningSecret: 'whsec_fresh123' };
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByText('Create API Key'));
+    fireEvent.change(screen.getByTestId('api-key-name-input').querySelector('input')!, {
+      target: { value: 'New key' },
+    });
+    fireEvent.click(screen.getByTestId('api-key-create-btn'));
+
+    expect(screen.getByTestId('api-key-created-dialog')).toHaveStyle({ overflowY: 'auto' });
   });
 
   it('shows a test snippet for an endpoint the new key can call, at this origin, without repeating the key', () => {
@@ -433,6 +460,15 @@ describe('UserApiKeysTab - callback signing secret', () => {
     expect(screen.getByDisplayValue('whsec_rotated999')).toBeInTheDocument();
   });
 
+  it('lets the signing secret dialog scroll so its Done button stays reachable on a short window', () => {
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByTestId('api-key-signing-secret-action-key-1'));
+
+    expect(screen.getByTestId('api-key-signing-secret-dialog')).toHaveStyle({ overflowY: 'auto' });
+  });
+
   it('requires confirmation before rotating an existing signing secret', () => {
     h.keys = [keyWithSigningSecret];
     renderTab();
@@ -472,8 +508,8 @@ describe('UserApiKeysTab - API docs links', () => {
   });
 });
 
-describe('UserApiKeysTab - premium scopes', () => {
-  const PREMIUM = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+describe('UserApiKeysTab - product scopes', () => {
+  const PREMIUM = [ApiKeyScope.OVERWATCH_READ, ApiKeyScope.MARKETING_REPORTS_READ, ApiKeyScope.MARKETING_REPORTS_WRITE];
   const openScopeDocs = () => {
     renderTab();
     fireEvent.click(screen.getByText('API Documentation'));
@@ -484,7 +520,7 @@ describe('UserApiKeysTab - premium scopes', () => {
 
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     h.createMutate.mockClear();
   });
 
@@ -498,7 +534,7 @@ describe('UserApiKeysTab - premium scopes', () => {
     expect(routes).toContain('GET /api/sessions');
   });
 
-  it('keeps the premium scopes out of the New-Key modal and its Full access preset without Opti access', () => {
+  it('keeps the product scopes out of the New-Key modal and its Full access preset without Overwatch access', () => {
     renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     expect(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`)).toBeInTheDocument();
@@ -516,9 +552,9 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('re-seeds the Read-only default when Opti access resolves after mount', () => {
+  it('re-seeds the Read-only default when Overwatch access resolves after mount', () => {
     const view = renderTab();
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     view.rerender(
       <CssVarsProvider theme={appTheme}>
         <UserApiKeysTab />
@@ -531,8 +567,8 @@ describe('UserApiKeysTab - premium scopes', () => {
     fireEvent.click(screen.getByTestId('api-key-create-btn'));
 
     const { scopes } = h.createMutate.mock.calls[0][0] as { scopes: ApiKeyScope[] };
-    expect(scopes).toContain(ApiKeyScope.OPTIHASHI_READ);
-    expect(scopes).not.toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
+    expect(scopes).toContain(ApiKeyScope.OVERWATCH_READ);
+    expect(scopes).not.toContain(ApiKeyScope.MARKETING_REPORTS_WRITE);
   });
 
   const rerenderTab = (view: ReturnType<typeof renderTab>) =>
@@ -548,12 +584,12 @@ describe('UserApiKeysTab - premium scopes', () => {
     return (h.createMutate.mock.calls[0][0] as { scopes: ApiKeyScope[] }).scopes;
   };
 
-  it('drops the premium scopes from a Full access selection when Opti access is revoked', () => {
-    h.hasOptiAccess = true;
+  it('drops the product scopes from a Full access selection when Overwatch access is revoked', () => {
+    h.hasOverwatchAccess = true;
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     fireEvent.click(screen.getByTestId('api-key-preset-full').querySelector('button')!);
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     rerenderTab(view);
 
     const scopes = submitKey('Revoked key');
@@ -561,13 +597,13 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('drops the premium scopes from a custom selection when Opti access is revoked', () => {
-    h.hasOptiAccess = true;
+  it('drops the product scopes from a custom selection when Overwatch access is revoked', () => {
+    h.hasOverwatchAccess = true;
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
-    // Read-only plus one extra scope: a custom set that still holds optihashi:read.
+    // Read-only plus one extra scope: a custom set that still holds overwatch:read.
     fireEvent.click(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`).querySelector('button')!);
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     rerenderTab(view);
 
     const scopes = submitKey('Revoked custom key');
@@ -575,11 +611,11 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('keeps a custom selection when Opti access resolves after the user picked scopes', () => {
+  it('keeps a custom selection when Overwatch access resolves after the user picked scopes', () => {
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     fireEvent.click(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`).querySelector('button')!);
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     rerenderTab(view);
 
     const scopes = submitKey('Custom key');
@@ -587,13 +623,13 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('leaves the premium scopes out of the scope docs without Opti access', () => {
+  it('leaves the product scopes out of the scope docs without Overwatch access', () => {
     openScopeDocs();
     for (const scope of PREMIUM) expect(screen.queryByText(scope)).toBeNull();
   });
 
-  it('documents the premium scopes with Opti access', () => {
-    h.hasOptiAccess = true;
+  it('documents the product scopes with Overwatch access', () => {
+    h.hasOverwatchAccess = true;
     openScopeDocs();
     for (const scope of PREMIUM) expect(screen.getByText(scope)).toBeInTheDocument();
   });
@@ -602,7 +638,7 @@ describe('UserApiKeysTab - premium scopes', () => {
 describe('UserApiKeysTab - Bob scopes', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -644,7 +680,7 @@ describe('UserApiKeysTab - Bob scopes', () => {
 describe('UserApiKeysTab - skills:write', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -688,7 +724,7 @@ describe('UserApiKeysTab - skills:write', () => {
 describe('UserApiKeysTab - artifacts:publish', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -716,6 +752,360 @@ describe('UserApiKeysTab - artifacts:publish', () => {
 
   it('offers artifacts:publish with Full access', () => {
     expect(mintScopes('full')).toContain(ApiKeyScope.ARTIFACTS_PUBLISH);
+  });
+});
+
+describe('UserApiKeysTab - MCP access level', () => {
+  beforeEach(() => {
+    h.keys = [activeKey];
+    h.billingOrgs = [];
+    h.functionsEnabled = false;
+    h.createMutate.mockClear();
+  });
+
+  const openModal = () => {
+    renderTab();
+    fireEvent.click(screen.getByText('Create API Key'));
+  };
+  const mcpChip = () => screen.getByTestId('api-key-preset-mcp').querySelector('button')!;
+  const submit = () => {
+    fireEvent.change(screen.getByTestId('api-key-name-input').querySelector('input')!, {
+      target: { value: 'MCP key' },
+    });
+    fireEvent.click(screen.getByTestId('api-key-create-btn'));
+    return h.createMutate.mock.calls[0][0] as {
+      scopes: ApiKeyScope[];
+      explicitScopeOnly?: boolean;
+      exposureCeiling?: string;
+      expiresAt?: Date;
+      rateLimit?: { requestsPerMinute: number; requestsPerDay: number };
+    };
+  };
+
+  afterEach(() => {
+    h.billingOrgs = [];
+  });
+
+  it('switches an organization-billed form to personal billing before minting an MCP key', async () => {
+    h.billingOrgs = [{ id: 'org-1', name: 'Billing organization' }];
+    openModal();
+    const billing = () => within(screen.getByTestId('api-key-billing-select')).getByRole('combobox');
+    fireEvent.click(billing());
+    fireEvent.click(screen.getByRole('option', { name: 'Billing organization (organization credits)' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("This key's AI usage will debit the organization's shared credit pool.")
+      ).toBeInTheDocument()
+    );
+    fireEvent.click(mcpChip());
+    expect(billing()).toBeDisabled();
+    await waitFor(() => expect(screen.getByText('This key bills your personal credit balance.')).toBeInTheDocument());
+    const sent = submit();
+    expect(sent.explicitScopeOnly).toBe(true);
+    expect(sent).toHaveProperty('organizationId', undefined);
+    expect(h.createMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows organization billing again after leaving the personal MCP preset', () => {
+    h.billingOrgs = [{ id: 'org-1', name: 'Billing organization' }];
+    openModal();
+    const billing = () => within(screen.getByTestId('api-key-billing-select')).getByRole('combobox');
+    fireEvent.click(mcpChip());
+    expect(billing()).toBeDisabled();
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    expect(billing()).toBeEnabled();
+    fireEvent.click(billing());
+    fireEvent.click(screen.getByRole('option', { name: 'Billing organization (organization credits)' }));
+    const sent = submit();
+    expect(sent).not.toHaveProperty('explicitScopeOnly');
+    expect(sent).not.toHaveProperty('exposureCeiling');
+    expect(h.createMutate).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }));
+  });
+
+  it('mints the MCP scopes with the flag, a private ceiling and a 180-day expiry', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    expect(mcpChip()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('api-key-exposure-ceiling-select')).toBeTruthy();
+    const sent = submit();
+    expect(sent.explicitScopeOnly).toBe(true);
+    expect(sent.exposureCeiling).toBe('private');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
+    expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS]));
+    expect(sent.scopes).not.toContain(ApiKeyScope.FUNCTIONS_INVOKE);
+    expect(sent.scopes).not.toContain(ApiKeyScope.AI_CHAT);
+    expect(sent.scopes).not.toContain(ApiKeyScope.AI_GENERATE);
+    expect(sent.scopes).not.toContain(ApiKeyScope.SKILLS_WRITE);
+    const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(179);
+    expect(days).toBeLessThan(181);
+  });
+
+  it('sends neither MCP field once another access level is chosen', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    expect(mcpChip()).toHaveAttribute('aria-pressed', 'false');
+    const sent = submit();
+    expect(sent).not.toHaveProperty('explicitScopeOnly');
+    expect(sent).not.toHaveProperty('exposureCeiling');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 60, requestsPerDay: 1000 });
+  });
+
+  it.each([
+    ['ordinary', 'minute', 60],
+    ['ordinary', 'day', 1000],
+    ['mcp', 'minute', 240],
+    ['mcp', 'day', 5000],
+  ] as const)('preserves an explicitly restored %s default for %s when changing key kind', (kind, field, expected) => {
+    openModal();
+    if (kind === 'mcp') fireEvent.click(mcpChip());
+    const input = screen.getByTestId(`api-key-rate-per-${field}-input`).querySelector('input')!;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.change(input, { target: { value: String(expected) } });
+    fireEvent.click(kind === 'mcp' ? screen.getByTestId('api-key-preset-read').querySelector('button')! : mcpChip());
+    const rate = submit().rateLimit!;
+    expect(field === 'minute' ? rate.requestsPerMinute : rate.requestsPerDay).toBe(expected);
+  });
+
+  it('uses kind defaults again for a new key after a custom key was created', () => {
+    openModal();
+    const input = screen.getByTestId('api-key-rate-per-minute-input').querySelector('input')!;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit?.requestsPerMinute).toBe(30);
+    fireEvent.click(screen.getByTestId('api-key-created-continue-btn'));
+    h.createMutate.mockClear();
+    fireEvent.click(screen.getByTestId('api-keys-create-btn'));
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
+  });
+
+  it('keeps rate limits the user typed when the key kind is switched either way', () => {
+    const setRate = (which: 'minute' | 'day', value: string) =>
+      fireEvent.change(screen.getByTestId(`api-key-rate-per-${which}-input`).querySelector('input')!, {
+        target: { value },
+      });
+    openModal();
+    setRate('minute', '30');
+    fireEvent.click(mcpChip());
+    setRate('day', '7000');
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit).toEqual({ requestsPerMinute: 30, requestsPerDay: 7000 });
+  });
+
+  it('keeps the ticked functions scope, the ceiling and the expiry when the active MCP chip is clicked again', () => {
+    h.functionsEnabled = true;
+    try {
+      openModal();
+      fireEvent.click(mcpChip());
+      fireEvent.click(screen.getByTestId('api-key-mcp-functions-invoke-checkbox').querySelector('input')!);
+      fireEvent.click(within(screen.getByTestId('api-key-exposure-ceiling-select')).getByRole('combobox'));
+      fireEvent.click(screen.getByRole('option', { name: /organization/i }));
+      fireEvent.click(screen.getByText('Advanced settings'));
+      fireEvent.click(within(screen.getByTestId('api-key-expiration-select')).getByRole('combobox'));
+      fireEvent.click(screen.getByRole('option', { name: '30 days' }));
+      fireEvent.click(mcpChip());
+      const sent = submit();
+      expect(sent.exposureCeiling).toBe('organization');
+      const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(29);
+      expect(days).toBeLessThan(31);
+      expect(sent.scopes).toContain(ApiKeyScope.FUNCTIONS_INVOKE);
+    } finally {
+      h.functionsEnabled = false;
+    }
+  });
+
+  it('posts both functions scopes once their opt-in checkboxes are ticked', () => {
+    h.functionsEnabled = true;
+    try {
+      openModal();
+      fireEvent.click(mcpChip());
+      fireEvent.click(screen.getByTestId('api-key-mcp-functions-invoke-checkbox').querySelector('input')!);
+      fireEvent.click(screen.getByTestId('api-key-mcp-functions-author-checkbox').querySelector('input')!);
+      const sent = submit();
+      expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.FUNCTIONS_AUTHOR]));
+      expect(sent.explicitScopeOnly).toBe(true);
+    } finally {
+      h.functionsEnabled = false;
+    }
+  });
+
+  it('leaves the credit-spending datalake:query off an MCP key until it is ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    expect(screen.getByTestId('api-key-mcp-summary').textContent).toContain(
+      'Searching notebooks with a query spends credits.'
+    );
+    expect(submit().scopes).not.toContain(ApiKeyScope.DATALAKE_QUERY);
+    fireEvent.click(screen.getByTestId('api-key-created-continue-btn'));
+    h.createMutate.mockClear();
+    fireEvent.click(screen.getByTestId('api-keys-create-btn'));
+    fireEvent.click(mcpChip());
+    fireEvent.click(screen.getByTestId('api-key-mcp-datalake-query-checkbox').querySelector('input')!);
+    const sent = submit();
+    expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.DATALAKE_QUERY, ApiKeyScope.DATALAKE_READ]));
+  });
+
+  it('posts the AI scopes once their opt-in checkboxes are ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    fireEvent.click(screen.getByTestId('api-key-mcp-ai-chat-checkbox').querySelector('input')!);
+    fireEvent.click(screen.getByTestId('api-key-mcp-ai-generate-checkbox').querySelector('input')!);
+    const summary = screen.getByTestId('api-key-mcp-summary');
+    expect(summary.textContent).toContain('Also use AI generation (images, video, music and audio; uses credits)');
+    const sent = submit();
+    expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE]));
+    expect(sent.explicitScopeOnly).toBe(true);
+  });
+
+  it('posts skills:write once its opt-in checkbox is ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    const checkbox = screen.getByTestId('api-key-mcp-skills-write-checkbox');
+    expect(checkbox.textContent).toContain('submit new Skill Market versions');
+    fireEvent.click(checkbox.querySelector('input')!);
+    const sent = submit();
+    expect(sent.scopes).toContain(ApiKeyScope.SKILLS_WRITE);
+    expect(sent.explicitScopeOnly).toBe(true);
+  });
+
+  it('describes the full reach of each opt-in write scope and keeps ticked ones out of the Holds line', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    const label = (scope: string) =>
+      screen.getByTestId(`api-key-mcp-${scope.replace(':', '-')}-checkbox`).textContent ?? '';
+    expect(label(ApiKeyScope.WRITE_PROJECTS)).toContain('create, change, share and delete your projects');
+    expect(label(ApiKeyScope.WRITE_NOTEBOOKS)).toContain('share and delete your notebooks');
+    expect(label(ApiKeyScope.WRITE_FILES)).toContain('upload, change and delete files');
+    expect(label(ApiKeyScope.READ_PROJECTS)).toContain('with their members and invites');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('create, change and delete data lakes');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('connect and sync GitHub repos and Google Drive folders');
+    expect(label(ApiKeyScope.READ_AGENTS)).toContain('waits for your approval');
+    expect(label(ApiKeyScope.BOB_READ)).toContain('Bob reports');
+    expect(label(ApiKeyScope.BOB_RUN)).toContain('publishes its report as you');
+    for (const scope of [ApiKeyScope.WRITE_PROJECTS, ApiKeyScope.WRITE_FILES, ApiKeyScope.AI_CHAT]) {
+      fireEvent.click(screen.getByTestId(`api-key-mcp-${scope.replace(':', '-')}-checkbox`).querySelector('input')!);
+    }
+    const holds =
+      Array.from(screen.getByTestId('api-key-mcp-summary').querySelectorAll('p'))
+        .map(p => p.textContent ?? '')
+        .find(text => text.startsWith('Holds ')) ?? '';
+    expect(holds).toContain(ApiKeyScope.READ_NOTEBOOKS);
+    expect(holds).not.toContain(ApiKeyScope.WRITE_PROJECTS);
+    expect(holds).not.toContain(ApiKeyScope.WRITE_FILES);
+    expect(holds).not.toContain(ApiKeyScope.AI_CHAT);
+    expect(submit().scopes).toEqual(
+      expect.arrayContaining([ApiKeyScope.WRITE_PROJECTS, ApiKeyScope.WRITE_FILES, ApiKeyScope.AI_CHAT])
+    );
+  });
+
+  it('posts a non-default exposure ceiling', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    fireEvent.click(within(screen.getByTestId('api-key-exposure-ceiling-select')).getByRole('combobox'));
+    fireEvent.click(screen.getByRole('option', { name: /organization/i }));
+    expect(submit().exposureCeiling).toBe('organization');
+  });
+
+  it('keeps the MCP selection and its functions scope when the offered scopes change', () => {
+    h.hasOverwatchAccess = true;
+    h.functionsEnabled = true;
+    try {
+      const view = renderTab();
+      fireEvent.click(screen.getByText('Create API Key'));
+      fireEvent.click(mcpChip());
+      fireEvent.click(screen.getByTestId('api-key-mcp-functions-invoke-checkbox').querySelector('input')!);
+      h.hasOverwatchAccess = false;
+      view.rerender(
+        <CssVarsProvider theme={appTheme}>
+          <UserApiKeysTab />
+        </CssVarsProvider>
+      );
+      expect(mcpChip()).toHaveAttribute('aria-pressed', 'true');
+      const sent = submit();
+      expect(sent.explicitScopeOnly).toBe(true);
+      expect(sent.scopes).toContain(ApiKeyScope.FUNCTIONS_INVOKE);
+    } finally {
+      h.hasOverwatchAccess = true;
+      h.functionsEnabled = false;
+    }
+  });
+
+  it('badges an MCP key in the list with its ceiling', () => {
+    h.keys = [{ ...activeKey, explicitScopeOnly: true, exposureCeiling: 'organization' }];
+    renderTab();
+    expect(screen.getByTestId('api-key-mcp-badge-key-1').textContent).toContain('organization');
+  });
+
+  describe('Claude Code connect snippet', () => {
+    const snippet = () => screen.queryByTestId('api-key-created-mcp-snippet');
+
+    afterEach(() => {
+      h.createResult = { key: 'b4m_live_newkey123' };
+    });
+
+    it('shows the hosted /mcp command for a new MCP key, at this origin, without repeating the key', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+
+      const code = snippet()!.textContent!;
+      expect(code).toContain(`claude mcp add --transport http bike4mind ${window.location.origin}/mcp`);
+      expect(code).toContain("--header 'Authorization: Bearer ${B4M_API_KEY}'");
+      expect(code).not.toContain('b4m_live_newkey123');
+      expect(screen.getByTestId('api-key-created-snippet')).toBeInTheDocument();
+    });
+
+    it('tells a user who already added bike4mind what to do instead of re-adding', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+
+      const hint = screen.getByTestId('api-key-created-mcp-snippet-hint').textContent!;
+      expect(hint).toContain('Already added bike4mind?');
+      expect(hint).toContain('claude mcp remove bike4mind --scope user');
+    });
+
+    it('does not carry the MCP flag from a created key into a later ordinary rotation', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+      expect(snippet()).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Copied My Key/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
+
+    it('omits it for a key that is not an MCP key', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ] };
+      openModal();
+      submit();
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
+
+    it('shows it after rotating an MCP key, reading the flag off the list', () => {
+      h.keys = [{ ...activeKey, explicitScopeOnly: true }];
+      renderTab();
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(snippet()!.textContent).toContain(`${window.location.origin}/mcp`);
+    });
+
+    it('omits it after rotating an ordinary key', () => {
+      renderTab();
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
   });
 });
 
@@ -872,7 +1262,7 @@ describe('UserApiKeysTab - API key trust gate', () => {
 describe('UserApiKeysTab - personas:mint', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.scopeBypass = true;
     h.eligibility = { canCreate: true, message: null, refusedOrgIds: [] };
     h.createMutate.mockClear();
@@ -911,7 +1301,7 @@ describe('UserApiKeysTab - personas:mint', () => {
 describe('UserApiKeysTab - api-keys:manage', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.eligibility = { canCreate: true, message: null, refusedOrgIds: [] };
     h.createMutate.mockClear();
   });

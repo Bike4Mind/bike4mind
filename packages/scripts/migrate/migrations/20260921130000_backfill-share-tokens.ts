@@ -76,21 +76,25 @@ const migration: MigrationFile = {
   // left alone even if its token matches: its token must stay claimed in the unique index,
   // which is what keeps a revoked link revoked.
   down: async () => {
-    const result = await PublishedArtifact.updateMany({ shareToken: { $type: 'string' } }, [
-      {
-        $set: {
-          shareTokens: {
-            $filter: {
-              input: { $ifNull: ['$shareTokens', []] },
-              as: 'entry',
-              cond: {
-                $not: { $and: [{ $eq: ['$$entry.token', '$shareToken'] }, { $eq: ['$$entry.revokedAt', null] }] },
+    const result = await PublishedArtifact.updateMany(
+      { shareToken: { $type: 'string' } },
+      [
+        {
+          $set: {
+            shareTokens: {
+              $filter: {
+                input: { $ifNull: ['$shareTokens', []] },
+                as: 'entry',
+                cond: {
+                  $not: { $and: [{ $eq: ['$$entry.token', '$shareToken'] }, { $eq: ['$$entry.revokedAt', null] }] },
+                },
               },
             },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
     console.log(`${LOG} down: reverted ${result.modifiedCount} row(s)`);
   },
 };

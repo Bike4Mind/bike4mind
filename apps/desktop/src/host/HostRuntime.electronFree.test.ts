@@ -39,20 +39,24 @@ afterEach(async () => {
 function recordingSink() {
   const statuses: ChatSessionStatusEvent[] = [];
   const changed: string[] = [];
+  const loops: string[] = [];
   const events: HostEventSink = {
     streamEvent: vi.fn(),
     sessionSummary: vi.fn(),
     sessionStatus: event => statuses.push(event),
     queueChanged: vi.fn(),
     taskDecisions: vi.fn(),
-    loopChanged: vi.fn(),
+    loopChanged: (sessionId, state) => loops.push(`${sessionId}:${state?.phase ?? 'none'}`),
     backgroundChanged: sessionId => changed.push(sessionId),
   };
-  return { events, statuses, changed };
+  return { events, statuses, changed, loops };
 }
 
 async function headlessRuntime(
-  pullRequests?: { forget: (sessionId: string) => Promise<void> },
+  pullRequests?: {
+    forget: (sessionId: string) => Promise<void>;
+    bindingOf?: (sessionId: string) => Promise<null>;
+  },
   withAttachments = false,
   /** Another run's directory, to start a host where a previous one stopped. */
   existingDirectory?: string
@@ -66,7 +70,7 @@ async function headlessRuntime(
     platform: process.platform,
   };
   const logger = { debug: vi.fn(), warn: vi.fn() };
-  const { events, statuses, changed } = recordingSink();
+  const { events, statuses, changed, loops } = recordingSink();
   const attachments = withAttachments ? new AttachmentStore(join(dataDirectory, 'attachments'), logger) : undefined;
   const runtime = new HostRuntime({
     environment,
@@ -78,6 +82,7 @@ async function headlessRuntime(
       ...(pullRequests && {
         pullRequests: () => ({
           bindForAgent: vi.fn(),
+          bindingOf: pullRequests.bindingOf ?? vi.fn().mockResolvedValue(null),
           dismiss: vi.fn(),
           forget: pullRequests.forget,
         }),
@@ -86,7 +91,7 @@ async function headlessRuntime(
     },
   });
   runtimes.push(runtime);
-  return { runtime, dataDirectory, statuses, attachments, changed };
+  return { runtime, dataDirectory, statuses, attachments, changed, loops };
 }
 
 describe('HostRuntime without Electron', () => {
@@ -224,6 +229,29 @@ describe('HostRuntime without Electron', () => {
     expect(forget).toHaveBeenCalledWith(session.id);
   });
 
+  it("reads an archived agent's pull request from the monitor when telling its parent", async () => {
+    const bindingOf = vi.fn(async (_sessionId: string) => ({
+      url: 'https://github.com/o/r/pull/7',
+      lastState: 'OPEN',
+      role: 'author',
+    }));
+    const { runtime } = await headlessRuntime({
+      forget: async () => undefined,
+      bindingOf: bindingOf as unknown as (sessionId: string) => Promise<null>,
+    });
+    const parent = await runtime.store.create();
+    const child = await runtime.store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task' },
+      workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+    });
+
+    await runtime.setSessionArchived(child.id, true);
+
+    expect(bindingOf).toHaveBeenCalledWith(child.id);
+    const messages = (await runtime.store.get(parent.id))?.messages ?? [];
+    expect(messages.some(message => message.content.includes('https://github.com/o/r/pull/7'))).toBe(true);
+  });
+
   it('deletes a session when no pull request monitor is wired', async () => {
     const { runtime } = await headlessRuntime();
     const session = await runtime.createSession();
@@ -246,6 +274,42 @@ describe('HostServer without Electron', () => {
     });
     transport.close();
     server.dispose();
+  });
+});
+
+describe('turn/send and typed text', () => {
+  async function sendThroughProtocol(params: { text: string; typedText?: string }) {
+    const { runtime } = await headlessRuntime();
+    const created = await runtime.createSession();
+    const send = vi.spyOn(runtime.service, 'send').mockResolvedValue({ ok: true } as never);
+    const server = new HostServer(runtime, new HostEventRelay(vi.fn()), { warn: vi.fn() });
+    const transport = createInProcessTransport(server, vi.fn());
+    await transport.request('turn/send', { sessionId: created.id, ...params });
+    transport.close();
+    server.dispose();
+    return send.mock.calls[0];
+  }
+
+  it('gives a send that carries no typed text no typed mark', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'open mail.example.com' })) ?? [];
+    expect(options).not.toHaveProperty('typedText');
+  });
+
+  it('passes the typed part of a send that carries it to the service', async () => {
+    const [, text, , options] =
+      (await sendThroughProtocol({ text: 'Regarding:\n> quoted\n\nmine', typedText: 'mine' })) ?? [];
+    expect(text).toBe('Regarding:\n> quoted\n\nmine');
+    expect(options).toMatchObject({ typedText: 'mine' });
+  });
+
+  it('caps a typed part at the length of the text it came with', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'abc', typedText: 'abcdef' })) ?? [];
+    expect(options).toMatchObject({ typedText: 'abc' });
+  });
+
+  it('ignores a typed part that is not a string', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'x', typedText: 5 as never })) ?? [];
+    expect(options).not.toHaveProperty('typedText');
   });
 });
 
@@ -435,6 +499,34 @@ describe('HostRuntime background processes without Electron', () => {
     await expect(runtime.stopBackgroundProcess(session.id, 'no-such-process')).resolves.toEqual({
       ok: false,
       reason: 'notFound',
+    });
+  });
+});
+
+describe('HostRuntime loops without Electron', () => {
+  it('tells the sink when a loop starts, and that it stopped', async () => {
+    const { runtime, loops } = await headlessRuntime();
+    const session = await runtime.createSession();
+
+    const started = await runtime.loopCommand(session.id, '1d tick');
+    expect(started.ok).toBe(true);
+    expect(loops[0]).toBe(`${session.id}:scheduled`);
+
+    await runtime.loopCommand(session.id, 'stop');
+    expect(loops.at(-1)).toBe(`${session.id}:none`);
+  });
+
+  it('answers loop commands as results, never as throws', async () => {
+    const { runtime } = await headlessRuntime();
+    const session = await runtime.createSession();
+
+    expect(runtime.getLoop(session.id)).toBeNull();
+    expect(await runtime.loopCommand(session.id, 'stop')).toMatchObject({ ok: true, state: null });
+    expect(await runtime.loopCommand(session.id, 'help')).toMatchObject({ ok: true, notice: expect.any(String) });
+    expect(await runtime.loopCommand(session.id, '1s tick')).toMatchObject({ ok: false });
+    expect(await runtime.loopCommand('not a session id', '5m tick')).toEqual({
+      ok: false,
+      error: 'That conversation no longer exists.',
     });
   });
 });

@@ -1,11 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStatusHandler } from '@bike4mind/status-kit';
 import mongoose from 'mongoose';
-import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
+import {
+  MAX_INCIDENT_UPDATES,
+  parsePublicFile,
+  STATUS_SCHEMA_VERSION,
+  type PublicFileKind,
+  type StatusIncidentDoc,
+} from '@bike4mind/common/status';
 import {
   StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
+  StatusExternalTransition,
   StatusIncident,
   StatusOverride,
   StatusProbeResult,
@@ -28,15 +36,24 @@ import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
 import {
-  isFeedKind,
+  isS3OnlyKind,
   PublishDeadlineError,
   type PublishBatch,
   type PublishContext,
   type StatusPublisher,
 } from './publish/types';
-import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
+import type {
+  CollectedStatusDefinitions,
+  DeriveContext,
+  ProbeResult,
+  StatusComponentDefinition,
+  StatusProbe,
+} from './registry';
+import { externalReachabilityProbe } from './probes/externalInput';
+import { APP_HEALTH_PROBE_KEY } from './hysteresis';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
+import { deriveCoreComponents, deriveCoreProbes } from './derive';
 
 vi.mock('../utils/config', () => ({ Config: { STAGE: 'test' } }));
 
@@ -130,7 +147,6 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   appHealthUrl: null,
   chatCompletionBaseUrl: null,
   wsGatewayHealthUrl: null,
-  external: null,
   mail: null,
   generationJobs: null,
   files: null,
@@ -138,6 +154,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   realtimeAlarms: null,
   sites: { website: null, docs: null },
   oidcDiscoveryUrl: null,
+  providerKeys: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -234,7 +251,7 @@ const storedFile = async (key: string) => {
 };
 const runState = () => StatusRunState.findById(STATUS_RUN_STATE_ID).lean();
 
-const incident = (overrides: Record<string, unknown> = {}) => ({
+const incident = (overrides: Record<string, unknown> = {}): Partial<StatusIncidentDoc> => ({
   publicId: 'abcdefghij',
   kind: 'incident',
   published: true,
@@ -283,6 +300,7 @@ beforeEach(async () => {
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
+    StatusExternalTransition.deleteMany({}),
     StatusIncident.deleteMany({}),
     StatusOverride.deleteMany({}),
     StatusProbeResult.deleteMany({}),
@@ -355,7 +373,7 @@ describe('publishing', () => {
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
     // The Mongo store leaves the feeds out: the app route builds them from the stored files.
-    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isS3OnlyKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -2141,6 +2159,22 @@ describe('ecosystem rows', () => {
     expect((await openInterval())?.state).toBe('major_outage');
   });
 
+  it('stamps the hub summary staleness thresholds on the published product file and index', async () => {
+    await createProduct();
+
+    await run();
+
+    const summary = (await storedFile('summary.json')) as unknown as Record<string, unknown>;
+    const thresholds = {
+      staleAfterSeconds: summary.staleAfterSeconds,
+      hardStaleAfterSeconds: summary.hardStaleAfterSeconds,
+    };
+    expect(thresholds.staleAfterSeconds).toEqual(expect.any(Number));
+    expect(thresholds.hardStaleAfterSeconds).toEqual(expect.any(Number));
+    expect(await storedFile('ecosystem/products/example-app.json')).toMatchObject(thresholds);
+    expect(await storedFile('ecosystem/index.json')).toMatchObject(thresholds);
+  });
+
   it('shows a pin on a dependency but keeps history operational', async () => {
     await createProduct();
     await StatusOverride.create({
@@ -2279,6 +2313,19 @@ describe('ecosystem rows', () => {
         expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
       }
     );
+
+    it('writes product feeds to the bucket only, and deletes them with the product', async () => {
+      const feedKeys = ['data/v1/ecosystem/products/example-app.atom', 'data/v1/ecosystem/products/example-app.rss'];
+      const store = await publishedFixture();
+      expect(putKeys()).toEqual(expect.arrayContaining(feedKeys));
+      expect(store.objects.get(feedKeys[0])).toContain('<title>Example App status</title>');
+      expect(await storedFile('ecosystem/products/example-app.atom')).toBeNull();
+
+      await unpublish();
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toEqual(expect.arrayContaining([objectKey, ...feedKeys]));
+      for (const key of feedKeys) expect(store.objects.has(key)).toBe(false);
+    });
 
     it('cancels old deletion intent when the same slug is published again', async () => {
       const store = await pendingFixture();
@@ -2484,5 +2531,548 @@ describe('ecosystem rows', () => {
       }
       expect(staged).toBe(0);
     });
+  });
+});
+
+describe('product probes', () => {
+  const createProduct = (overrides: Record<string, unknown> = {}) =>
+    StatusProduct.create({
+      key: 'acme',
+      publicSlug: 'acme',
+      name: 'Acme',
+      order: 0,
+      lifecycle: 'published',
+      hosting: 'external',
+      monitoring: 'contract',
+      egress: { checkUrl: 'https://status.acme.example/status', allowedHosts: ['acme.example'] },
+      createdBy: 'a'.repeat(24),
+      ...overrides,
+    });
+
+  it('runs a listed product under product:<key>, turns it major after two failing ticks and records its history', async () => {
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'fail' as const, errorClass: 'http_500' }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    expect((await run({}, deps)).ran).toBe(true);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      componentKey: 'product:acme',
+      state: 'operational',
+      fails: 1,
+    });
+    advance(300_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(2);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
+    expect(await StatusProbeResult.countDocuments({ probeKey: 'product:acme', outcome: 'fail', tier: 'admin' })).toBe(
+      2
+    );
+    expect(
+      await StatusComponentInterval.findOne({ componentKey: 'product:acme' }).sort({ from: -1 }).lean()
+    ).toMatchObject({ state: 'major_outage' });
+  });
+
+  it('holds the outage behind an unknown reading in the stored state, so the next fail stays major', async () => {
+    await createProduct();
+    const unknown = { outcome: 'skipped' as const, unknown: true, errorClass: 'schema_mismatch' };
+    const fail = { outcome: 'fail' as const, errorClass: 'http_502' };
+    const results = [fail, fail, unknown, fail];
+    const deps: TickDeps = { productCheckers: { contract: vi.fn(async () => results.shift()!) } };
+    const stored = () => StatusProbeState.findOne({ probeKey: 'product:acme' }).lean();
+
+    await run({}, deps);
+    for (let i = 0; i < 2; i += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await stored()).toMatchObject({ state: 'unknown', heldState: 'major_outage' });
+    advance(300_000);
+    await run({ now }, deps);
+    const after = await stored();
+    expect(after).toMatchObject({ state: 'major_outage' });
+    expect(after?.heldState).toBeUndefined();
+  });
+
+  it('leaves a pending product alone and does not run a product again before it is due', async () => {
+    await createProduct({ key: 'draft', publicSlug: 'draft', lifecycle: 'pending' });
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'ok' as const }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    await run({}, deps);
+    advance(60_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(1);
+    expect(await StatusProbeState.exists({ probeKey: 'product:draft' })).toBeNull();
+  });
+
+  it('checks a contract product against a real status-kit handler with the default checker', async () => {
+    await createProduct();
+    let down = false;
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      checks: [{ name: 'api', critical: true, timeoutMs: 1000, run: () => (down ? 'down' : 'ok') }],
+    });
+    const deps: TickDeps = { productFetch: (url, init) => handler(new Request(url, init)) };
+
+    await run({}, deps);
+    expect(await StatusProbeResult.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      outcome: 'ok',
+      statusCode: 200,
+    });
+    down = true;
+    for (let tick = 0; tick < 2; tick += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
+  });
+
+  it('publishes the child checks of a contract product and clears them on an unknown reading', async () => {
+    await createProduct();
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      detailToken: 'detail-token',
+      checks: [
+        { name: 'queue', critical: false, timeoutMs: 1000, run: () => 'ok' },
+        { name: 'api', critical: true, timeoutMs: 1000, run: () => 'ok' },
+      ],
+    });
+    const deps: TickDeps = {
+      productFetch: (url, init) => handler(new Request(url, init)),
+      resolveProductToken: async () => 'detail-token',
+    };
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { 'egress.credentialRef': 'acme' } });
+
+    await run({}, deps);
+    const checks = [
+      { name: 'api', state: 'operational' },
+      { name: 'queue', state: 'operational' },
+    ];
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({ checks });
+    const file = (await storedFile('ecosystem/products/acme.json')) as unknown as {
+      product: { state: string; checks: unknown };
+    } | null;
+    expect(file?.product).toMatchObject({ state: 'operational', checks });
+
+    advance(300_000);
+    await run({ now }, { ...deps, resolveProductToken: async () => null });
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'token_unavailable',
+      checks: [],
+    });
+  });
+
+  it('opens a separate auto-draft for an impaired product, apart from the hub draft of the same tick', async () => {
+    await createProduct();
+    outcomes['web-app'] = 'fail';
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: {
+        contract: async () => ({ outcome: 'fail', errorClass: 'http_500', failImpact: 'major' }),
+      },
+    };
+
+    const first = await run({}, deps);
+
+    const drafts = await StatusIncident.find({ source: 'auto_draft' }).sort({ title: 1 }).lean();
+    expect(drafts.map(draft => draft.components.map(c => c.componentKey))).toEqual([['product:acme'], ['web-app']]);
+    expect(first).toMatchObject({ productProbesRun: 1, productDraftIncidentIds: [drafts[0].publicId] });
+    expect(drafts[0]).toMatchObject({
+      title: 'Investigating issues with Acme',
+      published: false,
+      detection: { probeKeys: ['product:acme'] },
+    });
+
+    advance(300_000);
+    await run({ now }, deps);
+    expect(await StatusIncident.countDocuments({ source: 'auto_draft' })).toBe(2);
+  });
+
+  const productDraft = () => StatusIncident.findOne({ 'components.componentKey': 'product:acme' }).lean();
+
+  it('discards a product draft an hour after its product stops being probed', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    expect(await productDraft()).toMatchObject({ published: false });
+
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { retiredAt: now } });
+    advance(60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toBeUndefined();
+
+    advance(61 * 60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toMatchObject({ by: 'system' });
+  });
+
+  it('leaves a product draft alone while the product list cannot be loaded', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    const find = vi.spyOn(StatusProduct, 'find').mockImplementation((() => {
+      throw new Error('product load failed');
+    }) as never);
+    try {
+      for (const step of [60_000, 61 * 60_000]) {
+        advance(step);
+        await run({ now }, deps);
+      }
+    } finally {
+      find.mockRestore();
+    }
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
+  });
+
+  it('leaves a product draft alone while the product phase fails', async () => {
+    await createProduct();
+    await run(
+      {},
+      { tickMode: 'manual', productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) } }
+    );
+    const failing: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: new Proxy({} as NonNullable<TickDeps['productCheckers']>, {
+        get: () => {
+          throw new Error('product phase failed');
+        },
+      }),
+    };
+    let last: Awaited<ReturnType<typeof run>> | undefined;
+    for (const step of [60_000, 61 * 60_000]) {
+      advance(step);
+      last = await run({ now }, failing);
+    }
+    expect(last).toMatchObject({
+      warnings: expect.arrayContaining([expect.stringMatching(/^product_probes_failed:/)]),
+    });
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
+  });
+});
+
+describe('external check ingest', () => {
+  const downFile = (since: Date) => ({
+    schemaVersion: STATUS_SCHEMA_VERSION,
+    seq: 1,
+    state: 'down',
+    since: since.toISOString(),
+    checkedAt: new Date(now.getTime() - 30_000).toISOString(),
+  });
+  const externalCatalog: CollectedStatusDefinitions = {
+    components: [
+      definition('web-app', { externallyMonitored: true, probeKeys: ['web-app.check', externalReachabilityProbe.key] }),
+    ],
+    probes: [probeFor('web-app'), externalReachabilityProbe],
+    rejected: [],
+  };
+  const ageMetrics = (emitted: StatusMetricDatum[]) => emitted.filter(d => d.name === 'ExternalCheckAgeSeconds');
+
+  it('records the reading, emits the file age and shows the reading to admins', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => downFile(T0) }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 30 }]);
+    expect(await StatusExternalTransition.find({}).lean()).toMatchObject([{ state: 'down', at: T0 }]);
+    expect((await runState())?.externalReading).toMatchObject({ state: 'down', seq: 1 });
+  });
+
+  it('reports a missing file as a stale age so the alarm fires before the watcher ever writes', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => null }), metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+  });
+
+  it('reports a failed read to admins, records nothing and reports a stale age', async () => {
+    const { emitted, sink } = metricSink();
+    const readExternal = async () => {
+      throw new Error('denied');
+    };
+    await run({}, { environment: environment({ readExternal }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+    expect((await runState())?.probeWarnings).toContain('external_read_failed:Error');
+  });
+
+  it('ignores a file from another schema version and does nothing where no watcher runs', async () => {
+    const readExternal = async () => ({ ...downFile(T0), schemaVersion: STATUS_SCHEMA_VERSION + 1 });
+    const mismatch = metricSink();
+    await run({}, { environment: environment({ readExternal }), metrics: mismatch.sink });
+    expect((await runState())?.probeWarnings).toContain('external_schema_mismatch');
+    expect(ageMetrics(mismatch.emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+
+    await StatusRunState.deleteMany({});
+    const { emitted, sink } = metricSink();
+    await run({}, { metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([]);
+    expect((await runState())?.externalReading).toBeUndefined();
+  });
+
+  it('leaves public state unchanged when only the external check says down', async () => {
+    const publicFiles = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      const { batches, publisher } = recordingPublisher();
+      const readExternal = async () => (external ? downFile(new Date(T0.getTime() + 60_000)) : null);
+      for (let tick = 0; tick < 12; tick += 1) {
+        await run(
+          {},
+          {
+            catalog: externalCatalog,
+            environment: environment({ readExternal }),
+            publishers: [createMongoPublisher(), publisher],
+          }
+        );
+        advance(60_000);
+      }
+      const latest = (key: string) =>
+        batches
+          .flatMap(batch => batch.files)
+          .filter(file => file.key === key)
+          .at(-1);
+      return { files: ['summary.json', 'status.json', 'uptime.json'].map(latest), batches: batches.length };
+    };
+
+    const withoutExternal = await publicFiles(false);
+    const withExternalDown = await publicFiles(true);
+    expect(await StatusExternalTransition.countDocuments({ state: 'down' })).toBe(1);
+    expect(withoutExternal.files.every(file => file !== undefined)).toBe(true);
+    expect(withExternalDown).toEqual(withoutExternal);
+  });
+
+  it('flips app.health on its first failure while the external check says down', async () => {
+    const appHealthCatalog: CollectedStatusDefinitions = {
+      components: [
+        definition('web-app', {
+          externallyMonitored: true,
+          probeKeys: [APP_HEALTH_PROBE_KEY, externalReachabilityProbe.key],
+        }),
+      ],
+      probes: [
+        { ...probeFor('web-app', { fail: 3, recover: 5 }), key: APP_HEALTH_PROBE_KEY },
+        externalReachabilityProbe,
+      ],
+      rejected: [],
+    };
+    const afterOneFailure = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      outcomes['web-app'] = 'fail';
+      const readExternal = async () => (external ? downFile(T0) : null);
+      await run({}, { catalog: appHealthCatalog, environment: environment({ readExternal }) });
+      const probe = await StatusProbeState.findOne({ probeKey: APP_HEALTH_PROBE_KEY }).lean();
+      return { probeState: probe?.state, indicator: (await storedFile('status.json'))?.status.indicator };
+    };
+
+    expect(await afterOneFailure(false)).toEqual({ probeState: 'operational', indicator: 'none' });
+    const withExternalDown = await afterOneFailure(true);
+    expect(withExternalDown.probeState).toBe('major_outage');
+    expect(withExternalDown.indicator).not.toBe('none');
+  });
+});
+
+describe('provider key probes', () => {
+  const ctx: DeriveContext = {
+    selfHost: false,
+    signInStrategies: [],
+    integrations: [],
+    modelBackends: ['openai'],
+    billingConfigured: false,
+    mediaConfigured: false,
+    notificationsConfigured: false,
+    mailProbed: false,
+    filesProbed: false,
+    agentQueueProbed: false,
+    realtimeAlarmsProbed: false,
+    probedSites: [],
+    signInProviderProbed: false,
+  };
+
+  it('turns the derived provider row red for admins after two rejected key checks, leaving the public files alone', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    let status = 200;
+    const check = vi.fn(async (): Promise<{ status: number } | null> => ({ status }));
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check } }) });
+    const tick = () => run({}, { catalog, environment: env });
+
+    await tick();
+    const healthy = await storedFile('summary.json');
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      componentKey: 'provider-openai',
+      state: 'operational',
+    });
+
+    status = 401;
+    advance(240_000);
+    await tick();
+    advance(240_000);
+    await tick();
+
+    expect(check).toHaveBeenCalledWith('openai', expect.anything());
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'partial_outage',
+      lastErrorClass: 'key_rejected',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+
+    check.mockResolvedValue(null);
+    advance(240_000);
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      fails: 0,
+      lastErrorClass: 'not_configured',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+  });
+
+  it('stores a never-configured provider as unknown and not configured', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check: async () => null } }) });
+    await run({}, { catalog, environment: env });
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'not_configured',
+    });
+  });
+
+  it('drops the stored error class when a later degraded result carries none', async () => {
+    let result: ProbeResult = { outcome: 'fail', errorClass: 'key_rejected' };
+    const probe: StatusProbe = {
+      key: 'custom.classless',
+      componentKey: 'provider-openai',
+      tier: 'admin',
+      intervalSec: 240,
+      hysteresis: { fail: 1, recover: 1 },
+      failImpact: 'partial',
+      run: async () => result,
+    };
+    const catalog = { components: deriveCoreComponents(ctx), probes: [probe], rejected: [] };
+    const tick = () => run({}, { catalog, environment: environment() });
+
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: probe.key }).lean()).toMatchObject({
+      lastErrorClass: 'key_rejected',
+    });
+    result = { outcome: 'degraded', latencyMs: 5_000 };
+    advance(240_000);
+    await tick();
+    const stored = await StatusProbeState.findOne({ probeKey: probe.key }).lean();
+    expect(stored?.state).toBe('degraded');
+    expect(stored?.lastErrorClass).toBeUndefined();
+  });
+});
+
+describe('status domain checks', () => {
+  const createProduct = (statusDomains: Record<string, unknown>[]) =>
+    StatusProduct.create({
+      key: 'example-app',
+      publicSlug: 'example-app',
+      name: 'Example App',
+      order: 1,
+      lifecycle: 'published',
+      hosting: 'external',
+      monitoring: 'manual',
+      dependsOn: [],
+      sites: [],
+      statusDomains,
+      createdBy: 'admin-1',
+    });
+  const redirect = (headers: Record<string, string>) => async () => new Response(null, { status: 302, headers });
+  const VERIFIED = {
+    location: 'https://status.example.com/products/example-app',
+    'x-b4m-status-product': 'example-app',
+  };
+  const withFetch = (vendorFetch: typeof fetch) =>
+    environment({ probes: () => ({ ...probeEnvironment(), vendorFetch }) });
+  const storedDomain = async () => (await StatusProduct.findOne({ key: 'example-app' }).lean())?.statusDomains?.[0];
+
+  it('marks a domain that answers the contract verified', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    await run({}, { environment: withFetch(redirect(VERIFIED)) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({ verified: true, redirectsHere: true });
+    expect((await runState())?.probeWarnings ?? []).not.toContainEqual(expect.stringMatching(/^status_domain/));
+  });
+
+  it('warns with the reason when a listed domain stops redirecting', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    await run({}, { environment: withFetch(async () => new Response('gone', { status: 404 })) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({
+      verified: false,
+      reason: 'not_redirect',
+      redirectsHere: false,
+    });
+    expect((await runState())?.probeWarnings).toContain(
+      'status_domain_unverified:example-app:status.example.org:not_redirect'
+    );
+  });
+
+  it('warns while a removed domain still redirects here, even without the marker', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0, removedAt: T0 }]);
+
+    await run({}, { environment: withFetch(redirect({ location: VERIFIED.location })) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({ reason: 'missing_marker', redirectsHere: true });
+    expect((await runState())?.probeWarnings).toContain(
+      'status_domain_removed_redirecting:example-app:status.example.org'
+    );
+  });
+
+  it('records an unreachable host without failing the tick', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    const result = await run(
+      {},
+      {
+        environment: withFetch(async () => {
+          throw new Error('getaddrinfo ENOTFOUND');
+        }),
+      }
+    );
+
+    expect(result.ran).toBe(true);
+    expect((await storedDomain())?.lastCheck).toMatchObject({ reason: 'unreachable', redirectsHere: false });
+  });
+
+  it('skips the checks when no hosted status site is configured', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+    const vendorFetch = vi.fn(redirect(VERIFIED));
+
+    await run(
+      {},
+      {
+        environment: environment({
+          page: () => ({ ...PAGE, statusPageUrl: 'https://app.example.com/status' }),
+          probes: () => ({ ...probeEnvironment(), vendorFetch }),
+        }),
+      }
+    );
+
+    expect(vendorFetch).not.toHaveBeenCalled();
+    expect((await runState())?.probeWarnings).toContain('status_domains_skipped:no_status_site');
   });
 });

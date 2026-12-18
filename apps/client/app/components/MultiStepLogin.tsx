@@ -131,6 +131,17 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   const rateLimit = useOtcRateLimit();
   const [emailError, setEmailError] = useState<string | null>(null);
   const { mutateAsync: verifyOTC, isPending: isVerifying } = useVerifyOTC();
+  const otcInputRef = useRef<HTMLInputElement>(null);
+  // The code input is disabled while verifying, which drops its focus; refocus it once it is enabled again.
+  const refocusOtcAfterVerifyRef = useRef(false);
+  const [otcRefocusRequest, setOtcRefocusRequest] = useState(0);
+  useEffect(() => {
+    if (isVerifying || !refocusOtcAfterVerifyRef.current) return;
+    refocusOtcAfterVerifyRef.current = false;
+    const input = otcInputRef.current;
+    input?.focus();
+    input?.select();
+  }, [isVerifying, otcRefocusRequest]);
   const { data: publicConfig, isLoading: isPublicConfigLoading, isPending: isPublicConfigPending } = usePublicConfig();
   const redirectProduct = useRedirectProduct();
   // Non-null once sign-in is refused for an admin suspension; the stored reason category ('' if unknown).
@@ -403,6 +414,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
       if (reissuedToken) {
         setPendingToken(reissuedToken);
       }
+      refocusOtcAfterVerifyRef.current = true;
+      setOtcRefocusRequest(n => n + 1);
       const suspensionCategory = (error as { suspensionCategory?: string })?.suspensionCategory;
       if (suspensionCategory !== undefined) {
         setSuspendedCategory(suspensionCategory);
@@ -945,7 +958,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                     type="text"
                     // Joy's Input forwards autoComplete to the <input> but not inputMode (that lands on the
                     // root div), so the numeric keypad hint has to go through the input slot.
-                    slotProps={{ input: { inputMode: 'numeric', pattern: '[0-9]*' } }}
+                    slotProps={{ input: { ref: otcInputRef, inputMode: 'numeric', pattern: '[0-9]*' } }}
                     placeholder={OTC_CODE_PLACEHOLDER}
                     value={otcCode}
                     onChange={e => {
@@ -988,6 +1001,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: '20px', gap: 2 }}
                 >
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-back-btn"
                     onClick={handleBackToEmail}
@@ -1004,8 +1019,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   </Link>
 
                   <Link
+                    component="button"
+                    type="button"
                     className="resend-code-link"
                     data-testid="login-resend-btn"
+                    aria-disabled={resendBlockedSeconds > 0}
                     color={resendBlockedSeconds > 0 ? 'neutral' : 'primary'}
                     onClick={handleResendCode}
                     sx={{
@@ -1152,6 +1170,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
                 <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-register-back-btn"
                     onClick={handleBackToEmail}

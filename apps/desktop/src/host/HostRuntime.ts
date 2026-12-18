@@ -24,6 +24,7 @@ import { ApprovalModePreference } from '../main/chat/ApprovalModePreference';
 import { ChatService, type ChatServiceDeps, type ChatServiceLogger } from '../main/chat/ChatService';
 import { createCompletionRunMinter } from '../main/chat/completionRuns';
 import { DeferredToolsSetting, parseDeferredToolsOverride } from '../main/chat/DeferredToolsSetting';
+import type { MessageSearchControl, MessageSearchPatch } from '../main/chat/MessageIndexer';
 import { MessageQueue } from '../main/chat/MessageQueue';
 import { ModelPreference } from '../main/chat/ModelPreference';
 import { ApprovalLog } from '../main/chat/permissions/ApprovalLog';
@@ -43,13 +44,9 @@ import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope'
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
-import {
-  ApprovalJudgePreference,
-  defaultApprovalJudge,
-  parseApprovalJudgeOverride,
-} from '../main/chat/permissions/approvalJudge';
-import { BUILD_CHANNEL } from '../main/buildChannel';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
+import { SANDBOX_NETWORK_FILE, SandboxNetworkStore } from '../main/chat/SandboxNetworkStore';
+import { platformProxyBridge, SandboxNetworkGateway } from '../main/chat/tools/sandboxNetwork';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -78,7 +75,7 @@ import type {
   HostProtection,
 } from './ports';
 
-/** Diagnosis only; see apps/desktop/docs/model-wait-findings.md. */
+/** Diagnosis only. */
 const TURN_TIMING = process.env.B4M_DESKTOP_TURN_TIMING === '1';
 
 /**
@@ -99,9 +96,6 @@ const PREFERRED_MODEL: string = ChatModels.CLAUDE_5_OPUS;
  * SessionStore - so this only reaches a conversation that has never been given one.
  */
 const REASONING_EFFORT = parseReasoningEffortSetting(process.env.B4M_DESKTOP_REASONING_EFFORT);
-
-/** A local override of the approval judge setting; see parseApprovalJudgeOverride. */
-const APPROVAL_JUDGE_OVERRIDE = parseApprovalJudgeOverride(process.env.B4M_DESKTOP_APPROVAL_JUDGE);
 
 /** Local overrides of the server's deferred tool loading setting; see parseDeferredToolsOverride. */
 const DEFERRED_TOOLS_OVERRIDE = parseDeferredToolsOverride(
@@ -136,6 +130,8 @@ export class HostRuntime {
   readonly access: AccessStore;
   readonly turnExtensions: TurnExtensionsPreference;
   readonly shellSandbox: ShellSandboxPreference;
+  /** The sandbox network host allowlist; steps that route commands through the proxy read it from here. */
+  readonly sandboxNetwork: SandboxNetworkStore;
   readonly approvals: ApprovalGate;
   readonly approvalLog: ApprovalLog;
   readonly activity: SessionActivity;
@@ -156,6 +152,7 @@ export class HostRuntime {
   private readonly protection: HostProtection;
   private readonly media: HostCollaborators['media'];
   private readonly history: HostCollaborators['history'];
+  private readonly messageSearch: HostCollaborators['messageSearch'];
   /** Null when the app gave no attachment store; the attachment methods are then unavailable. */
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
@@ -165,7 +162,7 @@ export class HostRuntime {
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
-    const { pullRequests, modelServerNames, ...passedThrough } = collaborators;
+    const { pullRequests, modelServerNames, messageSearch, ...passedThrough } = collaborators;
     const dataDirectory = environment.dataDirectory;
     this.pullRequests = pullRequests;
     this.spareWorktrees = passedThrough.spareWorktrees;
@@ -174,12 +171,18 @@ export class HostRuntime {
     this.protection = protection;
     this.media = passedThrough.media;
     this.history = passedThrough.history;
+    this.messageSearch = messageSearch;
     this.attachments = passedThrough.attachments ?? null;
     this.uploads = this.attachments && new AttachmentUploads(this.attachments, { logger });
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
 
     // App-wide like approval-mode.json: a record of decisions, kept after their conversations.
-    this.approvalLog = new ApprovalLog(join(dataDirectory, 'approval-log.jsonl'), message => logger.warn(message));
+    this.approvalLog = new ApprovalLog(
+      join(dataDirectory, 'approval-log.jsonl'),
+      message => logger.warn(message),
+      undefined,
+      environment.appVersion
+    );
     // Beside approval-mode.json and app-wide like it; see ModelPreference for why.
     const modelPreference = new ModelPreference(join(dataDirectory, 'model-preference.json'));
     // Unconditional: it is the one way to check which model a launch will start conversations on
@@ -233,12 +236,9 @@ export class HostRuntime {
     });
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
-    const approvalJudge = new ApprovalJudgePreference(
-      join(dataDirectory, 'approval-judge.json'),
-      defaultApprovalJudge(BUILD_CHANNEL),
-      APPROVAL_JUDGE_OVERRIDE
-    );
     this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
+    const sandboxNetworkFile = join(dataDirectory, SANDBOX_NETWORK_FILE);
+    this.sandboxNetwork = new SandboxNetworkStore(sandboxNetworkFile, environment.prerelease === true);
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is
@@ -288,7 +288,7 @@ export class HostRuntime {
     this.foreground = new ForegroundCommandRegistry();
 
     const agentPullRequests: ChatServiceDeps['pullRequests'] = pullRequests && {
-      bindForAgent: (sessionId, target) => pullRequests().bindForAgent(sessionId, target),
+      bindForAgent: (sessionId, target, role) => pullRequests().bindForAgent(sessionId, target, role),
       dismiss: sessionId => pullRequests().dismiss(sessionId),
     };
 
@@ -305,8 +305,16 @@ export class HostRuntime {
       preferredModel: PREFERRED_MODEL,
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
-      approvalJudge: () => approvalJudge.read(),
       shellSandbox: () => this.shellSandbox.read(),
+      sandboxNetwork: new SandboxNetworkGateway(
+        this.sandboxNetwork,
+        dataDirectory,
+        message => logger.warn(message),
+        undefined,
+        undefined,
+        undefined,
+        platformProxyBridge()
+      ),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
@@ -315,6 +323,7 @@ export class HostRuntime {
       activity: this.activity,
       queue: this.queue,
       pullRequests: agentPullRequests,
+      ...(pullRequests ? { pullRequestOf: (sessionId: string) => pullRequests().bindingOf(sessionId) } : {}),
       // The data directory holds the auth vault. Without this a user who shares their home folder
       // would be one `cat` away from the access token, which breaks the rule that tokens never
       // leave the runtime's process.
@@ -325,7 +334,7 @@ export class HostRuntime {
         return protection.tool.unresolved();
       },
       get uncoverablePaths() {
-        return protection.permission.paths();
+        return protection.permission.roots();
       },
       get deferredTools() {
         return deferredTools.current();
@@ -337,7 +346,7 @@ export class HostRuntime {
       emit: event => events.streamEvent(event),
       summaryChanged: summary => events.sessionSummary(summary),
       taskDecisionsChanged: decisions => events.taskDecisions(decisions),
-      loopChanged: (sessionId, state) => events.loopChanged(sessionId, state),
+      loopChanged: (sessionId, state) => events.loopChanged?.(sessionId, state),
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     });
@@ -375,8 +384,8 @@ export class HostRuntime {
     return this.service.contextNoticesOf(sessionId);
   }
 
-  createSession(mode?: Exclude<ChatSessionMode, 'code'>) {
-    return this.service.createSession(mode);
+  createSession(mode?: Exclude<ChatSessionMode, 'code'>, options?: { temporary?: boolean }) {
+    return this.service.createSession(mode, options);
   }
 
   /** A Code session, with its folder remembered for the recent list when the request chose one. */
@@ -489,6 +498,7 @@ export class HostRuntime {
   sendMessage(request: SendMessageRequest) {
     return this.service.send(request.sessionId, request.text, request.attachments, {
       notes: rendererNotes(request.notes),
+      ...(typeof request.typedText === 'string' ? { typedText: request.typedText.slice(0, request.text.length) } : {}),
     });
   }
 
@@ -503,6 +513,15 @@ export class HostRuntime {
   /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
   regenerateReply(sessionId: string, messageId?: string) {
     return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** `/loop`: a refusal is a result, never thrown; see LoopResult. */
+  loopCommand(sessionId: string, command: string) {
+    return this.service.loopCommand(sessionId, command);
+  }
+
+  getLoop(sessionId: string) {
+    return this.service.getLoop(sessionId);
   }
 
   /** `/clear`: refused as a result, never thrown; see ContextBoundaryResult. */
@@ -530,6 +549,23 @@ export class HostRuntime {
 
   clearHistory() {
     return this.availableHistory().clear();
+  }
+
+  searchMessages(query: string, mode: string, limit?: number) {
+    return this.availableMessageSearch().search(query, mode, limit);
+  }
+
+  messageSearchState() {
+    return this.availableMessageSearch().state();
+  }
+
+  setMessageSearch(patch: MessageSearchPatch) {
+    return this.availableMessageSearch().set(patch);
+  }
+
+  private availableMessageSearch(): MessageSearchControl {
+    if (!this.messageSearch) throw new Error('Local history is unavailable.');
+    return this.messageSearch;
   }
 
   /** False when the index could not open; the history methods then answer capabilityUnavailable. */

@@ -389,6 +389,14 @@ describe('POST /api/admin/bulk-create-users', () => {
       expect(h.createUser).not.toHaveBeenCalled();
     });
 
+    it('refuses a package whose entitlement keys are managed and creates no rows', async () => {
+      h.requirePackage.mockResolvedValue({ id: 'pkg-1', credits: 0, active: true, entitlements: ['managed'] });
+      await expect(
+        h.handler!(delegateReq([{ email: 'a@b.test' }], { grantPackageId: 'pkg-1' }), res())
+      ).rejects.toThrow('Only full administrators can assign managed tags');
+      expect(h.createUser).not.toHaveBeenCalled();
+    });
+
     it('creates rows with no credits and no managed tags', async () => {
       await h.handler!(delegateReq([{ email: 'a@b.test', tags: ['beta'] }]), res());
       expect(h.createUser).toHaveBeenCalledOnce();
@@ -426,6 +434,13 @@ describe('POST /api/admin/bulk-create-users', () => {
         expect.anything(),
         expect.objectContaining({ details: expect.objectContaining({ grantPackageId: 'pkg-1' }) })
       );
+    });
+
+    it('merges the package entitlement keys into the row tags', async () => {
+      h.requirePackage.mockResolvedValue({ ...pkg, tags: ['promo'], entitlements: ['partner:pro'] });
+      h.reserve.mockResolvedValue({ outcome: 'reserved', release: vi.fn() });
+      await h.handler!(makeReq([{ email: 'a@b.test', tags: ['y'] }], { grantPackageId: 'pkg-1' }), res());
+      expect(h.update).toHaveBeenLastCalledWith({ id: 'new-1', tags: ['promo', 'partner:pro', 'y'] });
     });
 
     it('never stamps the package on a row the caps refused', async () => {

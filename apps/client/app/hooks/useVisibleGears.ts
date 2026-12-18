@@ -22,6 +22,7 @@ export function useVisibleGears() {
       if (key === 'agents') return isFeatureEnabled('enableAgents');
       if (key === 'datalakes') return isAdminFeatureEnabled('EnableDataLakes');
       if (key === 'hearth') return isFeatureEnabled('enableHearth');
+      if (key === 'research') return isFeatureEnabled('enableResearchMode');
       return true;
     };
     return (query.data?.gears ?? []).filter(g => visible(g.key));

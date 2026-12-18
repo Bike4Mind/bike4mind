@@ -91,6 +91,7 @@ import { Logger } from '@bike4mind/observability';
 import { Permission } from '@bike4mind/common';
 import { accessibleBy } from '@casl/mongoose';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
@@ -185,6 +186,8 @@ import {
   clampMaxIterationsForOverCapAggregationWake,
   clampMaxIterationsForUnrunnableAggregationWake,
   isDagAggregationWake,
+  abortChildExecution,
+  abortDagChildren,
   makeDagDispatcher,
   onDagNodeTerminal,
 } from './agentExecutorDag';
@@ -251,6 +254,8 @@ import {
   stopOutOfCredits,
   stopUnfundedIteration,
 } from './agentExecutor.iterationCreditGate';
+import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { capAgentRoundOutput, capsRoundOutput, outOfCreditsOutcome } from './agentExecutor.roundOutputCap';
 import { buildAgentVideoToolConfig, getAgentVideoToolConfigDeps } from './agentExecutor.videoToolConfig';
 import { buildAgentMusicToolConfig, getAgentMusicToolConfigDeps } from './agentExecutor.musicToolConfig';
@@ -584,7 +589,8 @@ async function resumeAfterSubagentHandoff(args: {
     // Parent abort while waiting - cascade to child and fail.
     const aborted = await agentExecutionRepository.checkAbortFlag(executionId);
     if (aborted) {
-      await agentExecutionRepository.setAbortFlag(waitingOnChild.childExecutionId).catch(() => {});
+      const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId).catch(() => null);
+      await abortChildExecution(waitingOnChild.childExecutionId, child?.status ?? 'running', logger);
       await agentExecutionRepository.markAborted(executionId);
       await sendWs('failed', { executionId, reason: 'aborted' });
       return false;
@@ -837,6 +843,17 @@ async function loadMcpToolsSafe(userId: string, logger: Logger): Promise<AgentMc
 }
 
 /**
+ * The session as this run sees it: a run started with `disableUserIntegrations` (an MCP-key run, see
+ * startAgentExecution) is isolated even in a notebook that is not, so every session-keyed guard below holds.
+ */
+function withRunIsolation<TSession extends { disableUserIntegrations?: boolean | null }>(
+  session: TSession,
+  execution: { disableUserIntegrations?: boolean | null }
+): TSession {
+  return execution.disableUserIntegrations ? { ...session, disableUserIntegrations: true } : session;
+}
+
+/**
  * `loadMcpToolsSafe` gated on the session's integration-isolation contract.
  *
  * A session with `disableUserIntegrations` promises "no user MCP servers, no agent delegation";
@@ -942,6 +959,7 @@ async function readInterventionSpendRefusal(userId: string, credits: number): Pr
 
 const spendFreezeReadDeps: SpendFreezeDenialDeps = {
   spendFreezes: spendFreezeRepository,
+  keySpend: keySpendMeterDb,
 };
 
 /**
@@ -1295,10 +1313,9 @@ async function runExecution(
       await sendWs('failed', { executionId, reason: 'workspace_answers_turns' });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      execution
     );
 
     // Load organization if applicable
@@ -1909,6 +1926,7 @@ async function runExecution(
           linkedQuestId: execution.linkedQuestId,
           ...executionTurnAuth(execution),
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
+          ...(execution.disableUserIntegrations && { disableUserIntegrations: true }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
           ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
@@ -2170,7 +2188,8 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(() => null);
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };
 
@@ -2185,6 +2204,7 @@ async function runExecution(
     const dagHandoffSignal: DagHandoffSignal = {};
     const dagDispatcher = makeDagDispatcher({
       connectionId,
+      parentExecutionId: executionId,
       nodeDefaults: {
         userId: execution.userId,
         organizationId: execution.organizationId,
@@ -2194,6 +2214,7 @@ async function runExecution(
         linkedQuestId: execution.linkedQuestId,
         ...executionTurnAuth(execution),
         scopeDeniedTools: execution.scopeDeniedTools,
+        disableUserIntegrations: execution.disableUserIntegrations,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
         publicLakeScope: execution.publicLakeScope,
@@ -2276,6 +2297,8 @@ async function runExecution(
       // deliberate no-lake session asked for. See sessionGroundsOnNoLake.
       sessionLakeScopeExplicit: session.lakeScopeExplicit,
       sessionIncludeLibraryFiles: libraryFlagForScope(session),
+      sessionKbMaxSearches: session.kbMaxSearches,
+      sessionKbMaxRetrieves: session.kbMaxRetrieves,
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
@@ -2308,6 +2331,7 @@ async function runExecution(
         projects: projectRepository,
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
+        spaceMembership: lakeSpaceMembership,
         fallbackLakeSettings: fallbackLakeSettingsRepository,
         // Lattice tools persist models to Mongo and reload them by ObjectId on
         // subsequent calls (add_entity / set_value / query). Without this
@@ -3054,6 +3078,7 @@ async function runExecution(
                 },
               }
             );
+            await recordKeySpendSafely(execution.apiKeyId, credits, keySpendMeterDb, logger);
           },
           recordUsageEvent: event => {
             usageEventRepository
@@ -3402,34 +3427,63 @@ async function runExecution(
       await sendWs('resumed', { executionId, reason: 'timeout_handoff' });
     };
 
+    // Records a user abort: the partial result, the 'failed' WS event, and the chat-history Quest.
+    const finalizeAbort = async (): Promise<void> => {
+      const checkpoint = agent.toCheckpoint();
+      const partialAnswer = extractFinalAnswer(checkpoint.steps);
+      await agentExecutionRepository.markAborted(executionId, {
+        steps: checkpoint.steps,
+        partialAnswer,
+      });
+      await sendWs('failed', {
+        executionId,
+        reason: 'aborted',
+        partialResult: checkpoint.steps,
+      });
+      // Persist the user-initiated abort in chat history so the user still
+      // sees the conversation after refresh. Include the partial answer if
+      // the agent had started forming one before the abort landed.
+      await persistRunAsQuest(
+        executionId,
+        partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
+        logger,
+        generatedImages,
+        undefined,
+        allSideEffects,
+        retrievalSummary
+      );
+    };
+
+    // A child created by this iteration's delegate_to_agent / coordinate_task may already be
+    // running or queued; abort it too, since the parent will never wait on it.
+    const cascadeHandoffAbort = async (): Promise<void> => {
+      const childExecutionId = handoffSignal.awaitingSubagent?.childExecutionId;
+      if (childExecutionId) {
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(err => {
+          logger.warn('[Abort] Failed to read handed-off subagent child', {
+            childExecutionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        });
+        // An unreadable child still gets the flag, so a running one stops at its next check.
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
+      }
+      if (dagHandoffSignal.awaitingDagChildren) {
+        await abortDagChildren(executionId, logger).catch(err => {
+          logger.warn('[Abort] Failed to cascade abort to DAG children', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+    };
+
     while (iterationIndex < maxIterations) {
       // Check abort flag
       const isAborted = await agentExecutionRepository.checkAbortFlag(executionId);
       if (isAborted) {
         logger.info('[Abort] Abort flag detected during iteration loop');
-        const checkpoint = agent.toCheckpoint();
-        const partialAnswer = extractFinalAnswer(checkpoint.steps);
-        await agentExecutionRepository.markAborted(executionId, {
-          steps: checkpoint.steps,
-          partialAnswer,
-        });
-        await sendWs('failed', {
-          executionId,
-          reason: 'aborted',
-          partialResult: checkpoint.steps,
-        });
-        // Persist the user-initiated abort in chat history so the user still
-        // sees the conversation after refresh. Include the partial answer if
-        // the agent had started forming one before the abort landed.
-        await persistRunAsQuest(
-          executionId,
-          partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
-          logger,
-          generatedImages,
-          undefined,
-          allSideEffects,
-          retrievalSummary
-        );
+        await finalizeAbort();
         return;
       }
 
@@ -3852,6 +3906,14 @@ async function runExecution(
       // instead of silently discarding it.
       const withheldCalls = iterationResult.gatedToolCalls ?? [];
       const hasHandoffSignal = Boolean(handoffSignal.awaitingSubagent || dagHandoffSignal.awaitingDagChildren);
+      // An abort that landed during this iteration wins over the handoff (and over the
+      // withheld-call failure below): the parent must not go on to wait for its children.
+      if (hasHandoffSignal && (await agentExecutionRepository.checkAbortFlag(executionId))) {
+        logger.info('[Abort] Abort flag detected before subagent/DAG handoff');
+        await cascadeHandoffAbort();
+        await finalizeAbort();
+        return;
+      }
       const withheldOutcome = await handleWithheldToolCalls(
         { executionId, withheldCalls, approvedTools, deniedTools, hasHandoffSignal },
         {
@@ -3892,7 +3954,7 @@ async function runExecution(
         }
 
         const checkpoint = agent.toCheckpoint();
-        await agentExecutionRepository.setWaitingOnChild(
+        const waiting = await agentExecutionRepository.setWaitingOnChild(
           executionId,
           {
             childExecutionId: handoffSignal.awaitingSubagent.childExecutionId,
@@ -3906,6 +3968,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_subagent was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
 
         // Self-dispatch via continuation queue. The continuation Lambda will see
         // status `awaiting_subagent` and route into the resume-after-handoff path.
@@ -3960,7 +4028,7 @@ async function runExecution(
             onFailure: t.onFailure,
           })),
         });
-        await agentExecutionRepository.setWaitingOnDagChildren(
+        const waiting = await agentExecutionRepository.setWaitingOnDagChildren(
           executionId,
           {
             pendingNodeIds,
@@ -3969,6 +4037,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_dag_children was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
         await sendWs('resumed', { executionId, reason: 'dag_handoff', pendingNodeCount: pendingNodeIds.length });
         logger.info('[DAG] Parent transitioned to awaiting_dag_children', {
           executionId,
@@ -4486,6 +4560,7 @@ async function chargeSubagentTokens(
           },
         }
       )
+      .then(() => recordKeySpendSafely(args.apiKeyId, credits, keySpendMeterDb, logger))
       .catch(err =>
         logger.error('[AgentExecutor] failed to charge subagent usage', {
           credits,
@@ -4676,10 +4751,9 @@ async function processSubagentDispatch(
       });
       return;
     }
-    const session = await applyWorkspaceSessionSettings(
-      loadedSession,
-      { user, logger },
-      premiumWorkspaceSessionSettings
+    const session = withRunIsolation(
+      await applyWorkspaceSessionSettings(loadedSession, { user, logger }, premiumWorkspaceSessionSettings),
+      child
     );
     const organization = child.organizationId ? await organizationRepository.findById(child.organizationId) : null;
     const orgModelPolicy = readOrgModelPolicy(organization?.modelPolicy);
@@ -4993,6 +5067,8 @@ async function processSubagentDispatch(
       // deliberate no-lake session asked for. See sessionGroundsOnNoLake.
       sessionLakeScopeExplicit: session.lakeScopeExplicit,
       sessionIncludeLibraryFiles: libraryFlagForScope(session),
+      sessionKbMaxSearches: session.kbMaxSearches,
+      sessionKbMaxRetrieves: session.kbMaxRetrieves,
       // Without it a library-off session's delegated agent cannot open the files attached to it.
       attachedFileIds: attachedFileIdsForRun(
         parentRun ?? undefined,
@@ -5021,6 +5097,7 @@ async function processSubagentDispatch(
         projects: projectRepository,
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
+        spaceMembership: lakeSpaceMembership,
         fallbackLakeSettings: fallbackLakeSettingsRepository,
         // Required for the Lattice opt-in pool below to actually work: the
         // Lattice tools persist models to Mongo and reload them by ObjectId on
@@ -5483,6 +5560,7 @@ async function processSubagentDispatch(
               },
             }
           );
+          await recordKeySpendSafely(child.apiKeyId, credits, keySpendMeterDb, logger);
         },
         recordAuditCredits: credits => agentExecutionRepository.incrementCreditsUsed(childExecutionId, credits),
         recordUsageEvent: event => {

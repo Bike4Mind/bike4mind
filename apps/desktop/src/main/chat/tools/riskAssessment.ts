@@ -10,6 +10,8 @@ const SPENDS_CREDITS: ReadonlySet<string> = new Set([
   'generate_music',
   'generate_video',
   'session_spawn',
+  'production_generate_shot',
+  'production_add_audio',
 ]);
 
 export function spendsCredits(toolName: string): boolean {

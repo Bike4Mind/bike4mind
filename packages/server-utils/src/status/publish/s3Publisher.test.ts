@@ -181,6 +181,11 @@ describe('createS3Publisher', () => {
     ['an empty segment', { kind: 'incident', key: 'incidents//abcdefghij.json', data: {} }],
     ['a key of the wrong kind', { kind: 'summary', key: 'uptime.json', data: {} }],
     ['an unpublished prefix', { kind: 'archive', key: 'pages/incidents/abcdefghij.html', data: {} }],
+    ['a product feed traversal', { kind: 'ecosystemFeedAtom', key: 'ecosystem/products/../x.atom', data: '<feed/>' }],
+    [
+      'a product feed of the wrong format',
+      { kind: 'ecosystemFeedRss', key: 'ecosystem/products/x.atom', data: '<rss/>' },
+    ],
   ])('refuses %s before writing anything', async (_label, file) => {
     const files = batch();
     await expect(
@@ -189,15 +194,128 @@ describe('createS3Publisher', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(['../summary.json', '/summary.json', 'incidents//abcdefghij.json', 'breakglass.json', ''])(
-    'refuses to delete %j',
-    async key => {
-      await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
-        'outside the published set'
-      );
-      expect(send).not.toHaveBeenCalled();
-    }
-  );
+  it.each([
+    '../summary.json',
+    '/summary.json',
+    'incidents//abcdefghij.json',
+    'breakglass.json',
+    'ecosystem/products/../x.atom',
+    'ecosystem/products/x.xml',
+    'ecosystem/badges/../x.svg',
+    'ecosystem/badges/_unknown.svg',
+    'ecosystem/unfurl/../x.html',
+    'ecosystem/unfurl/x.htm',
+    '',
+  ])('refuses to delete %j', async key => {
+    await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
+      'outside the published set'
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('writes badges as SVG with no stale-if-error, the product badge stamped with its tick, unknown first', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    await publisher().publish(
+      {
+        files: [
+          {
+            kind: 'ecosystemBadge',
+            key: 'ecosystem/badges/example-app.svg',
+            data: { svg, generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 600 },
+          },
+          { kind: 'ecosystemBadgeUnknown', key: 'ecosystem/badges/_unknown.svg', data: svg },
+        ],
+        deleteKeys: ['ecosystem/badges/old-app.svg'],
+      },
+      ctxOf()
+    );
+    const puts = sent.filter(item => item.name === 'PutObjectCommand').map(item => item.input);
+    expect(puts.map(input => input.Key)).toEqual([
+      `${PREFIX}ecosystem/badges/_unknown.svg`,
+      `${PREFIX}ecosystem/badges/example-app.svg`,
+    ]);
+    expect(puts[1]).toMatchObject({
+      ContentType: 'image/svg+xml',
+      CacheControl: 'public, max-age=60',
+      Metadata: { 'generated-at': '2026-07-01T12:00:00.000Z', 'hard-stale-after-seconds': '600' },
+    });
+    expect(puts[0]).not.toHaveProperty('Metadata');
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/badges/old-app.svg`]);
+  });
+
+  it('writes an unfurl stub as HTML and deletes a stale one', async () => {
+    const html = '<!DOCTYPE html>\n<html></html>';
+    await publisher().publish(
+      {
+        files: [{ kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/example-app.html', data: html }],
+        deleteKeys: ['ecosystem/unfurl/old-app.html'],
+      },
+      ctxOf()
+    );
+    const puts = sent.filter(item => item.name === 'PutObjectCommand').map(item => item.input);
+    expect(puts.map(input => input.Key)).toEqual([`${PREFIX}ecosystem/unfurl/example-app.html`]);
+    expect(puts[0]).toMatchObject({ ContentType: 'text/html; charset=utf-8', Body: html });
+    expect(puts[0]?.CacheControl).toMatch(/^public, max-age=300, /);
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/unfurl/old-app.html`]);
+  });
+
+  it.each([
+    ['an unfurl traversal', { kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/../x.html', data: '<!DOCTYPE html>' }],
+    [
+      'an unfurl stub that is not a document',
+      { kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/x-app.html', data: '' },
+    ],
+    [
+      'a badge traversal',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/../x.svg',
+        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 900 },
+      },
+    ],
+    [
+      'a badge without a tick',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/example-app.svg',
+        data: { svg: '<svg x/>', generatedAt: 'later', hardStaleAfterSeconds: 900 },
+      },
+    ],
+    [
+      'a badge without a hard-stale threshold',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/example-app.svg',
+        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 0 },
+      },
+    ],
+    [
+      'a badge that is not SVG',
+      { kind: 'ecosystemBadgeUnknown', key: 'ecosystem/badges/_unknown.svg', data: '<html>' },
+    ],
+  ])('refuses %s before writing anything', async (_label, file) => {
+    await expect(
+      publisher().publish({ files: [file as unknown as PublicFile], deleteKeys: [] }, ctxOf())
+    ).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('writes and deletes product feeds with their feed content type', async () => {
+    await publisher().publish(
+      {
+        files: [{ kind: 'ecosystemFeedAtom', key: 'ecosystem/products/example-app.atom', data: '<feed/>' }],
+        deleteKeys: ['ecosystem/products/old-app.rss'],
+      },
+      ctxOf()
+    );
+    const put = sent.find(item => item.name === 'PutObjectCommand');
+    expect(put?.input).toMatchObject({
+      Key: `${PREFIX}ecosystem/products/example-app.atom`,
+      ContentType: 'application/atom+xml; charset=utf-8',
+      CacheControl: expect.stringMatching(/^public, max-age=60/),
+    });
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/products/old-app.rss`]);
+  });
 
   it('logs the key and the error class only, then rethrows', async () => {
     class SlowDown extends Error {

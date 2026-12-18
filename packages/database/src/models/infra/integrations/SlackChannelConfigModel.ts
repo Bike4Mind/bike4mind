@@ -94,7 +94,7 @@ class SlackChannelConfigRepository
       const result = await this.model.findOneAndUpdate(
         filter,
         { $set: { ...modelConfig, channelId } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       return result as ISlackChannelConfigDocument & IMongoDocument;
     } catch (error) {
@@ -145,7 +145,7 @@ class SlackChannelConfigRepository
           $set: { apiPostEnabled, apiPostAllowedKeyIds, apiPostOrganizationId: organizationId },
           $setOnInsert: { channelId, slackTeamId, configuredBy },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       return result as ISlackChannelConfigDocument & IMongoDocument;
     } catch (error) {
@@ -164,7 +164,7 @@ class SlackChannelConfigRepository
     return this.model.findOneAndUpdate(
       { channelId, slackTeamId, apiPostEnabled: true },
       { $set: { apiPostEnabled: false, apiPostAllowedKeyIds: [] }, $unset: { apiPostOrganizationId: '' } },
-      { new: false }
+      { returnDocument: 'before' }
     );
   }
 
@@ -202,7 +202,7 @@ class SlackChannelConfigRepository
           $set: { appReadEnabled: true, appReadOrganizationId: organizationId },
           $setOnInsert: { channelId, slackTeamId, configuredBy },
         },
-        { upsert: true, new: true, runValidators: true }
+        { upsert: true, returnDocument: 'after', runValidators: true }
       );
       return result as ISlackChannelConfigDocument & IMongoDocument;
     } catch (error) {
@@ -221,7 +221,7 @@ class SlackChannelConfigRepository
     return this.model.findOneAndUpdate(
       { channelId, slackTeamId, appReadEnabled: true, appReadOrganizationId: organizationId },
       { $set: { appReadEnabled: false }, $unset: { appReadOrganizationId: '' } },
-      { new: false, runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     );
   }
 

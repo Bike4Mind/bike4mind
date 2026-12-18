@@ -67,11 +67,10 @@ export default function AdminGenerateApiKeyModal({ open, onClose, user }: AdminG
     adminActionBlockedReason(currentUser, user, 'keys:revoke') ??
     adminActionBlockedReason(currentUser, user, 'users:impersonate');
   // Embed keys are minted through the dedicated embed flow, not this generic modal, so
-  // embed:chat is excluded from the offered scopes. Built-in premium scopes gate on the admin's
-  // own access, which useOptiAccess grants admins whenever the overlay is mounted, so they are
-  // hidden only in builds without the overlay, not per target user. A contributed scope with a
-  // requiredEntitlement is also listed under the admin's bypass, but the mint route checks it
-  // against the TARGET user, so it is marked and left out of Select All.
+  // embed:chat is excluded from the offered scopes. Built-in product scopes gate on the admin's
+  // own access, not per target user. A contributed scope with a requiredEntitlement is also
+  // listed under the admin's bypass, but the mint route checks it against the TARGET user, so
+  // it is marked and left out of Select All.
   const scopeOptions = useGenericApiKeyScopes();
   const [formData, setFormData] = useState<AdminCreateUserApiKeyRequest>({
     name: '',

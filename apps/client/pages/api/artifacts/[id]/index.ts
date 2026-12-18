@@ -3,10 +3,12 @@ import { artifactService } from '@bike4mind/services';
 import { artifactRepository, artifactContentRepository, artifactVersionRepository } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { ApiKeyScope } from '@bike4mind/common';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { hideArtifactDenial } from '@bike4mind/server-utils/artifacts/artifactAccess';
+import { publicationCredential } from '@server/publish/publicationCredential';
 import { z } from 'zod';
 
 const UpdateArtifactSchema = z.object({
@@ -32,6 +34,21 @@ const UpdateArtifactSchema = z.object({
 });
 
 const NOTEBOOKS_WRITE_REQUIRED = 'This API key is read-only for notebooks; notebooks:write is required';
+const PUBLISH_REQUIRED = 'Taking down live pages needs an API key with artifacts:publish';
+
+/** `unpublish` may come in the body or the query: some HTTP clients drop a DELETE body. */
+const DeleteArtifactOptionsSchema = z.object({
+  unpublish: z.union([z.boolean(), z.enum(['true', 'false']).transform(value => value === 'true')]).optional(),
+});
+
+/** The body wins over the query; a value that is present but not a boolean is a 400, never a silent false. */
+export function wantsUnpublish(req: { body?: unknown; query: Record<string, unknown> }): boolean {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const fromBody = DeleteArtifactOptionsSchema.safeParse(body);
+  const fromQuery = DeleteArtifactOptionsSchema.safeParse({ unpublish: req.query.unpublish });
+  if (!fromBody.success || !fromQuery.success) throw new BadRequestError('unpublish must be true or false');
+  return fromBody.data.unpublish ?? fromQuery.data.unpublish ?? false;
+}
 
 // Gated per verb below: the route-level scopes admit read keys for the GET.
 const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.WRITE_NOTEBOOKS] })
@@ -55,11 +72,13 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
       const {
         includeContent: includeContentParam,
         includeVersions: includeVersionsParam,
+        includeSource: includeSourceParam,
         version: versionParam,
       } = req.query as {
         id: string;
         includeContent?: string;
         includeVersions?: string;
+        includeSource?: string;
         version?: string;
       };
 
@@ -88,6 +107,15 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
         )
       );
 
+      // The detail page names the notebook or project, as the library list does. The resolver names a
+      // source only for a caller who can read it. A shared reader gets it only when it is named: "exists,
+      // no name" would point them at a notebook they cannot open. A public reader's view carries no source.
+      if (includeSourceParam === 'true' && result.access !== 'public') {
+        const { resolveArtifactSource } = await import('@server/services/artifacts/artifactListReaders');
+        const source = await resolveArtifactSource(userId, result.artifact);
+        if (result.access === 'owner' || source.name !== null) return res.json({ ...result, source });
+      }
+
       return res.json(result);
     })
   )
@@ -110,6 +138,11 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
       }
 
       const validatedData = UpdateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       const result = await artifactService.update(userId, { id: artifactId, ...validatedData }, { db: ARTIFACT_DB });
 
@@ -118,15 +151,17 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
   )
   /**
    * DELETE /api/artifacts/[id]
-   * Soft delete artifact
+   * Soft delete artifact. With `unpublish`, a key with an exposure ceiling gets 202 needs_confirmation for
+   * one page at a time; nothing is deleted, so retry after each approval until it answers 200.
    */
   .delete(
-    asyncHandler<{}, unknown, unknown, { id: string }>(async (req, res) => {
+    asyncHandler<{}, unknown, unknown, { id: string; unpublish?: string }>(async (req, res) => {
       assertApiKeyScope(req, [ApiKeyScope.WRITE_NOTEBOOKS], NOTEBOOKS_WRITE_REQUIRED);
-      const userId = req.user?.id;
+      const user = req.user;
+      const userId = user?.id;
       const artifactId = req.query.id;
 
-      if (!userId) {
+      if (!user || !userId) {
         return res.status(401).json({ error: 'Unauthorized' });
       }
 
@@ -134,17 +169,41 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
         throw new BadRequestError('Invalid artifact ID');
       }
 
-      const result = await artifactService.delete(
-        userId,
-        { id: artifactId, hardDelete: false },
-        {
-          db: {
-            artifacts: artifactRepository,
-          },
-        }
-      );
+      const unpublish = wantsUnpublish(req);
+      if (unpublish) assertApiKeyScope(req, [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], PUBLISH_REQUIRED);
 
-      return res.json(result);
+      // Loaded on delete only, so the route's other methods do not pull in bundle storage.
+      const { revokeAppAdapters } = await import('@bike4mind/server-utils/installedApps/installedAppAdapters');
+      const managePages = unpublish ? await import('@server/services/publish/managePublishedPages') : null;
+      try {
+        const result = await artifactService.delete(
+          userId,
+          { id: artifactId, hardDelete: false },
+          {
+            db: {
+              artifacts: artifactRepository,
+            },
+            installedApps: revokeAppAdapters(),
+            ...(managePages && {
+              livePages: {
+                unpublish: (id: string) =>
+                  managePages.unpublishArtifactPages({
+                    user,
+                    logger: req.logger,
+                    artifactId: id,
+                    credential: publicationCredential(req),
+                  }),
+              },
+            }),
+          }
+        );
+        return res.json(result);
+      } catch (error) {
+        if (managePages?.isManagePublishedPageError(error)) {
+          return res.status(error.statusCode).json(managePages.toLegacyErrorBody(error));
+        }
+        throw error;
+      }
     })
   );
 

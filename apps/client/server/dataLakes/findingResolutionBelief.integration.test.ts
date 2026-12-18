@@ -54,7 +54,10 @@ vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
     userRepository: root.userRepository,
   };
 });
-vi.mock('@bike4mind/services', () => ({ apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys } }));
+vi.mock('@bike4mind/services', () => ({
+  apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys },
+  dataLakeService: { lakeMemoryOwnerId: (lake: { createdByUserId: string }) => lake.createdByUserId },
+}));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
 // The keyring is the one piece that must stay fake: the real provider talks to KMS. Everything it
 // wraps - the AES sealing in `factCipher`, the chain hashing, the fold - runs for real.

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   importFind: vi.fn(),
   importDelete: vi.fn(),
   fileDelete: vi.fn(),
+  fileHead: vi.fn(),
   appStorageDelete: vi.fn(),
   importStorageDelete: vi.fn(),
   generatedDelete: vi.fn(),
@@ -112,7 +113,11 @@ vi.mock('@bike4mind/services', () => ({
   fabFilesService: { pickOwnerOrganizationId: h.pickOwner, deleteStoredObjects: h.deleteObjects },
 }));
 vi.mock('../utils/storage/index', () => ({
-  getFilesStorage: () => ({ deletePermanently: h.fileDelete, deletePrefixPermanently: h.deletePrefix }),
+  getFilesStorage: () => ({
+    deletePermanently: h.fileDelete,
+    deletePrefixPermanently: h.deletePrefix,
+    getMetadata: h.fileHead,
+  }),
   getGeneratedImageStorage: () => ({ deletePermanently: h.generatedDelete }),
   getAppFilesStorage: () => ({ deletePermanently: h.appStorageDelete, deletePrefixPermanently: h.appPrefixDelete }),
 }));
@@ -134,6 +139,7 @@ vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
 }));
 vi.mock('../callableFunctions/dataPins', () => ({ purgeCallableFunctionDataForUser: h.functionDataPurge }));
 
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
 
 const ownFolder = (id: string) => `overlay-files/custom/${id}/`;
@@ -305,11 +311,66 @@ describe('purgeAccountFiles', () => {
     expect(h.workspaceOptions).toHaveBeenCalledTimes(3);
   });
 
-  it('defers pending moderation before destroying possible evidence', async () => {
-    h.find.mockResolvedValueOnce([{ ...file, moderationStatus: 'pending' }]);
-    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('waiting for moderation');
-    expect(h.fileDelete).not.toHaveBeenCalled();
-    expect(h.hardDelete).not.toHaveBeenCalled();
+  describe('a file awaiting moderation', () => {
+    const DAY_MS = 24 * 60 * 60_000;
+    const notFound = Object.assign(new Error('missing'), { name: 'NotFound' });
+    // An ordinary presigned upload row: bare key, no revisions.
+    const pending = (ageDays: number, extra: Record<string, unknown> = {}) => ({
+      ...file,
+      id: 'pending-file',
+      versions: [],
+      moderationStatus: 'pending',
+      createdAt: new Date(Date.now() - ageDays * DAY_MS),
+      ...extra,
+    });
+
+    it('defers a recent one before destroying possible evidence, without probing storage', async () => {
+      h.find.mockResolvedValueOnce([pending(1)]);
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.fileDelete).not.toHaveBeenCalled();
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
+
+    it("defers an old one whose bytes are stored, after purging the account's other files", async () => {
+      h.find.mockResolvedValueOnce([pending(15), { ...file, id: 'f2' }]);
+      h.fileHead.mockResolvedValue({ size: 10 });
+      const purge = purgeAccountFiles('u1', options);
+      await expect(purge).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      await expect(purge).rejects.toMatchObject({ fileIds: ['pending-file'] });
+      expect(h.fileHead).toHaveBeenCalledWith('files/current');
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('f2', 50, assertLease);
+      expect(h.cdnFlush).toHaveBeenCalledTimes(1);
+    });
+
+    it('purges an abandoned upload whose bytes never arrived', async () => {
+      h.find.mockResolvedValueOnce([pending(15)]);
+      h.fileHead.mockRejectedValue(notFound);
+      await purgeAccountFiles('u1', options);
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('pending-file', 50, assertLease);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('never arrived'), { fileId: 'pending-file' });
+    });
+
+    it('purges an old one with no stored key at all', async () => {
+      h.find.mockResolvedValueOnce([pending(15, { filePath: undefined })]);
+      await purgeAccountFiles('u1', options);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('pending-file', 50, assertLease);
+    });
+
+    it('defers an old one whose earlier revisions hold bytes', async () => {
+      h.find.mockResolvedValueOnce([pending(15, { versions: [{ filePath: 'files/old' }] })]);
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
+
+    it('fails, rather than purging, when storage cannot say whether the bytes exist', async () => {
+      h.find.mockResolvedValueOnce([pending(15)]);
+      h.fileHead.mockRejectedValue(new Error('AccessDenied'));
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow('AccessDenied');
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
   });
 
   it('preserves original, revision and generated objects referenced by surviving files', async () => {
@@ -457,6 +518,74 @@ describe('findOrganizationFileIds', () => {
     expect([...ids]).toEqual(['mixed-case']);
     expect(h.lakeFind).toHaveBeenCalledWith({ datalakeTag: { $in: ['datalake:CompanyKB', 'datalake:companykb'] } });
     expect(h.lakeFindOne).toHaveBeenCalledExactlyOnceWith({ datalakeTag: 'datalake:derived' });
+  });
+
+  describe('platform lakes', () => {
+    const platform = (fields: Record<string, unknown>) => ({ ...fields, ownerKind: 'platform' });
+
+    it('keeps a file in a platform lake by its meta tag, a lake with no organization', async () => {
+      h.lakeFind.mockResolvedValue([lake(platform({ id: 'p1', datalakeTag: 'datalake:kb', createdByUserId: 'c1' }))]);
+
+      const ids = await findOrganizationFileIds(
+        asFiles([
+          { id: 'member', userId: 'u1', tags: [{ name: 'datalake:kb' }] },
+          { id: 'other', userId: 'u1', tags: [{ name: 'datalake:elsewhere' }] },
+        ]),
+        'u1'
+      );
+
+      expect([...ids]).toEqual(['member']);
+    });
+
+    it('keeps a creator prefix member whose lake the creator made', async () => {
+      h.lakeFind.mockResolvedValue([lake(platform({ id: 'p1', createdByUserId: 'c1', fileTagPrefix: 'kb:' }))]);
+
+      const ids = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1'
+      );
+
+      expect([...ids]).toEqual(['prefixed']);
+    });
+
+    it('keeps a prefix member after erasure cleared the creator, from the lakes read before it', async () => {
+      h.lakeFind.mockResolvedValue([]);
+      h.findLakes.mockImplementation(
+        async (file: { userId: string }, lakes: { find: (f: unknown) => Promise<unknown[]> }) =>
+          lakes.find({ createdByUserId: file.userId })
+      );
+      const before = [platform({ id: 'p1', createdByUserId: 'c1' }), { id: 'o1', createdByUserId: 'c1' }];
+
+      const withLakes = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1',
+        before as never
+      );
+      h.pickOwner.mockReset();
+      const without = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1'
+      );
+
+      expect([...withLakes]).toEqual(['prefixed']);
+      expect(without.size).toBe(0);
+    });
+
+    it('does not keep a file for a prior lake that is not a platform lake', async () => {
+      h.lakeFind.mockResolvedValue([]);
+      h.findLakes.mockImplementation(
+        async (file: { userId: string }, lakes: { find: (f: unknown) => Promise<unknown[]> }) =>
+          lakes.find({ createdByUserId: file.userId })
+      );
+
+      const ids = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1',
+        [{ id: 'p1', createdByUserId: 'c1' }] as never
+      );
+
+      expect(ids.size).toBe(0);
+    });
   });
 
   it('queries nothing when no file has an owning organization', async () => {

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import com.bike4mind.app.R
 
@@ -48,13 +49,19 @@ fun TopBarBackButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled
     TopBarIconButton(R.drawable.ic_arrow_back, stringResource(R.string.action_back), onClick, modifier, enabled)
 }
 
+/** A top bar title held to one line, so a large font scale ellipsizes it rather than crowding out the actions. */
+@Composable
+fun TopBarTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier = modifier, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Preview
 @Composable
 private fun TopBarButtonsPreview() {
     B4MTheme {
         TopAppBar(
-            title = { Text(stringResource(R.string.brief_title)) },
+            title = { TopBarTitle(stringResource(R.string.brief_title)) },
             navigationIcon = { TopBarBackButton(onClick = {}) },
             actions = { TopBarIconButton(R.drawable.ic_settings, stringResource(R.string.sessions_settings), onClick = {}) },
         )

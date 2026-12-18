@@ -70,7 +70,7 @@ const VERB = 'reset embedding spend for';
 
 async function assertDelegateCanReset(
   req: Request,
-  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'organizationId'>
+  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind' | 'organizationId'>
 ): Promise<void> {
   const actor = req.user;
   if (isFullAdmin(actor)) return;

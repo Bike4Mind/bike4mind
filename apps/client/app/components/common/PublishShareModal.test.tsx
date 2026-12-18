@@ -21,6 +21,7 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
     get: vi.fn(),
     post: vi.fn().mockResolvedValue({ data: {} }),
     patch: vi.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn().mockResolvedValue({ data: {} }),
   },
 }));
@@ -2204,5 +2205,318 @@ describe('PublishShareModal - helper text contrast', () => {
 
     expectTokenDimmed(hint, 'tertiary');
     expectTokenDimmed(screen.getByTestId('publish-share-intro'), 'secondary');
+  });
+});
+
+describe('PublishShareModal - standing permission for agent updates', () => {
+  const live: PublishResult = {
+    publicId: 'live-2',
+    url: '/p/r/live-2',
+    tier: 'user',
+    scopeId: 'u1',
+    slug: 'r-live-2',
+    visibility: 'organization',
+    publishedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+  const apiPut = api.put as unknown as ReturnType<typeof vi.fn>;
+  const permissionUrl = '/api/v1/published-pages/live-2/agent-permission';
+  const toggle = () => screen.getByTestId('publish-share-agent-updates-toggle') as HTMLInputElement;
+
+  const manageState = (agentUpdatePermission: { visibility: string } | null) => ({
+    data: {
+      artifact: {
+        visibility: 'organization',
+        accessGate: null,
+        commentPolicy: 'none',
+        discoverable: false,
+        agentUpdatePermission,
+      },
+    },
+  });
+  // `seed` answers every manage-state read after the reopen's own, which is the share dialog's seed read.
+  const renderWithGrant = async (
+    agentUpdatePermission: { visibility: string } | null,
+    seed: () => Promise<unknown> = () => Promise.resolve(manageState(agentUpdatePermission))
+  ) => {
+    let manageReads = 0;
+    apiGet.mockReset().mockImplementation((url: string) => {
+      if (url.endsWith('/share-token')) return Promise.resolve({ data: { shareToken: null } });
+      return manageReads++ === 0 ? Promise.resolve(manageState(agentUpdatePermission)) : seed();
+    });
+    apiPut.mockReset().mockResolvedValue({ data: {} });
+    apiDelete.mockReset().mockResolvedValue({ data: {} });
+    const view = render(modal(true));
+    await screen.findByTestId('publish-share-url');
+    return view;
+  };
+  const modal = (open: boolean) => (
+    <Wrapper>
+      <PublishShareModal
+        open={open}
+        onClose={() => {}}
+        publish={vi.fn()}
+        title="A page"
+        resolvePublished={() => Promise.resolve(live)}
+      />
+    </Wrapper>
+  );
+
+  it('is not offered before the page is published', () => {
+    render(
+      <Wrapper>
+        <PublishShareModal open onClose={() => {}} publish={noopPublish} title="Draft" />
+      </Wrapper>
+    );
+    expect(screen.queryByTestId('publish-share-agent-updates-toggle')).toBeNull();
+  });
+
+  it('turning it on grants at the current visibility', async () => {
+    await renderWithGrant(null);
+    expect(toggle().checked).toBe(false);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith(permissionUrl));
+    expect(toggle().checked).toBe(true);
+  });
+
+  it('turning it off revokes', async () => {
+    await renderWithGrant({ visibility: 'organization' });
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith(permissionUrl));
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('shows the switch on while the write is out, then rolls back and says so when it fails', async () => {
+    await renderWithGrant(null);
+    let reject!: (e: Error) => void;
+    apiPut.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
+    fireEvent.click(toggle());
+    expect(toggle().checked).toBe(true);
+    await act(async () => reject(new Error('nope')));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to update agent permission'));
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('keeps a toggle made before the seed read came back', async () => {
+    let answerSeed!: () => void;
+    const seedRead = new Promise(resolve => (answerSeed = () => resolve(manageState(null))));
+    await renderWithGrant(null, () => seedRead);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith(permissionUrl));
+    await act(async () => answerSeed());
+    expect(toggle().checked).toBe(true);
+  });
+
+  it('pauses a grant when the visibility changes in the same session', async () => {
+    await renderWithGrant({ visibility: 'organization' });
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/live-2', { visibility: 'private' })
+    );
+    expect(toggle().checked).toBe(false);
+    expect(screen.getByTestId('publish-share-agent-updates-text').textContent).toContain('Paused');
+  });
+
+  // The first read after the reopen is the seed; every later one is the read-back after a mint.
+  const grantThen = (afterMint: { visibility: string } | null) => {
+    let reads = 0;
+    return () => Promise.resolve(manageState(reads++ === 0 ? { visibility: 'organization' } : afterMint));
+  };
+  const mintLink = async () => {
+    apiPost.mockResolvedValueOnce({ data: { shareToken: 'TOK', shareUrl: '/a/TOK', id: 'l1', shareLinks: [] } });
+    fireEvent.click(await screen.findByTestId('publish-share-token-create'));
+    await waitFor(() => expect(screen.getByTestId('publish-share-token-url')).toBeTruthy());
+  };
+
+  it('turns off when the server cleared the grant on a share link mint', async () => {
+    await renderWithGrant({ visibility: 'organization' }, grantThen(null));
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    await waitFor(() => expect(toggle().checked).toBe(false));
+  });
+
+  it('stays on when the server kept the grant on a share link mint', async () => {
+    await renderWithGrant({ visibility: 'organization' }, grantThen({ visibility: 'organization' }));
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    await waitFor(() =>
+      expect(apiGet.mock.calls.filter(([url]) => !String(url).endsWith('/share-token'))).toHaveLength(3)
+    );
+    expect(toggle().checked).toBe(true);
+  });
+
+  // Seed read grants at organization; the post-mint read waits on `answer`; any later read has no grant.
+  const heldMintRead = () => {
+    let answer!: () => void;
+    let reads = 0;
+    const held = new Promise(resolve => (answer = () => resolve(manageState({ visibility: 'organization' }))));
+    const seed = () => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(manageState({ visibility: 'organization' }));
+      return reads === 2 ? held : Promise.resolve(manageState(null));
+    };
+    return { seed, answer: () => answer() };
+  };
+
+  it('keeps a flip made while the post-mint read was out', async () => {
+    const { seed, answer } = heldMintRead();
+    await renderWithGrant({ visibility: 'organization' }, seed);
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith(permissionUrl));
+    await act(async () => answer());
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('drops a post-mint read that a reopen overtook', async () => {
+    const { seed, answer } = heldMintRead();
+    const { rerender } = await renderWithGrant({ visibility: 'organization' }, seed);
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    rerender(modal(false));
+    rerender(modal(true));
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(toggle().checked).toBe(false));
+    await act(async () => answer());
+    expect(toggle().checked).toBe(false);
+  });
+
+  it("shows the server's reason when it refuses a grant", async () => {
+    await renderWithGrant(null);
+    apiPut.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed'), {
+        isAxiosError: true,
+        response: { status: 404, data: { error: 'Only the page owner can allow agent updates' } },
+      })
+    );
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only the page owner can allow agent updates'));
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('shows a grant from another visibility as paused, not on', async () => {
+    await renderWithGrant({ visibility: 'private' });
+    await waitFor(() => expect(screen.getByTestId('publish-share-agent-updates-text').textContent).toContain('Paused'));
+    expect(toggle().checked).toBe(false);
+  });
+});
+
+describe('PublishShareModal agent permission view lifetime', () => {
+  const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+  const apiPut = api.put as unknown as ReturnType<typeof vi.fn>;
+  const page = (publicId: string): PublishResult => ({
+    publicId,
+    url: `/p/o/team/${publicId}`,
+    tier: 'organization',
+    scopeId: 'team',
+    slug: publicId,
+    visibility: 'organization',
+    publishedAt: '2026-01-01T00:00:00.000Z',
+  });
+  const grant = { visibility: 'organization' };
+  const grants = new Map<string, { visibility: string } | null>();
+  const toggle = () => screen.getByTestId('publish-share-agent-updates-toggle') as HTMLInputElement;
+  const view = (open: boolean, publicId: string) => (
+    <Wrapper>
+      <PublishShareModal
+        open={open}
+        onClose={() => {}}
+        publish={noopPublish}
+        title={publicId}
+        resolvePublished={() => Promise.resolve(page(publicId))}
+      />
+    </Wrapper>
+  );
+  beforeEach(() => {
+    grants.clear();
+    grants.set('page-a', grant);
+    grants.set('page-b', null);
+    apiGet.mockReset().mockImplementation(async (url: string) => ({
+      data: url.endsWith('/share-token')
+        ? { shareToken: null, shareLinks: [] }
+        : {
+            artifact: {
+              visibility: 'organization',
+              accessGate: null,
+              commentPolicy: 'none',
+              discoverable: false,
+              agentUpdatePermission: grants.get(url.split('/').at(-1) ?? '') ?? null,
+            },
+          },
+    }));
+    apiPutReset();
+    apiDelete.mockReset().mockResolvedValue({ data: {} });
+    apiPost.mockReset().mockResolvedValue({ data: {} });
+  });
+  const apiPutReset = () => apiPut.mockReset().mockResolvedValue({ data: {} });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('does not restore page A permission into page B when an old revoke fails', async () => {
+    const held = Promise.withResolvers<{ data: object }>();
+    apiDelete.mockReturnValueOnce(held.promise);
+    const { rerender } = render(view(true, 'page-a'));
+    await waitFor(() => expect(toggle()).toBeChecked());
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/api/v1/published-pages/page-a/agent-permission'));
+    rerender(view(false, 'page-a'));
+    rerender(view(true, 'page-b'));
+    await waitFor(() =>
+      expect((screen.getByTestId('publish-share-url') as HTMLInputElement).value).toContain('page-b')
+    );
+    expect(toggle()).not.toBeChecked();
+    await act(async () => held.reject(new Error('late page A refusal')));
+    expect(toggle()).not.toBeChecked();
+  });
+
+  it.each(['resolve', 'reject'] as const)('keeps page B pending when page A %s settles', async settle => {
+    const a = Promise.withResolvers<{ data: object }>();
+    const b = Promise.withResolvers<{ data: object }>();
+    apiDelete.mockReturnValueOnce(a.promise);
+    apiPut.mockReturnValueOnce(b.promise);
+    const { rerender } = render(view(true, 'page-a'));
+    await waitFor(() => expect(toggle()).toBeChecked());
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalled());
+    rerender(view(false, 'page-a'));
+    rerender(view(true, 'page-b'));
+    await waitFor(() =>
+      expect((screen.getByTestId('publish-share-url') as HTMLInputElement).value).toContain('page-b')
+    );
+    fireEvent.click(toggle());
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/v1/published-pages/page-b/agent-permission'));
+    expect(toggle()).toBeDisabled();
+    await act(async () => {
+      if (settle === 'resolve') a.resolve({ data: {} });
+      else a.reject(new Error('old refusal'));
+    });
+    expect(toggle()).toBeDisabled();
+    await act(async () => b.resolve({ data: {} }));
+    await waitFor(() => expect(toggle()).not.toBeDisabled());
+  });
+
+  it('does not read page A permission into page B when the old mint finishes after reopen', async () => {
+    const held = Promise.withResolvers<{ data: object }>();
+    apiPost.mockReturnValueOnce(held.promise);
+    const { rerender } = render(view(true, 'page-a'));
+    await waitFor(() => expect(toggle()).toBeChecked());
+    fireEvent.click(screen.getByTestId('publish-share-token-create'));
+    await waitFor(() => expect(apiPost).toHaveBeenCalled());
+    const readsOfA = () => apiGet.mock.calls.filter(([url]) => url === '/api/publish/artifacts/page-a').length;
+    rerender(view(false, 'page-a'));
+    rerender(view(true, 'page-b'));
+    await waitFor(() =>
+      expect((screen.getByTestId('publish-share-url') as HTMLInputElement).value).toContain('page-b')
+    );
+    expect(toggle()).not.toBeChecked();
+    const before = readsOfA();
+    await act(async () => held.resolve({ data: { shareToken: 'OLD_A_TOKEN', id: 'link-a', shareLinks: [] } }));
+    expect(readsOfA()).toBe(before);
+    expect(toggle()).not.toBeChecked();
+    expect(screen.queryByTestId('publish-share-token-url')).toBeNull();
   });
 });

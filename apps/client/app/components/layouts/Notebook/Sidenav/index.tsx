@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import dynamic from 'next/dynamic';
 import { Box, Stack, CircularProgress, Typography } from '@mui/joy';
 import { useLocation } from '@tanstack/react-router';
@@ -67,7 +68,9 @@ const NotebookSideNav = () => {
   // path.
   const pathname = useLocation({ select: l => l.pathname });
   const hostedWorkspace = hostedWorkspaceAt(pathname, premiumRoutes);
-  const hostedPrefix = hostedWorkspace ? getWorkspaceSurface(hostedWorkspace)?.routePrefix : undefined;
+  const hostedPrefix = hostedWorkspace
+    ? getWorkspaceSurface(hostedWorkspace, premiumWorkspaceSurfaces)?.routePrefix
+    : undefined;
   const PremiumSidenav =
     premiumNotebookSidenavs.find(nav => nav.path === pathname)?.component ??
     premiumNotebookSidenavs.find(nav => nav.path === hostedPrefix)?.component;

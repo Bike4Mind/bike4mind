@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { protocol, type CustomScheme } from 'electron';
+import { ARTIFACT_LIB_DIR, artifactLibFile } from './artifactLibs';
 
 export const ARTIFACT_SCHEME = 'b4m-artifact';
 
@@ -6,7 +9,8 @@ export const ARTIFACT_SCHEME = 'b4m-artifact';
 export const ARTIFACT_SANDBOX_URL = `${ARTIFACT_SCHEME}://sandbox/`;
 
 /**
- * The document an HTML artifact is rendered inside.
+ * The document an artifact is rendered inside: an HTML one as written, a React or recharts one as
+ * the document main compiled from it (compile.ts).
  *
  * Ported from the server's `/api/artifact-sandbox` (apps/client/pages/api/artifact-sandbox.ts),
  * which the renderer cannot use directly: that route lives on the backend origin, and the
@@ -21,12 +25,15 @@ export const ARTIFACT_SANDBOX_URL = `${ARTIFACT_SCHEME}://sandbox/`;
  * what makes `event.source === window.parent` sufficient provenance. `document.write` is
  * deliberate, as upstream: it swaps in a whole document with its own <head>, which innerHTML
  * cannot do.
+ *
+ * A chart's message also carries the palette it is drawn in, left on `window` for the document that
+ * replaces this one. No background is set here, so the frame element's own shows until then.
  */
 const SANDBOX_HTML = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#fff}</style>
+  <style>html,body{margin:0;padding:0;width:100%;height:100%}</style>
 </head>
 <body>
 <script>
@@ -35,6 +42,7 @@ const SANDBOX_HTML = `<!DOCTYPE html>
     if (event.source !== window.parent) return;
     if (!event.data || event.data.type !== 'artifact-html') return;
     window.removeEventListener('message', handleArtifactMessage);
+    if (event.data.palette) window.__b4mChartPalette = event.data.palette;
     document.open();
     document.write(event.data.content);
     document.close();
@@ -80,6 +88,29 @@ export const SANDBOX_CSP = [
 ].join('; ');
 
 /**
+ * The inline frame's policy: SANDBOX_CSP plus this scheme's own library files, which a compiled
+ * React or chart artifact loads by `<script src>`. Only that folder is named, and the handler below
+ * serves nothing from it but the fixed list. There is no `'unsafe-eval'`: the document arrives
+ * already compiled. The browser pane's views keep SANDBOX_CSP, since only HTML opens there.
+ */
+export const FRAME_CSP = SANDBOX_CSP.replace(
+  "script-src 'unsafe-inline'",
+  `script-src 'unsafe-inline' ${ARTIFACT_SANDBOX_URL}static/lib/`
+);
+
+/**
+ * The headers every answer carries. An empty Connection-Allowlist lets the document, and any document
+ * nested in it, open no connection of any kind. scripts/artifact-sandbox-probe.mjs checks that in
+ * every packaged build, since it depends on the Chromium that Electron ships.
+ */
+const FRAME_HEADERS = {
+  'Content-Security-Policy': FRAME_CSP,
+  'Connection-Allowlist': '()',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+/**
  * The scheme's privileges, declared once with every other scheme (main/privilegedSchemes.ts).
  *
  * `standard` gives it an origin so the frame is a normal document rather than an opaque
@@ -95,19 +126,34 @@ export const ARTIFACT_PRIVILEGED_SCHEME: CustomScheme = {
 /**
  * Serve the sandbox document. Must run after the app is ready.
  *
- * One static document for every artifact, and it carries no artifact content - so there is
- * nothing here to get a path or an id wrong about, and any URL under the scheme answers with
- * the same inert shell.
+ * One static document for every artifact, and it carries no artifact content. The library files a
+ * compiled artifact names are the only other answer, looked up in a fixed list (artifactLibs.ts),
+ * and any other URL under the scheme gets the same inert shell. `libDir` holds the files the build
+ * copies there.
  */
-export function registerArtifactProtocol(): void {
-  protocol.handle(ARTIFACT_SCHEME, async () => {
+export function registerArtifactProtocol(libDir: string = join(__dirname, ARTIFACT_LIB_DIR)): void {
+  protocol.handle(ARTIFACT_SCHEME, async request => {
+    const url = new URL(request.url);
+    const lib = url.host === 'sandbox' ? artifactLibFile(url.pathname) : null;
+    if (lib) {
+      try {
+        return new Response(new Uint8Array(await readFile(join(libDir, lib))), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/javascript; charset=utf-8',
+            ...FRAME_HEADERS,
+          },
+        });
+      } catch (error) {
+        console.warn(`Artifact library ${lib} could not be read: ${String(error)}`);
+        return new Response('Not found', { status: 404, headers: FRAME_HEADERS });
+      }
+    }
     return new Response(SANDBOX_HTML, {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': SANDBOX_CSP,
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
+        ...FRAME_HEADERS,
       },
     });
   });

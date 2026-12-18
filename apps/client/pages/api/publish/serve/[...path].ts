@@ -1,4 +1,5 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { recordPublishedArtifactView } from '@bike4mind/database/models/content/recordPublishedArtifactView';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
@@ -24,8 +25,10 @@ import {
   checkShareGrant,
   checkVisibility,
   collectInlineAssets,
+  defaultShareImage,
   loadLiveOwner,
   prepareShareMeta,
+  prepareShareTokenMeta,
   recordGatedView,
   renderBundleLoaderShell,
   renderNotFoundPage,
@@ -35,8 +38,15 @@ import {
   stripToText,
   type PublishUser,
   type SandboxAsset,
+  type ShareImage,
+  type ShareMetaOutput,
 } from '@server/services/publish';
-import { stripSearchResultCardFences, type CitableSource } from '@bike4mind/common';
+import {
+  ANNOTATION_ANCHOR_TEXT_MAX,
+  parseShareImageUrl,
+  stripSearchResultCardFences,
+  type CitableSource,
+} from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
@@ -47,11 +57,10 @@ import {
   isRedirectedFetchDest,
   mediaLinkTtlSeconds,
   inlineTypeFor,
-  isSafeSignedOrigin,
   isStreamedFile,
-  signedResponseFor,
 } from '@bike4mind/server-utils/services/publish/signedFiles';
 import { gateProofSecondsLeft, requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
+import { makeBundleFileSigner } from '@server/services/publish/resolveBundleDownload';
 import { renderPassphraseShell } from '@server/services/publish/renderPassphraseShell';
 import { injectSignupGateBridge } from '@server/services/publish/signupGateBridge';
 import { PUBLISH_HOST } from '@bike4mind/server-utils/services/publish/validateBundle';
@@ -263,6 +272,27 @@ const plainTitle = (title: string, artifact: { source: { kind: string }; rendere
   artifact.source.kind === 'reply'
     ? displayReplyTitleFromBasis(title, cachedReplyTitleBasis(artifact)) || SHARED_FALLBACK_TITLE
     : title;
+/**
+ * The publisher's own card image, else the deploy default. The stored URL is re-parsed so a
+ * value that slipped past write-time validation (an older row, a direct DB edit) is dropped.
+ */
+function shareImageFor(artifact: PublishedArtifactLean): ShareImage | undefined {
+  const own = artifact.shareImageUrl ? parseShareImageUrl(artifact.shareImageUrl) : null;
+  if (!own) return defaultShareImage(process.env.APP_NAME);
+  return { url: own, alt: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact) };
+}
+/** Link card for an ungated `/a/<token>` link; callers check the gate. */
+function shareTokenMeta(
+  artifact: PublishedArtifactLean,
+  title = plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact)
+): ShareMetaOutput {
+  return prepareShareTokenMeta({
+    title,
+    description: artifact.description,
+    siteName: process.env.APP_NAME || '',
+    image: shareImageFor(artifact),
+  });
+}
 const withAppHost = (base: string) => (APP_HOST_SRC ? `${base} ${APP_HOST_SRC}` : base);
 const ASSET_CSP = [
   "default-src 'none'",
@@ -441,7 +471,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   }
 
   const storage = getPublishedArtifactsStorage();
-  const signFile = makeFileSigner(storage, artifact, req);
+  const signFile = makeBundleFileSigner(
+    storage,
+    artifact,
+    resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto'])
+  );
 
   // A `public` artifact with an access gate must NOT serve like open-public:
   // no CDN caching, no isolated public origin, and bundles inline their assets
@@ -755,6 +789,28 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // we render the placeholder card instead of a frame that can never load.
     const canFrameArtifacts = isOpenPublic || isShare || passphraseVerified;
     const exportFormats = exportSelfAuthorizes ? exportFormatsFor(artifact.source.kind) : [];
+    // Same open-public / ungated-share split as the bundle wrapper's shareMeta: a token link
+    // to an open-public artifact still gets only the token card. The page is already
+    // server-rendered text, so it needs no noscript excerpt.
+    const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
+    const canonicalUrl = `${docOrigin}/p/${sourcePrefix}/${artifact.publicId}`;
+    const buildShareMeta: ViewerShareMetaBuilder | null =
+      !isShare && isOpenPublic
+        ? view =>
+            prepareShareMeta({
+              title: view.title,
+              description:
+                artifact.description?.trim() ||
+                (artifact.source.kind === 'fabfile' ? view.excerpt.replace(/\s+/g, ' ').trim() : undefined),
+              bodyForExcerpt: artifact.source.kind === 'reply' ? view.excerpt : undefined,
+              canonicalUrl,
+              rawUrl: `${canonicalUrl}?format=raw`,
+              siteName: process.env.APP_NAME || '',
+              image: shareImageFor(artifact),
+            })
+        : isShare && !artifact.accessGate
+          ? view => shareTokenMeta(artifact, view.title)
+          : null;
     const page = renderViewerPage(artifact, {
       noindex: !searchIndexable,
       noReferrer: isShare,
@@ -765,6 +821,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       signupGate: showSignupGate,
       starterCredits: showSignupGate ? await getOpenSignupStarterCredits() : 0,
       signupReturnTo: selfPath,
+      buildShareMeta,
     });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     // The page itself stays script-free (`script-src 'none'` neutralizes any markup that
@@ -1151,9 +1208,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     : '';
   // OPEN-public shares emit full server-rendered meta + a noscript body + a link to
   // the raw plain-text variant so unfurlers, LLM URL fetchers, and non-JS crawlers see
-  // more than the JS shell. Gated shares (access gate OR non-public) deliberately do
-  // not - the pre-auth shells carry no artifact data, and even post-auth renders skip
-  // the SEO surface so a gate regression can never leak meta to crawlers.
+  // more than the JS shell. Passphrase- and domain-gated pages deliberately get no meta -
+  // the pre-auth shells carry no artifact data, and even post-auth renders skip the SEO
+  // surface so a gate regression can never leak meta to crawlers. An ungated share-token
+  // link gets only the author-chosen card (no body text, no canonical or og:url).
   //
   // Intentionally keyed on isOpenPublic and NOT on `discoverable`: unfurling and search
   // indexing are different things. Pasting a link into Slack should still produce a
@@ -1162,8 +1220,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // out of discovery are opting out of the index, not out of link previews.
   // A sub-page is not the canonical document, so it carries none of this (its canonical
   // link would name the index while describing a different page).
-  const shareMeta =
-    !isShare && isOpenPublic && !isSubPage
+  // An ungated share-token link gets the author-chosen card only (see prepareShareTokenMeta).
+  const shareMeta = isSubPage
+    ? null
+    : !isShare && isOpenPublic
       ? prepareShareMeta({
           title: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact),
           description: artifact.description,
@@ -1171,8 +1231,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
           canonicalUrl: `${docOrigin}${canonicalPath}`,
           rawUrl: `${docOrigin}${canonicalPath}?format=raw`,
           siteName: process.env.APP_NAME || '',
+          image: shareImageFor(artifact),
         })
-      : null;
+      : isShare && !artifact.accessGate
+        ? shareTokenMeta(artifact)
+        : null;
   // Lead-gen targets, both runtime-derived (no hardcoded brand host). The author's share
   // link comes first: it lands on the same tagged marketing page (signup when none is
   // configured), and a signup that follows credits the author (server/referrals/shareLink.ts).
@@ -1272,7 +1335,7 @@ function renderBundleWrapper(
   srcdoc: string,
   requestedVersion: string,
   isolatedSrc: string,
-  shareMeta: { metaTags: string; noscriptBody: string; alternateLink: string } | null,
+  shareMeta: ShareMetaOutput | null,
   noindex: boolean,
   /** Share links only - suppresses Referer so the capability token can't leak outbound. */
   noReferrer: boolean,
@@ -1625,6 +1688,8 @@ interface PublishedArtifactLean {
   slug: string;
   title: string;
   description?: string;
+  /** Publisher's link-card image (see shareImageFor). */
+  shareImageUrl?: string;
   visibility: PublishVisibility;
   /** Optional gate on top of `public` (issue #383). passphraseHash is select:false
    *  on the schema, so it never appears in this lean read. */
@@ -1723,17 +1788,19 @@ function bumpViewCount(
       signedInOther &&
       (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));
     if (countsAsExternal) void recordVerifiedView(artifact, String(viewer!.id), true).catch(() => undefined);
-    const inc = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
-    await (countsAsShareView
-      ? PublishedArtifact.updateOne(
-          { publicId: artifact.publicId },
-          {
-            $inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
-            $set: { 'shareTokens.$[entry].lastViewedAt': new Date() },
-          },
-          { arrayFilters: [{ 'entry._id': shareTokenEntryId }] }
-        )
-      : PublishedArtifact.updateOne({ publicId: artifact.publicId }, { $inc: inc }));
+    const inc: Record<string, number> = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
+    const now = new Date();
+    await recordPublishedArtifactView(
+      { publicId: artifact.publicId },
+      countsAsShareView
+        ? {
+            inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
+            set: { 'shareTokens.$[entry].lastViewedAt': now },
+            arrayFilters: [{ 'entry._id': shareTokenEntryId }],
+          }
+        : { inc },
+      now
+    );
   })().catch(() => undefined);
   // Audit non-owner authenticated gate views only: the point is who OTHER than the
   // owner reached a gated artifact, and the owner bypasses their own gate anyway.
@@ -1959,6 +2026,8 @@ function renderArtifactBlock(
  * embedded `<artifact>` blocks extracted and framed the same way. The PAGE is served with
  * script-src 'none' so injected markup cannot execute; artifact JS runs only inside the sandbox.
  */
+type ViewerShareMetaBuilder = (view: { title: string; excerpt: string }) => ShareMetaOutput;
+
 function renderViewerPage(
   artifact: PublishedArtifactLean,
   opts: {
@@ -1989,6 +2058,8 @@ function renderViewerPage(
     starterCredits?: number;
     /** Path the sign-up gate's /register link returns to. */
     signupReturnTo?: string;
+    /** Builds the unfurl head from the final viewer title and visible prose/file text. */
+    buildShareMeta?: ViewerShareMetaBuilder | null;
   }
 ): string {
   const {
@@ -2002,15 +2073,18 @@ function renderViewerPage(
     signupGate = false,
     starterCredits = 0,
     signupReturnTo,
+    buildShareMeta = null,
   } = opts;
   const body = replyBodyForExport(artifact);
   let contentHtml: string;
+  let excerpt = '';
   let displayTitle = artifact.title || SHARED_FALLBACK_TITLE;
   if (artifact.source.kind === 'reply') {
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'reply');
     const article = cleanedContent
       ? sanitizeRenderedHtml(marked.parse(cleanedContent, { async: false }) as string)
       : '';
+    excerpt = article;
     const block = (a: ParsedArtifact, i: number, hero = false) =>
       renderArtifactBlock(a, i, selfPath, canFrameArtifacts, standalone, { hero });
     // A reply that LEADS with an html/svg artifact IS that artifact; the prose after it is the
@@ -2042,6 +2116,7 @@ function renderViewerPage(
     // branch, and the SAME parser+kind runs here and in the `?a=` handler, so `?a={i}` resolves to
     // the block rendered at index i.
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'fabfile');
+    excerpt = artifacts.length === 0 ? body : cleanedContent;
     if (artifacts.length === 0) {
       // No embedded artifacts: render the file body exactly as before, verbatim (parseArtifacts
       // trims cleanedContent, so use the raw body to preserve leading/trailing whitespace).
@@ -2059,6 +2134,7 @@ function renderViewerPage(
     }
     displayTitle = cleanViewerTitle(artifact.title, artifacts);
   }
+  const shareMeta = buildShareMeta?.({ title: displayTitle, excerpt }) ?? null;
   const titleHtml = escapeHtml(displayTitle);
   const noindexHead = `${noindex ? `\n${NOINDEX_META}` : ''}${noReferrer ? `\n${NO_REFERRER_META}` : ''}`;
   // CSP as a meta so the no-JS posture survives when this page is injected as the loader
@@ -2092,8 +2168,12 @@ function renderViewerPage(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">${noindexHead}${cspMeta}
-<meta property="og:title" content="${titleHtml}">
-<meta property="og:description" content="${escapeHtml(SHARED_FALLBACK_TITLE)}">
+${
+  shareMeta
+    ? `${shareMeta.metaTags}${shareMeta.alternateLink ? `\n${shareMeta.alternateLink}` : ''}`
+    : `<meta property="og:title" content="${titleHtml}">
+<meta property="og:description" content="${escapeHtml(SHARED_FALLBACK_TITLE)}">`
+}
 <title>${titleHtml}</title>
 <style>
   :root { color-scheme: light dark; }
@@ -2197,7 +2277,7 @@ ${footer}
  * only exchanges UI messages with the parent wrapper widget:
  *   parent -> iframe : { b4m:'pinmode', on } | { b4m:'pins', pins:[{id,x,y,pending}] } | { b4m:'scrollto', y }
  *   (GEOMETRY ONLY - never comment text/author: the iframe runs untrusted author JS)
- *   iframe -> parent : { b4m:'ready' } | { b4m:'pin-dropped', x, y } | { b4m:'pin-activate', id }
+ *   iframe -> parent : { b4m:'ready' } | { b4m:'pin-dropped', x, y, text? } | { b4m:'pin-activate', id }
  * Coords are normalized 0..1 against the bundle document's scroll size. Both sides validate
  * the message source AND origin (parent <-> iframe). In Approach B the iframe is a TRUE
  * cross-origin frame, so the bridge pins its parent's origin from `document.referrer` (the
@@ -2217,7 +2297,7 @@ const PIN_BRIDGE_JS = String.raw`(function(){
   function post(m){try{parent.postMessage(m,PO);}catch(e){}}
   function setMode(on){pinMode=on;var c=on?'crosshair':'';document.documentElement.style.cursor=c;if(document.body){document.body.style.cursor=c;}}
   function draw(){var l=L();l.textContent='';pins.forEach(function(p){if(typeof p.x!=='number'||typeof p.y!=='number'){return;}var m=document.createElement('div');m.style.cssText='position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer;pointer-events:auto;background:'+(p.pending?'#e0a800':'#3949d4');m.style.left=(p.x*W())+'px';m.style.top=(p.y*H())+'px';m.addEventListener('click',function(e){e.stopPropagation();post({b4m:'pin-activate',id:p.id});});l.appendChild(m);});}
-  document.addEventListener('click',function(e){if(!pinMode){return;}e.preventDefault();e.stopPropagation();var x=e.pageX/W(),y=e.pageY/H();setMode(false);post({b4m:'pin-dropped',x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))});},true);
+  document.addEventListener('click',function(e){if(!pinMode){return;}e.preventDefault();e.stopPropagation();var x=e.pageX/W(),y=e.pageY/H();setMode(false);var m={b4m:'pin-dropped',x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))};try{var el=e.target,t=(el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement?(el.innerText||el.textContent||''):'').replace(/\s+/g,' ').trim().slice(0,${ANNOTATION_ANCHOR_TEXT_MAX});if(t){m.text=t;}}catch(err){}post(m);},true);
   window.addEventListener('message',function(e){if(e.source!==window.parent){return;}if(PO!=='*'&&e.origin!==PO){return;}var d=e.data||{};if(d.b4m==='pinmode'){setMode(!!d.on);}else if(d.b4m==='pins'){pins=Array.isArray(d.pins)?d.pins:[];draw();}else if(d.b4m==='scrollto'&&typeof d.y==='number'){window.scrollTo({top:d.y*H()-window.innerHeight/2,behavior:'smooth'});}});
   window.addEventListener('resize',draw);
   post({b4m:'ready'});
@@ -2228,54 +2308,6 @@ const PIN_BRIDGE_JS = String.raw`(function(){
 function injectPinBridge(srcdoc: string): string {
   const tag = `<script>${PIN_BRIDGE_JS}</script>`;
   return /<\/body>/i.test(srcdoc) ? srcdoc.replace(/<\/body>/i, `${tag}</body>`) : srcdoc + tag;
-}
-
-type FileSigner = ((path: string, wantsDownload: boolean, ttlSeconds: number) => Promise<string | null>) & {
-  /** Origin of this deployment's signed links, '' when signing is unavailable or unsafe. */
-  origin: () => Promise<string>;
-};
-
-/**
- * Signs bundle files for this request (see signedFiles.ts). Returns null instead of a URL
- * whenever the storage cannot sign for browsers (e.g. a server-only endpoint), its signing
- * origin is an app-controlled host, or a link lands anywhere but that one origin - callers
- * then fall back to the buffered path. The origin comes from the storage's own config, so
- * a CSP naming it admits exactly the bucket.
- */
-function makeFileSigner(
-  storage: ReturnType<typeof getPublishedArtifactsStorage>,
-  page: { storageKeyPrefix: string; indexObjectPath?: string | null },
-  req: Request
-): FileSigner {
-  const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
-  let origin: Promise<string> | undefined;
-  const originOnce = (): Promise<string> =>
-    (origin ??= (async () => {
-      if (typeof storage.browserSigningOrigin !== 'function') return '';
-      try {
-        const found = await storage.browserSigningOrigin();
-        return found && isSafeSignedOrigin(found, docOrigin) ? found : '';
-      } catch {
-        return '';
-      }
-    })());
-  const signer = (async (path: string, wantsDownload: boolean, ttlSeconds: number) => {
-    const allowed = await originOnce();
-    if (!allowed) return null;
-    try {
-      const key = path === 'index.html' ? currentPublishedIndexKey(page) : `${page.storageKeyPrefix}${path}`;
-      const url = await storage.getSignedUrl(key, 'get', {
-        audience: 'browser',
-        expiresIn: ttlSeconds,
-        ...signedResponseFor(path, wantsDownload),
-      });
-      return new URL(url).origin === allowed ? url : null;
-    } catch {
-      return null;
-    }
-  }) as FileSigner;
-  signer.origin = originOnce;
-  return signer;
 }
 
 function buildAnnotateOverlayHtml(artifact: PublishedArtifactLean): string {

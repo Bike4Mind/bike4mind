@@ -2,43 +2,44 @@
 title: Lattice - Financial Modeling
 description: Create and manipulate financial pro-forma models using natural language conversation
 sidebar_position: 19
-tags: [financial-modeling, spreadsheet, lattice, experimental]
+last_reviewed: 2026-12-16
+tags: [financial-modeling, spreadsheet, lattice, beta]
 ---
 
 # Lattice - Financial Modeling
 
-*(Experimental Feature — enable in [Profile > Settings > Experimental Features](./profile-settings.md#experimental-features))*
+*(Beta feature - turn it on under **Profile > Settings > General > Beta Features**, described in [Profile & Settings](./profile-settings.md#beta-features))*
 
-Lattice lets you create and manipulate financial pro-forma models through natural language conversation. Build spreadsheet-like models by describing what you need — the AI structures the entities, attributes, and calculation rules for you.
+Lattice lets you create and manipulate financial pro-forma models through natural language conversation. Build spreadsheet-like models by describing what you need; the AI structures the entities, attributes, and calculation rules for you.
 
-> **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
+> **Availability:** An administrator turns this feature on. If you do not see the **Lattice** toggle, ask your administrator to enable it. Administrators see the toggle even when it is off, disabled with the note "Disabled by administrator".
 
 ---
 
 ## How to Enable
 
-1. Click your **avatar** in the sidebar footer to open your Profile
+1. Click your **avatar** in the sidebar footer, then choose **Profile**
 2. Go to the **Settings** tab
-3. Scroll to **Experimental Features**
+3. In **General**, scroll to **Beta Features**
 4. Toggle **Lattice** on
 
-Once enabled, Lattice models can be created and viewed within your notebook conversations.
+Once enabled, Lattice models can be created and viewed within your notebook conversations. A **Lattice** toggle also appears in the tools list of the AI settings, where you can turn it on or off for your chats.
 
 ## How It Works
 
-Lattice models appear as interactive artifacts within your chat. When the AI creates a financial model, it renders with three view tabs:
+Lattice models appear as artifact cards in your chat. The card shows the model's entity and rule counts and its currency. Click the card to open the model in the viewer, which has three tabs, **Table**, **Formulas** and **Chart**:
 
 ### Table View
 
-A spreadsheet-like interface showing entities (rows) and attributes (columns) with their values. You can see computed values update as the model changes.
+A spreadsheet-like interface showing entities as rows (labeled **Line Item**) and each attribute key, such as a period, as a column. You can edit values that are not computed. To recalculate the computed values, click the recompute button (tooltip "Recompute all values").
 
 ### Formulas View
 
-Displays all defined rules and formulas that compute values — SUM, SUBTRACT, and other operations that link entities and attributes together. This shows the logic behind the calculated fields.
+Displays the rules and formulas that compute values, using operations such as SUM, SUBTRACT, MULTIPLY and DIVIDE that link entities and attributes together. This shows the logic behind the calculated fields.
 
 ### Chart View
 
-Visualizes the model data as charts, making it easy to see trends and comparisons across entities.
+Visualizes the model data as a bar, line or area chart, which you pick with **Chart Type**.
 
 ## Creating Models
 
@@ -48,17 +49,16 @@ Ask the AI to build a financial model in natural language:
 - "Build a 3-year pro-forma with 15% annual revenue growth"
 - "Add a new line item for marketing spend at $50K per quarter"
 
-The AI will structure the model with appropriate entities, attributes, and calculation rules, then render it as an interactive Lattice artifact.
+The AI has tools to create a model, add entities, set values, create rules, query the model and explain it. It then renders the model as an interactive Lattice artifact.
 
 ## Modifying Models
 
 Continue the conversation to adjust the model:
 
 - "Increase the growth rate to 20%"
-- "Add a column for Q4 projections"
-- "What happens if we reduce COGS to 15%?"
+- "Add a new line item for headcount"
 
-The model updates in place with recalculated values.
+The AI changes the model with its tools, and you can also edit values that are not computed in the **Table** view.
 
 ---
 
@@ -66,4 +66,4 @@ The model updates in place with recalculated values.
 
 - [Artifacts](./artifacts-system.md) - How interactive content renders in chat
 - [Notebooks](./notebooks.md) - Where Lattice models live
-- [Profile & Settings](./profile-settings.md) - Where you enable this feature
+- [Profile & Settings](./profile-settings.md) - Where the Beta Features section lives

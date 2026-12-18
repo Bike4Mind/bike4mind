@@ -5,6 +5,11 @@ import { ApiKeyScope, IUserShare, Permission } from '@bike4mind/common';
 import { NotFoundError, ForbiddenError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { ShareableSkill, canManageSkillSharing } from '@server/utils/skillAccess';
+import {
+  enforceSkillExposureCeiling,
+  requestExposureCeiling,
+  shareWideningAudience,
+} from '@server/skills/exposureCeiling';
 
 /**
  * Replace the sharing configuration for a skill. PUT semantics: the supplied
@@ -64,6 +69,14 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
         ? undefined
         : Array.from(new Map(users.filter(u => u.userId !== skill.userId).map(u => [u.userId, u])).values());
 
+    await enforceSkillExposureCeiling(requestExposureCeiling(req), 'Sharing this skill', () =>
+      shareWideningAudience(skill, {
+        users: dedupedUsers as IUserShare[] | undefined,
+        isGlobalRead: effectiveGlobalRead,
+        isGlobalWrite,
+      })
+    );
+
     const updated = await skillRepository.update(
       {
         id,
@@ -71,7 +84,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
         ...(effectiveGlobalRead !== undefined && { isGlobalRead: effectiveGlobalRead }),
         ...(isGlobalWrite !== undefined && { isGlobalWrite }),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json(updated ?? (await skillRepository.findById(id)));

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { JSDOM } from 'jsdom';
+import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
 import { VIEWER_SANDBOX } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 
 const {
@@ -7,6 +9,7 @@ const {
   mockProjectFindOne,
   mockDownload,
   mockUpdateOne,
+  mockRecordView,
   mockUserFindById,
   mockUserExists,
   mockUserFind,
@@ -20,6 +23,7 @@ const {
   mockProjectFindOne: vi.fn(),
   mockDownload: vi.fn(),
   mockUpdateOne: vi.fn(() => Promise.resolve()),
+  mockRecordView: vi.fn(() => Promise.resolve()),
   // Domain access gates look the viewer's verified email up through User (checkVisibility).
   mockUserFindById: vi.fn(),
   mockUserExists: vi.fn().mockResolvedValue(null),
@@ -101,6 +105,9 @@ vi.mock('@bike4mind/database', () => ({
   User: {
     findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
   },
+}));
+vi.mock('@bike4mind/database/models/content/recordPublishedArtifactView', () => ({
+  recordPublishedArtifactView: (...a: unknown[]) => mockRecordView(...a),
 }));
 vi.mock('@bike4mind/database/models/content/PublishedArtifactViewAuditModel', () => ({
   publishedArtifactViewAuditRepository: { createLog: vi.fn() },
@@ -200,6 +207,7 @@ beforeEach(() => {
   mockProjectFindOne.mockReset().mockResolvedValue(null);
   mockDownload.mockReset();
   mockUpdateOne.mockReset().mockResolvedValue(undefined);
+  mockRecordView.mockReset().mockResolvedValue(undefined);
   // Every artifact's owner exists by default; the owner-check tests override this per id.
   mockUserFindById.mockReset().mockResolvedValue({});
   mockQualifies.mockReset().mockResolvedValue(true);
@@ -1571,6 +1579,254 @@ describe('GET /api/publish/serve - public share agent readability', () => {
   });
 });
 
+describe('GET /api/publish/serve - link-card image and share-token card', () => {
+  const IMAGE = 'https://cdn.example.com/share-card.png';
+  const BODY = '<html><head></head><body><p>Private body text that must not unfurl.</p></body></html>';
+  const reply = (over: Record<string, unknown> = {}) => ({
+    publicId: 'r1',
+    title: 'A reply',
+    visibility: 'public',
+    ownerId: 'owner1',
+    source: { kind: 'reply' },
+    renderedBody: 'Reply body text that must not unfurl on a token link.',
+    storageKeyPrefix: '',
+    manifest: [],
+    tier: 'user',
+    scopeId: 's',
+    slug: 'x',
+    ...over,
+  });
+  const headOf = (res: ReturnType<typeof run>['res']) => String(res._getData()).split('</head>')[0];
+
+  beforeEach(() => {
+    vi.stubEnv('PUBLISH_SHARE_IMAGE_URL', IMAGE);
+    vi.stubEnv('APP_NAME', 'ExampleApp');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('puts the default image on an open-public bundle as a large card', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle({ description: 'A concise summary.' }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['u', 'scope123', 'my-slug']);
+    await promise;
+
+    const head = headOf(res);
+    expect(head).toContain(`<meta property="og:image" content="${IMAGE}">`);
+    expect(head).toContain('<meta property="og:image:alt" content="ExampleApp">');
+    expect(head).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(head).toContain(`<meta name="twitter:image" content="${IMAGE}">`);
+  });
+
+  it('emits no image and a small card when the deploy sets no image', async () => {
+    vi.stubEnv('PUBLISH_SHARE_IMAGE_URL', '');
+    mockArtifactFindOne.mockReturnValue(bundle());
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['u', 'scope123', 'my-slug']);
+    await promise;
+
+    const head = headOf(res);
+    expect(head).not.toMatch(/og:image|twitter:image/);
+    expect(head).toContain('<meta name="twitter:card" content="summary">');
+  });
+
+  it.each([
+    ['public', {}],
+    ['private', { visibility: 'private' }],
+  ])('gives a %s bundle reached by token the author card, never body text or the token', async (_label, over) => {
+    mockArtifactFindOne.mockReturnValue(bundle({ description: 'Author summary.', ...over }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['a', 'tok123']);
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    const head = headOf(res);
+    expect(head).toContain('<meta property="og:title" content="My Artifact">');
+    expect(head).toContain(
+      '<meta property="og:description" content="Author summary. - Build and share with ExampleApp.">'
+    );
+    expect(head).toContain('<meta property="og:type" content="article">');
+    expect(head).toContain('<meta property="og:site_name" content="ExampleApp">');
+    expect(head).toContain(`<meta property="og:image" content="${IMAGE}">`);
+    expect(head).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(head).not.toContain('Private body text');
+    expect(head).not.toContain('tok123');
+    expect(head).not.toMatch(/og:url|rel="canonical"|rel="alternate"/);
+    expect(String(res._getData())).not.toContain('<noscript>');
+  });
+
+  it('falls back to the brand line, not body text, when a token-linked bundle has no description', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle());
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['a', 'tok123']);
+    await promise;
+
+    const head = headOf(res);
+    expect(head).toContain('<meta property="og:description" content="Build and share with ExampleApp.">');
+    expect(head).not.toContain('<meta name="description"');
+    expect(head).not.toContain('Private body text');
+  });
+
+  it('gives a gated token link no card, even once the passphrase is proven', async () => {
+    const { signGateToken } = await import('@bike4mind/server-utils/services/publish/publishGateToken');
+    mockArtifactFindOne.mockReturnValue(bundle({ accessGate: { kind: 'passphrase' }, description: 'Gated summary.' }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['a', 'tok123'], { cookie: `b4m_pg_pub1=${signGateToken({ publicId: 'pub1' })}` });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    const head = headOf(res);
+    expect(head).not.toMatch(/og:|twitter:/);
+    expect(head).not.toContain('Gated summary.');
+  });
+
+  it('gives an open-public reply the full card, with a canonical and plain-text alternate', async () => {
+    mockArtifactFindOne.mockReturnValue(reply({ description: 'Reply summary.' }));
+
+    const { res, promise } = run(['r', 'r1']);
+    await promise;
+
+    const head = headOf(res);
+    expect(head).toContain('<meta name="description" content="Reply summary.">');
+    expect(head).toContain('<meta property="og:url" content="https://app.bike4mind.com/p/r/r1">');
+    expect(head).toContain('<link rel="canonical" href="https://app.bike4mind.com/p/r/r1">');
+    expect(head).toContain('href="https://app.bike4mind.com/p/r/r1?format=raw"');
+    expect(head).toContain(`<meta property="og:image" content="${IMAGE}">`);
+    expect(head).not.toContain('Shared from');
+  });
+
+  it('describes an open-public reply with no description from its body', async () => {
+    mockArtifactFindOne.mockReturnValue(reply());
+
+    const { res, promise } = run(['r', 'r1']);
+    await promise;
+
+    expect(headOf(res)).toContain(
+      '<meta name="description" content="Reply body text that must not unfurl on a token link.">'
+    );
+  });
+
+  it.each([
+    ['public', {}],
+    ['private', { visibility: 'private' }],
+  ])('gives a %s reply reached by token the author card only', async (_label, over) => {
+    mockArtifactFindOne.mockReturnValue(reply(over));
+
+    const { res, promise } = run(['a', 'tok123']);
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    const head = headOf(res);
+    expect(head).toContain(`<meta property="og:image" content="${IMAGE}">`);
+    expect(head).toContain('<meta property="og:description" content="Build and share with ExampleApp.">');
+    expect(head).not.toContain('Reply body text');
+    expect(head).not.toMatch(/og:url|rel="canonical"|rel="alternate"/);
+  });
+
+  it.each(['reply', 'fabfile'] as const)(
+    'uses the recovered %s viewer title on both public and token cards',
+    async kind => {
+      for (const title of ['<artifact identifier="named" title="Recovered name">', '']) {
+        for (const token of [false, true]) {
+          mockArtifactFindOne.mockReturnValue(
+            reply({
+              source: { kind },
+              title,
+              renderedBody:
+                '<artifact identifier="named" type="text/html" title="Recovered name"><p>Inner artifact</p></artifact>',
+            })
+          );
+          const { res, promise } = run(token ? ['a', 'tok123'] : [kind === 'reply' ? 'r' : 'f', 'r1']);
+          await promise;
+          const head = headOf(res);
+          expect(res._getStatusCode()).toBe(200);
+          expect(head).toContain('<title>Recovered name</title>');
+          expect(head).toContain('<meta property="og:title" content="Recovered name">');
+          expect(head).toContain('<meta name="twitter:title" content="Recovered name">');
+          expect(head).not.toContain('&lt;artifact');
+          if (token) {
+            expect(head).not.toContain('Inner artifact');
+            expect(head).not.toMatch(/og:url|rel="canonical"|rel="alternate"/);
+          }
+        }
+      }
+    }
+  );
+
+  it.each(['reply', 'fabfile'] as const)(
+    'retains explicit custom %s titles and literal recovered artifact names',
+    async kind => {
+      for (const token of [false, true]) {
+        for (const [title, expected] of [
+          ['*Draft* v2', '*Draft* v2'],
+          ['', '*Report*'],
+        ] as const) {
+          mockArtifactFindOne.mockReturnValue(
+            reply({
+              source: { kind },
+              title,
+              renderedBody:
+                '<artifact identifier="named" type="text/html" title="*Report*"><p>Inner</p></artifact>\n\n*Report*',
+            })
+          );
+          const { res, promise } = run(token ? ['a', 'tok123'] : [kind === 'reply' ? 'r' : 'f', 'r1']);
+          await promise;
+          const head = headOf(res);
+          expect(head).toContain(`<title>${expected}</title>`);
+          expect(head).toContain(`<meta property="og:title" content="${expected}">`);
+          expect(head).toContain(`<meta name="twitter:title" content="${expected}">`);
+        }
+      }
+    }
+  );
+
+  it.each([
+    ['if (a < b && c > d) return;', 'if (a &lt; b &amp;&amp; c &gt; d) return;'],
+    ['&lt; &#39; &amp;', '&amp;lt; &amp;#39; &amp;amp;'],
+    ['<script>literal file text</script>', '&lt;script&gt;literal file text&lt;/script&gt;'],
+    ['"quoted" & comparison', '&quot;quoted&quot; &amp; comparison'],
+  ])('keeps literal fabfile text in the public description: %s', async (body, escaped) => {
+    mockArtifactFindOne.mockReturnValue(reply({ source: { kind: 'fabfile' }, title: 'check.ts', renderedBody: body }));
+    const { res, promise } = run(['f', 'r1']);
+    await promise;
+    expect(headOf(res)).toContain(`<meta name="description" content="${escaped}">`);
+    expect(headOf(res)).toContain(
+      `<meta property="og:description" content="${escaped} - Build and share with ExampleApp.">`
+    );
+    expect(String(res._getData())).toContain(`<pre class="b4m-pre">${escaped}</pre>`);
+  });
+
+  it('keeps an author description ahead of a literal fabfile fallback and excludes embedded artifact content', async () => {
+    mockArtifactFindOne.mockReturnValue(
+      reply({ source: { kind: 'fabfile' }, description: 'Author text.', renderedBody: 'if (a < b && c > d) return;' })
+    );
+    const author = run(['f', 'r1']);
+    await author.promise;
+    expect(headOf(author.res)).toContain('<meta name="description" content="Author text.">');
+    mockArtifactFindOne.mockReturnValue(
+      reply({
+        source: { kind: 'fabfile' },
+        renderedBody:
+          'Outside text\n<artifact identifier="x" type="text/html" title="X"><p>Inner secret</p></artifact>',
+      })
+    );
+    const publicFile = run(['f', 'r1']);
+    await publicFile.promise;
+    expect(headOf(publicFile.res)).toContain('<meta name="description" content="Outside text">');
+    expect(headOf(publicFile.res)).not.toContain('Inner secret');
+    const tokenFile = run(['a', 'tok123']);
+    await tokenFile.promise;
+    expect(headOf(tokenFile.res)).not.toContain('Outside text');
+    expect(headOf(tokenFile.res)).not.toContain('Inner secret');
+  });
+});
+
 describe('GET /api/publish/serve - ?format=raw plain-text alternate', () => {
   it('serves a public bundle as text/plain with title + description + body excerpt', async () => {
     mockArtifactFindOne.mockReturnValue(bundle({ description: 'A summary.' }));
@@ -1739,6 +1995,80 @@ describe('GET /api/publish/serve - comment pin bridge', () => {
     expect(data).not.toContain(WIDGET_MOUNT); // the trusted overlay never crosses into the isolated origin
   });
 
+  describe('pin bridge click capture (executed in jsdom)', () => {
+    const BODY = '<h1 id="h">  Hello \n  world </h1><p id="blank">   </p><p id="p">para</p><div id="long"></div>';
+
+    /** Serve a bundle, run the injected bridge in a jsdom window, drop a pin on `targetId` (or body/html). */
+    const dropPin = async (target: string, tweak?: (doc: Document) => void) => {
+      mockArtifactFindOne.mockReturnValue(bundle({ commentPolicy: 'open' }));
+      mockDownload.mockResolvedValue(Buffer.from(`<html><body>${BODY}</body></html>`));
+      const { res, promise } = run(['u', 'scope123', 'my-slug'], { uc: 'pub1' });
+      await promise;
+      const html = res._getData() as string;
+      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(m => m[1])
+        .find(c => c.includes('pin-dropped'));
+      expect(script).toBeTruthy();
+
+      const dom = new JSDOM(html.replace(/<script>[\s\S]*?<\/script>/g, ''), { runScripts: 'outside-only' });
+      const { window } = dom;
+      const posted: Record<string, unknown>[] = [];
+      // Top-level jsdom has parent === window, so the bridge's parent.postMessage lands here.
+      window.postMessage = ((m: Record<string, unknown>) => void posted.push(m)) as typeof window.postMessage;
+      tweak?.(window.document);
+      window.eval(script as string);
+      window.dispatchEvent(new window.MessageEvent('message', { data: { b4m: 'pinmode', on: true }, source: window }));
+      const el =
+        target === 'body'
+          ? window.document.body
+          : target === 'html'
+            ? window.document.documentElement
+            : window.document.getElementById(target)!;
+      el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+      return posted.filter(m => m.b4m === 'pin-dropped');
+    };
+
+    it('posts the target text, whitespace-collapsed and trimmed', async () => {
+      const [m] = await dropPin('h');
+      expect(m).toMatchObject({ b4m: 'pin-dropped', text: 'Hello world' });
+    });
+
+    it('caps the text at ANNOTATION_ANCHOR_TEXT_MAX', async () => {
+      const [m] = await dropPin('long', doc => {
+        doc.getElementById('long')!.textContent = 'a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX + 300);
+      });
+      expect(m.text).toBe('a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX));
+    });
+
+    it('omits text for an empty or whitespace-only target but still posts the pin', async () => {
+      const msgs = await dropPin('blank');
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]).not.toHaveProperty('text');
+      expect(msgs[0]).toMatchObject({ x: expect.any(Number), y: expect.any(Number) });
+    });
+
+    it('omits text when the click lands on body or html (empty page space)', async () => {
+      for (const t of ['body', 'html']) {
+        const msgs = await dropPin(t);
+        expect(msgs).toHaveLength(1);
+        expect(msgs[0]).not.toHaveProperty('text');
+      }
+    });
+
+    it('still posts the pin when reading the target text throws', async () => {
+      const msgs = await dropPin('p', doc => {
+        Object.defineProperty(doc.getElementById('p')!, 'textContent', {
+          get() {
+            throw new Error('author getter');
+          },
+        });
+      });
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]).toMatchObject({ b4m: 'pin-dropped' });
+      expect(msgs[0]).not.toHaveProperty('text');
+    });
+  });
+
   it('injects NO bridge or overlay when comments are disabled (default)', async () => {
     mockArtifactFindOne.mockReturnValue(bundle()); // no commentPolicy -> 'none'
     mockDownload.mockResolvedValue(Buffer.from('<html><head></head><body><h1>Hi</h1></body></html>'));
@@ -1849,10 +2179,10 @@ describe('GET /api/publish/serve - /a/<shareToken> no-sign-in links', () => {
       const { res, promise } = run(['a', 'tok123']);
       await promise;
       expect(res._getStatusCode()).toBe(200);
-      expect(mockUpdateOne).toHaveBeenCalledWith(
+      expect(mockRecordView).toHaveBeenCalledWith(
         expect.anything(),
-        expect.anything(),
-        expect.objectContaining({ arrayFilters: [{ 'entry._id': entryId }] })
+        expect.objectContaining({ arrayFilters: [{ 'entry._id': entryId }] }),
+        expect.any(Date)
       );
     });
   });
@@ -2258,7 +2588,11 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'someone-else' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1, externalViewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith(
+        { publicId: 'pub1' },
+        { inc: { viewCount: 1, externalViewCount: 1 } },
+        expect.any(Date)
+      )
     );
     expect(mockQualifies).toHaveBeenCalledWith('owner1', ['someone-else']);
   });
@@ -2269,7 +2603,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'alt' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
     );
   });
 
@@ -2323,10 +2657,11 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       const { promise } = run(['r', 'pub1'], { user: { id: VIEWER } });
       await promise;
       await vi.waitFor(() =>
-        expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+        expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
       );
       expect(mockUserFind).toHaveBeenCalledTimes(1);
-      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockRecordView).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).not.toHaveBeenCalled();
     });
   });
 
@@ -2336,7 +2671,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'someone-else' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
     );
   });
 
@@ -2344,7 +2679,17 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], { userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date));
+  });
+
+  it('still serves the page when recording the view fails', async () => {
+    mockArtifactFindOne.mockReturnValue(renderedReply());
+    mockRecordView.mockRejectedValue(new Error('write failed'));
+    const { promise, res } = run(['r', 'pub1'], { userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' });
+    await promise;
+    await vi.waitFor(() => expect(mockRecordView).toHaveBeenCalled());
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getData()).not.toBe('');
   });
 
   it('a link-preview crawler does NOT count as a view at all', async () => {
@@ -2355,6 +2700,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     });
     await promise;
     await new Promise(r => setTimeout(r, 0));
+    expect(mockRecordView).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
     expect(mockQualifies).not.toHaveBeenCalled();
   });
@@ -2364,6 +2710,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'owner1' } });
     await promise;
     await new Promise(r => setTimeout(r, 0));
+    expect(mockRecordView).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 
@@ -2411,8 +2758,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
   describe('page-reported views', () => {
     const bundleHtml = Buffer.from('<html><head></head><body><h1>Hi</h1></body></html>');
     const WIDGET_TAG = /<script src="\/api\/publish\/widget"([^>]*) defer><\/script>/;
-    const viewIncs = () =>
-      mockUpdateOne.mock.calls.filter(c => 'viewCount' in ((c[1] as { $inc?: object }).$inc ?? {}));
+    const viewIncs = () => mockRecordView.mock.calls;
     const settle = () => new Promise(r => setTimeout(r, 0));
 
     it('marks the cacheable open-public wrapper and does not count it server-side', async () => {
@@ -3550,7 +3896,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     });
   // The per-link write is the updateOne carrying arrayFilters; the artifact-level bump has none.
   const perLinkCall = () =>
-    mockUpdateOne.mock.calls.find(call => !!(call[2] as { arrayFilters?: unknown })?.arrayFilters);
+    mockRecordView.mock.calls.find(call => !!(call[1] as { arrayFilters?: unknown })?.arrayFilters);
 
   it('resolves through the shared shareTokenFilter, not a hand-rolled query', async () => {
     mockArtifactFindOne.mockReturnValue(withEntry());
@@ -3573,9 +3919,16 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
 
     const call = perLinkCall();
     expect(call).toBeDefined();
-    expect((call![1] as { $inc: Record<string, number> }).$inc['shareTokens.$[entry].viewCount']).toBe(1);
-    expect((call![1] as { $set: Record<string, Date> }).$set['shareTokens.$[entry].lastViewedAt']).toBeInstanceOf(Date);
-    expect(call![2]).toEqual({ arrayFilters: [{ 'entry._id': 'entry1' }] });
+    const bump = call![1] as {
+      inc: Record<string, number>;
+      set: Record<string, Date>;
+      arrayFilters: unknown[];
+    };
+    expect(call![0]).toEqual({ publicId: 'pub1' });
+    expect(bump.inc['shareTokens.$[entry].viewCount']).toBe(1);
+    expect(bump.inc.viewCount).toBe(1);
+    expect(bump.set['shareTokens.$[entry].lastViewedAt']).toBeInstanceOf(Date);
+    expect(bump.arrayFilters).toEqual([{ 'entry._id': 'entry1' }]);
   });
 
   it('does not count the owner or a crawler', async () => {
@@ -3585,11 +3938,13 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     const owner = run(['a', 'tok123'], { user: { id: 'owner1' } });
     await owner.promise;
     expect(perLinkCall()).toBeUndefined();
+    expect(mockRecordView).not.toHaveBeenCalled();
 
-    mockUpdateOne.mockClear();
+    mockRecordView.mockClear();
     const crawler = run(['a', 'tok123'], { userAgent: 'Slackbot-LinkExpanding 1.0' });
     await crawler.promise;
     expect(perLinkCall()).toBeUndefined();
+    expect(mockRecordView).not.toHaveBeenCalled();
   });
 
   it('still serves a pre-backfill row (scalar only) without a per-link count', async () => {
@@ -3602,7 +3957,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     expect(res._getStatusCode()).toBe(200);
     expect(perLinkCall()).toBeUndefined();
     // The artifact-level counters still bump.
-    expect(mockUpdateOne).toHaveBeenCalled();
+    expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date));
   });
 
   it('does not count a /p/* view', async () => {
@@ -3640,7 +3995,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     await page.promise;
     expect(perLinkCall()).toBeDefined(); // the page itself counts, exactly once
 
-    mockUpdateOne.mockClear();
+    mockRecordView.mockClear();
     const sub = run(['a', 'tokshare'], { a: '0' });
     await sub.promise;
     expect(sub.res._getStatusCode()).toBe(200);
@@ -4410,6 +4765,124 @@ describe('GET /api/publish/serve - owner-only thumbnails never reach a served pa
 
     expect(res._getStatusCode()).not.toBe(200);
     expect(mockDownload).not.toHaveBeenCalledWith(THUMB_KEY);
+  });
+});
+
+describe('GET /api/publish/serve - per-artifact link-card image', () => {
+  const DEFAULT_IMAGE = 'https://cdn.example.com/default-card.png';
+  const OWN_IMAGE = 'https://images.example.org/covers/my-card.png';
+  const BODY = '<html><head></head><body><p>Body</p></body></html>';
+  const headOf = (res: ReturnType<typeof run>['res']) => String(res._getData()).split('</head>')[0];
+  const reply = (over: Record<string, unknown> = {}) => ({
+    publicId: 'r1',
+    title: 'A reply',
+    visibility: 'public',
+    ownerId: 'owner1',
+    source: { kind: 'reply' },
+    renderedBody: 'Reply body.',
+    storageKeyPrefix: '',
+    manifest: [],
+    tier: 'user',
+    scopeId: 's',
+    slug: 'x',
+    ...over,
+  });
+  const expectOwnImage = (head: string, alt: string) => {
+    expect(head).toContain(`<meta property="og:image" content="${OWN_IMAGE}">`);
+    expect(head).toContain(`<meta property="og:image:alt" content="${alt}">`);
+    expect(head).toContain(`<meta name="twitter:image" content="${OWN_IMAGE}">`);
+    expect(head).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(head).not.toContain(DEFAULT_IMAGE);
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('PUBLISH_SHARE_IMAGE_URL', DEFAULT_IMAGE);
+    vi.stubEnv('APP_NAME', 'ExampleApp');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('prefers the artifact image over the default on an open-public bundle', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle({ shareImageUrl: OWN_IMAGE }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['u', 'scope123', 'my-slug']);
+    await promise;
+
+    expectOwnImage(headOf(res), 'My Artifact');
+  });
+
+  it('prefers the artifact image on an ungated share-token bundle link', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle({ visibility: 'private', shareImageUrl: OWN_IMAGE }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['a', 'tok123']);
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    expectOwnImage(headOf(res), 'My Artifact');
+  });
+
+  it('prefers the artifact image on an open-public reply page and its token link', async () => {
+    mockArtifactFindOne.mockReturnValue(reply({ shareImageUrl: OWN_IMAGE }));
+    const pub = run(['r', 'r1']);
+    await pub.promise;
+    expectOwnImage(headOf(pub.res), 'A reply');
+
+    mockArtifactFindOne.mockReturnValue(reply({ visibility: 'private', shareImageUrl: OWN_IMAGE }));
+    const tok = run(['a', 'tok123']);
+    await tok.promise;
+    expect(tok.res._getStatusCode()).toBe(200);
+    expectOwnImage(headOf(tok.res), 'A reply');
+  });
+
+  it('still gives a gated artifact no card, on the public path and a token link', async () => {
+    const gated = { accessGate: { kind: 'passphrase' }, shareImageUrl: OWN_IMAGE };
+    for (const path of [
+      ['u', 'scope123', 'my-slug'],
+      ['a', 'tok123'],
+    ]) {
+      mockArtifactFindOne.mockReturnValue(bundle(gated));
+      mockDownload.mockResolvedValue(Buffer.from(BODY));
+      const { res, promise } = run(path);
+      await promise;
+      expect(String(res._getData())).not.toMatch(/og:image|twitter:image|my-card\.png/);
+    }
+  });
+
+  it.each([
+    ['an artifact thumbnail', `https://cdn.example.com/publish-thumbnails/pub1/${'d'.repeat(64)}.webp`],
+    ['a presigned link', 'https://bucket.example.com/card.png?X-Amz-Signature=abc'],
+    ['a non-https URL', 'http://images.example.org/card.png'],
+  ])('drops a stored %s and falls back to the default image', async (_label, stored) => {
+    mockArtifactFindOne.mockReturnValue(bundle({ shareImageUrl: stored }));
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['u', 'scope123', 'my-slug']);
+    await promise;
+
+    const page = String(res._getData());
+    expect(headOf(res)).toContain(`<meta property="og:image" content="${DEFAULT_IMAGE}">`);
+    expect(page).not.toContain(stored);
+    expect(page).not.toContain('publish-thumbnails');
+  });
+
+  it('never turns the artifact thumbnail into the card, even with an image set', async () => {
+    const thumbKey = `publish-thumbnails/pub1/${'e'.repeat(64)}.webp`;
+    mockArtifactFindOne.mockReturnValue(
+      bundle({
+        shareImageUrl: OWN_IMAGE,
+        thumbnail: { key: thumbKey, versionId: 'e'.repeat(64), renderedAt: new Date() },
+      })
+    );
+    mockDownload.mockResolvedValue(Buffer.from(BODY));
+
+    const { res, promise } = run(['u', 'scope123', 'my-slug']);
+    await promise;
+
+    expectOwnImage(headOf(res), 'My Artifact');
+    expect(String(res._getData())).not.toContain('publish-thumbnails');
   });
 });
 

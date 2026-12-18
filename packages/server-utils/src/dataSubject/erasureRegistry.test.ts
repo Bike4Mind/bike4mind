@@ -5,10 +5,23 @@ const h = vi.hoisted(() => ({
   run: vi.fn(async () => []),
   collections: vi.fn(async () => []),
   executor: vi.fn(),
+  purgeAdmissions: vi.fn(async () => undefined),
+  purgeSummaries: vi.fn(async () => undefined),
+}));
+
+vi.mock('@bike4mind/database', async original => ({
+  ...(await original<typeof import('@bike4mind/database')>()),
+  purgeOrgFeedbackSummaryAttempts: h.purgeSummaries,
 }));
 
 vi.mock('../services/publish/purgeUserPublishedArtifacts', () => ({
   purgeUserPublishedArtifacts: vi.fn(async () => undefined),
+}));
+vi.mock('../services/activityInsightsReportAdmission', () => ({
+  purgeActivityReportAdmissions: h.purgeAdmissions,
+}));
+vi.mock('../installedApps/installedAppAdapters', () => ({
+  purgeUserInstalledAppFiles: vi.fn(async () => undefined),
 }));
 vi.mock('../auth/signupNetworkLimits', () => ({
   retainDeletedSignupTraces: vi.fn(async () => undefined),
@@ -73,6 +86,16 @@ describe('erasureRegistry with a model the registry does not classify', () => {
     return vi.spyOn(mongoose, 'modelNames').mockReturnValue([...modelNames, 'SyntheticNonCoreModel']);
   };
 
+  it('drains admitted activity placeholders before the ordinary registry scan and stops on cleanup failure', async () => {
+    h.purgeAdmissions.mockRejectedValueOnce(new Error('admission cleanup failed'));
+    await expect(erasureRegistry.erase(subject, assertLease, 'beforeDelete')).rejects.toThrow(
+      'admission cleanup failed'
+    );
+    expect(h.run).not.toHaveBeenCalled();
+    await erasureRegistry.erase(subject, assertLease, 'beforeDelete');
+    expect(h.purgeAdmissions.mock.invocationCallOrder.at(-1)).toBeLessThan(h.run.mock.invocationCallOrder.at(-1)!);
+  });
+
   it('erases the classified holders instead of refusing', async () => {
     withExtraModel();
     await expect(erasureRegistry.erase(subject, assertLease)).resolves.toBeUndefined();
@@ -102,4 +125,15 @@ it('keeps an alias shadowed after deleting the subject even if its canonical hol
   expect(staged).toHaveProperty('StageFallback.references', [
     { path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', afterSubjectDeleted: true },
   ]);
+});
+
+it('fences org-feedback recovery before the registry erases identities and refuses partial cleanup', async () => {
+  h.purgeSummaries.mockRejectedValueOnce(new Error('summary recovery fence unavailable'));
+  await expect(erasureRegistry.erase(subject, assertLease, 'beforeDelete')).rejects.toThrow(
+    'summary recovery fence unavailable'
+  );
+  expect(h.run).not.toHaveBeenCalled();
+  await erasureRegistry.erase(subject, assertLease, 'beforeDelete');
+  expect(h.purgeSummaries).toHaveBeenCalledWith(subject.userId);
+  expect(h.purgeSummaries.mock.invocationCallOrder.at(-1)).toBeLessThan(h.run.mock.invocationCallOrder.at(-1)!);
 });

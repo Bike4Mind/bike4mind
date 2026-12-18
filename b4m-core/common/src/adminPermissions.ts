@@ -15,6 +15,7 @@ export const ADMIN_PERMISSIONS = [
   'analytics:read',
   'status:manage',
   'orgs:manage',
+  'identity:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;

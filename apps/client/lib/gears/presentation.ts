@@ -8,8 +8,14 @@ import type { GearKey } from './keys';
  *   navigate:<path>     - SPA navigation (path may include a query string)
  *   external:<url>      - window.open in a new tab
  *   files               - open the file-browser drawer
+ *   open:<feature>      - land on /new with a chat control already open: datalakes | research | models
+ *   latestnotebook      - open the user's most recently updated notebook; with none, land on /new with a hint
  * Client-claimable stamp gears append `#stamp:<key>` handled by the page.
  */
+
+export type GearOpenFeature = 'datalakes' | 'research' | 'models';
+
+const open = (feature: GearOpenFeature) => `open:${feature}`;
 export interface GearPresentation {
   title: string;
   tagline: string;
@@ -42,7 +48,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Ground the AI in your own material. Upload documents once; every answer can retrieve and cite your sources first.',
     cta: 'Create a data lake',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('datalakes'),
   },
   files: {
     title: 'Files',
@@ -57,7 +63,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Turn any artifact into a shareable web page - public, passphrase-protected, or restricted to email domains you choose.',
     cta: 'See how publishing works',
-    ctaAction: 'navigate:/profile?tab=published',
+    ctaAction: 'navigate:/artifacts?status=live',
   },
   hearth: {
     title: 'Hearth',
@@ -81,7 +87,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Switch the AI model mid-conversation - trade speed for depth, or compare answers across providers. Unlocks after chatting on two different models.',
     cta: 'Try another model',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('models'),
   },
   react: {
     title: 'React Artifacts',
@@ -131,14 +137,14 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Fork any conversation from any message - explore a what-if without losing the original thread. Find it in the message ... menu.',
     cta: 'Open a notebook to fork',
-    ctaAction: 'navigate:/new',
+    ctaAction: 'latestnotebook',
   },
   downloadnotebook: {
     title: 'Download a Notebook',
     tagline: 'Take it with you',
     intro: 'Export a curated notebook as a file - share it, archive it, or read it offline.',
     cta: 'Download a notebook',
-    ctaAction: 'navigate:/new',
+    ctaAction: 'navigate:/profile?tab=settings',
   },
   questmaster: {
     title: 'Quest Master',
@@ -180,7 +186,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     tagline: 'Deep dives, cited',
     intro: 'Multi-source research runs that gather, read, and cite the web for you.',
     cta: 'Run a research task',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('research'),
   },
   rapidreply: {
     title: 'Rapid Reply',

@@ -141,8 +141,35 @@ jobs:
           RELATED_SAFE: ${{ needs.changes.outputs.related-safe }}
         run: node scripts/ci-affected-tests.mjs plan
 
+      # Turbo's cache of the core package builds: a package whose build hash (its turbo.json
+      # inputs, including catalog/model-hub, which the content hash above does not cover)
+      # matches a cached build restores dist/ instead of rebuilding. Same trust model as the
+      # turbo test cache: pull_request runs restore, only push-to-main runs save.
+      - name: Restore turbo core-build cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .turbo/core-cache
+          key: turbo-core-build-v1-${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            turbo-core-build-v1-${{ runner.os }}-
+
       - name: Build bike4mind core packages
-        run: pnpm core:build
+        run: pnpm turbo:core:build --cache-dir=.turbo/core-cache --env-mode=loose --summarize --ui=stream --output-logs=new-only
+
+      # Pruned to the entries this build used, so the saved cache is the current core state
+      # rather than growing with every save. The save runs on success only, and only when a
+      # package was rebuilt: a run that restored everything has nothing new to store.
+      - name: Prune turbo core-build cache
+        id: prune-core-cache
+        if: ${{ github.event_name == 'push' && hashFiles('.turbo/runs/*.json') != '' }}
+        run: node scripts/turbo-test-cache.mjs prune .turbo/runs .turbo/core-cache
+
+      - name: Save turbo core-build cache
+        if: ${{ steps.prune-core-cache.outcome == 'success' && steps.prune-core-cache.outputs.missed != '0' }}
+        uses: actions/cache/save@v5
+        with:
+          path: .turbo/core-cache
+          key: turbo-core-build-v1-${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}
 
       - name: Upload core build artifacts
         uses: actions/upload-artifact@v6

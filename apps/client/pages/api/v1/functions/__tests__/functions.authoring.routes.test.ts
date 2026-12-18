@@ -65,6 +65,9 @@ vi.mock('@bike4mind/server-utils/callableFunctions/access', async () => {
     },
   };
 });
+vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
+  revokeAppAdapters: () => ({ kind: 'revoke' }),
+}));
 vi.mock('@bike4mind/services', () => ({
   artifactService: { create: h.artifactCreate, update: h.artifactUpdate, delete: h.artifactDelete },
 }));

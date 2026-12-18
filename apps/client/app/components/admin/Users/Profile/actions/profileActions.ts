@@ -20,6 +20,7 @@ export type ProfileAction =
   | 'internalAccount'
   | 'partnerAccount'
   | 'subscription'
+  | 'applyPackage'
   | 'loginAs'
   | 'message'
   | 'scheduleDeletion'

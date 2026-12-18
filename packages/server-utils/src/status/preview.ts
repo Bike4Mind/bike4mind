@@ -1,5 +1,5 @@
 import { StatusRunState, StatusSnapshot, STATUS_RUN_STATE_ID } from '@bike4mind/database';
-import { isFeedKind, type PublicFile } from './publish/types';
+import { isS3OnlyKind, type PublicFile } from './publish/types';
 import { buildSnapshot, loadSnapshotInputs, projectionInputFor, type PublishRuntime } from './snapshot';
 
 export type PreviewChange = 'new' | 'changed' | 'unchanged';
@@ -48,7 +48,7 @@ export async function previewPublicSnapshot(runtime: PublishRuntime): Promise<St
     inputs.retractedIds,
     runtime.page
   );
-  const shown = built.batch.files.filter(file => !isFeedKind(file.kind));
+  const shown = built.batch.files.filter(file => !isS3OnlyKind(file.kind));
   const stored = await StatusSnapshot.find({ key: { $in: shown.map(file => file.key) } })
     .select('key body')
     .lean<{ key: string; body: string }[]>();

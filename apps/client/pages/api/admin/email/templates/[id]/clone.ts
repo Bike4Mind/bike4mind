@@ -37,6 +37,9 @@ const handler = adminApi({
     subject: existing.subject,
     htmlContent: existing.htmlContent,
     textContent: existing.textContent,
+    fromName: existing.fromName,
+    fromAddress: existing.fromAddress,
+    replyTo: existing.replyTo,
     category: existing.category,
     variables: existing.variables,
     isActive: false, // Start as inactive so admin can review before activating

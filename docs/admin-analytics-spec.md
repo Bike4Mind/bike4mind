@@ -58,7 +58,7 @@ Method: the page was run in a real browser against a private copy of the local d
 | B9 | **Dashboard and Analytics count different events.** | Dashboard drops API-key-used rows and non-string counter names (`server/admin/getActivitySummary.ts:20-23`); Analytics does not. | Same metric, two totals. |
 | B10 | **Staff and test accounts are counted as users.** | DAU excludes staff only by the `NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS` email regex; no `isAdmin`, `isSystem`, `isSynthetic` or suspended filter anywhere on the page. Runtime: "Internal Team: 0 users" while all three active users were admins or e2e fixtures. | DAU and "most active users" are inflated by staff, test and bot accounts. |
 | B11 | **"Most active users" ranks by credits, not activity.** | Runtime: the top entry had 576 credits and **0 events**, while "Total Active Users" counted 2. | A user can be "most active" without being active. |
-| B12 | **CSV export is malformed for some rows.** | `app/hooks/useExportToCSV.ts:34` quotes a value only when it contains a comma, so metadata JSON with quotes breaks the row; no formula-injection guard. | Broken rows in a spreadsheet; a cell starting with `=` executes. |
+| B12 | **CSV export is malformed for some rows.** | `app/hooks/useExportToCSV.ts:34` quotes a value only when it contains a comma, so metadata JSON with quotes breaks the row. | Broken rows in a spreadsheet. |
 | B13 | **Slow on tiny data.** | Runtime: 7 days of daily reports took 9.5 s, 30 days took 23.5 s on about 120 events (one aggregation plus one LLM call per uncached day, run one after another; `counterLogs.ts:579-662`). | See S1 for production. |
 
 ### 2.2 Suspected (needs a production check)
@@ -114,7 +114,7 @@ Money
 ### 3.3 Definitions every section shares
 
 - **Counted user**: any user that is not `isSystem`, `isSynthetic` or `isAdmin` and not on the staff email domains. A `userId` with no `users` row (deleted, or not an ObjectId) still counts, so DAU equals a direct distinct count over `usageevents`. Suspended users are counted in history (they were active then) but excluded from "Top users". A footer note on the page says this once.
-- **Active user (day D)**: a counted user with at least one `usageevents` row (any feature, `status: 'ok'`) on UTC day D. Why `UsageEvent`: it is written for every billable AI call on every surface (web, CLI, desktop, API, agent), it is indexed on `createdAt`, and it has no TTL. CounterLog is a product-event stream with free-form `userId` and is used only for feature adoption. `lastActiveAt` is socket-driven and misses API users, so it is not used.
+- **Active user (day D)**: a counted user with at least one `usageevents` row (any feature, `status: 'ok'`) on UTC day D. Why `UsageEvent`: it is written for every billable AI call on every surface (web, CLI, desktop, MCP host, API, agent), it is indexed on `createdAt`, and it has no TTL. CounterLog is a product-event stream with free-form `userId` and is used only for feature adoption. `lastActiveAt` is socket-driven and misses API users, so it is not used.
 - **DAU / WAU / MAU (day D)**: distinct active users on D / in the 7 UTC days ending D / in the 28 UTC days ending D. 28 rather than 30 so MAU windows hold the same weekdays.
 - **Stickiness**: average DAU over the range / MAU at the range end, as a percent.
 - **Legit signup / suspected signup**: `isSuspectedSignup(classifySignups(...))` from `packages/server-utils/src/users/signupClassifier.ts` and `packages/server-utils/src/app/utils/signupSignals.ts`, including the Gmail-aware signals from #6037. Users not yet classified are "unclassified", never folded into legit.
@@ -164,7 +164,7 @@ Each tile: label, value, comparison line ("+12% vs prev 28d", signed, tabular), 
 ### 4.3 Active users (J1, J2)
 
 - Chart: line, DAU / WAU / MAU over the range. Primary series `accent` (MAU), WAU and DAU in the guide's comparison style (`inkMuted`, dashed for the previous period when compare is on). Takeaway caption under the title, e.g. "MAU up 12% vs previous 28 days".
-- Secondary toggle in the card action: "By surface" stacks DAU by `UsageEvent.source` (web, cli, desktop, api, agent, plus "unclassified" for older rows with no `source`; `system` excluded).
+- Secondary toggle in the card action: "By surface" stacks DAU by `UsageEvent.source` (web, cli, desktop, mcp, api, agent, plus "unclassified" for older rows with no `source`; `system` excluded).
 - Drill-down: clicking a day opens the users list for users active that day (needs the new `activeOn` filter, issue 7).
 
 ### 4.4 Signups: real vs suspected (J3)

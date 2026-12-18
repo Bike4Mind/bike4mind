@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { IPartnerSignupRuleDocument } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const api = vi.hoisted(() => ({
   createPartnerSignupRule: vi.fn(),
@@ -51,6 +52,7 @@ const inputOf = (testId: string) =>
 describe('PartnerSignupRuleFormDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useUser.setState({ currentUser: { isAdmin: true } as ReturnType<typeof useUser.getState>['currentUser'] });
     api.searchOrganizations.mockResolvedValue([{ id: 'org1', name: 'Acme' }]);
     api.updatePartnerSignupRule.mockResolvedValue({ ...bareRule });
   });

@@ -2,8 +2,12 @@ export * from './types';
 export * from './defineEndpoint';
 export * from './deprecation';
 export * from './clientVersion';
-export { chatContract } from './contracts/chat.contract';
-export { startAgentExecutionContract, getAgentExecutionContract } from './contracts/agentExecutions.contract';
+export { chatContract, CHAT_ROUTE_DEPRECATION } from './contracts/chat.contract';
+export {
+  startAgentExecutionContract,
+  getAgentExecutionContract,
+  cancelAgentExecutionContract,
+} from './contracts/agentExecutions.contract';
 export { sessionUpdateContract } from './contracts/sessionUpdate.contract';
 export { sessionGetContract } from './contracts/sessionGet.contract';
 export { sessionDeleteContract } from './contracts/sessionDelete.contract';
@@ -24,6 +28,16 @@ export { generateSoundEffectContract } from './contracts/soundEffects.contract';
 export { getMeContract } from './contracts/me.contract';
 export { getClientConfigContract, getPublicClientConfigContract } from './contracts/clientConfig.contract';
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
+export {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './contracts/publishedPageAgentPermission.contract';
+export {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './contracts/mcpConfirmations.contract';
 export {
   composeBriefContract,
   composeFollowUpBriefContract,
@@ -90,8 +104,9 @@ export {
 export { createEmbeddingsContract, listEmbeddingModelsContract } from './contracts/embeddings.contract';
 export { postSlackMessageContract } from './contracts/slackMessages.contract';
 export { createTextRefinementContract } from './contracts/textRefinement.contract';
+export { createMediumDescriptionContract } from './contracts/mediumDescription.contract';
 export { createDecisionContract, listDecisionModelsContract } from './contracts/decisions.contract';
-export { getQuestContract, listQuestFilesContract } from './contracts/quest.contract';
+export { getQuestContract, listQuestFilesContract, stopQuestContract } from './contracts/quest.contract';
 export {
   listArtifactsContract,
   createArtifactContract,
@@ -107,6 +122,24 @@ export {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './contracts/artifacts.contract';
+export {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './contracts/publishedPages.contract';
 export { createTranscriptionUploadContract, createTranscriptionContract } from './contracts/transcription.contract';
 export { createSessionContract } from './contracts/sessionCreate.contract';
 export { listSessionsContract } from './contracts/sessionList.contract';
@@ -124,6 +157,9 @@ export { getWhatsNewMediaContract, listWhatsNewContract } from './contracts/what
 export {
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  listDataLakeFeedContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,
@@ -192,6 +228,11 @@ export {
   updateProjectSystemPromptContract,
   removeProjectSystemPromptContract,
 } from './contracts/projectSharing.contract';
+export {
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
+} from './contracts/sessionSharing.contract';
 export {
   listAgentsContract,
   getAgentContract,

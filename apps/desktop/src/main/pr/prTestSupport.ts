@@ -8,6 +8,7 @@ import type {
   PrCheck,
   PrMergeMethod,
   PrRef,
+  PrRole,
   PrSnapshot,
 } from '@shared/pullRequest';
 import type { ReviewCommand } from '@shared/reviewStatus';
@@ -137,8 +138,8 @@ export class TrackedMonitor extends PrMonitor {
     return this.track(super.read(sessionId));
   }
 
-  protected override bind(sessionId: string, ref: PrRef, source: PrBindingSource): Promise<void> {
-    return this.track(super.bind(sessionId, ref, source));
+  protected override bind(sessionId: string, ref: PrRef, source: PrBindingSource, role?: PrRole): Promise<void> {
+    return this.track(super.bind(sessionId, ref, source, role));
   }
 
   protected override schedule(sessionId: string): Promise<void> {

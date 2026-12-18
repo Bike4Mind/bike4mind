@@ -10,7 +10,7 @@ it('executes the deployed CDN gate before routing and cache lookup', () => {
   const template = router.match(/const usercontentGateInjection = `([\s\S]*?)`;/)?.[1];
   expect(template).toBeTruthy();
   expect(router).toContain(
-    'injection: $interpolate`${usercontentGateInjection}${originVerifyInjection}${userFileMarkerInjection}`'
+    'injection: $interpolate`${usercontentGateInjection}${statusRedirectEdgeInjection}${originVerifyInjection}${userFileMarkerInjection}`'
   );
   const injection = template!
     .replace('${allowsUsercontentRequest.toString()}', allowsUsercontentRequest.toString())
@@ -33,9 +33,9 @@ it('minifies the routing code while preserving the CloudFront entry point and mo
     }`;
   expect(Buffer.byteLength(code)).toBeGreaterThan(10_240);
   const minified = minifyRouterFunction(code);
-  expect(minified).toContain('async function handler(event)');
-  expect(minified).toContain('from"cloudfront"');
-  expect(minified).toContain('cf.kvs().get(event.request.uri)');
+  expect(minified).toMatch(
+    /^import cf from"cloudfront";async function handler\((\w+)\)\{return cf\.kvs\(\)\.get\(\1\.request\.uri\)\}/
+  );
   expect(Buffer.byteLength(minified)).toBeLessThan(10_240);
   const router = readFileSync(new URL('../../../infra/router.ts', import.meta.url), 'utf8');
   expect(router).toContain("if (name !== 'RouterCloudfrontFunctionRequest') return;");

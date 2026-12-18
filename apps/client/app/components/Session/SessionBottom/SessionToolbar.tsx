@@ -11,9 +11,9 @@ import { useTranslation } from 'react-i18next';
 
 import { IFabFileDocument, ISessionDocument } from '@bike4mind/common';
 import { fixedIconSize } from './sessionBottomConstants';
-import { composerActionDarkFill } from './composerActionSx';
 import { getSendBlockedLabel, type SendBlockedReason } from './sendBlockedReason';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 import AttachFileButton from '@client/app/components/Session/AttachFileButton';
 import AdvancedAISettings from '@client/app/components/Session/AdvancedAISettings';
@@ -24,6 +24,13 @@ import VoiceInlineButton, {
   VOICE_DEBUG_STATE,
 } from '@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator';
 import ConversationalVoiceButton from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton';
+import RealtimeVoiceButton from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton';
+import { RealtimeVoiceCallBar } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
+import { useRealtimeCallErrorToast } from '@client/app/components/Session/RealtimeVoice/composerCall';
+import { getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
+import { useRealtimeTurnsInChat } from '@client/app/components/Session/RealtimeVoice/useRealtimeTurnsInChat';
+import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import {
   isCallActivePhase,
   useConversationalVoiceStore,
@@ -131,7 +138,20 @@ export function SessionToolbar(props: SessionToolbarProps) {
   // Toolbar-local state
   const voiceRecordRef = useRef<VoiceRecordButtonRef>(null);
   const [recording, setRecording] = useState(false);
+  // Only ever on at /new: the store resets once a session exists. Both voice session buttons hide while
+  // it is on, since their session create cannot carry retentionMode.
+  const temporaryChatOn = useTemporaryChat(s => s.enabled);
   const voiceCallActive = useConversationalVoiceStore(s => isCallActivePhase(s.phase));
+  const realtimeVoiceEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
+  const callBarKind = useRealtimeVoiceStore(s => (realtimeVoiceEnabled ? getComposerCallKind(s, isMobile) : null));
+  const callOwnsRow = callBarKind !== null && callBarKind !== 'dropped';
+  useRealtimeCallErrorToast(realtimeVoiceEnabled);
+  useRealtimeTurnsInChat();
+  // The drop belongs to its notebook; mount-time too, since a route change can remount the toolbar.
+  useEffect(() => {
+    const voice = useRealtimeVoiceStore.getState();
+    if (voice.dropped && voice.droppedSessionId !== currentSessionId) voice.dismissDropped();
+  }, [currentSessionId]);
   // On phones and when the row is collapsed (a split view, a narrow window) the voice pill takes over
   // the model, Tools and Agents' space, reaching to the plus button; at full desktop width they keep
   // their place beside it.
@@ -161,7 +181,24 @@ export function SessionToolbar(props: SessionToolbarProps) {
           // above comes from the editor's own bottom padding.
         }}
       >
-        <Box className="session-bottom-actions-row" sx={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+        {/* One position for both kinds, so live -> dropped keeps the bar (and its frozen time) mounted.
+            A drop sits above the actions; a call in progress hides them instead, without unmounting. */}
+        {callBarKind && (
+          <Box
+            data-testid={callBarKind === 'dropped' ? 'realtime-voice-dropped-row' : undefined}
+            sx={{ width: '100%', mb: callOwnsRow ? 0 : 1 }}
+          >
+            <RealtimeVoiceCallBar
+              currentSessionId={currentSessionId}
+              text={chatInputValue}
+              onTextSent={() => setChatInputValue('')}
+            />
+          </Box>
+        )}
+        <Box
+          className="session-bottom-actions-row"
+          sx={{ display: callOwnsRow ? 'none' : 'flex', alignItems: 'center', width: '100%' }}
+        >
           <Box
             className="session-bottom-actions-inner"
             sx={{
@@ -266,14 +303,23 @@ export function SessionToolbar(props: SessionToolbarProps) {
               {/* Voice v2 - model-agnostic conversational voice (ElevenLabs CAI).
                   Gated by voiceV2Enabled admin setting; renders nothing otherwise.
                   Hidden once the composer has text so only the send button shows, and while a
-                  prompt is being dictated so only the recording and its confirm button show. */}
-              {!recording && (!chatInputValue || chatInputValue.trim() === '') && (
-                <ConversationalVoiceButton
-                  currentSessionId={currentSessionId}
-                  reasoningModelId={model}
-                  stretch={stretchVoice}
-                />
-              )}
+                  prompt is being dictated so only the recording and its confirm button show, and while
+                  the Temporary chat button is on and no call is live. */}
+              {!recording &&
+                (!temporaryChatOn || voiceCallActive) &&
+                (!chatInputValue || chatInputValue.trim() === '') && (
+                  <>
+                    {realtimeVoiceEnabled ? (
+                      <RealtimeVoiceButton currentSessionId={currentSessionId} />
+                    ) : (
+                      <ConversationalVoiceButton
+                        currentSessionId={currentSessionId}
+                        reasoningModelId={model}
+                        stretch={stretchVoice}
+                      />
+                    )}
+                  </>
+                )}
               {shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">
                   <Button
@@ -310,12 +356,11 @@ export function SessionToolbar(props: SessionToolbarProps) {
                     /* Recording active: confirm button to stop & submit transcription */
                     <Tooltip title="Confirm recording" placement="top">
                       <Button
-                        sx={theme => ({
+                        sx={{
                           borderRadius: '6px',
                           paddingBlock: '0px',
                           ...fixedIconSize,
-                          ...composerActionDarkFill(theme),
-                        })}
+                        }}
                         variant="solid"
                         color="primary"
                         size="md"
@@ -325,7 +370,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
                         <Check sx={{ width: '18px', height: '18px' }} />
                       </Button>
                     </Tooltip>
-                  ) : isVoiceSessionEnabled && (!chatInputValue || chatInputValue.trim() === '') ? (
+                  ) : isVoiceSessionEnabled && !temporaryChatOn && (!chatInputValue || chatInputValue.trim() === '') ? (
                     <VoiceInlineButton
                       engine={voiceEngine}
                       onOpenDebugPanel={() => setDebugDrawerOpen(true)}
@@ -349,12 +394,11 @@ export function SessionToolbar(props: SessionToolbarProps) {
                         style={{ display: 'inline-flex' }}
                       >
                         <Button
-                          sx={theme => ({
+                          sx={{
                             borderRadius: '6px',
                             paddingBlock: '0px',
                             ...fixedIconSize,
-                            ...composerActionDarkFill(theme),
-                          })}
+                          }}
                           variant="solid"
                           color="primary"
                           disabled={!!sendBlockedReason || !chatInputValue || chatInputValue.trim() === ''}

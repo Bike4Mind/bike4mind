@@ -99,6 +99,27 @@ describe('POST /api/v1/sessions - ai:generate-only key', () => {
     expect(h.createSession).toHaveBeenCalledTimes(1);
   });
 
+  it('lets the key ask for a temporary chat, forwards it, and returns the mode', async () => {
+    h.createSession.mockResolvedValue({
+      id: 's1',
+      name: 'N',
+      userId: 'u1',
+      knowledgeIds: [],
+      agentIds: [],
+      retentionMode: 'temporary',
+      firstCreated: new Date(),
+      lastUpdated: new Date(),
+    });
+    const json = vi.fn();
+    const res = { json, status: vi.fn(() => ({ json })) };
+    await (handler as (req: unknown, res: unknown) => Promise<void>)(
+      post({ name: 'N', retentionMode: 'temporary' }, generateOnly),
+      res
+    );
+    expect(h.createSession.mock.calls[0][1]).toMatchObject({ retentionMode: 'temporary' });
+    expect(json.mock.calls.at(-1)?.[0]).toMatchObject({ id: 's1', retentionMode: 'temporary' });
+  });
+
   it.each([
     ['projectId', { projectId: 'p1' }],
     ['dataLakeId', { dataLakeId: 'l1' }],

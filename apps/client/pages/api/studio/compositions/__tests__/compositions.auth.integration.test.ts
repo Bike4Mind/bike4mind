@@ -145,6 +145,7 @@ vi.mock('@server/studio/studioCompositionAdapters', () => {
             return next;
           },
           deleteOwned: async (id: string, userId: string) => (owned(id, userId) ? mocks.store.delete(id) : false),
+          setDirectSession: async () => undefined,
         },
         fabFiles: { findAccessibleInIds: async () => [] },
         projects: { findByIdAndUserId: async () => null },

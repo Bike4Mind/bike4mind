@@ -10,6 +10,7 @@ const WORKTREE = '/work/repo/.b4m/worktrees/feature';
 /** A chat in a git worktree that borrows the main checkout's gitignored local file. */
 const worktreeState: PermissionsState = {
   shareClaudeCode: true,
+  launches: [],
   user: [],
   projects: [],
   claudeCode: [

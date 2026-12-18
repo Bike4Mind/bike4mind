@@ -91,6 +91,11 @@ export interface AlarmProbeTarget {
   states: (signal?: AbortSignal) => Promise<AlarmStateRow[]>;
 }
 
+/** Runs one backend's key check with the key held in this closure; null when no key is configured. */
+export interface ProviderKeyProbeTarget {
+  check: (backend: string, signal?: AbortSignal) => Promise<{ status: number } | null>;
+}
+
 export const SITE_KEYS = ['website', 'docs'] as const;
 export type SiteKey = (typeof SITE_KEYS)[number];
 
@@ -127,6 +132,7 @@ export interface ProbeContext {
   sites: Readonly<Record<SiteKey, SiteProbeTarget | null>>;
   /** The app's own /.well-known/openid-configuration; null where the app does not act as a sign-in provider. */
   oidcDiscoveryUrl: string | null;
+  providerKeys: ProviderKeyProbeTarget | null;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -136,6 +142,8 @@ export interface StatusProbe<R extends ProbeResult = ProbeResult> {
   intervalSec: number;
   hysteresis: ProbeHysteresis;
   failImpact: ProbeFailImpact;
+  /** A skip means the target is not set up, so the stored state resets to unknown instead of holding. */
+  skipMeansUnconfigured?: boolean;
   run: (ctx: ProbeContext) => Promise<R>;
 }
 

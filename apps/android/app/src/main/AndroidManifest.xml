@@ -19,6 +19,13 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- The voice conversation uses the device's speech recognizer and text-to-speech engine. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <!-- allowBackup is off: the encrypted tokens are useless without their Keystore key, which never leaves the device. -->
@@ -48,6 +55,54 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".widgets.LatestGenerationWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_latest_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_latest" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.CreditsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_credits_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_credits" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.RunningAgentsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_agents_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_agents" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.PendingDecisionsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_decisions_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_decisions" />
+        </receiver>
 
         <receiver
             android:name=".push.NotificationActionReceiver"
@@ -93,6 +148,7 @@
                 <data android:pathPrefix="/sessions" />
                 <data android:pathPrefix="/notebooks" />
                 <data android:pathPrefix="/briefs" />
+                <data android:pathPrefix="/lakes" />
             </intent-filter>
         </activity>
 

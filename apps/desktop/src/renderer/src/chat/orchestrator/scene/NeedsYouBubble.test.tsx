@@ -20,7 +20,7 @@ const onSelect = vi.fn();
 
 const parkedCall = (approvalId: string, extra: Record<string, unknown> = {}) => ({
   id: `call-${approvalId}`,
-  name: 'bash',
+  name: 'bash_execute',
   input: { command: 'pnpm test' },
   status: 'awaiting-approval',
   approvalId,
@@ -85,13 +85,13 @@ describe('NeedsYouBubble', () => {
       chat.getSession.mockImplementation(async (id: string) => sessionWith(id, [parkedCall(`ap-${id}`)]));
     });
 
-    it('approves once from the bubble, then the bubble clears with the wait', async () => {
+    it('allows in this chat from the bubble, then the bubble clears with the wait', async () => {
       await renderTavern([agentFixture('a', 'needs-you')]);
       expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-plan')).toBe('approve');
-      expect(el('orchestrator-tavern-bubble-a-prompt').textContent).toBe('bash pnpm test');
+      expect(el('orchestrator-tavern-bubble-a-prompt').textContent).toBe('Run pnpm test');
 
       await click('orchestrator-tavern-bubble-a-approve');
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-a', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-a', { decision: 'always' });
       expect(el('orchestrator-tavern-bubble-a-approve').hasAttribute('disabled')).toBe(true);
 
       // Main settles the wait and pushes the new status; the same push clears the card and the badge.
@@ -99,11 +99,15 @@ describe('NeedsYouBubble', () => {
       expect(query('orchestrator-tavern-bubble-a-actions')).toBeNull();
     });
 
+    it('offers a separate one-time answer', async () => {
+      await renderTavern([agentFixture('a', 'needs-you')]);
+      await click('orchestrator-tavern-bubble-a-approve-once');
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-a', { decision: 'once' });
+    });
+
     it('marks the answers as an approval, so an agent driving this app asks before using them', async () => {
       await renderTavern([agentFixture('a', 'needs-you')]);
-      expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-agent-approval')).toContain(
-        'bash pnpm test'
-      );
+      expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-agent-approval')).toContain('Run pnpm test');
     });
 
     it('denies from the bubble and never offers "always allow"', async () => {
@@ -125,14 +129,14 @@ describe('NeedsYouBubble', () => {
       chat.getSession.mockResolvedValue(sessionWith('a', [parkedCall('ap-1'), parkedCall('ap-2')]));
       await renderTavern([agentFixture('a', 'needs-you')]);
       await click('orchestrator-tavern-bubble-a-approve');
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
 
       // The agent is still waiting on the second call; the next push refreshes the snapshot.
       chat.getSession.mockResolvedValue(sessionWith('a', [parkedCall('ap-2')]));
       await renderTavern([agentFixture('a', 'needs-you', { updatedAt: '2026-10-01T00:00:01.000Z' })]);
       expect(el('orchestrator-tavern-bubble-a-approve').hasAttribute('disabled')).toBe(false);
       await click('orchestrator-tavern-bubble-a-approve');
-      expect(chat.respondToApproval).toHaveBeenLastCalledWith('ap-2', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenLastCalledWith('ap-2', { decision: 'always' });
     });
 
     it('shows a failed answer in the bubble and lets the user try again', async () => {
@@ -174,7 +178,7 @@ describe('NeedsYouBubble', () => {
     await renderTavern(['a', 'b', 'c'].map(id => agentFixture(id, 'needs-you')));
     const bubble = 'orchestrator-tavern-bubble-b';
     expect(el(`${bubble}-label`).textContent).toBe('Needs you! \u00d73');
-    expect(el(`${bubble}-prompt`).textContent).toMatch(/^.+: bash pnpm test$/);
+    expect(el(`${bubble}-prompt`).textContent).toMatch(/^.+: Run pnpm test$/);
 
     const names = new Set<string>();
     for (let step = 0; step < 3; step++) {
@@ -191,7 +195,7 @@ describe('NeedsYouBubble', () => {
     chat.getSession.mockResolvedValue(sessionWith('a', [parkedCall('ap-a')]));
     await renderTavern([agentFixture('a', 'needs-you')]);
     const buttons = [...el('orchestrator-tavern-bubble-a').querySelectorAll('button')];
-    expect(buttons.map(button => button.textContent)).toEqual(['Approve', 'Deny', 'Open']);
+    expect(buttons.map(button => button.textContent)).toEqual(['Allow in this chat', 'Allow once', 'Deny', 'Open']);
     expect(buttons.every(button => button.type === 'button' && button.tabIndex === 0)).toBe(true);
     // Not nested inside the sprite's own button.
     expect(el('orchestrator-tavern-agent-a').contains(buttons[0])).toBe(false);

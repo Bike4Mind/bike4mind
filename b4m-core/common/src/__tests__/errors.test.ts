@@ -1,9 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
   formatZodError,
   HttpStatus,
   HTTPError,
+  CompletionUsageRecordingError,
+  isCompletionUsageRecordingError,
   InternalServerError,
   NotFoundError,
   UnprocessableEntityError,
@@ -84,6 +86,35 @@ describe('HTTP error classes', () => {
     const err = new CorruptedFileError('file.pdf', 'application/pdf');
     expect(err.message).toContain('file.pdf');
     expect(err.message).not.toContain(':');
+  });
+});
+
+describe('HTTPError across copies of this package', () => {
+  // vi.resetModules gives a second module instance, as a process that loads both the CJS and ESM build has.
+  const loadSecondCopy = async () => {
+    vi.resetModules();
+    const other = await import('../errors');
+    expect(other.HTTPError).not.toBe(HTTPError);
+    return other;
+  };
+
+  it('matches an HTTPError subclass thrown by the other copy', async () => {
+    const other = await loadSecondCopy();
+    expect(new other.NotFoundError('Session not found')).toBeInstanceOf(HTTPError);
+    expect(new NotFoundError('Session not found')).toBeInstanceOf(other.HTTPError);
+  });
+
+  it('keeps the plain prototype test for subclasses', async () => {
+    const other = await loadSecondCopy();
+    expect(new other.NotFoundError() instanceof NotFoundError).toBe(false);
+    expect(new NotFoundError() instanceof BadRequestError).toBe(false);
+    expect(new NotFoundError()).toBeInstanceOf(NotFoundError);
+  });
+
+  it('does not match errors that are not HTTPErrors', () => {
+    expect(Object.assign(new Error('x'), { statusCode: 404 }) instanceof HTTPError).toBe(false);
+    expect((null as unknown) instanceof HTTPError).toBe(false);
+    expect(('HTTPError' as unknown) instanceof HTTPError).toBe(false);
   });
 });
 
@@ -329,5 +360,30 @@ describe('StorageLimitError', () => {
     expect(describeStorageLimitError({ ...info, errorCode: 'file_too_large', used_bytes: 0 }, formatBytes)).toBe(
       'This file (300000 B) is larger than the maximum file size of 1000000 B.'
     );
+  });
+});
+
+describe('CompletionUsageRecordingError', () => {
+  it.each([400, 503])('preserves both original identities and status%s without exposing their messages', status => {
+    const provider = Object.assign(new Error('private provider body'), { status });
+    const recording = new Error('private database detail');
+    const error = new CompletionUsageRecordingError(provider, recording);
+    expect(error).toBeInstanceOf(HTTPError);
+    expect(error.statusCode).toBe(status);
+    expect(error.providerError).toBe(provider);
+    expect(error.recordingError).toBe(recording);
+    expect((error.cause as AggregateError).errors).toEqual([provider, recording]);
+    expect(error.message).not.toContain('private');
+    expect(error.additionalInfo).toEqual({ usageRecording: 'unconfirmed', providerRetryAllowed: false });
+  });
+  it('recognizes the existing cross-module name convention and rejects unrelated errors', () => {
+    expect(isCompletionUsageRecordingError(new CompletionUsageRecordingError(new Error(), new Error()))).toBe(true);
+    expect(
+      isCompletionUsageRecordingError(
+        Object.assign(new Error('other realm'), { name: 'CompletionUsageRecordingError' })
+      )
+    ).toBe(true);
+    expect(isCompletionUsageRecordingError(new Error('CompletionUsageRecordingError'))).toBe(false);
+    expect(isCompletionUsageRecordingError({ name: 'CompletionUsageRecordingError' })).toBe(false);
   });
 });

@@ -45,12 +45,16 @@ const safe: SessionWorktreeRemoval = {
 
 async function mount(
   inspection: SessionWorktreeRemoval | null,
-  onDelete = vi.fn(async () => {}),
+  onDelete = vi.fn(),
   {
     nested = [],
     withNested = inspection,
     nestedInspections = {},
+    defaultRemoveWorktree,
+    webChat,
   }: {
+    defaultRemoveWorktree?: boolean;
+    webChat?: boolean;
     nested?: { id: string; title: string }[];
     withNested?: SessionWorktreeRemoval | null;
     nestedInspections?: Record<string, SessionWorktreeRemoval>;
@@ -69,7 +73,15 @@ async function mount(
     act(async () =>
       root?.render(
         <CssVarsProvider theme={desktopTheme}>
-          <DeleteSessionDialog sessionId="session" title="Parent" nested={list} onDelete={onDelete} onClose={onClose} />
+          <DeleteSessionDialog
+            sessionId="session"
+            title="Parent"
+            nested={list}
+            defaultRemoveWorktree={defaultRemoveWorktree}
+            webChat={webChat}
+            onDelete={onDelete}
+            onClose={onClose}
+          />
         </CssVarsProvider>
       )
     );
@@ -113,6 +125,24 @@ describe('DeleteSessionDialog', () => {
       expect(onDelete).toHaveBeenCalledWith('session', false, undefined);
     }
   );
+  it('says a web chat is only removed from this computer', async () => {
+    const { onDelete } = await mount(null, vi.fn(), { webChat: true });
+    expect(document.querySelector('[role="dialog"] h2, [data-testid="delete-session-dialog"] h2')?.textContent).toBe(
+      'Remove this chat?'
+    );
+    expect(element('delete-session-message').textContent).toBe(
+      "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
+    );
+    expect(element('delete-session-confirm-btn').textContent).toBe('Remove');
+    expect(element('delete-session-cancel-btn').textContent).toBe('Cancel');
+    await act(async () => element('delete-session-confirm-btn').click());
+    expect(onDelete).toHaveBeenCalledWith('session', false, undefined);
+  });
+  it('keeps the delete wording for a chat on this computer', async () => {
+    await mount(null);
+    expect(element('delete-session-dialog').textContent).toContain('Delete conversation?');
+    expect(element('delete-session-message').textContent).toBe('This permanently deletes the conversation.');
+  });
   it('offers only a single delete when nothing is nested', async () => {
     await mount(safe);
     expect(document.querySelector('[data-testid="delete-session-with-nested-btn"]')).toBeNull();
@@ -198,6 +228,11 @@ describe('DeleteSessionDialog', () => {
     expect(inspect.mock.calls.length).toBeGreaterThan(before);
     expect(checkbox().checked).toBe(false);
   });
+  it('starts with cleanup unticked, and still selectable, when asked to default it off', async () => {
+    await mount(safe, vi.fn(), { defaultRemoveWorktree: false });
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(false);
+  });
   it('hides the option for a session without an app worktree', async () => {
     await mount(null);
     expect(document.querySelector('[data-testid="delete-session-worktree-checkbox"]')).toBeNull();
@@ -207,17 +242,5 @@ describe('DeleteSessionDialog', () => {
     await act(async () => element('delete-session-cancel-btn').click());
     expect(onDelete).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
-  });
-  it('keeps the dialog open and shows git refusals', async () => {
-    const { onClose } = await mount(
-      safe,
-      vi.fn(async () => {
-        throw new Error('Worktree is locked');
-      })
-    );
-    await act(async () => element('delete-session-confirm-btn').click());
-    expect(element('delete-session-error').textContent).toContain('Worktree is locked');
-    expect(onClose).not.toHaveBeenCalled();
-    expect(checkbox().checked).toBe(false);
   });
 });

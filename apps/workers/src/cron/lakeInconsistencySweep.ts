@@ -109,13 +109,14 @@ const SCAN_FIELDS = {
   datalakeTag: 1,
   fileTagPrefix: 1,
   createdByUserId: 1,
+  ownerKind: 1,
   // Read back so the staleness-ordered scan can build the next page's keyset cursor from it.
   lastInconsistencyScanAt: 1,
 } as const;
 
 type SweepLake = Pick<
   IDataLakeDocument,
-  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'lastInconsistencyScanAt'
+  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'ownerKind' | 'lastInconsistencyScanAt'
 >;
 
 interface ScanOutcome {

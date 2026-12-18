@@ -79,6 +79,22 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertLess(publish.index('distribution.py prune installers'), publish.index('sha256sum --check'))
         self.assertNotIn('create-github-app-token', WORKFLOW.split('\n  publish:\n', 1)[0])
 
+    def test_build_bundles_whats_new_before_the_first_build(self):
+        build = job('build')
+        upload = job('version').split('name: release-notes', 1)[1].split('retention-days', 1)[0]
+        self.assertIn('desktop-release-notes.md', upload)
+        self.assertIn('whats-new.json', upload)
+        install = build.index('pnpm install --frozen-lockfile')
+        download = build.index('name: release-notes')
+        copy = build.index('apps/desktop/src/shared/whats-new.json')
+        self.assertLess(install, download)
+        self.assertLess(download, copy)
+        self.assertLess(copy, build.index('pnpm build'))
+        self.assertEqual(build.count('actions/download-artifact@v7'), 1)
+        # The release body is the markdown only; the JSON is never attached.
+        self.assertIn('notes/desktop-release-notes.md', job('publish'))
+        self.assertNotIn('whats-new', (ROOT / 'apps/desktop/scripts/publish-release.sh').read_text())
+
     def test_signing_default_denies_distribution(self):
         self.assertIn('mac-mode: ${{ steps.mac-policy.outputs.mode }}', job('version'))
         self.assertIn('ADHOC_BETA: ${{ vars.DESKTOP_MAC_ADHOC_BETA }}', job('version'))

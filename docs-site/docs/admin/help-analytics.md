@@ -1,70 +1,87 @@
 ---
 title: Help Center Analytics
-description: Monitor help center usage, identify documentation gaps, and review user feedback on articles and AI chat responses
+description: Monitor help center usage, find documentation gaps, and review feedback on help articles and help chat answers
 sidebar_position: 37
+last_reviewed: 2026-12-16
 tags: [admin, analytics, help-center, feedback]
 ---
 
 # Help Center Analytics
 
-The Help Center Analytics dashboard gives administrators visibility into how the help system is being used. It surfaces which articles are popular, where documentation gaps exist, and what users think about both articles and AI chat responses. Access it from the **Overview** section in the Admin sidebar.
+The **Help analytics** page shows help article views, searches and feedback, and the questions asked in the help chat. Open it from **Overview > Help analytics** in the admin sidebar.
 
-## Date Range Filter
+Full admins can open it, and so can delegated admins with the `support:read` permission. The page is read-only. Click **Refresh** in the page header to reload the data.
 
-At the top of the dashboard, pick **Last week** (the default), **Last month**, **Last year** or **All time** to narrow all data to that period. For other dates, open the **Range** chip, pick **Custom**, and set the **From** and **To** dates. Events are automatically expired after 90 days.
+## Date range
+
+Pick **Last week** (the default), **Last month**, **Last year** or **All time**. Every number and table on the page covers the range you pick.
+
+For other dates, open the **Range** chip and choose **Custom**, then set a start date, an end date, or both. A missing date leaves that end of the range open. If the start date is after the end date, the two are swapped. Dates are read in your own time zone.
+
+Help events are deleted automatically 90 days after they are recorded, so **All time** covers at most the last 90 days.
 
 ## Key numbers
 
-One row of six numbers displays at the top:
+A row of six numbers shows at the top:
 
-| Number | Description |
-|--------|-------------|
-| Total views | Total number of article views across all users |
-| Unique articles | Count of distinct articles that have been viewed |
-| Total searches | Number of searches performed in the help center |
-| Article feedback | Total thumbs-up and thumbs-down ratings on articles |
-| Chat queries | Number of questions asked to the AI help assistant |
-| Chat feedback | Total thumbs-up and thumbs-down ratings on AI chat responses |
+| Number | Counts |
+|--------|--------|
+| **Total views** | Help article views |
+| **Unique articles** | Distinct articles that were viewed |
+| **Total searches** | Help searches |
+| **Article feedback** | Feedback submitted on articles: ratings and outdated reports |
+| **Chat queries** | Questions asked in the help chat |
+| **Chat feedback** | Ratings on help chat answers |
 
 ## Tabs
 
-Each tab includes a summary description explaining its purpose. Long text in any table cell can be hovered to reveal the full content in a tooltip. When a tab has no rows, it says **Nothing was recorded in this date range.** with a **Clear date range** button that switches to All time; on All time it shows a **Refresh** button instead.
+Each tab starts with a one-line description. Long article names, search queries, questions and comments are cut short in the table; hover over one to see the full text.
 
-### Popular Articles
+When a tab has no rows, it says "Nothing was recorded in this date range." with a **Clear date range** button that switches to **All time**. On **All time** it shows a **Refresh** button instead.
 
-Most-viewed help articles ranked by total views. Each row shows the article title, slug, and view count. Use this to understand which topics users need help with most.
+### Popular articles
 
-### Search Gaps
+The 20 most-viewed help articles, ranked by views. Each row shows the article title with its slug underneath, and the view count. An article with no title shows its slug in place of the title.
 
-Searches that returned zero results, grouped by query and sorted by frequency. This is the most actionable tab — each entry represents a topic users are looking for that has no matching documentation. Use it to prioritize new articles.
+### Search gaps
 
-### Article Feedback
+Searches that returned no results, grouped by query (ignoring case) and ranked by how often they were searched. The tab lists up to 50 queries, each with its **Count** and the date it was **Last searched**. Each query is a topic users looked for and found nothing on.
 
-Per-article rating breakdown. Columns include:
+### Article feedback
 
-- **Helpful** — count of thumbs-up ratings
-- **Not Helpful** — count of thumbs-down ratings
-- **Outdated** — count of users who flagged the article as outdated
-- **Total** — total feedback submissions
+Feedback per article, for up to 50 articles, ranked by total feedback:
 
-Prioritize articles with high "Not Helpful" or "Outdated" counts for revision.
+- **Helpful**: thumbs-up ratings
+- **Not helpful**: thumbs-down ratings
+- **Outdated**: reports that the article is outdated
+- **Total**: all feedback on the article
 
-### Article Comments
+The tab suggests starting with articles that have many Not helpful or Outdated votes.
 
-Recent individual feedback entries with comments and outdated reports. Shows the article slug, rating, report type (if flagged as outdated), user comment, and date. Hover over any comment to view the full text. This gives a chronological view of incoming feedback and is useful for spotting newly reported issues.
+### Article comments
 
-### Recent Questions
+The 50 most recent pieces of article feedback, newest first. Each row shows the article slug, the **Rating** (**Good** or **Bad**), the **Report** (**Outdated** when the article was reported as outdated), the **Comment** and the **Date**. A `-` means the entry has no value in that column.
 
-Most common AI chat questions, grouped by query text with a count and last-asked date. Frequent topics may indicate areas that need dedicated help articles rather than relying on AI responses.
+### Recent questions
 
-### Chat Feedback
+The 50 most common help chat questions, grouped by question text (ignoring case), each with its **Count** and the date it was **Last asked**.
 
-User feedback on AI chat responses — helps improve the system prompt and RAG lookups. Each row shows the user's question, a **View** button for the answer, the rating (Good/Bad), any comment, and the date.
+### Chat feedback
 
-Clicking **View** opens a dialog that scrolls as a whole. It shows:
+The 50 most recent ratings on help chat answers, newest first. Each row shows the question, a **View** link for the answer, the **Rating** (**Good** or **Bad**), any **Comment**, and the **Date**.
 
-- The rating and date, then any comment
-- The full question
-- The full AI answer rendered as markdown
+Click **View** to open the **Chat feedback** dialog. It shows:
 
-Use this to identify cases where the AI gave poor answers, which can inform improvements to the system prompt or the articles behind the RAG lookups.
+- The rating and date, then the comment if there is one
+- The full **Question**
+- The full **Answer**, rendered as Markdown
+
+## Errors
+
+If the data fails to load, the page shows "Help analytics failed to load." with a **Try again** button. Each admin can load the data at most 20 times a minute; a load beyond that fails in the same way.
+
+---
+
+## Related Articles
+
+- [Admin Dashboard Overview](./overview.md) - Navigation and layout

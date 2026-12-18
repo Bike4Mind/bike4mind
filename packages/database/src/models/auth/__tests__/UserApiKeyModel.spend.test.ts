@@ -86,3 +86,76 @@ describe('UserApiKeyRepository.incrementSpend', () => {
     expect(loaded?.usage.totalRequests).toBe(5);
   });
 });
+
+describe('UserApiKeyRepository monthly spend meter', () => {
+  it('starts the month meter on the first charge and adds later charges in the same month', async () => {
+    const created = await createKey();
+    await userApiKeyRepository.incrementSpend(created.id, 10, '2026-12');
+    await userApiKeyRepository.incrementSpend(created.id, 5, '2026-12');
+
+    const state = await userApiKeyRepository.findSpendState(created.id);
+    expect(state?.monthSpend).toEqual({ period: '2026-12', credits: 15 });
+    const loaded = await UserApiKey.findById(created.id);
+    expect(loaded?.usage.totalSpendCredits).toBe(15);
+  });
+
+  it('rolls the meter over in a new month while the lifetime total keeps counting', async () => {
+    const created = await createKey();
+    await userApiKeyRepository.incrementSpend(created.id, 40, '2026-11');
+    await userApiKeyRepository.incrementSpend(created.id, 3, '2026-12');
+
+    const state = await userApiKeyRepository.findSpendState(created.id);
+    expect(state?.monthSpend).toEqual({ period: '2026-12', credits: 3 });
+    const loaded = await UserApiKey.findById(created.id);
+    expect(loaded?.usage.totalSpendCredits).toBe(43);
+  });
+
+  it('never lets a charge stamped with the previous month wipe a meter already rolled forward', async () => {
+    const created = await createKey();
+    await userApiKeyRepository.incrementSpend(created.id, 7, '2026-12');
+    await userApiKeyRepository.incrementSpend(created.id, 4, '2026-11');
+
+    const state = await userApiKeyRepository.findSpendState(created.id);
+    expect(state?.monthSpend).toEqual({ period: '2026-12', credits: 7 });
+    const loaded = await UserApiKey.findById(created.id);
+    expect(loaded?.usage.totalSpendCredits).toBe(11);
+  });
+
+  it('counts every concurrent charge once across a month rollover', async () => {
+    const created = await createKey();
+    await userApiKeyRepository.incrementSpend(created.id, 100, '2026-11');
+
+    await Promise.all(Array.from({ length: 20 }, () => userApiKeyRepository.incrementSpend(created.id, 2, '2026-12')));
+
+    const state = await userApiKeyRepository.findSpendState(created.id);
+    expect(state?.monthSpend).toEqual({ period: '2026-12', credits: 40 });
+    const loaded = await UserApiKey.findById(created.id);
+    expect(loaded?.usage.totalSpendCredits).toBe(140);
+  });
+
+  it('sets and clears the monthly cap; an uncapped key has no cap in its spend state', async () => {
+    const created = await createKey();
+    expect(await userApiKeyRepository.findSpendState(created.id)).toEqual({ userId: 'u1', name: 'k' });
+
+    await userApiKeyRepository.setMonthlySpendCap(created.id, 250);
+    expect((await userApiKeyRepository.findSpendState(created.id))?.monthlySpendCap).toBe(250);
+
+    await userApiKeyRepository.setMonthlySpendCap(created.id, null);
+    const raw = await UserApiKey.collection.findOne({ _id: created._id });
+    expect(raw).not.toHaveProperty('monthlySpendCap');
+  });
+
+  it("names an exchange key's OAuth client in its spend state", async () => {
+    keySeq += 1;
+    const created = await UserApiKey.create({
+      userId: 'u1',
+      name: 'AI (federated: Test)',
+      keyHash: '$2b$12$abcdefghijklmnopqrstuv',
+      keyPrefix: `b4m_live_spend${String(keySeq).padStart(3, '0')}`,
+      scopes: [ApiKeyScope.EMBED_CHAT],
+      metadata: { createdFrom: 'oauth-exchange' as const, oauthClientId: 'client-1' },
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect((await userApiKeyRepository.findSpendState(created.id))?.oauthClientId).toBe('client-1');
+  });
+});

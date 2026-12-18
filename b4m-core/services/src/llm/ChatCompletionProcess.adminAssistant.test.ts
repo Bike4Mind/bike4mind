@@ -23,6 +23,8 @@ vi.mock('../userService/moderationPolicy', () => ({
   MODERATION_POLICY: {},
   moderationThrottleKey: vi.fn(),
   moderationEscalationAlert: vi.fn().mockReturnValue(null),
+  isModerationStrike: vi.fn().mockReturnValue(true),
+  moderationStrikeWarning: vi.fn().mockReturnValue(null),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -273,7 +275,10 @@ describe('ChatCompletionProcess admin assistant gate', () => {
       workspaceDeniedTools: {},
       workspaceSessionSettings: {},
     } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-    (service as unknown as { statusManager: unknown }).statusManager = { sendStatusUpdate: vi.fn() };
+    (service as unknown as { statusManager: unknown }).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as never, 'loadAdminSettingsAsync').mockResolvedValue({} as never);
     vi.spyOn(service as never, 'fabFilesToMessages').mockResolvedValue({

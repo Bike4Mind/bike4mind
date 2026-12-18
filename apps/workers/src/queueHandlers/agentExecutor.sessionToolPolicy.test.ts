@@ -24,7 +24,7 @@ function makeLogger() {
 
 // A representative agent toolbelt: a couple of surface tools plus the always-appended
 // mission tools, with no content reader - the shape that made an attachment unreadable.
-const TOOLBELT = ['optihashi_solve', 'web_search', 'create_mission', 'mission_status'];
+const TOOLBELT = ['fixture_solve', 'web_search', 'create_mission', 'mission_status'];
 
 describe('applySessionToolPolicy', () => {
   it('returns the toolbelt unchanged when the session carries no contract and nothing is attached', () => {
@@ -66,19 +66,19 @@ describe('applySessionToolPolicy', () => {
       });
 
       expect(result).not.toContain('web_search');
-      expect(result).toContain('optihashi_solve');
+      expect(result).toContain('fixture_solve');
     });
 
     it('strips a forbidden tool even when the profile allowed it', () => {
       // The session contract is applied last on the chat path; this is that precedence.
       const result = applySessionToolPolicy({
-        toolNames: ['web_search', 'optihashi_solve'],
+        toolNames: ['web_search', 'fixture_solve'],
         session: { disabledTools: ['web_search'] },
         profileDeniedTools: [],
         hasAttachments: false,
       });
 
-      expect(result).toEqual(['optihashi_solve']);
+      expect(result).toEqual(['fixture_solve']);
     });
 
     it('strips the always-appended mission tools when the session forbids them', () => {
@@ -90,7 +90,7 @@ describe('applySessionToolPolicy', () => {
         hasAttachments: false,
       });
 
-      expect(result).toEqual(['optihashi_solve', 'web_search']);
+      expect(result).toEqual(['fixture_solve', 'web_search']);
     });
   });
 
@@ -103,7 +103,7 @@ describe('applySessionToolPolicy', () => {
       });
 
       for (const tool of DELEGATION_TOOLS) expect(result).not.toContain(tool);
-      expect(result).toContain('optihashi_solve');
+      expect(result).toContain('fixture_solve');
     });
 
     it('leaves delegation in place when the session does not suppress integrations', () => {
@@ -195,7 +195,7 @@ describe('applySessionToolPolicy', () => {
     });
 
     // Original relative order kept, guaranteed reader appended at the end.
-    expect(result).toEqual(['optihashi_solve', 'create_mission', 'mission_status', 'retrieve_knowledge_content']);
+    expect(result).toEqual(['fixture_solve', 'create_mission', 'mission_status', 'retrieve_knowledge_content']);
   });
 });
 

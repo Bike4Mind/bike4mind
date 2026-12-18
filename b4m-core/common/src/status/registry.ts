@@ -10,6 +10,17 @@ export type ProductMonitoring = (typeof PRODUCT_MONITORING)[number];
 
 export const MAX_PRODUCT_SITES = 20;
 export const MAX_PRODUCT_DEPENDENCIES = 50;
+export const MAX_PRODUCT_STATUS_DOMAINS = 10;
+
+// Must stay in sync with StatusDomainFailure in @bike4mind/status-kit (STATUS_DOMAIN.md).
+export const STATUS_DOMAIN_FAILURES = [
+  'unreachable',
+  'not_redirect',
+  'wrong_target',
+  'missing_marker',
+  'wrong_product',
+] as const;
+export type StatusDomainFailureReason = (typeof STATUS_DOMAIN_FAILURES)[number];
 
 /** Public file keys; kept apart from the hub files so the hub headline never reads them. */
 export const ECOSYSTEM_INDEX_FILE = 'ecosystem/index.json';
@@ -26,6 +37,24 @@ export interface StatusProductSiteDoc {
   order: number;
   probeKeys: string[];
   retiredAt?: Date;
+}
+
+export interface StatusDomainCheckDoc {
+  at: Date;
+  verified: boolean;
+  reason?: StatusDomainFailureReason;
+  detail?: string;
+  /** The host still answers with the marker or a redirect to the status site, verified or not. */
+  redirectsHere: boolean;
+}
+
+/** A host that redirects to the product's page on the status site; see STATUS_DOMAIN.md in status-kit. */
+export interface StatusProductDomainDoc {
+  host: string;
+  addedAt: Date;
+  /** Set when an admin removes it; the record stays so retirement can check the host stopped redirecting. */
+  removedAt?: Date;
+  lastCheck?: StatusDomainCheckDoc;
 }
 
 export interface StatusProductEgressDoc {
@@ -47,6 +76,7 @@ export interface StatusProductDoc {
   /** Internal keys of the hub components this product runs on. */
   dependsOn: string[];
   sites: StatusProductSiteDoc[];
+  statusDomains?: StatusProductDomainDoc[];
   /** Where probe traffic for this product may go; only a full admin sets it. */
   egress?: StatusProductEgressDoc;
   ownerIds: string[];
@@ -69,4 +99,6 @@ export interface StatusProductRuntime {
   automaticState: DisplayState;
   /** By site key; a site with no entry reads as unknown. */
   siteStates?: Readonly<Record<string, DisplayState>>;
+  /** Child checks from the product's own status endpoint, as last read. */
+  checks?: readonly { name: string; state: DisplayState }[];
 }

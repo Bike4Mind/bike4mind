@@ -16,6 +16,14 @@ export const GeneratedFileSchema = z.object({
 
 export type GeneratedFile = z.infer<typeof GeneratedFileSchema>;
 
+/** Response of POST /api/v1/quests/{id}/stop. */
+export const StopQuestResponseSchema = z.object({
+  id: z.string(),
+  status: z
+    .enum(['pending', 'running', 'done', 'stopped'])
+    .describe('`stopped` once stopped; a quest that had already finished keeps its terminal status.'),
+});
+
 /**
  * Response of GET /api/v1/quests/{id}. Extends the outcome subset the async chat and image
  * ACKs already publish (ChatQuestPollResultSchema) with the rest of what the handler returns.

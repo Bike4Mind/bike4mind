@@ -18,7 +18,7 @@ import { ChatShell } from './ChatShell';
 import { SESSION_PANEL_SPACE_VAR } from './layout';
 import { reloadReplyStatsPrefs } from './replyStatsPrefs';
 import { SESSION_PANEL_SPACE } from './sessionPanelState';
-import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge, chatStubs } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -269,8 +269,8 @@ describe('the session panel in the shell', () => {
     const composer = get('chat-composer-input');
     await act(async () => get('chat-toggle-session-panel-btn').click());
     expect(find('loop-status')).toBeNull();
-    expect(get('loop-header-status').textContent).toContain('Loop scheduled');
-    expect(get('loop-header-stop-btn').tagName).toBe('BUTTON');
+    expect(get('loop-header-open-btn').textContent).toMatch(/^Next \d/);
+    expect(get('loop-header-stop-btn').getAttribute('aria-label')).toBe('Stop loop');
     expect(get('chat-composer-input')).toBe(composer);
     await act(async () => get('chat-toggle-session-panel-btn').click());
     expect(get('session-panel-section-background').contains(get('loop-stop-btn'))).toBe(true);
@@ -281,10 +281,10 @@ describe('the session panel in the shell', () => {
     paneWidth(900);
     loop = { sessionId: 'chatting', prompt: 'Check', intervalMs: 30_000, phase: 'waiting', nextRunAt: null };
     const stop = vi.fn();
-    window.b4m.chat.loopCommand = stop;
+    chatStubs().loopCommand = stop;
     await open('chatting', 'chat');
     expect(find('session-panel')).toBeNull();
-    expect(get('loop-header-status').textContent).toContain('Loop waiting');
+    expect(get('loop-header-open-btn').textContent).toBe('Waiting');
     await act(async () => get('loop-header-stop-btn').click());
     expect(stop).toHaveBeenCalledWith('chatting', 'stop');
     await act(async () => get('loop-header-open-btn').click());
@@ -411,6 +411,8 @@ describe('the session panel in the shell', () => {
     await act(async () => resolveSend({ ok: false, error: 'Could not start the turn' }));
 
     expect(get('chat-send-error').textContent).toBe('Could not start the turn');
+    expect(get('chat-thread-empty-host').contains(get('chat-send-error'))).toBe(true);
+    expect(get('chat-composer-region').contains(get('chat-send-error'))).toBe(false);
     expect(find('chat-message-user')).toBeNull();
     expect(document.body.querySelectorAll('[data-testid="chat-code-workspace-setup"]')).toHaveLength(1);
     expect(document.body.querySelectorAll('[data-testid="session-chips-embedded"]')).toHaveLength(1);

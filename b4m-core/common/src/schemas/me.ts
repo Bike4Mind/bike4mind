@@ -6,7 +6,7 @@ import { CreditBalanceSchema } from './creditBalance';
  * commercial state, and nothing else.
  *
  * Deliberately narrower than the user document `/api/identify` returns: no email,
- * no tags, no internal flags. Everything here answers one of three questions a
+ * no tags, no internal flags beyond `is_admin`, which only a signed-in (JWT) caller gets. Everything here answers one of three questions a
  * downstream app has to ask before it spends - who is this, what have they paid
  * for, can they afford the next call.
  *
@@ -71,6 +71,8 @@ export const MeResponseSchema = z.object({
   }),
   /** Entitlement keys the caller currently holds, e.g. `base`. */
   entitlements: z.array(z.string()),
+  /** Whether the caller holds any admin access. Sent to a signed-in (JWT) caller only, never to an API key. */
+  is_admin: z.boolean().optional(),
 });
 
 export type MeResponse = z.infer<typeof MeResponseSchema>;

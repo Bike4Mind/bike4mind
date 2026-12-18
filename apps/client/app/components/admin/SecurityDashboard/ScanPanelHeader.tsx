@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { Stack, Switch, Typography } from '@mui/joy';
-import { useSecurityScanSchedule, useUpdateSecurityScanSchedule } from '@client/app/hooks/data/admin';
-import { AdminPageHeader, AdminPermissionAction, StatusChip } from '../shared';
+import { Stack, Typography } from '@mui/joy';
+import { AdminPageHeader, StatusChip } from '../shared';
 import { formatScanTime, isScanStale } from './scanTimes';
 
 /** Marks a last run older than the stale threshold (scanTimes.ts); renders nothing for a fresh one. */
@@ -59,36 +58,6 @@ export function ScanPanelHeader({
           {children}
         </Stack>
       )}
-    </Stack>
-  );
-}
-
-/** The weekly schedule switch of a scan that the scheduler can start; it applies when toggled. */
-export function WeeklyScheduleToggle({ scanType, testId }: { scanType: 'web' | 'cloud'; testId: string }) {
-  const { data: schedule } = useSecurityScanSchedule(scanType);
-  const updateSchedule = useUpdateSecurityScanSchedule(scanType);
-  return (
-    <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={1.5} rowGap={0.5}>
-      <AdminPermissionAction requirement="settings:manage">
-        {blocked => (
-          <Switch
-            checked={schedule?.enabled ?? false}
-            onChange={event => {
-              if (!updateSchedule.isPending) updateSchedule.mutate({ enabled: event.target.checked });
-            }}
-            disabled={blocked || updateSchedule.isPending}
-            slotProps={{ input: { 'aria-label': 'Weekly automated scan' } }}
-            data-testid={testId}
-          />
-        )}
-      </AdminPermissionAction>
-      <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
-        Weekly automated scan
-      </Typography>
-      <ScanFact data-testid={`${testId}-detail`}>
-        Every Sunday at 02:00 UTC.
-        {schedule?.enabled && schedule.nextRunAt ? ` Next run ${formatScanTime(schedule.nextRunAt)}.` : ''}
-      </ScanFact>
     </Stack>
   );
 }

@@ -3,10 +3,11 @@
  * Used by the navigate_view LLM tool to suggest contextual navigation.
  */
 
-import { OPTI_SURFACE } from '../surfaces';
+import { CORE_WORKSPACE_SURFACES, OPTI_SURFACE, type WorkspaceSurfaceTable } from '../surfaces';
 
 export type NavigationType = 'route' | 'tab' | 'action';
-export type ViewSection = 'opti' | 'admin' | 'global';
+// A contributed workspace view files under its surface id, so the section is open-ended.
+export type ViewSection = 'opti' | 'admin' | 'global' | (string & {});
 
 export interface NavigableView {
   /** Unique key like "opti.scheduling", "admin.users" */
@@ -27,7 +28,7 @@ export interface NavigableView {
   requiresAdmin?: boolean;
   /**
    * Workspace surface an `action` view leads into, when it is not part of the main app. Registered
-   * workspace ids come from `WORKSPACE_SURFACES`; the client uses this to tell whether a suggested
+   * workspace ids come from the workspace table (`buildWorkspaceSurfaces`); the client uses this to tell whether a suggested
    * action opens a workspace the user hid.
    */
   surface?: string;
@@ -41,301 +42,16 @@ export interface NavigationIntent {
   navigationType: NavigationType;
   target: string;
   reason: string;
+  /**
+   * The view's workspace surface, carried so the client can hide a contributed action whose target
+   * it cannot map. Absent on views with no surface and on messages stored before it was added.
+   */
+  surface?: string;
 }
 
 // View Registry Data
 
 export const VIEW_REGISTRY: NavigableView[] = [
-  // ── OptiHashi (Optimizer) ──────────────────────────────────────────────
-  {
-    id: 'opti.root',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'OptiHashi Home',
-    description: 'The OptiHashi Optimizer landing page showing the pattern family cards',
-    navigationType: 'route',
-    target: '/opti',
-    keywords: ['optimization', 'canvasser', 'home', 'patterns', 'families'],
-  },
-  {
-    id: 'opti.scheduling',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Scheduling',
-    description: 'Scheduling optimization: job-shop, flow-shop, shift scheduling, makespan minimization',
-    navigationType: 'action',
-    target: 'scheduling',
-    keywords: ['scheduling', 'job-shop', 'flow-shop', 'shifts', 'makespan', 'calendar'],
-  },
-  {
-    id: 'opti.scheduling.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Scheduling Problem',
-    description: 'Define and preview scheduling problems — job-shop matrix encoding',
-    navigationType: 'action',
-    target: 'scheduling.problem',
-    keywords: ['problem', 'editor', 'matrix', 'jobs', 'machines', 'operations', 'custom problem'],
-  },
-  {
-    id: 'opti.scheduling.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Scheduling Solvers',
-    description: 'Configure which solvers to race across a range of optimization strategies',
-    navigationType: 'action',
-    target: 'scheduling.solvers',
-    keywords: ['solvers', 'greedy', 'solver race', 'configure solvers', 'optimization strategies'],
-  },
-  {
-    id: 'opti.scheduling.results',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Race Results',
-    description: 'View solver race results — progress, best schedule, makespan comparison, utilization',
-    navigationType: 'action',
-    target: 'scheduling.results',
-    keywords: [
-      'results',
-      'race results',
-      'makespan',
-      'comparison',
-      'best schedule',
-      'utilization',
-      'solver comparison',
-    ],
-  },
-  {
-    id: 'opti.scheduling.gantt',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Gantt Chart',
-    description: 'Gantt chart visualization of the best scheduling solution',
-    navigationType: 'action',
-    target: 'scheduling.gantt',
-    keywords: ['gantt', 'chart', 'visualization', 'timeline', 'schedule view'],
-  },
-  {
-    id: 'opti.scheduling.qwork',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Q/Work',
-    description: 'View job history and status from the compute service',
-    navigationType: 'action',
-    target: 'scheduling.qwork',
-    keywords: ['hardware', 'compute', 'jobs', 'status', 'history'],
-  },
-  {
-    id: 'opti.routing',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Routing',
-    description: 'Vehicle routing, TSP, logistics, delivery routes, fleet management',
-    navigationType: 'action',
-    target: 'routing',
-    keywords: ['routing', 'TSP', 'vehicle', 'logistics', 'delivery', 'fleet', 'path'],
-  },
-  {
-    id: 'opti.routing.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Routing Problem',
-    description: 'Define and preview routing problems: stops, vehicles, distances',
-    navigationType: 'action',
-    target: 'routing.problem',
-    keywords: ['routing problem', 'stops', 'depot', 'vehicles', 'distances', 'route editor'],
-  },
-  {
-    id: 'opti.routing.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Routing Solvers',
-    description: 'Choose which solvers to race on the routing problem',
-    navigationType: 'action',
-    target: 'routing.solvers',
-    keywords: ['routing solvers', 'TSP solvers', 'route solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.packing',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Packing',
-    description: 'Bin packing, knapsack, container loading, space optimization',
-    navigationType: 'action',
-    target: 'packing',
-    keywords: ['packing', 'bin', 'knapsack', 'container', 'loading', 'space'],
-  },
-  {
-    id: 'opti.packing.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Packing Problem',
-    description: 'Define and preview packing problems: items, bins, capacities',
-    navigationType: 'action',
-    target: 'packing.problem',
-    keywords: ['packing problem', 'items', 'bins', 'capacity', 'knapsack editor', 'container'],
-  },
-  {
-    id: 'opti.packing.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Packing Solvers',
-    description: 'Choose which solvers to race on the packing problem',
-    navigationType: 'action',
-    target: 'packing.solvers',
-    keywords: ['packing solvers', 'bin packing solvers', 'knapsack solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.network',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Network Design',
-    description: 'Network flow, facility location, supply chain network design',
-    navigationType: 'action',
-    target: 'network',
-    keywords: ['network', 'flow', 'facility', 'location', 'supply chain', 'graph'],
-  },
-  {
-    id: 'opti.network.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Network Problem',
-    description: 'Define and preview network design problems: nodes, edges, facilities',
-    navigationType: 'action',
-    target: 'network.problem',
-    keywords: ['network problem', 'nodes', 'edges', 'facilities', 'supply chain editor', 'graph'],
-  },
-  {
-    id: 'opti.network.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Network Solvers',
-    description: 'Choose which solvers to race on the network design problem',
-    navigationType: 'action',
-    target: 'network.solvers',
-    keywords: ['network solvers', 'flow solvers', 'facility solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.selection',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Selection',
-    description: 'Portfolio selection, feature selection, subset optimization',
-    navigationType: 'action',
-    target: 'selection',
-    keywords: ['selection', 'portfolio', 'feature', 'subset', 'pick', 'choose'],
-  },
-  {
-    id: 'opti.selection.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Selection Problem',
-    description: 'Define and preview selection problems: candidates, values, constraints',
-    navigationType: 'action',
-    target: 'selection.problem',
-    keywords: ['selection problem', 'candidates', 'portfolio editor', 'subset', 'values', 'constraints'],
-  },
-  {
-    id: 'opti.selection.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Selection Solvers',
-    description: 'Choose which solvers to race on the selection problem',
-    navigationType: 'action',
-    target: 'selection.solvers',
-    keywords: ['selection solvers', 'portfolio solvers', 'subset solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.economic',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Economic',
-    description: 'Resource allocation, pricing, budgeting, economic optimization',
-    navigationType: 'action',
-    target: 'economic',
-    keywords: ['economic', 'resource', 'allocation', 'pricing', 'budget', 'cost'],
-  },
-  {
-    id: 'opti.economic.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Economic Problem',
-    description: 'Define and preview economic problems: resources, prices, budgets',
-    navigationType: 'action',
-    target: 'economic.problem',
-    keywords: ['economic problem', 'resources', 'prices', 'budget editor', 'allocation', 'costs'],
-  },
-  {
-    id: 'opti.economic.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Economic Solvers',
-    description: 'Choose which solvers to race on the economic problem',
-    navigationType: 'action',
-    target: 'economic.solvers',
-    keywords: ['economic solvers', 'allocation solvers', 'pricing solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.assignment',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Assignment',
-    description: 'Task assignment, matching, workforce allocation, team formation',
-    navigationType: 'action',
-    target: 'assignment',
-    keywords: ['assignment', 'matching', 'workforce', 'team', 'allocate', 'assign'],
-  },
-  {
-    id: 'opti.assignment.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Assignment Problem',
-    description: 'Define and preview assignment problems: agents, tasks, cost matrix',
-    navigationType: 'action',
-    target: 'assignment.problem',
-    keywords: ['assignment problem', 'agents', 'tasks', 'cost matrix', 'matching editor', 'workers'],
-  },
-  {
-    id: 'opti.assignment.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Assignment Solvers',
-    description: 'Choose which solvers to race on the assignment problem',
-    navigationType: 'action',
-    target: 'assignment.solvers',
-    keywords: ['assignment solvers', 'matching solvers', 'workforce solvers', 'configure solvers', 'solver race'],
-  },
-  {
-    id: 'opti.partitioning',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Partitioning',
-    description: 'Graph partitioning, clustering, load balancing, data partitioning',
-    navigationType: 'action',
-    target: 'partitioning',
-    keywords: ['partitioning', 'clustering', 'balancing', 'partition', 'divide', 'split'],
-  },
-  {
-    id: 'opti.partitioning.problem',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Partitioning Problem',
-    description: 'Define and preview partitioning problems: graph, parts, balance',
-    navigationType: 'action',
-    target: 'partitioning.problem',
-    keywords: ['partitioning problem', 'graph', 'parts', 'balance', 'cluster editor', 'partition editor'],
-  },
-  {
-    id: 'opti.partitioning.solvers',
-    section: 'opti',
-    surface: OPTI_SURFACE,
-    label: 'Partitioning Solvers',
-    description: 'Choose which solvers to race on the partitioning problem',
-    navigationType: 'action',
-    target: 'partitioning.solvers',
-    keywords: ['partitioning solvers', 'clustering solvers', 'balancing solvers', 'configure solvers', 'solver race'],
-  },
-
   // ── Admin ──────────────────────────────────────────────────────────────
   {
     id: 'admin.users',
@@ -1279,7 +995,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     label: 'Security Settings',
     description: 'MFA, password, and security settings for your account',
     navigationType: 'route',
-    target: '/profile/security',
+    target: '/profile?tab=security',
     keywords: ['security', 'MFA', 'password', 'two-factor', '2FA'],
   },
   {
@@ -1288,7 +1004,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     label: 'API Keys',
     description: 'Manage your personal API keys for integrations',
     navigationType: 'route',
-    target: '/profile/api-keys',
+    target: '/profile?tab=api-keys',
     keywords: ['API keys', 'tokens', 'integrations', 'developer'],
   },
   {
@@ -1332,15 +1048,18 @@ export const VIEW_REGISTRY: NavigableView[] = [
 
 // --- Contributed views ---
 //
-// An extension package adds admin pages here instead of editing VIEW_REGISTRY. Registration is a side
+// An extension package adds views here instead of editing VIEW_REGISTRY. Registration is a side
 // effect of importing the generated contribution module (@bike4mind/server-utils:
 // premiumNavigableViews.generated.ts, via navigation/registerContributedViews.ts), so a process that
-// skips that import sees only the static registry. A contributed view is an admin-only route under a
-// reserved path, and the limits below bound what the set can add to the admin prompt.
+// skips that import sees only the static registry. A contributed view is either an admin-only route
+// under a reserved path, or a non-admin view of a registered workspace (a route under its route
+// prefix, or an opti action). The limits below bound what each kind can add to the prompt.
 
 export const CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX = '/admin/ext/';
 export const CONTRIBUTED_VIEW_ID_PREFIX = 'admin.ext.';
 export const MAX_CONTRIBUTED_VIEWS = 8;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEWS = 32;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS = 8;
 export const MAX_CONTRIBUTED_VIEW_ID_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_LABEL_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH = 160;
@@ -1349,7 +1068,9 @@ export const MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH = 30;
 
 const contributedViews = new Map<string, NavigableView>();
 
-const CONTRIBUTED_VIEW_ID_PATTERN = /^admin\.ext\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+const VIEW_ID_SEGMENTS = '[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*';
+const CONTRIBUTED_VIEW_ID_PATTERN = new RegExp(`^admin\\.ext\\.${VIEW_ID_SEGMENTS}$`);
+const VIEW_ID_SEGMENTS_PATTERN = new RegExp(`^${VIEW_ID_SEGMENTS}$`);
 // `%` and `\` are rejected with `..` so an encoded or backslash dot segment cannot leave the prefix.
 // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
 const UNSAFE_TARGET_PATTERN = /[$?#%\\\s\u0000-\u001f\u007f-\u009f]|\.\./;
@@ -1362,8 +1083,8 @@ export interface ContributedViewsRegistration {
   /** Ids an earlier contribution already registered; the first one is kept. */
   duplicates: string[];
   /**
-   * Entries that are not objects, break a field rule (id, section, navigation type, admin flag, target,
-   * label, description or keywords), reuse a static view id, or arrive past the cap.
+   * Entries that are not objects, break a field rule (id, section, surface, navigation type, admin flag,
+   * target, label, description or keywords), reuse a static view id, or arrive past their kind's cap.
    */
   rejected: string[];
 }
@@ -1378,37 +1099,88 @@ function isBoundedLine(value: unknown, max: number, mustBeTrimmed: boolean): val
   );
 }
 
-function isValidContributedView(view: unknown): view is NavigableView {
-  if (typeof view !== 'object' || view === null || Array.isArray(view)) return false;
-  const { id, section, navigationType, requiresAdmin, target, label, description, keywords } = view as Record<
+type ContributedViewKind = 'admin' | 'workspace';
+
+// Fixed sections with their own prompt headings; a workspace with one of these ids would list under it.
+const RESERVED_VIEW_SECTIONS: ReadonlySet<string> = new Set(['admin', 'global']);
+
+/** Which kind of contributed view `view` is, or null when it breaks a rule of either kind. */
+function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): ContributedViewKind | null {
+  if (typeof view !== 'object' || view === null || Array.isArray(view)) return null;
+  const { id, section, navigationType, requiresAdmin, target, label, description, keywords, surface } = view as Record<
     string,
     unknown
   >;
-  return (
+  const sharedRulesHold =
     typeof id === 'string' &&
     id.length <= MAX_CONTRIBUTED_VIEW_ID_LENGTH &&
-    CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
     !VIEW_REGISTRY.some(v => v.id === id) &&
-    section === 'admin' &&
-    navigationType === 'route' &&
-    requiresAdmin === true &&
     typeof target === 'string' &&
-    target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
-    target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
     !UNSAFE_TARGET_PATTERN.test(target) &&
     isBoundedLine(label, MAX_CONTRIBUTED_VIEW_LABEL_LENGTH, true) &&
     isBoundedLine(description, MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH, false) &&
     Array.isArray(keywords) &&
-    keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS &&
-    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false))
+    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false));
+  if (!sharedRulesHold) return null;
+
+  if (id.startsWith(CONTRIBUTED_VIEW_ID_PREFIX)) {
+    const isAdminView =
+      CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
+      section === 'admin' &&
+      navigationType === 'route' &&
+      requiresAdmin === true &&
+      target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
+      target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
+      keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS;
+    return isAdminView ? 'admin' : null;
+  }
+
+  const workspace = typeof surface === 'string' ? surfaces.find(entry => entry.id === surface) : undefined;
+  if (
+    !workspace?.id ||
+    RESERVED_VIEW_SECTIONS.has(workspace.id) ||
+    section !== workspace.id ||
+    (requiresAdmin !== undefined && requiresAdmin !== false) ||
+    keywords.length > MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS ||
+    !id.startsWith(`${workspace.id}.`) ||
+    !VIEW_ID_SEGMENTS_PATTERN.test(id.slice(workspace.id.length + 1))
+  ) {
+    return null;
+  }
+  const { routePrefix } = workspace;
+  const targetFits =
+    navigationType === 'route'
+      ? target === routePrefix || target.startsWith(`${routePrefix}/`)
+      : navigationType === 'action' && isExecutableWorkspaceAction(workspace.id, target);
+  return targetFits ? 'workspace' : null;
+}
+
+/**
+ * The client's navigation executor (apps/client useNavigationExecutor) runs an action as an opti
+ * family request, so only opti may contribute one, and never onto a static action of another
+ * surface (file_browser).
+ */
+function isExecutableWorkspaceAction(workspaceId: string, target: string): boolean {
+  return (
+    workspaceId === OPTI_SURFACE &&
+    VIEW_ID_SEGMENTS_PATTERN.test(target) &&
+    !VIEW_REGISTRY.some(v => v.navigationType === 'action' && v.target === target && v.surface !== workspaceId)
   );
 }
 
-/** Adds contributed views. Never replaces an existing view. */
-export function registerContributedViews(views: readonly NavigableView[]): ContributedViewsRegistration {
+/**
+ * Adds contributed views. Never replaces an existing view. `surfaces` is the registered workspace
+ * table; a workspace view whose surface is not in it is rejected, so core's default table (main list
+ * only) accepts admin views alone.
+ */
+export function registerContributedViews(
+  views: readonly NavigableView[],
+  surfaces: WorkspaceSurfaceTable = CORE_WORKSPACE_SURFACES
+): ContributedViewsRegistration {
   const result: ContributedViewsRegistration = { registered: [], duplicates: [], rejected: [] };
   for (const view of views) {
-    if (!isValidContributedView(view)) {
+    const kind = contributedViewKind(view, surfaces);
+    if (!kind) {
       const id = (view as { id?: unknown } | null | undefined)?.id;
       result.rejected.push(typeof id === 'string' ? id : '(no id)');
       continue;
@@ -1417,7 +1189,13 @@ export function registerContributedViews(views: readonly NavigableView[]): Contr
     if (existing) {
       // The same module can be evaluated by more than one entrypoint; that is not a clash.
       if (existing !== view) result.duplicates.push(view.id);
-    } else if (contributedViews.size >= MAX_CONTRIBUTED_VIEWS) {
+      continue;
+    }
+    // Only admin views carry requiresAdmin: true (a workspace view must leave it unset or false), so it
+    // splits the two caps.
+    const isAdmin = kind === 'admin';
+    const sameKind = [...contributedViews.values()].filter(v => (v.requiresAdmin === true) === isAdmin).length;
+    if (sameKind >= (isAdmin ? MAX_CONTRIBUTED_VIEWS : MAX_CONTRIBUTED_WORKSPACE_VIEWS)) {
       result.rejected.push(view.id);
     } else {
       contributedViews.set(view.id, view);
@@ -1479,8 +1257,8 @@ export function getViewSummaryForLLM(options?: { section?: ViewSection; isAdmin?
     'Only call it when the match is obvious and useful — skip it for general questions, small talk,',
     'or topics unrelated to the views listed. Do not force a navigation suggestion onto every turn.',
     '',
-    'Example - if the user asks "how do I configure the routing solvers":',
-    '1. Call navigate_view with suggestions: [{viewId: "opti.routing.solvers", reason: "Configure routing solvers here"}]',
+    'Example - if the user asks "how do I create an API key":',
+    '1. Call navigate_view with suggestions: [{viewId: "global.profile_api_keys", reason: "Create API keys here"}]',
     '2. AND write your text answer',
     '',
     sections,
@@ -1511,7 +1289,7 @@ const adminViewLine = (view: NavigableView): string => {
  * deployment-wide cached prompt prefix; this appendix rides in the per-caller tail instead.
  */
 export function getAdminViewSummaryForLLM(): string {
-  const lines = [...VIEW_REGISTRY.filter(v => v.requiresAdmin), ...contributedViews.values()].map(adminViewLine);
+  const lines = [...VIEW_REGISTRY, ...contributedViews.values()].filter(v => v.requiresAdmin).map(adminViewLine);
   return [
     '# Admin views for navigate_view',
     '',
@@ -1522,21 +1300,24 @@ export function getAdminViewSummaryForLLM(): string {
 }
 
 /**
- * Top-level path prefixes for views that are first-class routes - derived from
- * VIEW_REGISTRY so this list never drifts from the registered views. Excludes
+ * Top-level path prefixes of the given views that are first-class routes, derived
+ * so the list never drifts from the registered views. Excludes
  * the main chat page (`/`) since it isn't a "feature page" for navigation
  * suggestions, and tab/action views since they don't have their own path.
  *
- * `/profile/security` and `/profile/api-keys` both collapse to `/profile`.
+ * `/profile?tab=security` and `/profile?tab=api-keys` both collapse to `/profile`.
  */
-export const FEATURE_PATH_PREFIXES: readonly string[] = Array.from(
-  new Set(
-    VIEW_REGISTRY.filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/').map(v => {
-      const [, top] = v.target.split('/');
-      return `/${top}`;
-    })
-  )
-);
+const featurePathPrefixesOf = (views: Iterable<NavigableView>): string[] =>
+  Array.from(
+    new Set(
+      [...views]
+        .filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/')
+        .map(v => `/${v.target.split(/[/?]/)[1]}`)
+    )
+  );
+
+/** The static views' prefixes; `isNavigableFeaturePath` also checks contributed route views. */
+export const FEATURE_PATH_PREFIXES: readonly string[] = featurePathPrefixesOf(VIEW_REGISTRY);
 
 /**
  * Extract the user's current path from the `[Current View Context]` system
@@ -1558,7 +1339,11 @@ export function getCurrentPathFromContext(messages: ReadonlyArray<{ content: unk
  */
 export function isNavigableFeaturePath(path: string | null | undefined): boolean {
   if (!path) return false;
-  return FEATURE_PATH_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
+  const prefixes =
+    contributedViews.size === 0
+      ? FEATURE_PATH_PREFIXES
+      : [...FEATURE_PATH_PREFIXES, ...featurePathPrefixesOf(contributedViews.values())];
+  return prefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
@@ -1581,6 +1366,7 @@ export function resolveNavigationIntents(
         navigationType: view.navigationType,
         target: view.target,
         reason: s.reason,
+        ...(view.surface ? { surface: view.surface } : {}),
       };
     })
     .filter((intent): intent is NavigationIntent => intent !== null);

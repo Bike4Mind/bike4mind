@@ -238,7 +238,7 @@ class DeepAgentCharterRepository extends BaseRepository<IDeepAgentCharter> {
     const result = await this.model.findOneAndUpdate(
       { 'identity.agentId': charter.identity.agentId },
       { $set: charter },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     );
     return result.toObject();
   }
@@ -271,7 +271,7 @@ class DeepAgentCharterRepository extends BaseRepository<IDeepAgentCharter> {
     const result = await this.model.findOneAndUpdate(
       { 'identity.agentId': agentId, version: charter.version - 1 },
       { $set: charter },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!result) {
       throw new Error(

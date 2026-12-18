@@ -475,7 +475,8 @@ test.describe('Profile - API key gates', () => {
     const routes = await expandRoutes(scope);
     expect(routes).toHaveLength(total);
     expect(routes).toContain('GET /api/sessions');
-    for (const route of routes) expect(route).toMatch(/^[A-Z|]+ \/api\/\S+$/);
+    // A route may carry a qualifier, e.g. 'POST /api/mcp (MCP keys only)' (MCP_ENDPOINT in apiKeyScopes.ts).
+    for (const route of routes) expect(route).toMatch(/^[A-Z|]+ \/api\/\S+( \([^()]+\))?$/);
     await expect(toggle).toHaveText('Hide routes');
 
     const otherScopeRoute = 'GET /api/projects';

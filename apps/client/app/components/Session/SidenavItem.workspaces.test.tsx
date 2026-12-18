@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { WORKSPACE_SURFACES, type ISessionDocument } from '@bike4mind/common';
+import { type ISessionDocument } from '@bike4mind/common';
 
 /**
- * The session menu's workspace actions: "Clone into" (falls back to a plain Clone when there is no
- * other workspace) and the owner-only "Move to" with its confirm dialog, in both menu variants.
+ * The session menu's workspace actions: the "Clone to" submenu (a plain Clone when there is no
+ * other workspace) and the owner-only "Move to" submenu with its confirm dialog, in both variants.
  */
-const main = WORKSPACE_SURFACES[0];
-const opti = WORKSPACE_SURFACES[1];
+const main = premiumWorkspaceSurfaces[0];
+const workspace = premiumWorkspaceSurfaces[1];
 
 const h = vi.hoisted(() => ({
   clone: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false },
@@ -28,6 +28,7 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
 const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useAutoRenameSession: () => mutation(),
+  useSessionHasOnlyLowSignalPrompts: () => false,
   useCloneSession: () => h.clone,
   useCopySessionAsMarkdown: () => mutation(),
   useDeleteSession: () => mutation(),
@@ -64,6 +65,12 @@ vi.mock('@client/app/components/ConfirmActionModal', () => ({ default: () => nul
 vi.mock('@client/app/components/ProfileModal/NotebookCurationModal', () => ({ default: () => null }));
 
 import SidenavItem from './SidenavItem';
+import { FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
@@ -81,13 +88,15 @@ function renderAndOpenMenu(location?: 'header') {
   fireEvent.click(screen.getByTestId('sidenav-item-menu-btn'));
 }
 
+const openSubmenu = (testId: string) => fireEvent.click(screen.getByTestId(`${testId}-trigger`));
+
 describe.each([
   ['default sidenav menu', undefined],
   ['header dropdown menu', 'header'],
 ] as const)('SidenavItem %s - workspace actions', (_label, location) => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.targets = { current: main, copyTargets: [main, opti], moveTargets: [opti] };
+    h.targets = { current: main, copyTargets: [main, workspace], moveTargets: [workspace] };
   });
 
   it('shows a plain Clone and no Move to when there is no other workspace', () => {
@@ -95,8 +104,8 @@ describe.each([
     renderAndOpenMenu(location);
 
     expect(screen.getByTestId('sidenav-item-menuitem-clone')).toBeInTheDocument();
-    expect(screen.queryByTestId('session-menu-clone-into-label')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('session-menu-move-to-label')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('session-menu-clone-into-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('session-menu-move-to-trigger')).not.toBeInTheDocument();
   });
 
   // A session in an unregistered surface gets no targets at all: clone still works, in place.
@@ -109,45 +118,55 @@ describe.each([
     expect(h.clone.mutate).toHaveBeenCalledWith('session-1');
   });
 
-  it('lists the clone targets with the current workspace first', () => {
+  it('lists the clone targets in a submenu, current workspace first and unmarked', () => {
     renderAndOpenMenu(location);
+    expect(screen.queryByTestId('session-menu-clone-into-main')).not.toBeInTheDocument();
+
+    openSubmenu('session-menu-clone-into');
 
     const items = [
       screen.getByTestId('session-menu-clone-into-main'),
-      screen.getByTestId('session-menu-clone-into-opti'),
+      screen.getByTestId('session-menu-clone-into-acme'),
     ];
     expect(items[0].compareDocumentPosition(items[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
+    // The chat already lives in its own workspace: no checkmark says so.
+    expect(screen.queryByLabelText('current workspace')).not.toBeInTheDocument();
   });
 
-  it('clones in place when the current workspace is picked', () => {
+  it('clones in place when the current workspace is picked, and closes the menu', async () => {
     renderAndOpenMenu(location);
+    openSubmenu('session-menu-clone-into');
 
     fireEvent.click(screen.getByTestId('session-menu-clone-into-main'));
 
     expect(h.clone.mutate).toHaveBeenCalledWith('session-1');
+    await waitFor(() => expect(screen.queryByTestId('session-menu-clone-into-panel')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('session-menu-clone-into-trigger')).not.toBeInTheDocument();
   });
 
   it('clones into another workspace by naming it', () => {
     renderAndOpenMenu(location);
+    openSubmenu('session-menu-clone-into');
 
-    fireEvent.click(screen.getByTestId('session-menu-clone-into-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-clone-into-acme'));
 
-    expect(h.clone.mutate).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: 'opti' });
+    expect(h.clone.mutate).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID });
   });
 
   it('hides Move to when the hook offers no move target (e.g. not the owner)', () => {
-    h.targets = { current: main, copyTargets: [main, opti], moveTargets: [] };
+    h.targets = { current: main, copyTargets: [main, workspace], moveTargets: [] };
     renderAndOpenMenu(location);
 
-    expect(screen.queryByTestId('session-menu-move-to-label')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('session-menu-move-to-trigger')).not.toBeInTheDocument();
   });
 
   it('confirms before moving, then moves and follows the open notebook to its new home', async () => {
-    h.move.mutateAsync.mockResolvedValue({ id: 'session-1', surface: 'opti' });
+    h.move.mutateAsync.mockResolvedValue({ id: 'session-1', surface: FIXTURE_WORKSPACE_ID });
     renderAndOpenMenu(location);
+    openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     expect(h.move.mutateAsync).not.toHaveBeenCalled();
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('will be hidden until you move it back');
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('People it is shared with will see it move');
@@ -155,15 +174,16 @@ describe.each([
     fireEvent.click(screen.getByTestId('move-session-modal-confirm-btn'));
 
     await waitFor(() =>
-      expect(h.move.mutateAsync).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: 'opti' })
+      expect(h.move.mutateAsync).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID })
     );
-    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/opti?mode=canvas&session=session-1' }));
+    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/acme?mode=canvas&session=session-1' }));
   });
 
   it('does nothing when the move is cancelled', async () => {
     renderAndOpenMenu(location);
+    openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     fireEvent.click(screen.getByTestId('move-session-modal-cancel-btn'));
 
     await waitFor(() => expect(screen.queryByTestId('move-session-modal')).not.toBeInTheDocument());

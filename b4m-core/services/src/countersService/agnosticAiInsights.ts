@@ -1,10 +1,8 @@
 import { Logger } from '@bike4mind/observability';
-import { Anthropic } from '@anthropic-ai/sdk';
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
-import { ModelBackend, bedrockClientConfig } from '@bike4mind/common';
-import { GoogleGenAI } from '@google/genai';
-import OpenAI from 'openai';
+import { ModelBackend } from '@bike4mind/common';
 import { KpiMetrics } from './types';
+import { completeActivityInsights, type ActivityInsightsCompletionContext } from './activityInsightsCompletion';
+import { isPlatformCompletionAccountingError } from '../billing/platformCompletionMeter';
 
 export interface AgnosticInsightsData {
   logs: Array<{
@@ -20,7 +18,8 @@ export async function generateAgnosticAiInsights(
   apiKey: string,
   provider: ModelBackend,
   model: string,
-  isWeeklyReport: boolean = false
+  isWeeklyReport: boolean = false,
+  context?: ActivityInsightsCompletionContext
 ): Promise<string | null> {
   try {
     const systemPrompt = `You are an analytics expert. Analyze this usage data and provide ${
@@ -68,101 +67,9 @@ export async function generateAgnosticAiInsights(
           )
           .join('\n')}`;
 
-    let content: string | null = null;
-
-    switch (provider) {
-      case ModelBackend.OpenAI: {
-        const openai = new OpenAI({ apiKey });
-        const response = await openai.chat.completions.create({
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.7,
-          max_tokens: 500,
-          stream: false,
-          store: false,
-        });
-        content = response.choices[0]?.message?.content || null;
-        break;
-      }
-
-      case ModelBackend.Anthropic: {
-        const anthropic = new Anthropic({ apiKey });
-        const response = await anthropic.messages.create({
-          model,
-          max_tokens: 500,
-          temperature: 0.7,
-          messages: [
-            {
-              role: 'user',
-              content: `${systemPrompt}\n\n${userPrompt}`,
-            },
-          ],
-        });
-        content = response.content[0]?.type === 'text' ? response.content[0].text : null;
-        break;
-      }
-
-      case ModelBackend.Bedrock: {
-        const bedrock = new BedrockRuntimeClient({ region: 'us-east-1', ...bedrockClientConfig() });
-
-        let requestBody: any;
-        if (model.includes('anthropic')) {
-          requestBody = {
-            anthropic_version: 'bedrock-2023-05-31',
-            max_tokens: 500,
-            temperature: 0.7,
-            messages: [
-              {
-                role: 'user',
-                content: `${systemPrompt}\n\n${userPrompt}`,
-              },
-            ],
-          };
-        } else if (model.includes('amazon.titan')) {
-          requestBody = {
-            inputText: `${systemPrompt}\n\n${userPrompt}`,
-            textGenerationConfig: {
-              maxTokenCount: 500,
-              temperature: 0.7,
-            },
-          };
-        }
-
-        const command = new InvokeModelCommand({
-          modelId: model,
-          body: JSON.stringify(requestBody),
-        });
-
-        const response = await bedrock.send(command);
-        const responseBody = JSON.parse(new TextDecoder().decode(response.body));
-
-        if (model.includes('anthropic')) {
-          content = responseBody.content[0]?.text || null;
-        } else if (model.includes('amazon.titan')) {
-          content = responseBody.results[0]?.outputText || null;
-        }
-        break;
-      }
-
-      case ModelBackend.Gemini: {
-        const genAI = new GoogleGenAI({ apiKey });
-        const result = await genAI.models.generateContent({
-          model,
-          contents: `${systemPrompt}\n\n${userPrompt}`,
-        });
-        content = result.text ?? null;
-        break;
-      }
-
-      default:
-        throw new Error(`Unsupported provider: ${provider}`);
-    }
-
-    return content;
+    return await completeActivityInsights(systemPrompt, userPrompt, apiKey, provider, model, context);
   } catch (error) {
+    if (isPlatformCompletionAccountingError(error)) throw error;
     Logger.globalInstance.error('Error generating AI insights:', error);
     return null;
   }

@@ -2,6 +2,7 @@ import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
   ArtifactIdParamSchema,
+  RepublishArtifactQuerySchema,
   ArtifactResourceSchema,
   ArtifactVersionParamSchema,
   ArtifactVersionSchema,
@@ -16,7 +17,10 @@ import {
   SearchArtifactsQuerySchema,
   UpdateArtifactRequestSchema,
 } from '../../schemas/artifactPublic';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
+import { ACCOUNT_SUSPENDED_ERROR_CODE, BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE } from '../../apiErrorCodes';
+import { PUBLISH_POLICY_403_NOTE, PUBLISH_POLICY_ERROR_CODES } from './publishPolicyResponses';
 import { z } from 'zod';
 
 /**
@@ -409,8 +413,12 @@ const PublishViolationsErrorSchema = ApiErrorSchema.extend({
     .describe('Present when the rendered page failed validation: what was rejected and where.'),
 });
 
-const StorageQuotaErrorSchema = ApiErrorSchema.extend({
-  errorCode: z.literal('storage_limit_exceeded'),
+const PublishBadRequestErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.enum(['storage_limit_exceeded', BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE]),
+});
+
+const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
+  errorCode: z.enum([ACCOUNT_SUSPENDED_ERROR_CODE, ...PUBLISH_POLICY_ERROR_CODES]).optional(),
 });
 
 const PUBLISHED_EXAMPLE = {
@@ -436,10 +444,13 @@ const NOT_YOURS_TO_PUBLISH =
 
 const PUBLISH_FAILURES = {
   400: {
-    description: 'Your storage quota would be exceeded by this page.',
-    schema: StorageQuotaErrorSchema,
+    description:
+      'Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the ' +
+      "organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; " +
+      're-mint the key).',
+    schema: PublishBadRequestErrorSchema,
   },
-  403: { description: PUBLISH_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+  403: { description: PUBLISH_FORBIDDEN + PUBLISH_POLICY_403_NOTE, schema: PublishForbiddenErrorSchema },
   404: { description: NOT_YOURS_TO_PUBLISH, schema: ApiErrorSchema },
   422: {
     description:
@@ -477,6 +488,7 @@ export const publishArtifactContract = defineEndpoint({
   responses: {
     201: { description: 'The published page.', schema: PublishedArtifactResourceSchema, example: PUBLISHED_EXAMPLE },
     ...PUBLISH_FAILURES,
+    202: NEEDS_CONFIRMATION_202,
     409: {
       description:
         'The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first.',
@@ -493,21 +505,26 @@ export const republishArtifactContract = defineEndpoint({
   summary: 'Republish an artifact',
   description:
     "Replaces the page's content with the artifact's current version. The address, visibility and access " +
-    'gate stay as they are, and earlier versions of the page are kept.',
+    'gate stay as they are, and earlier versions of the page are kept. An artifact can have more than one page: ' +
+    'pass `public_id` to refresh that one, or omit it to refresh your newest page for the artifact.',
   tags: ['Artifacts'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.ARTIFACTS_PUBLISH],
   pathParams: ArtifactIdParamSchema,
+  queryParams: RepublishArtifactQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The refreshed page.', schema: PublishedArtifactResourceSchema, example: PUBLISHED_EXAMPLE },
     ...PUBLISH_FAILURES,
+    202: NEEDS_CONFIRMATION_202,
     409: {
       description: 'The page changed or a revision is in progress. Reload it before retrying.',
       schema: ApiErrorSchema,
     },
     404: {
-      description: `${NOT_YOURS_TO_PUBLISH} Also returned when the artifact has no published page to refresh.`,
+      description:
+        `${NOT_YOURS_TO_PUBLISH} Also returned when the artifact has no published page to refresh, or ` +
+        '`public_id` is not one of your pages for this artifact.',
       schema: ApiErrorSchema,
     },
   },
@@ -527,6 +544,7 @@ export const unpublishArtifactContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     204: { description: 'The page was taken down.', noBody: true },
+    202: NEEDS_CONFIRMATION_202,
     403: { description: PUBLISH_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
     404: {
       description: 'You have no published page for that artifact id. The artifact itself does not need to exist.',

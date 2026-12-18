@@ -10,6 +10,7 @@ import {
   runResult,
   runSentence,
   sourceTally,
+  suggestedStatusLabel,
 } from './discoveryCopy';
 import { EMPTY_CHANGES, runWith } from './__tests__/discoveryTestKit';
 
@@ -160,5 +161,16 @@ describe('formatRunTime and countLabel', () => {
     expect(countLabel(200, 240)).toBe('first 200 of 240');
     expect(countLabel(3, 3)).toBe('3');
     expect(countLabel(3, undefined)).toBe('3');
+  });
+});
+
+describe('suggestedStatusLabel', () => {
+  it('names the suggested status when the suggestion carries one', () => {
+    expect(suggestedStatusLabel('deprecated', 'active')).toBe('Deprecated');
+  });
+
+  it('names the status a successor-only suggestion keeps, never "None"', () => {
+    expect(suggestedStatusLabel(undefined, 'retired')).toBe('Retired (unchanged)');
+    expect(suggestedStatusLabel(undefined, undefined)).toBe('Deprecated (unchanged)');
   });
 });

@@ -49,6 +49,7 @@ export interface CounterLog {
 }
 
 export interface CounterMetricsResponse {
+  privacySubjectIds?: string[];
   logs: CounterLog[];
   metrics: Record<string, KpiMetrics>;
   userActivity: UserActivityMetrics;

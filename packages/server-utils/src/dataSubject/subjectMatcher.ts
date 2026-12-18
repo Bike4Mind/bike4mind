@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DATA_LAKE_PRINCIPAL_TYPES } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
 import { FabFile, mongoose, withTransaction } from '@bike4mind/database';
 import { findPersonalOrganizationIds, personalFilter, isSubjectOwnedPersonalLake } from '../users/purgeAccountContent';
@@ -114,20 +115,27 @@ export class SubjectMatcher {
         : [];
       const grantSchema = z.object({
         dataLakeId: z.string(),
-        principalType: z.enum(['user', 'organization']),
+        principalType: z.enum(DATA_LAKE_PRINCIPAL_TYPES),
         principalId: z.string(),
         role: z.enum(['owner', 'curator', 'reader']),
       });
       const parsed = grants.map(grant => grantSchema.parse(grant));
       const ownedIds = new Set<string>();
-      const lakeSchema = z.object({ createdByUserId: z.string(), organizationId: z.string().nullish() });
+      const lakeSchema = z.object({
+        createdByUserId: z.string(),
+        organizationId: z.string().nullish(),
+        ownerKind: z
+          .literal('platform')
+          .nullish()
+          .transform(kind => kind ?? undefined),
+      });
       for (const document of documents) {
         const lake = lakeSchema.parse(document);
         const owners = dataLakeService.resolveEffectiveOwnerIds(
           lake,
           parsed.filter(grant => grant.dataLakeId === String(document._id))
         );
-        if (isSubjectOwnedPersonalLake(userId, lake.organizationId, owners, personal))
+        if (isSubjectOwnedPersonalLake(userId, lake.organizationId, owners, personal, lake.ownerKind))
           ownedIds.add(String(document._id));
       }
       return { documents, ownedIds };
@@ -239,8 +247,22 @@ export class SubjectMatcher {
     if (candidates.length === 0) return new Set();
     return findOrganizationFileIds(
       candidates.map(document => FabFile.hydrate(document)),
-      userId
+      userId,
+      await this.createdLakes()
     );
+  }
+
+  /**
+   * The person's own lakes as this matcher first read them (`findOrganizationFileIds`). Each instance
+   * snapshots on its first call, so a caller that must see them before an erasure clears their
+   * creator reads this ahead of any write.
+   */
+  async createdLakes(): Promise<Parameters<typeof findOrganizationFileIds>[2]> {
+    const { userId } = this.subject;
+    const { documents } = await this.personalLakes();
+    return documents
+      .filter(document => String(document.createdByUserId) === userId)
+      .map(document => ({ ...document, id: String(document._id) }) as never);
   }
 
   /**

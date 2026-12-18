@@ -431,6 +431,8 @@ const MainInformationSection: React.FC<MainInformationSectionProps> = ({
 
                         {projects.length === 0 && !isLoadingProjects && (
                           <Link
+                            component="button"
+                            type="button"
                             data-testid="create-project-link"
                             onClick={() => navigate({ to: '/projects' })}
                             sx={{

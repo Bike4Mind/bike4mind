@@ -25,10 +25,21 @@ import { getAvailableModels, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
 import type { Logger } from '@bike4mind/observability';
-import { isSpendFrozenError, RESEARCH_FEED_MAX_BYTES, researchFeedFingerprint } from '@bike4mind/common';
-import type { ResearchFeedCursor, ResearchRunTotals, SettleResearchRunInput } from '@bike4mind/common';
+import {
+  isSpendFrozenError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  RESEARCH_FEED_MAX_BYTES,
+  researchFeedFingerprint,
+} from '@bike4mind/common';
+import type {
+  IDataLakeResearchConfigDocument,
+  ResearchFeedCursor,
+  ResearchRunTotals,
+  SettleResearchRunInput,
+} from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { admitProposedSource } from '@bike4mind/server-utils/dataLakes/proposalAdmissionDeps';
 import { serializeLakeClaim } from '@bike4mind/server-utils/dataLakes/serializeLakeClaim';
@@ -224,11 +235,36 @@ export async function runLakeResearch(
     return { claimed: true };
   }
 
+  // A platform lake is paid by the platform, so no person's account is read: the monthly budget is
+  // re-checked instead, without this run's own row (the pre-flight already counted it as its ceiling).
+  const platform = dataLakeService.isPlatformLake(lake);
+  if (platform) {
+    try {
+      await dataLakeResearchService.assertPlatformResearchBudget(
+        lake,
+        claimed.levers.costCeilingMicroUsd,
+        { db: { dataLakeResearchRuns: dataLakeResearchRunRepository, adminSettings: adminSettingsRepository } },
+        runId
+      );
+    } catch (error) {
+      if (!dataLakeResearchService.isPlatformBudgetExhaustedError(error))
+        return failAndRethrow(error, 0, claimed.totals);
+      await settle({
+        status: 'failed',
+        completedAt: new Date(),
+        spentMicroUsd: 0,
+        totals: claimed.totals,
+        error: error instanceof Error ? error.message : 'The monthly research budget is used up',
+      });
+      return { claimed: true };
+    }
+  }
+
   // Re-checked here because a queued or scheduled run outlives the start that admitted it: an owner
   // blocked since then (ban, dispute, suspension) must not have research spent on their behalf.
-  const owner = await userRepository
-    .findById(lake.createdByUserId)
-    .catch(error => failAndRethrow(error, 0, claimed.totals));
+  const owner = platform
+    ? null
+    : await userRepository.findById(lake.createdByUserId).catch(error => failAndRethrow(error, 0, claimed.totals));
   if (owner && aiAccessDeniedMessage(owner)) {
     await settle({
       status: 'failed',
@@ -313,6 +349,26 @@ export async function runLakeResearch(
       });
       return;
     }
+    if (platform) {
+      // Record-only under the platform principal: nothing is debited and no creator is looked up.
+      await recordOperationalUsage(
+        {
+          requestId: runId,
+          user: { id: PLATFORM_LAKES_SYSTEM_USER_ID },
+          organization: null,
+          dataLakeId: lake.id,
+          feature: 'operations',
+          provider: judgeProvider ?? 'unknown',
+          model: judgeModel,
+          ...judgeUsage,
+          costUsd: amountMicroUsd / 1_000_000,
+          source: 'system',
+          bypassCreditBilling: true,
+        },
+        { db: { usageEvents: usageEventRepository, adminSettings: adminSettingsRepository }, logger }
+      ).catch(err => logger.warn(`[lakeResearch] spend record failed: ${err}`));
+      return;
+    }
     // `recordOperationalUsage` needs a real, billable IUserDocument (its credit-deduction path
     // shares the same required type) - there is no safe synthetic stand-in for a creator whose
     // account was deleted. Logged so the drop is traceable instead of the money silently vanishing
@@ -353,6 +409,8 @@ export async function runLakeResearch(
         // makes the settlement agree with the pre-flight in startResearchRun, which refuses to start
         // a run the owner cannot cover.
         forceCreditBilling: true,
+        // The key or grant that started the run gets the settled credits on its meter; the owner still pays.
+        apiKeyId: claimed.apiKeyId ?? undefined,
       },
       {
         db: {
@@ -361,6 +419,7 @@ export async function runLakeResearch(
           creditTransactions: creditTransactionRepository,
           users: userRepository,
           organizations: organizationRepository,
+          keySpend: keySpendMeterDb,
         },
         logger,
       }
@@ -416,10 +475,12 @@ export async function runLakeResearch(
       return { claimed: true };
     }
 
+    // The provider's end-user id: the principal on a platform lake, where no person is behind the spend.
+    const endUserId = platform ? PLATFORM_LAKES_SYSTEM_USER_ID : lake.createdByUserId;
     const apiKeyTable = (await apiKeyService.getEffectiveLLMApiKeys(
       // The lake's OWNER, not the user who pressed Run: the run spends against the lake, and a
-      // scheduled v2 run has no human behind it at all.
-      lake.createdByUserId,
+      // scheduled v2 run has no human behind it at all. A platform lake has no owner keys: platform keys only.
+      platform ? null : lake.createdByUserId,
       keyAdapters,
       { logger }
     )) as ApiKeyTable;
@@ -454,6 +515,47 @@ export async function runLakeResearch(
     }
     judgeProvider = models.find(m => m.id === model)?.backend;
 
+    // The trust rule is whoever last saved the config, so auto-admit acts only while that person can
+    // still manage the lake; otherwise results wait for review. Any save moves trust, including a
+    // schedule pause or resume that sends no site lists.
+    // The author's record and admin orgs are resolved once per run; grants stay live per admit.
+    const authorActors = new Map<string, Promise<dataLakeService.ManageActor | null>>();
+    const resolveAuthorActor = (authorId: string): Promise<dataLakeService.ManageActor | null> => {
+      let actor = authorActors.get(authorId);
+      if (!actor) {
+        actor = (async () => {
+          const author = await userRepository.findById(authorId);
+          if (!author || aiAccessDeniedMessage(author)) return null;
+          const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
+          return { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds };
+        })().catch(error => {
+          // A transient lookup failure must not leave the rest of the run pending.
+          authorActors.delete(authorId);
+          throw error;
+        });
+        authorActors.set(authorId, actor);
+      }
+      return actor;
+    };
+    const configAuthorCanManage = async (
+      config: Pick<IDataLakeResearchConfigDocument, 'createdByUserId' | 'lastUpdatedByUserId'>,
+      grants: readonly dataLakeService.LakeGrant[],
+      owner: { user: { id: string; isAdmin?: boolean }; administeredOrgIds: string[] }
+    ): Promise<boolean> => {
+      // A platform admin's save makes that admin the author, so auto-admit then runs on the admin's trust.
+      const authorId = config.lastUpdatedByUserId || config.createdByUserId;
+      if (!authorId) return false;
+      const author =
+        authorId === owner.user.id
+          ? {
+              userId: owner.user.id,
+              isAdmin: owner.user.isAdmin === true,
+              administeredOrgIds: owner.administeredOrgIds,
+            }
+          : await resolveAuthorActor(authorId);
+      return author !== null && dataLakeService.canManageLake(lake, author, grants);
+    };
+
     // Re-resolved on every admit: ownership can transfer mid-run, and the rule must act as whoever
     // owns the lake now. The live config's off switch and site lists can only narrow admits mid-run;
     // enabling it, adding sites or adding item rules applies from the next run. Never throws: a failure leaves it pending.
@@ -467,7 +569,13 @@ export async function runLakeResearch(
         if (!ownerUser || aiAccessDeniedMessage(ownerUser)) return 'left_pending';
         const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(ownerUser.id);
         const config = await dataLakeResearchConfigRepository.findByIdInLake(claimed.configId, lake.id);
-        const stopReason = !config ? 'config_missing' : config.autoAdmitTrusted !== true ? 'auto_admit_off' : null;
+        const stopReason = !config
+          ? 'config_missing'
+          : config.autoAdmitTrusted !== true
+            ? 'auto_admit_off'
+            : !(await configAuthorCanManage(config, grants, { user: ownerUser, administeredOrgIds }))
+              ? 'author_cannot_manage'
+              : null;
         if (!config || stopReason) {
           logger.info('[lakeResearch] auto-admit stopped by the live config', {
             runId,
@@ -672,7 +780,7 @@ export async function runLakeResearch(
           title: candidate.title,
           url: candidate.url,
           snippet: candidate.snippet,
-          endUserId: lake.createdByUserId,
+          endUserId,
         });
         judgeUsage.inputTokens += judgment.inputTokens ?? 0;
         judgeUsage.outputTokens += judgment.outputTokens ?? 0;
@@ -689,7 +797,7 @@ export async function runLakeResearch(
                 model,
                 rules,
                 item,
-                endUserId: lake.createdByUserId,
+                endUserId,
               });
               judgeUsage.inputTokens += result.inputTokens;
               judgeUsage.outputTokens += result.outputTokens;

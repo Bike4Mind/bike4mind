@@ -41,6 +41,7 @@ import {
   DATA_LAKE_PENDING_CONNECTORS,
   DEFAULT_DATA_LAKE_GROUNDING_MODE,
   LAKE_MANAGE_RUNGS,
+  API_KEY_COMPLETION_SOURCES,
   isRegistryLakeKey,
 } from '@bike4mind/common';
 
@@ -119,6 +120,9 @@ const DataLakeSchema = new mongoose.Schema(
     // ever read from a lake already in hand, same rationale as the fields below).
     lastUpdatedByUserId: { type: String },
     organizationId: { type: String },
+    ownerKind: { type: String, enum: ['platform'] },
+    releasedAt: { type: Date },
+    researchBudgetMonthlyUsd: { type: Number, min: 0 },
     // Public opt-in (see IDataLake.isPublic): a true value makes the lake readable app-wide,
     // bypassing the org prerequisite + Private-by-default. No dedicated index (tiny collection,
     // same rationale as requiredEntitlement); the public arm in the access filters keys off it.
@@ -177,6 +181,8 @@ const DataLakeSchema = new mongoose.Schema(
     // field rather than sharing the lake-memory lease so the two LLM passes never block each other.
     // No index, same rationale as the leases above.
     modelInconsistencyRunAt: { type: Date },
+    // Lake-memory write fence lease (see IDataLake.lakeMemoryRehomeAt). Server-managed; no index.
+    lakeMemoryRehomeAt: { type: Date },
   },
   {
     timestamps: true,
@@ -280,7 +286,7 @@ async function tryAddSpendWithinLimit(
 /**
  * Metered twin of tryAddSpendWithinLimit: same atomic reserve-first contract (identical filter
  * and update - the atomicity argument is unchanged), but returns the post-increment total via
- * `findOneAndUpdate({new: true})` instead of a modified-count boolean, so a caller can compute
+ * `findOneAndUpdate({returnDocument: 'after'})` instead of a modified-count boolean, so a caller can compute
  * "what % of budget is this lake at now" without a second, racy read. `spendMicroUsd` is `null`
  * for the amount<=0 no-op-success branch (no document read happened) and for a denial - callers
  * must skip any %-of-budget check on `null` rather than treat it as zero spend.
@@ -303,7 +309,7 @@ async function tryAddSpendWithinLimitMetered(
       ],
     },
     { $inc: { embeddingSpendMicroUsd: amountMicroUsd } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!doc) return { granted: false, spendMicroUsd: null };
   return { granted: true, spendMicroUsd: doc.embeddingSpendMicroUsd ?? null };
@@ -315,6 +321,17 @@ const GATELESS = {
     { $or: [{ requiredUserTag: null }, { requiredUserTag: '' }] },
     { $or: [{ requiredEntitlement: null }, { requiredEntitlement: '' }] },
   ],
+};
+
+/**
+ * Excludes a platform lake that has not been released. `releasedAt: null` also matches a document
+ * with the field absent, and `$nor` also keeps a document with no `ownerKind`, so legacy lakes pass.
+ * Applied to every arm that reaches a lake by a gate, an org or isPublic; never to the manage arms
+ * (creator/owner, org admin) or to explicit grants, which stay the only way into a Private platform
+ * lake. Mirror of `isUnreleasedPlatformLake` in @bike4mind/common.
+ */
+const unreleasedPlatformExclusion: Record<string, unknown> = {
+  $nor: [{ ownerKind: 'platform', releasedAt: null }],
 };
 
 /**
@@ -495,12 +512,12 @@ export const buildAccessibleQuery = (
   // requirement constraint is still ANDed as defense in depth, so a gate added after publishing
   // keeps holding while a normal (gate-less) public lake passes via requirementConstraint's
   // both-blank arm.
-  const publicArm = { $and: [{ isPublic: true }, requirement] };
+  const publicArm = { $and: [{ isPublic: true }, requirement, unreleasedPlatformExclusion] };
 
   // Non-owner arms: the org/gate arm always applies; the public arm only in browse/read views
   // (dropped for management views via includePublic - see the note at the top of this method).
   const nonOwnerArms: [FindAccessibleArm, Record<string, unknown>][] = [
-    ['orgGate', { $and: [orgConstraint, requirement, notPrivate] }],
+    ['orgGate', { $and: [orgConstraint, requirement, notPrivate, unreleasedPlatformExclusion] }],
   ];
   if (includePublic) nonOwnerArms.unshift(['public', publicArm]);
 
@@ -752,13 +769,17 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         ? { $or: [{ organizationId: null }, { organizationId: '' }, { organizationId: { $in: memberOrgIds } }] }
         : { $or: [{ organizationId: null }, { organizationId: '' }] };
 
-    const accessArms: Record<string, unknown>[] = [{ $and: [orgConstraint, { $or: nonOwnerArms }] }];
+    const accessArms: Record<string, unknown>[] = [
+      { $and: [orgConstraint, { $or: nonOwnerArms }, unreleasedPlatformExclusion] },
+    ];
 
     // Public arm (mirrors findAccessible): an isPublic lake is reachable app-wide - it bypasses
     // the org prerequisite AND Private-by-default. The requirement gate is STILL enforced
     // (both-blank OR held tag OR held key), so a gate added after publishing keeps holding; a
     // normal public lake is gate-less and matches the both-blank sub-arm.
-    accessArms.push({ $and: [{ isPublic: true }, requirementConstraint(userTags, entitlementKeys)] });
+    accessArms.push({
+      $and: [{ isPublic: true }, requirementConstraint(userTags, entitlementKeys), unreleasedPlatformExclusion],
+    });
 
     // Explicit USER-grant arm (mirrors findAccessible's, #1668): a lake the caller holds an active
     // user-principal grant on is reachable by that grant alone - the grant IS the authorization, so
@@ -890,6 +911,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         status: 'active',
         datalakeTag: { $in: opts.restrictToTags },
         ...(visibleToCaller ? { $or: visibleToCaller } : {}),
+        $and: [unreleasedPlatformExclusion],
         $nor: reachArms,
       });
     }
@@ -913,6 +935,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       status: 'active',
       $and: [
         { $or: visibilityArms },
+        unreleasedPlatformExclusion,
         { $nor: [requirementConstraint(userTags, entitlementKeys)] },
         ...(userId ? [{ $or: ownerExemptionArms }] : []),
         ...(grantedLakeIds.length > 0 ? [{ _id: { $nin: grantedLakeIds } }] : []),
@@ -937,16 +960,16 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
    * immutable, so this is a stable, cheap anchor; it deliberately answers nothing about ownership by
    * itself, which is why it returns ids rather than lakes.
    *
-   * Ids only, via an explicit projection: the caller joins them against the grant collection and
-   * never reads a field off them, and the inherited `find` override would otherwise hand back whole
+   * Ids plus `ownerKind`, via an explicit projection: the caller joins them against the grant collection and
+   * reads nothing else off them, and the inherited `find` override would otherwise hand back whole
    * documents on a query that runs on every lake list. Served by the { createdByUserId: 1 } index.
    */
-  async findIdsCreatedBy(userId: string): Promise<string[]> {
+  async findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform' }>> {
     // A blank id is not a caller, and `{ createdByUserId: '' }` is a real query that would return
     // every lake stored with a blank creator - none of which belong to whoever asked.
     if (!userId) return [];
-    const docs = await this.dataLakeModel.find({ createdByUserId: userId }).select('_id');
-    return docs.map(d => String(d._id));
+    const docs = await this.dataLakeModel.find({ createdByUserId: userId }).select('_id ownerKind');
+    return docs.map(d => ({ id: String(d._id), ...(d.ownerKind ? { ownerKind: d.ownerKind } : {}) }));
   }
 
   /**
@@ -1060,7 +1083,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
         supersededOwnLakeIds.length > 0
           ? { createdByUserId: viewer.userId, _id: { $nin: supersededOwnLakeIds } }
           : { createdByUserId: viewer.userId },
-        requirementConstraint(viewer.userTags, viewer.entitlementKeys),
+        { $and: [requirementConstraint(viewer.userTags, viewer.entitlementKeys), unreleasedPlatformExclusion] },
       ];
       if (grantedLakeIds.length > 0) reachArms.push({ _id: { $in: grantedLakeIds } });
       // The org-principal half carries the granting-org conjunct the user half does not, same rule
@@ -1122,7 +1145,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const claimed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, $or: [{ filesDeletedAt: null }, { filesDeletedAt: { $exists: false } }] },
       { $set: { filesDeletedAt: at } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (claimed) return claimed.filesDeletedAt ?? null;
     const holder = await this.dataLakeModel.findById(id);
@@ -1224,7 +1247,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     //
     // findOneAndUpdate rather than updateOne so the settled document comes back for the audit diff,
     // matching what the plain `update` call this replaced returned.
-    return this.dataLakeModel.findOneAndUpdate({ _id: id, status: from }, { $set: set }, { new: true });
+    return this.dataLakeModel.findOneAndUpdate({ _id: id, status: from }, { $set: set }, { returnDocument: 'after' });
   }
 
   async releasePurgingToDeleted(id: string, claimId?: string): Promise<boolean> {
@@ -1249,7 +1272,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const claimed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, $or: [{ filesArchivedAt: null }, { filesArchivedAt: { $exists: false } }] },
       { $set: { filesArchivedAt: at } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (claimed) return claimed.filesArchivedAt ?? null;
     const holder = await this.dataLakeModel.findById(id);
@@ -1270,7 +1293,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
           lastSyncAt: new Date(),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeDocument) ?? null;
   }
@@ -1346,6 +1369,23 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       .sort({ _id: 1 });
   }
 
+  async findPendingPlaceholderLakes(params: {
+    connector: DataLakePendingConnector;
+    placeholder: string;
+    idleBefore?: Date;
+    limit?: number;
+  }): Promise<IDataLakeDocument[]> {
+    const query = this.dataLakeModel
+      .find({
+        status: 'draft',
+        pendingConnector: params.connector,
+        name: params.placeholder,
+        ...(params.idleBefore ? { updatedAt: { $lt: params.idleBefore } } : {}),
+      })
+      .sort({ updatedAt: 1, _id: 1 });
+    return params.limit ? query.limit(params.limit) : query;
+  }
+
   async renameIfPlaceholderAndClearPending(
     id: string,
     placeholder: string,
@@ -1356,7 +1396,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const renamed = await this.dataLakeModel.findOneAndUpdate(
       { _id: id, name: placeholder },
       { $set: { name, ...extra }, $unset: { pendingConnector: 1 } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     if (!renamed) await this.clearPendingConnector(id);
     return renamed;
@@ -1369,6 +1409,41 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     const res = await this.dataLakeModel.updateOne(
       { _id: id, status: 'active' },
       { $set: { status: 'draft', ...extra } }
+    );
+    return res.modifiedCount === 1;
+  }
+
+  async setPlatformRelease(
+    id: string,
+    released: boolean,
+    at: Date,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = released
+      ? await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', status: 'active', releasedAt: null },
+          { $set: { releasedAt: at, ...extra } },
+          { runValidators: true }
+        )
+      : await this.dataLakeModel.updateOne(
+          { _id: id, ownerKind: 'platform', releasedAt: { $ne: null } },
+          { $set: { ...extra }, $unset: { releasedAt: 1 } },
+          { runValidators: true }
+        );
+    return res.modifiedCount === 1;
+  }
+
+  async setPlatformResearchBudget(
+    id: string,
+    usd: number | null,
+    extra: Pick<LakeSettleFields, 'lastUpdatedByUserId'> = {}
+  ): Promise<boolean> {
+    const res = await this.dataLakeModel.updateOne(
+      { _id: id, ownerKind: 'platform' },
+      usd === null
+        ? { $set: { ...extra }, $unset: { researchBudgetMonthlyUsd: 1 } }
+        : { $set: { researchBudgetMonthlyUsd: usd, ...extra } },
+      { runValidators: true }
     );
     return res.modifiedCount === 1;
   }
@@ -1425,6 +1500,46 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       { _id: id, modelInconsistencyRunAt: claimedAt },
       { $set: { modelInconsistencyRunAt: null } }
     );
+  }
+
+  async claimLakeMemoryRehome(id: string, at: Date, staleBefore: Date): Promise<boolean> {
+    const res = await this.dataLakeModel.updateOne(
+      {
+        _id: id,
+        $or: [
+          { lakeMemoryRehomeAt: null },
+          { lakeMemoryRehomeAt: { $exists: false } },
+          { lakeMemoryRehomeAt: { $lt: staleBefore } },
+        ],
+      },
+      { $set: { lakeMemoryRehomeAt: at } },
+      { runValidators: true }
+    );
+    return res.modifiedCount === 1;
+  }
+
+  async releaseLakeMemoryRehome(id: string, claimedAt: Date): Promise<void> {
+    await this.dataLakeModel.updateOne(
+      { _id: id, lakeMemoryRehomeAt: claimedAt },
+      { $set: { lakeMemoryRehomeAt: null } },
+      { runValidators: true }
+    );
+  }
+
+  async getLakeMemoryRehomeAt(id: string): Promise<Date | null> {
+    const doc = await this.dataLakeModel
+      .findById(id)
+      .select('lakeMemoryRehomeAt')
+      .lean<{ lakeMemoryRehomeAt?: Date | null } | null>();
+    return doc?.lakeMemoryRehomeAt ?? null;
+  }
+
+  async getLakeMemoryRehomeAtByTag(datalakeTag: string): Promise<Date | null> {
+    const doc = await this.dataLakeModel
+      .findOne({ datalakeTag })
+      .select('lakeMemoryRehomeAt')
+      .lean<{ lakeMemoryRehomeAt?: Date | null } | null>();
+    return doc?.lakeMemoryRehomeAt ?? null;
   }
 
   async setLakeMemoryProgressIfOwned(
@@ -1679,7 +1794,7 @@ const DataLakeBatchSchema = new mongoose.Schema(
         {
           organizationId: { type: String, default: null },
           apiKeyId: { type: String },
-          source: { type: String, enum: ['api', 'cli', 'desktop'] },
+          source: { type: String, enum: [...API_KEY_COMPLETION_SOURCES] },
         },
         { _id: false }
       ),
@@ -1837,7 +1952,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
         $set: { 'files.$.status': 'failed', 'files.$.failureCounted': true, 'files.$.error': error },
         $inc: { failedFiles: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -1882,8 +1997,8 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
       alsoIncrement?: Partial<Record<Exclude<BatchCounterField, 'failedFiles' | 'processingFailedFiles'>, number>>;
     }
   ): Promise<IDataLakeBatchDocument | null> {
-    const entry = { fabFileId, status: 'failed', error: { $regex: `^${escapeRegex(opts.errorPrefix)}` } };
-    const match = { _id: batchId, status: { $nin: ['cancelled', 'failed'] } };
+    const entry = { fabFileId, status: 'failed' as const, error: { $regex: `^${escapeRegex(opts.errorPrefix)}` } };
+    const match = { _id: batchId, status: { $nin: ['cancelled', 'failed'] satisfies BatchStatus[] } };
     const set = {
       $set: { 'files.$.status': to },
       $unset: { 'files.$.error': 1, 'files.$.failureCounted': 1 },
@@ -1902,7 +2017,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { ...counted, failedFiles: { $gte: 1 }, processingFailedFiles: { $gte: 1 } },
       { ...set, $inc: { failedFiles: -1, processingFailedFiles: -1, ...opts.alsoIncrement } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (doc) return doc.toJSON() as IDataLakeBatchDocument;
 
@@ -1911,7 +2026,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const repaired = await this.batchModel.findOneAndUpdate(
       { ...match, files: { $elemMatch: entry } },
       opts.alsoIncrement ? { ...set, $inc: opts.alsoIncrement } : set,
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (repaired?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -1967,7 +2082,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
         },
       },
       { $set: { status: 'processing' }, $unset: { completedAt: 1, completionReason: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2014,7 +2129,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, status: { $in: BATCH_NON_TERMINAL_STATUSES } },
       { $inc: fields },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2043,7 +2158,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, status: { $in: BATCH_NON_TERMINAL_STATUSES } },
       { $set: set },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2125,7 +2240,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
     const doc = await this.batchModel.findOneAndUpdate(
       { _id: batchId, taxonomyStatus: { $in: from } },
       { $set: { taxonomyStatus: to, ...extra } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }
@@ -2168,7 +2283,7 @@ class DataLakeBatchRepository extends BaseRepository<IDataLakeBatchDocument> imp
       // match a missing field).
       { _id: batchId, taxonomyStatus: { $in: from }, taxonomyStartedAt: { $not: { $gte: startedBefore } } },
       { $set: { taxonomyStatus: 'failed', taxonomyError } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeBatchDocument) ?? null;
   }

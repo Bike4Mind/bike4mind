@@ -146,6 +146,7 @@ describe('GET /api/v1/me', () => {
       },
       credits: { balance: 1234, monthly_allowance: 50000, expiring: [] },
       entitlements: ['base'],
+      is_admin: false,
     });
   });
 
@@ -168,8 +169,9 @@ describe('GET /api/v1/me', () => {
     ]);
   });
 
-  it('publishes no email, tags, or admin flag', async () => {
+  it('publishes no email, tags, or admin flag to an API key, even an admin owner', async () => {
     const { req, res } = get();
+    Object.assign(req, { user: { ...caller, isAdmin: true }, apiKeyInfo: { scopes: ['me:read'] } });
 
     await run(req, res);
 
@@ -181,6 +183,20 @@ describe('GET /api/v1/me', () => {
       'subscription',
       'tier',
     ]);
+  });
+
+  it.each([
+    [{ isAdmin: true }, true],
+    [{ adminRoleIds: ['r1'] }, true],
+    [{}, false],
+  ])('tells a signed-in caller %o whether it holds admin access', async (flags, expected) => {
+    const { req, res } = get();
+    Object.assign(req, { user: { ...caller, ...flags } });
+
+    await run(req, res);
+
+    expect(res._getJSONData().is_admin).toBe(expected);
+    expect(MeResponseSchema.safeParse(res._getJSONData()).success).toBe(true);
   });
 
   it('marks the response private and uncacheable', async () => {

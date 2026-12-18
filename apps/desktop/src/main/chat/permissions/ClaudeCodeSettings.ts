@@ -39,7 +39,9 @@ export interface ClaudeCodeSettingsOptions {
 
 type FileSpec = Omit<ClaudeCodeFile, 'status' | 'lists' | 'additionalDirectories'>;
 
-const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json']);
+/** The settings files read from a `.claude` folder; the protected-places table must list them (protectedPlaces.test.ts). */
+export const USER_SETTINGS_FILES = ['settings.json', 'settings.local.json'] as const;
+const SETTINGS_NAMES = new Set<string>(USER_SETTINGS_FILES);
 
 const settingsSchema = z.looseObject({
   permissions: z

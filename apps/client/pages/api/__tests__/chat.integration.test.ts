@@ -40,12 +40,14 @@ const {
   mockTryIncrement,
   mockResolveUserRateLimitPerMin,
   mockOrgFindAccessibleById,
+  mockRecordNonMember,
   mockOrgFindById,
   mockSystemPromptText,
   mockTerminalError,
   mockCreateSession,
   mockFindByIdAndUpdate,
   mockDeleteSession,
+  mockSessionFindById,
   mockSettleIfUnfinished,
   mockQuestFindById,
   mockReleaseReservedCredits,
@@ -69,6 +71,7 @@ const {
   mockTryIncrement: vi.fn(),
   mockResolveUserRateLimitPerMin: vi.fn(),
   mockOrgFindAccessibleById: vi.fn(),
+  mockRecordNonMember: vi.fn().mockResolvedValue(undefined),
   mockOrgFindById: vi.fn(),
   // Fresh-session creation for API-key / newConversation callers (see resolveChatSessionId).
   mockCreateSession: vi.fn(),
@@ -77,6 +80,7 @@ const {
   mockFindByIdAndUpdate: vi.fn(),
   // Cleanup of a notebook this request opened when invoke rejects the turn (unknown model).
   mockDeleteSession: vi.fn(),
+  mockSessionFindById: vi.fn(),
   // What process() leaves on itself, rather than on the quest: the disclosed text is never
   // persisted. Holds a value only for the tests that opt in.
   mockSystemPromptText: { value: undefined as unknown },
@@ -131,6 +135,20 @@ const RATE_LIMIT_HEADERS = {
   'X-RateLimit-Reset-Day': '0',
 };
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 // The Mongo-backed per-API-key rate-limit counter (buffers forever against a
 // stubbed connectDB otherwise). Overridable per-test.
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
@@ -145,6 +163,10 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 }));
 
 // Keep fire-and-forget analytics writes from touching the DB.
+vi.mock('@bike4mind/server-utils/utils/orgBillingAudit', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  recordAdminNonMemberBilling: (...a: unknown[]) => mockRecordNonMember(...a),
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
 // The per-user tier rate-limit middleware resolves the caller's limit from their
@@ -274,6 +296,8 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
     sessionRepository: {
       ...(actual.sessionRepository as object),
       delete: (...a: unknown[]) => mockDeleteSession(...a),
+      // The hosted MCP notebook-ownership check (the in-process dispatch describe below).
+      findById: (...a: unknown[]) => mockSessionFindById(...a),
     },
   };
 });
@@ -362,14 +386,19 @@ vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', async orig => 
 }));
 
 import handler from '../chat';
+import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import {
   FILE_READ_TOOL_NAMES,
+  B4MLLMToolsList,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
   ApiKeyScope,
   BadRequestError,
   CreditHolderType,
   TooManyRequestsError,
 } from '@bike4mind/common';
 import { Types } from 'mongoose';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { recordFeatureOperationAttempt } from '@bike4mind/server-utils/analytics/featureOperations';
 
 const VALID_KEY = 'sk-test-valid-key';
@@ -402,13 +431,14 @@ function fire({
 }
 
 // A valid key whose scopes we set per-test.
-function validateWithScopes(scopes: ApiKeyScope[] | string[]) {
+function validateWithScopes(scopes: ApiKeyScope[] | string[], key: Record<string, unknown> = {}) {
   mockValidate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: 'user-1',
     scopes,
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    ...key,
   });
 }
 
@@ -1003,6 +1033,147 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     });
   });
 
+  describe('chat turns made with an MCP key (hosted or stdio)', () => {
+    type InvokedBody = { deniedTools?: string[]; skipAutoOffers?: boolean; disableUserIntegrations?: boolean };
+    const invokedBody = () => (mockInvoke.mock.calls[0][0] as { body: InvokedBody }).body;
+    const SMART = { message: 'hi', toolMode: 'smart', tools: ['web_search'] };
+    const MCP_KEY = { explicitScopeOnly: true };
+    const ORG_ID = new Types.ObjectId().toHexString();
+    // An org admin can mint an MCP key billed to the org; the hosted door refuses it, but over stdio it reaches here.
+    const ORG_BILLED_MCP_KEY = {
+      explicitScopeOnly: true,
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: ORG_ID,
+    };
+
+    async function fireMcp(
+      body: Record<string, unknown>,
+      {
+        hosted = true,
+        scopes = [ApiKeyScope.AI_CHAT],
+        key = MCP_KEY,
+      }: { hosted?: boolean; scopes?: ApiKeyScope[]; key?: Record<string, unknown> } = {}
+    ) {
+      validateWithScopes(scopes, key);
+      const { req, res } = fire({ body });
+      if (hosted) markInProcessDispatch(req);
+      await handler(req, res);
+      return res;
+    }
+
+    it.each([
+      ['hosted queued', true, false],
+      ['hosted inline', true, true],
+      ['stdio queued', false, false],
+      ['stdio inline', false, true],
+    ] as const)(
+      '%s: MCP tools-off vetoes forced tools and ignores a caller-supplied denylist',
+      async (_label, hosted, wait) => {
+        const res = await fireMcp(
+          { message: 'hi', toolMode: 'fast', wait, deniedTools: [] },
+          {
+            hosted,
+            scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+          }
+        );
+
+        expect(res._getStatusCode()).toBe(200);
+        expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...B4MLLMToolsList, ...premiumLlmToolNames]));
+        expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+      }
+    );
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the open-world tools and drops auto offers and user integrations', async (_label, hosted) => {
+      const res = await fireMcp(SMART, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it('stdio: an org-billed MCP key gets the same guards', async () => {
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const res = await fireMcp(SMART, { hosted: false, key: ORG_BILLED_MCP_KEY });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES, ...MEDIA_GENERATION_TOOL_NAMES])
+      );
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the media-generation tools to a key without ai:generate', async (_label, hosted) => {
+      await fireMcp(SMART, { hosted });
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([
+          'image_generation',
+          'edit_image',
+          'music_generation',
+          'audio_generation',
+          'video_generation',
+          'production_storyboard',
+          'production_generate_shot',
+          'production_add_audio',
+          'production_assemble',
+        ])
+      );
+    });
+
+    it('offers the media-generation tools to a key that also holds ai:generate', async () => {
+      await fireMcp(SMART, {
+        hosted: false,
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+      });
+      const denied = invokedBody().deniedTools ?? [];
+      expect(denied).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      for (const tool of MEDIA_GENERATION_TOOL_NAMES) expect(denied).not.toContain(tool);
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: runs a turn in a notebook the caller owns', async (_label, hosted) => {
+      mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'user-1' });
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).toHaveBeenCalledWith('sess-1');
+    });
+
+    it.each([
+      ['hosted', "another user's notebook", true, { id: 'sess-1', userId: 'someone-else' }],
+      ['hosted', 'a missing notebook', true, null],
+      ['stdio', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }],
+      ['stdio', 'a missing notebook', false, null],
+      ['stdio (org-billed key)', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }, true],
+    ])('%s: refuses %s with notebook_not_owned before invoking', async (_t, _l, hosted, session, orgBilled = false) => {
+      mockSessionFindById.mockResolvedValue(session);
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const key = orgBilled ? ORG_BILLED_MCP_KEY : MCP_KEY;
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted, key });
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData().errorCode).toBe('notebook_not_owned');
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a plain API key', {}],
+      ['an OAuth exchange key', { explicitScopeOnly: true, oauthExchangeClientId: 'client-1' }],
+    ])('changes nothing for %s', async (_label, key) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES], key);
+      const { req, res } = fire({ body: { ...SMART, sessionId: 'sess-1' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).not.toHaveBeenCalled();
+      expect(invokedBody()).not.toHaveProperty('skipAutoOffers');
+      expect(invokedBody()).not.toHaveProperty('disableUserIntegrations');
+      expect(invokedBody().deniedTools).toBeUndefined();
+    });
+  });
+
   // Billing target is an explicit, opt-in choice: a request-supplied `organizationId` bills
   // that org (after membership validation), and its absence bills the caller personally - even
   // for a caller whose account has a home org. The org id flows into the internal request at
@@ -1062,6 +1233,40 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(403);
       expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    describe('audit of an admin naming a non-member org', () => {
+      const orgId = new Types.ObjectId().toHexString();
+
+      beforeEach(() => {
+        mockFindById.mockReturnValue(
+          Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, isAdmin: true })
+        );
+        validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.ADMIN]);
+        mockOrgFindAccessibleById.mockResolvedValue({ id: orgId, name: 'Acme' });
+      });
+
+      it('records the named org once before the turn starts', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(200);
+        expect(mockRecordNonMember).toHaveBeenCalledTimes(1);
+        expect(mockRecordNonMember).toHaveBeenCalledWith(req, orgId);
+      });
+
+      it('fails the request before any spend when the audit write fails', async () => {
+        mockRecordNonMember.mockRejectedValueOnce(new Error('audit down'));
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBeGreaterThanOrEqual(500);
+        expect(mockInvoke).not.toHaveBeenCalled();
+      });
+
+      it('records nothing for a personal turn', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1' } });
+        await handler(req, res);
+        expect(mockRecordNonMember).not.toHaveBeenCalled();
+      });
     });
 
     // An org-billed key bills the key's org whether or not the body names one (resolveRequestBillingOrgId).
@@ -2294,5 +2499,73 @@ describe('POST /api/chat (integration - untrusted owner quotas)', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(mockAdmitApiKeyCompletion).not.toHaveBeenCalled();
+  });
+});
+
+describe('hosted sendChatMessage handler (same chat turn chain, no deprecation headers)', () => {
+  const MCP_KEY = { explicitScopeOnly: true };
+  type Route = (req: unknown, res: unknown) => Promise<void>;
+
+  async function loadHosted() {
+    return (await import('@server/mcp/hosted/sendChatMessageRoute')).default as Route;
+  }
+
+  async function run(route: Route, body: Record<string, unknown>, hosted: boolean) {
+    validateWithScopes([ApiKeyScope.AI_CHAT], MCP_KEY);
+    const { req, res } = fire({ body });
+    if (hosted) markInProcessDispatch(req);
+    await route(req, res);
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindActiveFreeze.mockResolvedValue(null);
+    mockGetSettingsMap.mockResolvedValue({});
+    mockInvoke.mockResolvedValue({ id: 'quest-1', status: 'queued' });
+    mockFindById.mockReturnValue(
+      Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false })
+    );
+    mockRateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: RATE_LIMIT_HEADERS });
+    mockResolveUserRateLimitPerMin.mockResolvedValue(60);
+    mockTryIncrement.mockResolvedValue({ success: true, expiresAt: new Date(Date.now() + 60_000) });
+    mockCreateSession.mockResolvedValue({ id: 'new-session' });
+    mockFindByIdAndUpdate.mockResolvedValue(undefined);
+    mockResolveDefaultChatModel.mockImplementation(
+      async ({ configuredModel }: { configuredModel?: string | null }) => ({
+        model: configuredModel || 'test-default-model',
+      })
+    );
+    mockIsChatModelUsable.mockReturnValue(true);
+  });
+
+  it('queues a new conversation with the same ack as the pages route, minus the deprecation headers', async () => {
+    const hosted = await run(await loadHosted(), { message: 'hello' }, true);
+    const pages = await run(handler as Route, { message: 'hello' }, true);
+    expect(hosted._getStatusCode()).toBe(200);
+    expect(hosted._getJSONData()).toMatchObject({ id: 'quest-1', message_received: true });
+    expect(hosted._getStatusCode()).toBe(pages._getStatusCode());
+    const { timestamp: _a, ...hostedAck } = hosted._getJSONData();
+    const { timestamp: _b, ...pagesAck } = pages._getJSONData();
+    expect(hostedAck).toEqual(pagesAck);
+    for (const name of ['Deprecation', 'Sunset', 'Link']) {
+      expect(hosted.getHeader(name)).toBeUndefined();
+      expect(pages.getHeader(name)).toBeDefined();
+    }
+  });
+
+  it('runs a turn in a notebook the caller owns', async () => {
+    mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'user-1' });
+    const res = await run(await loadHosted(), { message: 'hello', sessionId: 'sess-1' }, true);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses another user's notebook with notebook_not_owned before invoking", async () => {
+    mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'someone-else' });
+    const res = await run(await loadHosted(), { message: 'hello', sessionId: 'sess-1' }, true);
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData().errorCode).toBe('notebook_not_owned');
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 });

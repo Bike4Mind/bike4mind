@@ -5,6 +5,7 @@ import { clientFocusMethods } from './clientRequests';
 import { folderMethods } from './folders';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
 import { historyMethods } from './history';
+import { loopMethods } from './loops';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { skillsMethods } from './skills';
@@ -27,6 +28,7 @@ describe('hostMethodRequirements', () => {
         ...folderMethods,
         ...historyMethods,
         ...backgroundMethods,
+        ...loopMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {

@@ -113,7 +113,7 @@ fun SceneComposerContent(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.scene_title)) },
+                title = { TopBarTitle(stringResource(R.string.scene_title)) },
                 navigationIcon = {
                     TopBarIconButton(
                         icon = R.drawable.ic_close,

@@ -146,7 +146,7 @@ const handler = baseApi().put(
           // that legacy content outright (unsetLegacyContent).
           ...(contentStoredChange === true || unsetLegacyContent ? { $unset: { content: '' } } : {}),
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
     } catch (error) {
       await cleanupOrphanedSibling('a failed update');
@@ -170,7 +170,7 @@ const handler = baseApi().put(
     // audited before the text is loaded, the same as GET /api/feedback/[id]/read.
     await recordFeedbackRead(req, [{ id, userId: updatedFeedback.userId }]);
 
-    const [hydrated] = await hydrateFeedbackText([toRedactedFeedback(updatedFeedback)]);
+    const [hydrated] = await hydrateFeedbackText([toRedactedFeedback(updatedFeedback, req.user?.isAdmin === true)]);
     return res.json({ ...hydrated, contentApplied });
   })
 );

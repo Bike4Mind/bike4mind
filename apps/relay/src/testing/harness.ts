@@ -75,6 +75,9 @@ export type Harness = {
   connect(path: string, protocols: string[], options?: WebSocket.ClientOptions): Promise<ConnectResult>;
   host(userId: string, hostId: string): Promise<TestPeer>;
   client(userId: string, hostId: string, deviceId?: string): Promise<TestPeer>;
+  pair(userId: string, rendezvousId: string): Promise<TestPeer>;
+  /** Raw pairing connect, for asserting refusals. */
+  connectPair(userId: string, rendezvousId: string): Promise<ConnectResult>;
   close(): Promise<void>;
 };
 
@@ -128,6 +131,10 @@ export async function startHarness(limits: Partial<RelayLimits> = {}): Promise<H
         RELAY_SUBPROTOCOL,
         `ticket.${ticket({ sub: userId, role: 'client', hostId, deviceId })}`,
       ]),
+    pair: (userId, rendezvousId) =>
+      mustConnect(`/v1/pair?r=${rendezvousId}`, [RELAY_SUBPROTOCOL, `ticket.${ticket({ sub: userId, role: 'pair' })}`]),
+    connectPair: (userId, rendezvousId) =>
+      connect(`/v1/pair?r=${rendezvousId}`, [RELAY_SUBPROTOCOL, `ticket.${ticket({ sub: userId, role: 'pair' })}`]),
     async close() {
       for (const ws of peers) ws.terminate();
       await relay.shutdown();

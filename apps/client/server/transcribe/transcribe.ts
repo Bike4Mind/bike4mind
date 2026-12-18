@@ -40,6 +40,19 @@ export class TranscribeRequestError extends BadRequestError {
   }
 }
 
+// The provider answers 400 "Invalid file format" when the bytes are not audio it can decode,
+// whatever content type the client declared. Matched on status AND message so no other 400 is
+// reclassified as a file problem.
+const PROVIDER_INVALID_FORMAT_PATTERN = /invalid file format/i;
+
+function isProviderInvalidFormat(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { status, message } = err as { status?: unknown; message?: unknown };
+  return status === 400 && typeof message === 'string' && PROVIDER_INVALID_FORMAT_PATTERN.test(message);
+}
+
+const SUPPORTED_AUDIO_FORMATS = Object.values(MIME_TO_EXTENSION).join(', ');
+
 export const PRESIGNED_POST_EXPIRY_SECONDS = 300; // 5 minutes
 // infra/web.ts sets the hosted web Lambda timeout to 60s. Leave time to refund and clean up after cancelling the provider.
 const TRANSCRIPTION_REQUEST_TIMEOUT_MS = 45_000;
@@ -220,7 +233,15 @@ export async function transcribeUpload({
     } catch (err) {
       await hold.release();
       signal.throwIfAborted();
-      if (err instanceof TranscribeRequestError || !mapProviderError) throw err;
+      if (err instanceof TranscribeRequestError) throw err;
+      if (isProviderInvalidFormat(err)) {
+        logger.warn('Transcription provider rejected the audio format', { fileKey, err });
+        throw new TranscribeRequestError(
+          'unsupported_type',
+          `The file could not be decoded as audio. Supported formats: ${SUPPORTED_AUDIO_FORMATS}`
+        );
+      }
+      if (!mapProviderError) throw err;
       throw mapProviderError(err);
     }
 

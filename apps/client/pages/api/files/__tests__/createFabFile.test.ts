@@ -60,7 +60,7 @@ vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeBatchRepository: { findById: h.batchFindById },
 }));
 vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
-  dataLakeAccessGrantRepository: { listByLake: h.listByLake },
+  dataLakeAccessGrantRepository: { listByLake: h.listByLake, listActiveByLakes: vi.fn().mockResolvedValue([]) },
 }));
 vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { create: h.fabFileCreate },

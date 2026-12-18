@@ -447,9 +447,14 @@
     "pending": "Tertunda"
   },
   "notebooks": {
-    "view_info": "Lihat Info Notebook",
+    "view_info": "Info",
     "clone": "Klon Notebook",
-    "download": "Unduh Notebook",
+    "edit_name": "Edit nama",
+    "export": "Ekspor",
+    "export_plain_text": "Teks biasa (.txt)",
+    "clone_to": "Klon ke",
+    "move_to": "Pindahkan ke",
+    "ai_tools": "Alat AI",
     "summarize": "Rangkum Notebook",
     "delete": "Hapus Notebook",
     "delete_confirm": "Apakah Anda yakin ingin menghapus \"{{ name }}\" secara permanen? Tindakan ini tidak dapat dibatalkan.",

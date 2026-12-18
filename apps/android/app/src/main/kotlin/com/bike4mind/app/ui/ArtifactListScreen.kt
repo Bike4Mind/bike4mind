@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -32,8 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -44,6 +47,7 @@ import com.bike4mind.kit.artifacts.ArtifactError
 import com.bike4mind.kit.artifacts.ArtifactListState
 import com.bike4mind.kit.artifacts.ArtifactSummary
 import com.bike4mind.kit.artifacts.ArtifactType
+import java.time.Instant
 
 class ArtifactListViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.artifactList(viewModelScope).also { it.load() }
@@ -53,9 +57,8 @@ class ArtifactListViewModel(graph: AppGraph) : ViewModel() {
  * The user's own artifacts, newest first, with an open-and-render detail screen. Read-only. Twin of apps/ios
  * Features/Artifacts. Only reachable while `features.artifacts` is on (see SessionListScreen).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
+fun ArtifactListRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = Modifier) {
     // Scoped by AppRoot's ScreenScope: a sign-out clears it with everything else the account saw.
     val model = viewModel { ArtifactListViewModel(graph) }
     val controller = model.controller
@@ -67,24 +70,50 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
 
     openId?.let { id ->
         BackHandler { openId = null }
-        ArtifactDetailScreen(graph = graph, id = id, onBack = { openId = null })
+        ArtifactDetailRoute(graph = graph, id = id, onBack = { openId = null })
         return
     }
 
+    ArtifactListScreen(
+        state = state,
+        onOpen = { openId = it },
+        onRefresh = controller::refresh,
+        onLoadMore = controller::loadMore,
+        onRetryLoadMore = controller::retryLoadMore,
+        onBack = onBack,
+        modifier = modifier,
+        listState = listState,
+    )
+}
+
+/** The artifact list with its top bar, drawn from [state] alone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtifactListScreen(
+    state: ArtifactListState,
+    onOpen: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetryLoadMore: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.artifacts_title)) },
+                title = { TopBarTitle(stringResource(R.string.artifacts_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) },
             )
         },
     ) { padding ->
         ArtifactListContent(
             state = state,
-            onRefresh = controller::refresh,
-            onLoadMore = controller::loadMore,
-            onRetryLoadMore = controller::retryLoadMore,
-            onOpen = { openId = it },
+            onRefresh = onRefresh,
+            onLoadMore = onLoadMore,
+            onRetryLoadMore = onRetryLoadMore,
+            onOpen = onOpen,
             listState = listState,
             modifier = Modifier.padding(padding),
         )
@@ -116,6 +145,7 @@ internal fun ArtifactListContent(
                 title = stringResource(R.string.artifacts_load_failed),
                 body = errorMessage(error),
                 tag = "artifacts-error",
+                liveRegion = LiveRegionMode.Assertive,
                 action = if (error.isRetryable) stringResource(R.string.action_try_again) to onRefresh else null,
                 actionTag = "artifacts-retry-btn",
             )
@@ -124,8 +154,12 @@ internal fun ArtifactListContent(
                 body = stringResource(R.string.artifacts_empty_body),
                 tag = "artifacts-empty",
             )
-            else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("artifacts-list")) {
+            else -> PullToRefreshBox(
+                isRefreshing = state.loading,
+                onRefresh = rememberRefreshHaptic(state.loading, state.error != null, onRefresh),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().readableWidth().testTag("artifacts-list")) {
                     items(state.items, key = { it.id }) { artifact ->
                         ArtifactRow(artifact, onClick = { onOpen(artifact.id) })
                         HorizontalDivider()
@@ -201,4 +235,57 @@ internal fun errorMessage(error: ArtifactError): String = when (error) {
     ArtifactError.RateLimited -> stringResource(R.string.artifacts_error_rate_limited)
     ArtifactError.Unreadable -> stringResource(R.string.artifacts_error_unreadable)
     is ArtifactError.Server -> stringResource(R.string.artifacts_error_server, error.status)
+}
+
+private val PREVIEW_ARTIFACTS = listOf(
+    ArtifactSummary(id = "a1", type = ArtifactType.REACT, title = "Pricing calculator", description = null, version = 3, updatedAt = Instant.parse("2026-12-01T10:00:00Z")),
+    ArtifactSummary(id = "a2", type = ArtifactType.MERMAID, title = "Signup flow", description = null, version = 1, updatedAt = Instant.parse("2026-11-20T08:30:00Z")),
+    ArtifactSummary(id = "a3", type = ArtifactType.CODE, title = "CSV cleanup script", description = null, version = 2, updatedAt = Instant.parse("2026-11-02T16:45:00Z")),
+)
+
+@Composable
+private fun ArtifactListPreview(state: ArtifactListState) {
+    B4MTheme {
+        ArtifactListScreen(state = state, onOpen = {}, onRefresh = {}, onLoadMore = {}, onRetryLoadMore = {}, onBack = {})
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ArtifactListLoadedPreview() {
+    ArtifactListPreview(ArtifactListState(items = PREVIEW_ARTIFACTS, loaded = true))
+}
+
+@Preview(name = "Loading more", showBackground = true)
+@Composable
+private fun ArtifactListLoadingMorePreview() {
+    ArtifactListPreview(ArtifactListState(items = PREVIEW_ARTIFACTS, nextCursor = "c2", loadingMore = true, loaded = true))
+}
+
+@Preview(name = "Next page failed", showBackground = true)
+@Composable
+private fun ArtifactListNextPageFailedPreview() {
+    ArtifactListPreview(ArtifactListState(items = PREVIEW_ARTIFACTS, nextCursor = "c2", error = ArtifactError.Offline, loaded = true))
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ArtifactListLoadingPreview() {
+    ArtifactListPreview(ArtifactListState(loading = true))
+}
+
+@Preview(name = "Empty", showBackground = true)
+@Preview(name = "Empty, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ArtifactListEmptyPreview() {
+    ArtifactListPreview(ArtifactListState(loaded = true))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ArtifactListFailedPreview() {
+    ArtifactListPreview(ArtifactListState(error = ArtifactError.Offline, errorFromRefresh = true, loaded = true))
 }

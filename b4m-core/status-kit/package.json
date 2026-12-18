@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/status-kit",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Health checks, aggregation and a two-tier status endpoint for products on the Bike4Mind status page",
   "publishConfig": {
     "access": "restricted"
@@ -23,11 +23,22 @@
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
+    },
+    "./react": {
+      "import": {
+        "types": "./dist/react.d.mts",
+        "default": "./dist/react.mjs"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
     }
   },
   "files": [
     "dist",
-    "CONTRACT.md"
+    "CONTRACT.md",
+    "STATUS_DOMAIN.md"
   ],
   "scripts": {
     "clean": "rm -rf dist",
@@ -39,9 +50,21 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

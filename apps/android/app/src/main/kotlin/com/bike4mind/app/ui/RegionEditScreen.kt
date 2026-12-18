@@ -147,7 +147,7 @@ fun RegionEditContent(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.region_edit_title)) },
+                title = { TopBarTitle(stringResource(R.string.region_edit_title)) },
                 navigationIcon = {
                     TopBarIconButton(
                         icon = R.drawable.ic_close,

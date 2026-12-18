@@ -23,7 +23,8 @@ import {
   requiresImageInput,
 } from '@bike4mind/common';
 import { useAudioGenSettings } from '@client/app/stores/useAudioGenSettings';
-import type { IAgent } from '@bike4mind/common';
+import type { IAgent, SessionRetentionMode } from '@bike4mind/common';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
@@ -203,6 +204,9 @@ export function useSendMessage({
   const { settings: userSettings } = useUserSettings();
   const { isFeatureEnabled, isAdminFeatureEnabled } = useFeatureEnabled();
   const agentModeFeatureEnabled = isFeatureEnabled('agentMode');
+  // Studio Direct needs only the org-wide switch, not the personal toggle: its launch and follow-ups carry their own
+  // intent to run on the agent executor.
+  const agentModeAdminEnabled = isAdminFeatureEnabled('EnableAgentMode');
   // Only the admin flags: the server already checked the full Productions access (audience, plan) before it
   // marked the session, and the executor re-checks Productions access for the user on every run.
   const productionsFlagOn = studioFeatureSettingKeys('productions').every(isAdminFeatureEnabled);
@@ -628,9 +632,9 @@ export function useSendMessage({
     const agentToggleActive = agentModeFeatureEnabled && agentMode.enabled && !isRealSlashCommand;
     // A notebook the Studio Direct button started stays in agent mode with the production tools on every turn:
     // the director's tools exist only in the agent executor, and a plain chat turn would claim work it cannot do.
-    // Without agent mode the turn stays plain chat with its own tools: the chat path cannot run the director's.
+    // With Agent Mode off org-wide the turn stays plain chat with its own tools: the chat path cannot run the director's.
     const directedSession =
-      agentModeFeatureEnabled &&
+      agentModeAdminEnabled &&
       productionsFlagOn &&
       !isRealSlashCommand &&
       Boolean(sessionToSend?.productionCompositionId);
@@ -691,8 +695,8 @@ export function useSendMessage({
       agentToggleActive ||
       agentDefaultOn ||
       classifierUpgraded ||
-      (agentModeFeatureEnabled && options?.forceAgent === true) ||
-      (agentModeFeatureEnabled && directedSession)
+      (agentModeAdminEnabled && options?.forceAgent === true) ||
+      directedSession
         ? 'force_agent'
         : undefined;
     // Heuristic auto-routing (`routingComplexity === 'complex'` ->
@@ -790,6 +794,10 @@ export function useSendMessage({
     // session this send creates, not a stale currentSession; useSessionCacheMigration carries
     // them to the real id. Used by the optimistic pre-navigation below.
     const newSessionTmpId = location.pathname === '/new' && !dataLakeCreated ? createOptimisticSessionId() : null;
+    // Read once here: only the send that creates the session carries it. The switch resets once the
+    // send goes ahead, so the next /new starts as an ordinary notebook.
+    const retentionMode: SessionRetentionMode | undefined =
+      newSessionTmpId && useTemporaryChat.getState().enabled ? 'temporary' : undefined;
     // Tool-resolution ladder (model-capability gate -> Smart recommendations -> Fast ->
     // briefcase per-message override) extracted to useLLMSettingsAssembly.
     // A briefcase override requiring tools the model can't run REFUSES the send rather
@@ -808,6 +816,7 @@ export function useSendMessage({
       options?.onRefused?.();
       return;
     }
+    if (newSessionTmpId) useTemporaryChat.getState().reset();
     // Tool-directed or context-carrying send: see LLMCommandArgs.skipRapidReply. The ack
     // model sees neither the tools nor the hidden system context, so with either present an
     // instant ack could contradict what the real reply is told to do.
@@ -868,6 +877,7 @@ export function useSendMessage({
           model: model as any,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -919,6 +929,7 @@ export function useSendMessage({
           model: model as ModelName,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -977,6 +988,8 @@ export function useSendMessage({
         isGlobalWrite: false,
         users: [],
         groups: [],
+        // Keeps the optimistic session out of the sidebar list, as the real one will be.
+        ...(retentionMode ? { retentionMode } : {}),
       };
 
       // Store the message text and the tmpId so SessionContainer can (a) render
@@ -1028,7 +1041,9 @@ export function useSendMessage({
             workBenchFiles.map(f => f.id),
             workBenchAgents.map(a => a.id),
             projectId,
-            dispatchModel
+            dispatchModel,
+            undefined,
+            { retentionMode }
           );
           dispatchSessionId = realSession.id;
           // Adopted here, so a later session.created (possibly another tab's) must not be read
@@ -1173,6 +1188,13 @@ export function useSendMessage({
           ...systemContextField,
           ...(options?.productionCompositionId ? { productionCompositionId: options.productionCompositionId } : {}),
         });
+        // A Direct launch's session is not marked yet, so its first send carries the id in the options instead.
+        const directedRunCompositionId =
+          options?.productionCompositionId ?? (directedSession ? sessionToSend?.productionCompositionId : undefined);
+        if (directedRunCompositionId) {
+          // Lets the production editor lock while this run edits it (useDirectedProductionRun).
+          useAgentExecutionStore.getState().markDirectedSession(dispatchSessionId, directedRunCompositionId);
+        }
         const directedCompositionId = options?.productionCompositionId;
         if (directedCompositionId) {
           // Mirrors the marker the server writes on start, so the next turn in this notebook already routes as
@@ -1208,6 +1230,7 @@ export function useSendMessage({
           setCurrentSession(null);
           setCurrentSessionId(null);
           navigate({ to: '/new', search: projectId ? { projectId } : {}, replace: true });
+          if (retentionMode) useTemporaryChat.getState().restore();
         }
         setWorkBenchAgents([]);
         setSubmitting(false);

@@ -178,6 +178,14 @@ export const PublishArtifactRequestSchema = z
   .strict();
 export type PublishArtifactRequest = z.infer<typeof PublishArtifactRequestSchema>;
 
+export const RepublishArtifactQuerySchema = z.object({
+  public_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The page to refresh, one of your pages for this artifact. Omitted: your newest page for it.'),
+});
+
 export const PublishedArtifactResourceSchema = z.object({
   artifact_id: z.string(),
   public_id: z.string().describe('The id of the published page. Stable across republishes.'),

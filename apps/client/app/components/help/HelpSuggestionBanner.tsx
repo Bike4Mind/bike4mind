@@ -6,6 +6,7 @@ import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import { Alert, IconButton, Link } from '@mui/joy';
 import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
 import { useRouteHelpSuggestions } from '@client/app/hooks/useRouteHelpSuggestions';
+import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 interface DismissedSuggestionsState {
@@ -48,8 +49,10 @@ export default function HelpSuggestionBanner() {
   const dismiss = useDismissedHelpSuggestions(state => state.dismiss);
 
   const suppressed = useHelpSuggestionSuppression(state => state.activeTokens.size > 0);
+  // A tour's coach card is already guiding the page; the banner would crowd it.
+  const tourOnScreen = useTutorialPicker(state => state.walkOnScreen || state.launching || state.walkResuming);
 
-  if (suppressed || !suggestion || dismissedPaths.includes(suggestion.path)) return null;
+  if (suppressed || tourOnScreen || !suggestion || dismissedPaths.includes(suggestion.path)) return null;
 
   const primaryHelpId = suggestion.helpIds[0];
 

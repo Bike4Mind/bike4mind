@@ -1,5 +1,8 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -135,5 +138,20 @@ class ApprovalCardTest {
     fun aRefusalWithoutTextFallsBack() {
         show(ApprovalCardState.Failed(PendingActionFailure.Refused(null)))
         compose.onNodeWithTag("message-approval-status").assertTextEquals(string(R.string.approval_failed_unavailable))
+    }
+
+    @Test
+    fun answeringAnimatesTheButtonsAway() {
+        var state by mutableStateOf<ApprovalCardState>(ApprovalCardState.Open)
+        compose.setContent { ApprovalCard(fresh, state) {} }
+        assertButtons(shown = true)
+
+        compose.mainClock.autoAdvance = false
+        state = ApprovalCardState.Answered(PendingActionResult(PendingActionDecision.APPROVE))
+        compose.mainClock.advanceTimeByFrame()
+        assertButtons(shown = true)
+
+        compose.mainClock.advanceTimeBy(2_000)
+        assertButtons(shown = false)
     }
 }

@@ -13,6 +13,7 @@ vi.mock('sonner', () => ({
 
 import { toast } from 'sonner';
 import { findLatestQuestId, handleFeedbackCommand, FEEDBACK_COMMAND_USAGE } from './FeedbackCommand';
+import { version as bundleVersion } from '../../../package.json';
 
 const SESSION = { id: 'session-1' } as ISessionDocument;
 
@@ -79,14 +80,12 @@ describe('handleFeedbackCommand', () => {
     expect(h.createFeedbackOnServer.mock.calls[0][0]).not.toHaveProperty('questId');
   });
 
-  it('sends the client context with the model and app version the cache has', async () => {
-    queryClient.setQueryData(['appVersion'], { version: '9.9.9' });
-
+  it('sends the client context with the bundle app version', async () => {
     await run(queryClient, 'where did this come from');
 
     expect(h.createFeedbackOnServer.mock.calls[0][0].clientContext).toMatchObject({
       platform: 'web',
-      appVersion: '9.9.9',
+      appVersion: bundleVersion,
       path: window.location.pathname,
     });
   });

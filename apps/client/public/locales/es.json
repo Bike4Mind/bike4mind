@@ -447,9 +447,14 @@
     "pending": "Pendiente"
   },
   "notebooks": {
-    "view_info": "Ver Información del Cuaderno",
+    "view_info": "Información",
     "clone": "Clonar Cuaderno",
-    "download": "Descargar Cuaderno",
+    "edit_name": "Editar nombre",
+    "export": "Exportar",
+    "export_plain_text": "Texto sin formato (.txt)",
+    "clone_to": "Clonar en",
+    "move_to": "Mover a",
+    "ai_tools": "Herramientas de IA",
     "summarize": "Resumir Cuaderno",
     "delete": "Eliminar Cuaderno",
     "delete_confirm": "¿Está seguro de que desea eliminar permanentemente \"{{ name }}\"? Esta acción no se puede deshacer.",

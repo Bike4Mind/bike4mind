@@ -31,6 +31,7 @@ import {
 } from '@bike4mind/common';
 import type { DataLakeGroundingMode, DataLakeOrigin } from '@bike4mind/common';
 import { TestLakeScopeDialog } from '../TestLakeScopeDialog';
+import { PlatformLakeSection } from './PlatformLakeSection';
 import type { LakeSettingsFormState } from './useLakeSettingsForm';
 
 /** Human-facing labels + helper copy for the grounding-mode picker, keyed by the shared enum. */
@@ -48,19 +49,10 @@ const ORIGIN_LABELS: Record<DataLakeOrigin, string> = {
 
 const ownerOnlyMsg = "Only the lake's owner can change who it is shared with.";
 
-/**
- * Joy's Select portals its listbox but keeps it in the dialog's React tree, so the Escape that closes an
- * open listbox bubbles on to the Modal or Drawer as well. Focus stays on the Select button while it is
- * open, and its aria-expanded has not re-rendered yet when the dialog sees the key.
- */
-export const isEscapeFromOpenListbox = (event: unknown): boolean => {
-  const target = (event as { target?: unknown } | null)?.target;
-  return target instanceof Element && !!target.closest('[aria-expanded="true"], [role="listbox"]');
-};
-
 /** The lake settings fields, driven by `useLakeSettingsForm`. */
 export function LakeSettingsForm({ form }: { form: LakeSettingsFormState }) {
   const { lake, fields, visibility, hasGate, draftHasGate, canShareToOrg } = form;
+  const isPlatform = lake?.ownerKind === 'platform';
   const {
     name,
     description,
@@ -99,65 +91,68 @@ export function LakeSettingsForm({ form }: { form: LakeSettingsFormState }) {
           data-testid="datalake-settings-description"
         />
       </FormControl>
-      <FormControl>
-        <FormLabel>Visibility</FormLabel>
-        <RadioGroup
-          orientation="horizontal"
-          value={draftVisibility}
-          onChange={e => fields.setDraftVisibility(e.target.value as LakeVisibilityChoice)}
-          data-testid="datalake-settings-visibility"
-        >
-          {/* Non-owner rules must stay in sync with setLakeVisibility's owner-only checks (b4m-core/services). */}
-          <Radio
-            value="private"
-            label="Private"
-            disabled={
-              form.visibilityPending || (!lake?.isOwn && visibility !== 'private' && !!lake?.organizationId && hasGate)
-            }
-          />
-          <Radio
-            value="organization"
-            label="Organization"
-            disabled={
-              form.visibilityPending ||
-              (!canShareToOrg && visibility !== 'organization') ||
-              (!lake?.isOwn && visibility !== 'organization')
-            }
-            data-testid="datalake-settings-visibility-org"
-          />
-          <Radio
-            value="public"
-            label="Public"
-            disabled={
-              form.visibilityPending ||
-              ((hasGate || draftHasGate) && visibility !== 'public') ||
-              (!lake?.isOwn && visibility !== 'public')
-            }
-            data-testid="datalake-settings-visibility-public"
-          />
-        </RadioGroup>
-        <FormHelperText>
-          {draftVisibility === 'public'
-            ? 'Public \u2014 readable by everyone across the app. Only you can manage or add files.'
-            : hasGate || draftHasGate
-              ? "This lake has an access gate, so it can't be made public. Clear the gate below and save, then reopen settings to make it public."
-              : draftVisibility === 'organization'
-                ? `Shared with everyone in ${form.lakeOrgName ?? 'your organization'}.`
-                : canShareToOrg
-                  ? `Private. \u201COrganization\u201D scopes it to \u201C${form.activeOrgName}\u201D; \u201CPublic\u201D exposes it to everyone.`
-                  : form.belongsToOrg
-                    ? 'Private. Switch to your team account (the profile card at the bottom left) to share with your organization, or make it public.'
-                    : 'Private. Make it public to share with everyone, or join an organization to share with a team.'}
-        </FormHelperText>
-        {form.visibilityError && (
-          <FormHelperText data-testid="datalake-settings-visibility-error" sx={{ color: 'danger.plainColor' }}>
-            {form.visibilityError}
+      {!isPlatform && (
+        <FormControl>
+          <FormLabel>Visibility</FormLabel>
+          <RadioGroup
+            orientation="horizontal"
+            value={draftVisibility}
+            onChange={e => fields.setDraftVisibility(e.target.value as LakeVisibilityChoice)}
+            data-testid="datalake-settings-visibility"
+          >
+            {/* Non-owner rules must stay in sync with setLakeVisibility's owner-only checks (b4m-core/services). */}
+            <Radio
+              value="private"
+              label="Private"
+              disabled={
+                form.visibilityPending ||
+                (!lake?.isOwn && visibility !== 'private' && !!lake?.organizationId && hasGate)
+              }
+            />
+            <Radio
+              value="organization"
+              label="Organization"
+              disabled={
+                form.visibilityPending ||
+                (!canShareToOrg && visibility !== 'organization') ||
+                (!lake?.isOwn && visibility !== 'organization')
+              }
+              data-testid="datalake-settings-visibility-org"
+            />
+            <Radio
+              value="public"
+              label="Public"
+              disabled={
+                form.visibilityPending ||
+                ((hasGate || draftHasGate) && visibility !== 'public') ||
+                (!lake?.isOwn && visibility !== 'public')
+              }
+              data-testid="datalake-settings-visibility-public"
+            />
+          </RadioGroup>
+          <FormHelperText>
+            {draftVisibility === 'public'
+              ? 'Public \u2014 readable by everyone across the app. Only you can manage or add files.'
+              : hasGate || draftHasGate
+                ? "This lake has an access gate, so it can't be made public. Clear the gate below and save, then reopen settings to make it public."
+                : draftVisibility === 'organization'
+                  ? `Shared with everyone in ${form.lakeOrgName ?? 'your organization'}.`
+                  : canShareToOrg
+                    ? `Private. \u201COrganization\u201D scopes it to \u201C${form.activeOrgName}\u201D; \u201CPublic\u201D exposes it to everyone.`
+                    : form.belongsToOrg
+                      ? 'Private. Switch to your team account (the profile card at the bottom left) to share with your organization, or make it public.'
+                      : 'Private. Make it public to share with everyone, or join an organization to share with a team.'}
           </FormHelperText>
-        )}
-        {lake && !lake.isOwn && (
-          <FormHelperText data-testid="datalake-settings-visibility-owner-only">{ownerOnlyMsg}</FormHelperText>
-        )}
-      </FormControl>
+          {form.visibilityError && (
+            <FormHelperText data-testid="datalake-settings-visibility-error" sx={{ color: 'danger.plainColor' }}>
+              {form.visibilityError}
+            </FormHelperText>
+          )}
+          {lake && !lake.isOwn && (
+            <FormHelperText data-testid="datalake-settings-visibility-owner-only">{ownerOnlyMsg}</FormHelperText>
+          )}
+        </FormControl>
+      )}
       {/* Editor-only: the wording steers every answer drawn from this lake, but a user
           who can merely read the lake must never see it - so this renders off the
           server-computed manage flag, and the server withholds the text from everyone
@@ -329,39 +324,44 @@ export function LakeSettingsForm({ form }: { form: LakeSettingsFormState }) {
           </FormHelperText>
         </FormControl>
       )}
-      <FormControl>
-        <FormLabel>Access tag</FormLabel>
-        <Input
-          value={requiredUserTag}
-          onChange={e => fields.setRequiredUserTag(e.target.value)}
-          placeholder="e.g. LegalTeam"
-          data-testid="datalake-settings-usertag"
-        />
-        <FormHelperText data-testid="datalake-settings-usertag-help">
-          {form.clearingUserTag
-            ? `Saving removes the \u201C${lake?.requiredUserTag}\u201D gate. Access then follows Visibility above.`
-            : 'Users must hold this tag to access the lake. Leave blank for no tag gate.'}
-        </FormHelperText>
-      </FormControl>
-      <FormControl>
-        <FormLabel>Required entitlement</FormLabel>
-        <Input
-          value={requiredEntitlement}
-          onChange={e => fields.setRequiredEntitlement(e.target.value)}
-          placeholder="e.g. product:pro"
-          data-testid="datalake-settings-entitlement"
-        />
-        <FormHelperText data-testid="datalake-settings-entitlement-help">
-          {form.clearingEntitlement
-            ? `Saving removes the \u201C${lake?.requiredEntitlement}\u201D gate. Access then follows Visibility above.`
-            : 'Namespaced key (e.g. \u201Cproduct:pro\u201D). Leave blank for no entitlement gate.'}
-        </FormHelperText>
-      </FormControl>
+      {!isPlatform && (
+        <FormControl>
+          <FormLabel>Access tag</FormLabel>
+          <Input
+            value={requiredUserTag}
+            onChange={e => fields.setRequiredUserTag(e.target.value)}
+            placeholder="e.g. LegalTeam"
+            data-testid="datalake-settings-usertag"
+          />
+          <FormHelperText data-testid="datalake-settings-usertag-help">
+            {form.clearingUserTag
+              ? `Saving removes the \u201C${lake?.requiredUserTag}\u201D gate. Access then follows Visibility above.`
+              : 'Users must hold this tag to access the lake. Leave blank for no tag gate.'}
+          </FormHelperText>
+        </FormControl>
+      )}
+      {!isPlatform && (
+        <FormControl>
+          <FormLabel>Required entitlement</FormLabel>
+          <Input
+            value={requiredEntitlement}
+            onChange={e => fields.setRequiredEntitlement(e.target.value)}
+            placeholder="e.g. product:pro"
+            data-testid="datalake-settings-entitlement"
+          />
+          <FormHelperText data-testid="datalake-settings-entitlement-help">
+            {form.clearingEntitlement
+              ? `Saving removes the \u201C${lake?.requiredEntitlement}\u201D gate. Access then follows Visibility above.`
+              : 'Namespaced key (e.g. \u201Cproduct:pro\u201D). Leave blank for no entitlement gate.'}
+          </FormHelperText>
+        </FormControl>
+      )}
       {form.widensAsNonOwner && (
         <FormHelperText sx={{ color: 'danger.plainColor' }} data-testid="datalake-settings-gate-owner-only">
           {ownerOnlyMsg}
         </FormHelperText>
       )}
+      {lake && <PlatformLakeSection lakeId={lake.id} />}
     </Stack>
   );
 }

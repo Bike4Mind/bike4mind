@@ -42,11 +42,21 @@ export type PatternRow = {
 
 const TOP_ROWS = 25;
 
-/** Every entry in these log files, oldest file first; unreadable files and malformed lines are skipped. */
-export async function readApprovalLog(paths: readonly string[]): Promise<ApprovalLogEntry[]> {
+/**
+ * Every entry in these log files, oldest file first; malformed lines are skipped. A file that cannot
+ * be read is skipped too, unless `strict` is set: then only a missing file is, and any other read
+ * error rejects so the caller can tell an unreadable log from an empty one.
+ */
+export async function readApprovalLog(
+  paths: readonly string[],
+  { strict = false }: { strict?: boolean } = {}
+): Promise<ApprovalLogEntry[]> {
   const entries: ApprovalLogEntry[] = [];
   for (const path of paths) {
-    const text = await readFile(path, 'utf8').catch(() => '');
+    const text = await readFile(path, 'utf8').catch((error: unknown) => {
+      if (!strict || (error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw error;
+    });
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
@@ -112,13 +122,17 @@ function deciderLabel(entry: ApprovalLogEntry): string {
   const decidedBy = entry.approval.decidedBy;
   switch (decidedBy.kind) {
     case 'user':
-      return `user: ${decidedBy.answer}${decidedBy.everywhere ? ' (everywhere)' : decidedBy.project ? ' (project)' : ''}`;
+      return `user: ${decidedBy.answer}${decidedBy.everywhere ? ' (everywhere)' : decidedBy.project || decidedBy.launch ? ' (project)' : ''}`;
     case 'mode':
       return `mode: ${decidedBy.mode}`;
     case 'rule':
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
+    case 'named-site':
+      return `named by the user: ${decidedBy.host}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
+    case 'remembered-launch':
+      return 'launch remembered for the project';
     case 'floor':
       return 'hard floor';
     case 'judge':

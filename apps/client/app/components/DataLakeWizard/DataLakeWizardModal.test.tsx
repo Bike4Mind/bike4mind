@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
@@ -418,6 +418,20 @@ describe('DataLakeWizardModal - streamlined step order', () => {
     renderModal();
 
     expect(screen.getByTestId('wizard-step-indicator')).toBeInTheDocument();
+  });
+
+  it('lets Escape close the open Upload menu without closing the wizard', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    seedSource({});
+    renderModal();
+    fireEvent.click(screen.getByTestId('wizard-upload-menu-btn'));
+    const item = screen.getByTestId('wizard-upload-files-item');
+
+    fireEvent.keyDown(item, { key: 'Escape' });
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(useDataLakeWizardStore.getState().isOpen).toBe(true);
+    confirmSpy.mockRestore();
   });
 
   it('keeps the stepper on the source cards screen', () => {

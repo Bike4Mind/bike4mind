@@ -713,7 +713,7 @@ describe('reviewed repository inventory', () => {
       ).toBe(true);
     expect(
       validateParityPolicy(inventory, selfhostParityPolicy, sourceFiles),
-      'Review each record, then update packages/scripts/src/selfhostParityPolicy.ts; see SELF_HOST.md "Background capability inventory guard"'
+      'Review each record, then update packages/scripts/src/selfhostParityPolicy.ts; see docs-site/docs/self-host/troubleshooting.md "Background capability inventory guard"'
     ).toEqual([]);
   });
 });

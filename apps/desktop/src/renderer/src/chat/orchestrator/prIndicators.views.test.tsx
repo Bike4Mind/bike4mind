@@ -10,7 +10,9 @@ import { ORCHESTRATOR_VIEWS } from './orchestratorViews';
 import { StageLayout } from './StageLayout';
 import { agentFixture, createThemedMount, el, viewAgentFixture, snapshotFixture } from './testUtils';
 import { renderOrchestratorView } from './viewRegistry';
+import { resolveDialogue } from './scene/dialogueTokens';
 import { OverflowStack } from './scene/OverflowStack';
+import { TAVERN_SCENE } from './tavern/tavernScene';
 import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 
 const themed = createThemedMount();
@@ -136,6 +138,7 @@ describe('PR indicators across Show agents views', () => {
   it('the overflow menu shows PRs without changing agent selection', async () => {
     await themed.render(
       <OverflowStack
+        look={resolveDialogue(TAVERN_SCENE, 'dark')}
         testId="orchestrator-tavern"
         zone="workbench"
         place="at the workbenches"

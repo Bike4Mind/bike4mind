@@ -1,6 +1,9 @@
 import {
   BadRequestError,
   HTTPError,
+  isCompletionUsageRecordingError,
+  COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   LEGACY_REQUEST_ID_HEADER,
   REQUEST_ID_HEADER,
   UnprocessableEntityError,
@@ -53,6 +56,14 @@ export function toJsonError(
   error: unknown,
   requestId: string
 ): { status: number; headers: Record<string, string>; body: Record<string, unknown> } {
+  if (isCompletionUsageRecordingError(error)) {
+    return httpErrorToResponse(
+      new HTTPError(409, COMPLETION_USAGE_RECORDING_ERROR_MESSAGE, {
+        errorCode: USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
+      }),
+      requestId
+    );
+  }
   // A freeze is a 403 with its scope, not the 422 every other quest code maps to.
   if (isSpendFrozenError(error)) return httpErrorToResponse(error, requestId);
   const questCode = resolveQuestErrorCode(error);

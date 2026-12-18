@@ -268,6 +268,20 @@ describe('completions', () => {
     expect(events).toEqual([{ type: 'error', message: 'boom' }]);
   });
 
+  it('yields an unconfirmed accounting frame once without resend or stream-ended retry', async () => {
+    const frame = {
+      type: 'error',
+      message: 'Usage recording is unconfirmed; do not retry',
+      code: 'usage_recording_unconfirmed',
+      requestId: 'request-1',
+    };
+    const { client, fetch } = setup(new Response(`data: ${JSON.stringify(frame)}\n\n`));
+    const events: unknown[] = [];
+    for await (const event of client.completions({} as never)) events.push(event);
+    expect(events).toEqual([frame]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('throws B4mApiError for a pre-stream failure', async () => {
     const { client } = setup(json({ error: 'no key', errorCode: 'provider_not_configured' }, { status: 401 }));
     const iterate = async () => {

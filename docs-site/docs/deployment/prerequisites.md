@@ -28,8 +28,8 @@ Before running deployment commands (`pnpm sst`), ensure these tools are installe
 
 | Tool | Verification | Installation |
 |------|--------------|--------------|
-| Node.js 20.x | `node -v` | [nodejs.org](https://nodejs.org/) or `nvm install 20` |
-| pnpm | `pnpm -v` | `npm install -g pnpm` |
+| Node.js 24 or higher | `node -v` | [nodejs.org](https://nodejs.org/) or `nvm install 24` |
+| pnpm 10 or higher | `pnpm -v` | `npm install -g pnpm` |
 | AWS CLI v2 | `aws --version` | `brew install awscli` (macOS) or [AWS docs](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) |
 
 ### AWS CLI Configuration

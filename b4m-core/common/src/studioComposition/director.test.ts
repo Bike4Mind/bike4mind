@@ -57,6 +57,27 @@ describe('buildDirectorSystemContext', () => {
     expect(context).toContain('matches the mood of the story');
   });
 
+  it('names the steps the user turned off, and adds nothing when every step is on', () => {
+    expect(buildDirectorSystemContext(ID, { template: 'ad_campaign', steps: { music: true } })).toBe(AD_CONTEXT);
+    const context = buildDirectorSystemContext(ID, {
+      template: 'ad_campaign',
+      steps: { clips: false, captions: false },
+    });
+    expect(context.startsWith(AD_CONTEXT)).toBe(true);
+    expect(context).toContain('animate: false');
+    expect(context).toContain('captions: false');
+    expect(context).not.toContain('voiceover (pass');
+    expect(context).not.toContain('do not call production_add_audio');
+  });
+
+  it('says to skip production_add_audio when every sound step is off', () => {
+    const context = buildDirectorSystemContext(ID, {
+      template: 'short_film',
+      steps: { voiceover: false, music: false, soundEffects: false },
+    });
+    expect(context).toContain('do not call production_add_audio');
+  });
+
   it('asks for no more shot time than the storyboard tool can take for a very long timeline', () => {
     const context = buildDirectorSystemContext(ID, { template: 'short_film', durationMs: 600_000 });
     expect(context).toContain('a short film of about 600 seconds');
@@ -87,6 +108,13 @@ describe('studioDirectorBriefing', () => {
       tone: 'tense',
       durationMs: 30_000,
     });
+  });
+
+  it('carries the stored step choices', () => {
+    const timeline = defaultStudioTimeline('ad_campaign');
+    expect(
+      studioDirectorBriefing({ template: 'ad_campaign', brief: {}, timeline, directorSteps: { music: false } }).steps
+    ).toEqual({ music: false });
   });
 
   it('leaves out an unset tone', () => {

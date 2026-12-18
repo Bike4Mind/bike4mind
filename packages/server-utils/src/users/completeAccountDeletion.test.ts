@@ -1,5 +1,6 @@
 import type { ClaimedAccountDeletionNotice } from '@bike4mind/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 
 const h = vi.hoisted(() => ({
   claimUser: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock('../utils/adminAudit', () => ({
   systemAuditActor: (name: string) => ({ kind: 'system', scope: 'platform', name, wasAdmin: false }),
 }));
 
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { completeAccountDeletion, type ErasureRegistry } from './completeAccountDeletion';
 
 const USER_ID = '665f1c2e8b3a4d0000000001';
@@ -163,6 +165,18 @@ describe('completeAccountDeletion', () => {
     expect(h.hardDeleteUser).not.toHaveBeenCalled();
   });
 
+  it('refuses the platform lakes system user before reading, claiming or purging anything, stamped or not', async () => {
+    await expect(
+      completeAccountDeletion(PLATFORM_LAKES_SYSTEM_USER_ID, { logger: logger as never, now: NOW, erasureRegistry })
+    ).rejects.toThrow('never purged');
+    expect(h.exists).not.toHaveBeenCalled();
+    expect(h.claimUser).not.toHaveBeenCalled();
+    expect(h.purgeFiles).not.toHaveBeenCalled();
+    expect(h.purgeContent).not.toHaveBeenCalled();
+    expect(h.deleteSoleOwned).not.toHaveBeenCalled();
+    expect(h.hardDeleteUser).not.toHaveBeenCalled();
+  });
+
   it('skips a missing user', async () => {
     h.exists.mockResolvedValue(null);
     await expect(complete()).resolves.toEqual({ deleted: false, reason: 'not_found' });
@@ -188,7 +202,7 @@ describe('completeAccountDeletion', () => {
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         projection: {
           email: 1,
           previousEmails: 1,
@@ -341,6 +355,18 @@ describe('completeAccountDeletion', () => {
     h.classifyOwned.mockRejectedValue(new Error('ownership unavailable'));
     await expect(complete()).rejects.toThrow('ownership unavailable');
     expect(h.claimUser).not.toHaveBeenCalled();
+  });
+
+  it('defers, releasing its lease, when the account still owns a file awaiting moderation', async () => {
+    h.purgeFiles.mockRejectedValue(new AccountPurgeAwaitingModerationError(['f1']));
+    await expect(complete()).resolves.toEqual({ deleted: false, reason: 'awaiting_moderation' });
+    expect(h.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: USER_ID }), {
+      $unset: { 'deletion.purgeLeaseId': 1, 'deletion.purgeLeaseExpiresAt': 1 },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('waiting for moderation'));
+    expect(h.purgeContent).not.toHaveBeenCalled();
+    expect(users.delete).not.toHaveBeenCalled();
+    expect(h.sendComplete).not.toHaveBeenCalled();
   });
 
   it('preserves the original failure if releasing the lease also fails', async () => {

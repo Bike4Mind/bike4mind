@@ -33,6 +33,7 @@ import { MCP_READ_TOOLS, MCP_TOOLS } from './mcpTools';
 import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
+import { PRODUCTION_TOOLS } from './productionTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
 import { APP_TOOLS } from './appTools';
@@ -175,6 +176,7 @@ const BY_NAME = new Map(
     setSessionPullRequest,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...PRODUCTION_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -306,6 +308,11 @@ export function toolsForRequest(options: {
    * typed may run.
    */
   pullRequest?: boolean;
+  /**
+   * A directed session (ChatSession.productionId): the director's production tools, on every turn, as the web
+   * agent executor re-adds them. Needs a signed-in session, like the generation tools.
+   */
+  production?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -344,6 +351,7 @@ export function toolsForRequest(options: {
     // tool list; its run refuses when nobody typed the turn (see pullRequestTool.ts).
     ...(options.pullRequest ? [setSessionPullRequest] : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
+    ...(options.production ? PRODUCTION_TOOLS : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

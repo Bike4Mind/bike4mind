@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { projectPublicSnapshot, StatusProjectionError, type DisplayState } from '@bike4mind/common/status';
 import { componentDoc, incidentDoc, NOW, PAGE, projectionInput, runtimeOf } from './__fixtures__/projectionInput';
-import { buildComponentRuntimes, buildSnapshot, buildStatusJson } from './snapshot';
-import { PublishValidationError, serializePublicFile } from './publish/types';
+import { badgeFiles, buildComponentRuntimes, buildSnapshot, buildStatusJson } from './snapshot';
+import { PublishValidationError, serializePublicFile, type PublicFile } from './publish/types';
 
 vi.mock('@bike4mind/common/status', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common/status')>();
@@ -241,5 +241,30 @@ describe('serializePublicFile', () => {
 
     expect(etag(later, 'incident')).toBe(etag(first, 'incident'));
     expect(etag(later, 'summary')).not.toBe(etag(first, 'summary'));
+  });
+});
+
+describe('badgeFiles', () => {
+  const productOf = (hardStaleAfterSeconds?: number) =>
+    ({
+      kind: 'ecosystemProduct',
+      key: 'ecosystem/products/example-app.json',
+      data: {
+        generatedAt: '2026-07-01T12:00:00.000Z',
+        ...(hardStaleAfterSeconds === undefined ? {} : { hardStaleAfterSeconds }),
+        product: { slug: 'example-app', name: 'Example App', state: 'operational', dependsOn: [], sites: [] },
+      },
+    }) as unknown as PublicFile;
+  const badgeData = (file: PublicFile) => {
+    const badge = badgeFiles([file]).find(out => out.kind === 'ecosystemBadge');
+    return badge?.kind === 'ecosystemBadge' ? badge.data : undefined;
+  };
+
+  it("stamps each badge with its product file's hard-stale threshold, else the default", () => {
+    expect(badgeData(productOf(600))).toMatchObject({
+      generatedAt: '2026-07-01T12:00:00.000Z',
+      hardStaleAfterSeconds: 600,
+    });
+    expect(badgeData(productOf())).toMatchObject({ hardStaleAfterSeconds: 900 });
   });
 });

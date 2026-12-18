@@ -10,10 +10,11 @@ import { OverwatchUserFirstSeen } from './OverwatchUserFirstSeenModel';
 import { OverwatchRollup } from './OverwatchRollupModel';
 
 /**
- * The lane fields the analytics consumer writes onto the per-user rows and the rollups. Declared, they
- * survive mongoose's default strict mode, so a writer needs no `strict: false`. Undeclared, the same
- * write succeeds and the field is silently dropped - which only a real write can show. None has a
- * default, so a row written or read without one stays "unmarked" rather than gaining a value.
+ * The lane fields the analytics consumer writes onto the per-user rows and the rollups, and the
+ * user-day's `userTypeAt`. Declared, they survive mongoose's default strict mode, so a writer needs no
+ * `strict: false`. Undeclared, the same write succeeds and the field is silently dropped - which only a
+ * real write can show. None has a default, so a row written or read without one stays "unmarked"
+ * rather than gaining a value.
  */
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -81,6 +82,50 @@ describe('OverwatchUserDay lane', () => {
   it('declares the internal partial index, so autoIndex builds it where the migration has not run', async () => {
     const idx = (await OverwatchUserDay.collection.indexes()).find(i => i.name === OVERWATCH_USER_DAY_INTERNAL_INDEX);
     expect(idx).toMatchObject({ key: { productId: 1, date: 1 }, partialFilterExpression: { internal: true } });
+  });
+});
+
+describe('OverwatchUserDay userTypeAt', () => {
+  const at = (hour: number) => new Date(Date.UTC(2026, 9, 1, hour));
+  /** A user-type write that only lands from an event at least as new as the stored one. */
+  const writeUserType = (userType: 'subscriber' | 'free', eventAt: Date) =>
+    OverwatchUserDay.updateOne(
+      { ...KEY, $or: [{ userTypeAt: { $exists: false } }, { userTypeAt: { $lte: eventAt } }] },
+      { $set: { userType, userTypeAt: eventAt } }
+    );
+
+  it('keeps the event time set by the consumer upsert under the default strict mode', async () => {
+    await OverwatchUserDay.updateOne(
+      KEY,
+      { $set: { ...KEY, userType: 'subscriber', userTypeAt: at(11) } },
+      { upsert: true }
+    );
+
+    const raw = await OverwatchUserDay.collection.findOne(KEY);
+    expect(raw?.userTypeAt).toEqual(at(11));
+  });
+
+  it('lets a write conditioned on it keep the newest user type, whatever order the events arrive in', async () => {
+    await OverwatchUserDay.updateOne(KEY, { $set: KEY }, { upsert: true });
+    await writeUserType('subscriber', at(11));
+    await writeUserType('free', at(10));
+    expect(await OverwatchUserDay.collection.findOne(KEY)).toMatchObject({
+      userType: 'subscriber',
+      userTypeAt: at(11),
+    });
+
+    await writeUserType('free', at(12));
+    expect(await OverwatchUserDay.collection.findOne(KEY)).toMatchObject({ userType: 'free', userTypeAt: at(12) });
+  });
+
+  it('reads and re-saves a row from before the field without adding one', async () => {
+    await OverwatchUserDay.collection.insertOne({ ...KEY, userType: 'free', createdAt: new Date() } as never);
+
+    const doc = await OverwatchUserDay.findOne(KEY);
+    expect(doc?.userTypeAt).toBeUndefined();
+    doc!.userType = 'trial';
+    await doc!.save();
+    expect(await OverwatchUserDay.collection.findOne(KEY)).not.toHaveProperty('userTypeAt');
   });
 });
 

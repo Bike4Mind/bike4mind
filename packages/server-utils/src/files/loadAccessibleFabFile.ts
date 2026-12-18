@@ -77,10 +77,10 @@ export async function loadAccessibleFabFile(
     // files alone must not reach lake files through this fallback. JWT callers are unaffected.
     if (!holdsDataLakeReadScope(req)) throw error;
     // Fallback: data-lake files are authorized by lake tag/prefix, NOT by per-file ACL.
-    // Curated/shared lake articles (e.g. OptiHashi's opti-knowledge) are owned by a curator,
-    // so getFabFile 404s for entitled non-owner users. Re-authorize via the SAME lake gate the
-    // browse endpoints use and, if granted, mint a fresh signed URL through the same path so
-    // the shared file viewer (KnowledgeModal) can render it. (#836)
+    // Curated/shared lake articles are owned by a curator, so getFabFile 404s for entitled
+    // non-owner users. Re-authorize via the SAME lake gate the browse endpoints use and, if
+    // granted, mint a fresh signed URL through the same path so the shared file viewer
+    // (KnowledgeModal) can render it.
     const lakes = await resolveAccessibleLakes(req);
     // Fetched directly and checked against the already-resolved `lakes` rather than a per-id
     // helper that would re-run resolveAccessibleLakes's own DB read - the same one-resolve,

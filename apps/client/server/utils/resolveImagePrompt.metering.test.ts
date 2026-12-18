@@ -529,7 +529,13 @@ describe('image prompt durable platform metering', () => {
     await vi.advanceTimersByTimeAsync(20);
     expect(await result).toEqual(fallback);
     expect(cleaned).toBe(true);
-    expect([...h.attempts.values()][0].state).toBe('unresolved');
+    const [attempt] = [...h.attempts.values()];
+    expect(attempt.state).toBe('unresolved');
+    expect(loggerCalls.warn).toHaveBeenCalledWith(expect.stringContaining('without settled usage'), {
+      reason: 'provider_usage_unresolved',
+      providerCallId: attempt.providerCallId,
+    });
+    expect(loggerCalls.error).not.toHaveBeenCalled();
   });
   it('does not include slow successful settlement in the provider timeout', async () => {
     vi.useFakeTimers();

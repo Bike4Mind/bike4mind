@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
-import { redact } from './devlog/redact';
+import { redact } from '../shared/redact';
 
 export const LOG_FILE_NAME = 'main.log';
 /** The previous file, kept so a rotation does not throw away the lines that led up to it. */

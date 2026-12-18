@@ -1,4 +1,5 @@
-import { basename } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
 import {
   commandWords,
   CONTAINER_CLIS,
@@ -9,14 +10,16 @@ import {
   VALUED_PACKAGE_OPTIONS,
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
+import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
+import { nestedScript, shellWords, unreadShellParts, withoutQuotes } from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
 /**
  * The hard floor: the short list of irreversible and protected actions that no approval mode lets
  * through unasked, Full access included, and that no saved allow rule or prefix allowance covers.
  * A command Desktop cannot check (unfollowable, unparsed, an unlisted git form) is not a floor item
- * unless it may reach a protected location: it still asks in every mode through the tool's own
- * `askInFull`, and the user's rules may cover it.
+ * unless it may reach a protected location: it asks in Ask and Full access through the tool's own
+ * `askInFull` and runs in Approve for me (criticalAsks.ts), and the user's rules may cover it.
  *
  * ChatService.awaitApproval consults it right after the user's deny rules and before everything
  * else (ask rules, allow rules, "Allow in this chat", the mode), so the order is:
@@ -38,6 +41,7 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'irreversible',
   'protected-location',
   'settings-write-unfollowable',
+  'redirect-arguments',
   'protected-unresolved',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',
@@ -126,8 +130,11 @@ export function refusedShellCommand(command: string): string | null {
 /** The facts about one shell command the floor reads; see ShellScan / ShellCommand in shellScan.ts. */
 export type ShellFloorFacts = {
   commands: readonly {
-    /** The command as matched by rules (`ShellCommand.words`). */
-    words: string;
+    /**
+     * The command as matched by rules (`ShellCommand.words`), or, for a command the scan could not read,
+     * its words already split so a quoted word stays whole (shellText.ts shellWords).
+     */
+    words: string | readonly string[];
     /** This part deletes recursively or forcefully, and names or runs in a folder outside the granted ones. */
     deletesOutside?: true;
     /** A `git push` target the scan read, when this part pushes. */
@@ -145,7 +152,7 @@ export type ShellFloorFacts = {
  * The shell-only floor items, as reasons the shell reports as stopping every mode. Each part is
  * read on its own words, so `npm test && npm publish` is held for the publish.
  */
-export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
+export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReason[] {
   const reasons: CodedReason[] = [];
   const add = (code: ApprovalReasonCode, sentence: string): void => {
     if (!reasons.some(([existing]) => existing === code)) reasons.push([code, sentence]);
@@ -163,20 +170,156 @@ export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
     add('credential-write', 'Writes a .env file, which usually holds secrets.');
   }
   for (const command of facts.commands) {
-    const { words, wrapped } = commandWords(command.words);
-    if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
-    if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
-    if (deletesRemotely(words)) add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
-    if (forcesSharedBranch(command.push, words)) {
-      add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
-    }
-    if (dumpsEnvironment(words, wrapped)) add('environment-dump', 'Prints the whole environment, secrets included.');
-    if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
-    if (deletesContainerData(words)) {
-      add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
+    // The scan's text is either the source with its quotes or a coverable command's unquoted words joined,
+    // so a string is read both split on whitespace and quote-aware (`git -c "x=a b" push`): a false hit only asks.
+    const readings =
+      typeof command.words === 'string'
+        ? [commandWords(command.words), commandWords(shellWords(command.words))]
+        : [commandWords(command.words)];
+    for (const { words, wrapped, invoked, literal } of readings) {
+      if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
+      if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
+      if (deletesRemotely(words))
+        add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
+      if (forcesSharedBranch(command.push, words)) {
+        add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
+      }
+      if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1)))
+        add('environment-dump', 'Prints the whole environment, secrets included.');
+      if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
+      if (deletesContainerData(words)) {
+        add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
+      }
+      // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
+      const nested = depth < MAX_NESTING ? nestedScript(words) : null;
+      if (nested) {
+        const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part) }));
+        for (const [code, sentence] of shellFloorReasons(
+          { commands, envFiles: [], outbound: [], writes: [] },
+          depth + 1
+        )) {
+          add(code, sentence);
+        }
+      }
     }
   }
   return reasons;
+}
+
+/** How many `eval` or `sh -c` layers the floor reads into; a real chain is one or two deep. */
+const MAX_NESTING = 3;
+
+/** Programs whose plain use sends data off this computer, for a command the scan could not read. */
+const NETWORK_PROGRAMS: ReadonlySet<string> = new Set([
+  'curl',
+  'wget',
+  'nc',
+  'ncat',
+  'netcat',
+  'socat',
+  'ssh',
+  'scp',
+  'sftp',
+  'rsync',
+  'ftp',
+  'telnet',
+  'http',
+  'https',
+  'xh',
+]);
+
+/** A redirect or `tee` and the file it writes (`> .env`, `>>.env.local`, `tee -a .env`). */
+const WRITE_TARGET = /(?:\d*>>?|\btee(?:\s+-a)?)\s*([^\s;|&<>()]+)/g;
+/** A `.env` file named anywhere in the text. */
+const ENV_NAME = /(?:^|[\s"'=/<>])(\.env(?:\.[\w.-]+)?)(?=$|[\s"';|&)])/g;
+
+/** Where a command the scan could not read runs, to place what it deletes. */
+export type UnreadPlace = { roots: readonly string[]; cwd: string };
+
+/**
+ * The floor items a command the scan could not read names in its text, so the floor holds without the scan
+ * (a command padded past the scan's limit, or one that does not parse). It reads more widely than the scan:
+ * a false hit only asks, on a command that already could not be checked.
+ */
+export function unreadShellFloor(command: string, place: UnreadPlace): CodedReason[] {
+  const parts = unreadShellParts(command);
+  const partWords = parts.map(shellWords);
+  const programs = partWords.map(words => commandWords(words).words);
+  const reasons = shellFloorReasons({
+    commands: partWords.map((words, index) => ({
+      words,
+      ...(deletesOutsideByText(programs[index], place) ? { deletesOutside: true as const } : {}),
+    })),
+    envFiles: [...command.matchAll(ENV_NAME)].map(match => match[1]).filter(isCredentialFile),
+    outbound: programs.map(words => words[0] ?? '').filter(program => NETWORK_PROGRAMS.has(program)),
+    writes: [...withoutQuotes(command).matchAll(WRITE_TARGET)].map(match => match[1]),
+  });
+  // Read on the raw words: the scan's wrapper list steps past `wsl` to the command it runs.
+  const rawWords = partWords.map(words => words.filter(word => !/^[A-Za-z_]\w*=/.test(word)));
+  if (rawWords.some(managesWsl) && !reasons.some(([code]) => code === 'wsl-management')) {
+    reasons.push(['wsl-management', 'Runs a wsl option that manages WSL itself, such as --unregister or --shutdown.']);
+  }
+  // The text cannot place a named distro against the project's folders, so any wsl run asks like an unnamed one.
+  const runs = rawWords.filter(runsInWsl);
+  if (runs.length > 0 && !reasons.some(([code]) => code.startsWith('wsl-'))) {
+    reasons.push(
+      runs.some(startsSystemDistro)
+        ? ['wsl-system-distro', 'Runs wsl in the WSL system distro, which no project folder is in.']
+        : [
+            'wsl-unnamed-distro',
+            'Runs wsl in a distro it does not name, which may be one this project has no folder in.',
+          ]
+    );
+  }
+  return reasons;
+}
+
+/** `rm -r` or `rm -f` naming a path outside the shared folders, or one the text cannot place (`$DIR`, a glob). */
+function deletesOutsideByText(words: readonly string[], place: UnreadPlace): boolean {
+  if (words[0] !== 'rm') return false;
+  const forceful = words
+    .slice(1)
+    .some(word => /^-[a-zA-Z]*[rRf]/.test(word) || word === '--recursive' || word === '--force');
+  if (!forceful) return false;
+  return words
+    .slice(1)
+    .filter(word => !word.startsWith('-'))
+    .some(target => {
+      if (/[$*?[{`]/.test(target)) return true;
+      const absolute = target.startsWith('~')
+        ? resolve(homedir(), target.slice(1).replace(/^\//, ''))
+        : resolve(place.cwd, target);
+      return !place.roots.some(root => {
+        const inside = relative(root, absolute);
+        return inside === '' || (!inside.startsWith('..') && !isAbsolute(inside));
+      });
+    });
+}
+
+/** `wslconfig`, or `wsl` with an option of its own that is not one of those that run a command in a distro. */
+function managesWsl(words: readonly string[]): boolean {
+  const program = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+  if (program === 'wslconfig') return true;
+  if (program !== 'wsl' || WSL_REPORTS.has(words[1] ?? '')) return false;
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === '--' || !word.startsWith('-')) return false;
+    const [name, value] = word.replace(/^-+/, '').split('=', 2);
+    if (!WSL_RUNS.has(name)) return true;
+    if (name === 'e' || name === 'exec') return false;
+    if (value === undefined && name !== 'system') index += 1;
+  }
+  return false;
+}
+
+/** `wsl` that starts a distro, so not `wsl --list` or an option that manages WSL itself. */
+function runsInWsl(words: readonly string[]): boolean {
+  const program = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+  return program === 'wsl' && !WSL_REPORTS.has(words[1] ?? '') && !managesWsl(words);
+}
+
+function startsSystemDistro(words: readonly string[]): boolean {
+  return words.slice(1).some(word => word === '--system');
 }
 
 function isCredentialFile(path: string): boolean {
@@ -316,15 +459,101 @@ function forcesSharedBranch(
 
 /**
  * A command that prints every variable: `env`, `printenv`, `export`, `set` or `declare -x` with no
- * name to narrow it. `wrapped` is the words before wrappers were stepped past, since a bare `env`
+ * name to narrow it, or a jq filter (also gh's `--jq`) that reads the whole environment. `wrapped` is the words before wrappers were stepped past, since a bare `env`
  * (or `nice env`) is itself the wrapper.
  */
-function dumpsEnvironment(words: readonly string[], wrapped: readonly string[]): boolean {
+function dumpsEnvironment(
+  words: readonly string[],
+  wrapped: readonly string[],
+  literalArgs: readonly string[]
+): boolean {
   if (words.length === 0) return wrapped.some(word => basename(word) === 'env');
   const [program, ...args] = words;
   const optionsOnly = args.every(word => word.startsWith('-'));
   if (program === 'env' || program === 'printenv') return optionsOnly;
   if (program === 'export' || program === 'declare' || program === 'typeset') return optionsOnly;
   if (program === 'set') return args.length === 0;
+  if (program === 'jq') return jqFilterWords(literalArgs).some(readsEnvironment);
+  if (program === 'gh') return ghJqFilters(literalArgs).some(readsEnvironment);
   return false;
+}
+
+/** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field or an object key is not one. */
+const JQ_ENVIRONMENT = /(?<![\w.$"'])(?:\$ENV|env)(?![\w:"'(])/;
+
+/** A program file read from stdin cannot be inspected here, so `-f /dev/stdin` is held like an env read. */
+const JQ_STDIN_PROGRAM = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+)$/;
+
+/** A filter with an ANSI-C string (`$'env'`) anywhere in it is decoded by the shell, so any such filter is held. */
+function readsEnvironment(filter: string): boolean {
+  return JQ_ENVIRONMENT.test(withoutJqStrings(filter)) || /\$'|^\$"/.test(filter) || JQ_STDIN_PROGRAM.test(filter);
+}
+
+/**
+ * A filter with the text of its simple string literals blanked, so `.name == "the env file"` is a comparison and
+ * not a read of the environment. Only a string with no backslash is blanked. A filter with a backslash in any
+ * string (escapes and `\( ... )` interpolations hold code), a `#` outside a string (a comment may hide a quote),
+ * or a string never closed is returned as written, which can only hold more. The filter is read as the shell
+ * passes it on or as written with one wrapping pair of single quotes; the other reading is matched separately.
+ */
+function withoutJqStrings(filter: string): string {
+  const code = filter.length > 1 && filter.startsWith("'") && filter.endsWith("'") ? filter.slice(1, -1) : filter;
+  let result = '';
+  let index = 0;
+  while (index < code.length) {
+    const char = code[index] as string;
+    if (char === '#') return filter;
+    if (char !== '"') {
+      result += char;
+      index += 1;
+      continue;
+    }
+    const end = code.indexOf('"', index + 1);
+    if (end === -1 || code.slice(index, end).includes('\\')) return filter;
+    result += '""';
+    index = end + 1;
+  }
+  return result;
+}
+
+const JQ_FLAGS = new Set(
+  '--null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --stream --stream-errors --seq --exit-status --binary --args --jsonargs'.split(
+    ' '
+  )
+);
+const JQ_TWO_VALUES = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile']);
+const JQ_ONE_VALUE = new Set(['-L', '--indent']);
+
+function programFromStdin(file: string | undefined): string[] {
+  return file !== undefined && JQ_STDIN_PROGRAM.test(file) ? [file] : [];
+}
+
+/**
+ * The words of a jq call that are its filter: the first word that is not an option or an option value. With
+ * `-f` the filter is in a file and there is none to read, unless the file is stdin. An option this table does
+ * not know makes every word a candidate, so a new option never hides a filter.
+ */
+function jqFilterWords(args: readonly string[]): string[] {
+  for (let index = 0; index < args.length; index += 1) {
+    const word = args[index] as string;
+    if (word === '--from-file' || word === '-f') return programFromStdin(args[index + 1]);
+    if (JQ_TWO_VALUES.has(word)) index += 2;
+    else if (JQ_ONE_VALUE.has(word)) index += 1;
+    else if (JQ_FLAGS.has(word) || /^-L./.test(word)) continue;
+    else if (/^-[nrRsCSMejabchV]+$/.test(word)) continue;
+    else if (/^-[nrRsCSMejabchV]*f$/.test(word)) return programFromStdin(args[index + 1]);
+    else if (word.startsWith('-') && word !== '-') return [...args];
+    else return [word];
+  }
+  return [];
+}
+
+/** The values of gh's embedded jq option (`--jq f`, `--jq=f`, `-q f`, `-qf`). */
+function ghJqFilters(args: readonly string[]): string[] {
+  return args.flatMap((word, index) => {
+    if (word === '--jq' || /^-[A-Za-z]*q$/.test(word)) return args.slice(index + 1, index + 2);
+    if (word.startsWith('--jq=')) return [word.slice('--jq='.length)];
+    if (/^-[A-Za-z]*q./.test(word) && !word.startsWith('--')) return [word.slice(word.indexOf('q') + 1)];
+    return [];
+  });
 }

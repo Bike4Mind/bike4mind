@@ -1,6 +1,6 @@
 import type { UpdateQuery } from 'mongoose';
 import type { ProbesTrigger, StatusComponentDoc } from '@bike4mind/common/status';
-import { isHttpOrHttpsUrl } from '@bike4mind/common/status';
+import { isHttpOrHttpsUrl, STATUS_SCHEMA_VERSION } from '@bike4mind/common/status';
 import {
   StatusComponent,
   StatusDailyRollup,
@@ -19,15 +19,17 @@ import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
-import { loadListedProducts, productIntervalEntries } from './ecosystem';
+import { loadListedProducts, productDraftStates, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
+  type ExternalCheckFile,
   type ProbeContext,
   type ProbeResult,
   type StatusProbe,
 } from './registry';
 import type { StatusEnvironment } from './environment';
+import { externalCheckAgeSeconds, ingestExternalReading } from './externalIngest';
 import { resolveThresholds, stepProbeState, VENDOR_FEED_HYSTERESIS, type ProbeStateRecord } from './hysteresis';
 import { recordComponentIntervals } from './intervals';
 import {
@@ -39,14 +41,27 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
-import { impairmentMetric, noopMetricSink, publishSucceededMetric, type StatusMetricSink } from './metrics';
+import { pinnedProductFetch } from './probes/productContract';
+import { createTokenResolver } from './productCredentials';
+import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
+import { runStatusDomainChecks } from './statusDomains';
+import {
+  EXTERNAL_CHECK_MISSING_AGE_SECONDS,
+  externalCheckAgeMetric,
+  impairmentMetric,
+  noopMetricSink,
+  publishSucceededMetric,
+  type StatusMetricSink,
+} from './metrics';
 import type { StatusPublisher } from './publish/types';
+import { readExternalReachability } from './probes/externalInput';
 import { recomputeDailyRollups } from './rollup';
 import { effectiveScheduledAt, selectDueProbes, type TickMode } from './schedule';
 import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from './snapshot';
 import { utcDayKey } from './uptime';
 
 export const PROBE_TIMEOUT_MS = 10_000;
+const STATUS_DOMAIN_TIMEOUT_MS = 5_000;
 export const DEFAULT_PROBE_BUDGET_MS = 35_000;
 const MAX_WARNINGS = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,6 +97,10 @@ export interface TickDeps {
   startTimer?: (fire: () => void, ms: number) => () => void;
   publishWaitMs?: number;
   publishPollMs?: number;
+  /** Replace the external product probes' fetch, detail-token lookup and per-mode checkers. */
+  productFetch?: ProductFetch;
+  resolveProductToken?: (credentialRef: string) => Promise<string | null>;
+  productCheckers?: ProductCheckers;
 }
 
 export type TickResult =
@@ -89,8 +108,10 @@ export type TickResult =
   | {
       ran: true;
       probesRun: number;
+      productProbesRun: number;
       impairmentCount: number;
       autoDraftIncidentId: string | null;
+      productDraftIncidentIds: string[];
       published: boolean;
       publishError?: 'busy' | 'failed' | 'skipped';
       seq: number | null;
@@ -158,8 +179,10 @@ function writableFields(record: StoredProbeState): Record<string, unknown> {
 interface ProbePhaseOutcome {
   probes: readonly StatusProbe[];
   probesRun: number;
+  productProbesRun: number;
   impairmentCount: number;
   autoDraftIncidentId: string | null;
+  productDraftIncidentIds: string[];
   warnings: string[];
   previousTickAt: Date | null;
   components: StatusComponentDoc[];
@@ -295,8 +318,10 @@ export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Prom
   return {
     ran: true,
     probesRun: phase.probesRun,
+    productProbesRun: phase.productProbesRun,
     impairmentCount: phase.impairmentCount,
     autoDraftIncidentId: phase.autoDraftIncidentId,
+    productDraftIncidentIds: phase.productDraftIncidentIds,
     published,
     ...(publishError ? { publishError } : {}),
     seq,
@@ -314,6 +339,35 @@ async function emit(sink: StatusMetricSink | undefined, data: Parameters<StatusM
     await (sink ?? noopMetricSink)(data);
   } catch (error) {
     Logger.warn('[status] metric emit failed', { errorClass: errorClass(error) });
+  }
+}
+
+/** A read failure skips ingest for this tick rather than recording an outage nobody observed. */
+async function readExternalFile(
+  environment: StatusEnvironment,
+  warnings: string[]
+): Promise<{ file: ExternalCheckFile | null; ingest: boolean }> {
+  if (!environment.readExternal) return { file: null, ingest: false };
+  try {
+    const file = await environment.readExternal();
+    if (file && file.schemaVersion !== STATUS_SCHEMA_VERSION) {
+      warnings.push('external_schema_mismatch');
+      return { file: null, ingest: true };
+    }
+    return { file, ingest: true };
+  } catch (error) {
+    warnings.push(`external_read_failed:${errorClass(error)}`);
+    return { file: null, ingest: false };
+  }
+}
+
+async function ingestExternal(file: ExternalCheckFile | null, now: Date, warnings: string[]): Promise<void> {
+  try {
+    const result = await ingestExternalReading(file, now);
+    warnings.push(...result.warnings);
+  } catch (error) {
+    Logger.warn('[status] external ingest failed', { errorClass: errorClass(error) });
+    warnings.push(`external_ingest_failed:${errorClass(error)}`);
   }
 }
 
@@ -350,6 +404,8 @@ async function runProbePhase(args: {
   const deadline = startedAt.getTime() + (input.probeBudgetMs ?? DEFAULT_PROBE_BUDGET_MS);
   const startTimer = deps.startTimer ?? defaultStartTimer;
   const probeEnv = environment.probes();
+  const external = await readExternalFile(environment, warnings);
+  const externalDown = readExternalReachability(external.file, clock().getTime()) === 'down';
   const base: Omit<ProbeContext, 'signal'> = {
     fetch: probeEnv.fetch,
     vendorFetch: probeEnv.vendorFetch,
@@ -364,7 +420,7 @@ async function runProbePhase(args: {
       latest: name => probeEnv.latestIntegrationHealth(name),
       lastSeenRowId: name => rowIds.get(`integration.${name}`) ?? null,
     },
-    external: probeEnv.external,
+    external: external.file,
     mail: probeEnv.mail,
     generationJobs: probeEnv.generationJobs,
     files: probeEnv.files,
@@ -372,7 +428,36 @@ async function runProbePhase(args: {
     realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
     oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
+    providerKeys: probeEnv.providerKeys,
   };
+
+  let productsLoaded = true;
+  const productsLoad = loadListedProducts().catch(error => {
+    productsLoaded = false;
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
+  const productRun = productsLoad
+    .then(products =>
+      runProductProbePhase({
+        products,
+        states,
+        checkers: deps.productCheckers,
+        fetch: deps.productFetch ?? pinnedProductFetch,
+        resolveToken: deps.resolveProductToken ?? createTokenResolver(),
+        clock,
+        startTimer,
+        deadline,
+        timeoutCapMs: PROBE_TIMEOUT_MS,
+        scheduledAt,
+        mode,
+        warnings,
+      })
+    )
+    .catch(error => {
+      warnings.push(`product_probes_failed:${errorClass(error)}`);
+      return null;
+    });
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
   const results: (ProbeRunResult | null)[] = await Promise.all(
@@ -394,9 +479,15 @@ async function runProbePhase(args: {
     const component = componentByKey.get(probe.componentKey);
     const thresholds = isVendorProbe(probe)
       ? VENDOR_FEED_HYSTERESIS
-      : resolveThresholds({ probe, componentOverride: component?.hysteresis, manualMode: mode === 'manual' });
+      : resolveThresholds({
+          probe,
+          componentOverride: component?.hysteresis,
+          manualMode: mode === 'manual',
+          externalDown,
+        });
     const record: StoredProbeState = stepProbeState(states.get(probe.key) ?? null, result, {
       ...(isVendorProbe(probe) ? { kind: 'vendorFeed' as const } : {}),
+      ...(probe.skipMeansUnconfigured ? { skipMeansUnconfigured: true } : {}),
       probeKey: probe.key,
       componentKey: probe.componentKey,
       failImpact: probe.failImpact,
@@ -434,7 +525,14 @@ async function runProbePhase(args: {
               update: {
                 $set: fields,
                 $max: { lastRunScheduledAt },
-                ...(updatesNotice && !pageNotice ? { $unset: { pageNotice: '' } } : {}),
+                ...(lastErrorClass === undefined || (updatesNotice && !pageNotice)
+                  ? {
+                      $unset: {
+                        ...(lastErrorClass === undefined ? { lastErrorClass: '' } : {}),
+                        ...(updatesNotice && !pageNotice ? { pageNotice: '' } : {}),
+                      },
+                    }
+                  : {}),
               },
             },
           }
@@ -464,14 +562,30 @@ async function runProbePhase(args: {
   });
   if (stored.length > 0) await StatusProbeState.bulkWrite(stored, { ordered: false });
   if (resultRows.length > 0) await StatusProbeResult.insertMany(resultRows, { ordered: false });
+  const productPhase = await productRun;
+  if (productPhase) {
+    for (const [probeKey, record] of productPhase.records) states.set(probeKey, record);
+    if (productPhase.ops.length > 0) await StatusProbeState.bulkWrite(productPhase.ops, { ordered: false });
+    if (productPhase.rows.length > 0) await StatusProbeResult.insertMany(productPhase.rows, { ordered: false });
+  }
+  if (environment.readExternal) {
+    const ageSeconds = externalCheckAgeSeconds(external.file, finishedAt) ?? EXTERNAL_CHECK_MISSING_AGE_SECONDS;
+    await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
+  }
+  if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
+  warnings.push(
+    ...(await runStatusDomainChecks({
+      fetch: probeEnv.vendorFetch,
+      statusPage: environment.page().statusPageUrl,
+      timeoutMs: Math.min(STATUS_DOMAIN_TIMEOUT_MS, deadline - clock().getTime()),
+      now: clock,
+    }).catch(error => [`status_domains_failed:${errorClass(error)}`]))
+  );
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
-  const products = await loadListedProducts().catch(error => {
-    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
-    return [];
-  });
+  const products = await productsLoad;
   await recordComponentIntervals(
     [
       ...runtimes.map(runtime => ({
@@ -479,13 +593,20 @@ async function runProbePhase(args: {
         monitoring: runtime.component.monitoring,
         state: runtime.automaticState,
       })),
-      ...productIntervalEntries(products, runtimes),
+      ...productIntervalEntries(products, runtimes, productPhase?.views),
     ],
     now
   );
 
   const drafts = await runAutoDrafts(
-    { now, runtimes, probes: catalog.probes, probeStates: states },
+    {
+      now,
+      runtimes,
+      probes: catalog.probes,
+      probeStates: states,
+      // A failed load or product phase leaves no reading at all, so the product drafts are not judged this tick.
+      products: productsLoaded && productPhase ? productDraftStates(products, productPhase.views) : undefined,
+    },
     {
       notify: deps.notify,
       siteConfigured: deps.siteConfigured ?? statusSiteConfigured(process.env, environment.page().appUrl),
@@ -516,8 +637,10 @@ async function runProbePhase(args: {
   return {
     probes: catalog.probes,
     probesRun,
+    productProbesRun: productPhase?.probesRun ?? 0,
     impairmentCount: drafts.impairmentCount,
     autoDraftIncidentId: drafts.createdIncidentId,
+    productDraftIncidentIds: drafts.createdProductIncidentIds,
     warnings: kept,
     previousTickAt,
     components,

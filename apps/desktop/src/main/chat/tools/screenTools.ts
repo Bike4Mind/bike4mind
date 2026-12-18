@@ -102,6 +102,7 @@ export const screenCapture: ToolDefinition = {
         detail: 'List the titles of the windows open on this computer',
         key: `${SCREEN_CAPTURE_TOOL_NAME}\x00list`,
         askInAuto: true,
+        effects: ['guarded'],
       };
     }
     // Listing here before macOS has asked would raise its permission prompt behind the card.
@@ -110,6 +111,7 @@ export const screenCapture: ToolDefinition = {
         detail: `Capture "${target}" on your screen\n\n${READ_AS_YOU} macOS asks for Screen Recording permission first.`,
         key: `${SCREEN_CAPTURE_TOOL_NAME}\x00${target}`,
         askInAuto: true,
+        effects: ['guarded'],
       };
     }
     const source = resolveScreenTarget(target, sources);
@@ -117,7 +119,9 @@ export const screenCapture: ToolDefinition = {
       detail: `Capture ${describeSource(source)}\n\n${READ_AS_YOU}`,
       key: `${SCREEN_CAPTURE_TOOL_NAME}\x00${source.id}`,
       // One app's window follows the approval mode; a whole screen can show other apps, so it asks.
-      ...(source.kind === 'screen' ? { askInAuto: true as const } : { repeatSafe: true as const }),
+      ...(source.kind === 'screen'
+        ? { askInAuto: true as const, effects: ['guarded' as const] }
+        : { repeatSafe: true as const }),
     };
   },
   async run(input, context) {

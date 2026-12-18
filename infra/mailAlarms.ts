@@ -1,13 +1,12 @@
 /**
  * Alarm on outbound email sends the mail transport rejects (sign-in codes included).
- * See infra/signup-code-send-alarm.md.
  */
 
 import { isMonitoredStage } from '@bike4mind/infra';
 import { dlqAlarmTopic } from './dlqAlarms';
 import { emailSendSubscription } from './eventBus';
 
-if (isMonitoredStage($app.stage, ['dev', 'production'], process.env.ENABLE_MONITORING)) {
+if (isMonitoredStage($app.stage, ['production'], process.env.ENABLE_MONITORING)) {
   if (!dlqAlarmTopic) throw new Error('mail send failure alarm requires dlqAlarmTopic');
 
   const logGroupName = emailSendSubscription.nodes.function

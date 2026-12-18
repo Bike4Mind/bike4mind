@@ -1,3 +1,4 @@
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { apiKeyService } from '@bike4mind/auth';
 import {
   ApiKeyType,
@@ -222,6 +223,7 @@ const baseDeps = (): AudioJobDeps => ({
   enqueue: enqueueGenerationJob,
   now: () => new Date(),
   logger,
+  keySpend: keySpendMeterDb,
 });
 
 // Set only on non-production stages by infra (TEST_GENERATION_PROVIDER_ENVIRONMENT); never registered in production.

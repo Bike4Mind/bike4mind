@@ -69,6 +69,14 @@ export type ProductionToolConfig = {
   /** The run user's jobs among `ids`; others are left out. */
   findJobs(ids: readonly string[]): Promise<ProductionJobView[]>;
   /**
+   * The run user's job holding an idempotency key, whatever model made it. A host whose model access can change
+   * between a run's calls sets it, so a re-call finds the job it already started before choosing a model.
+   */
+  findJobByKey?(
+    user: { id: string; organizationId: string | null },
+    idempotencyKey: string
+  ): Promise<ProductionJobView | null>;
+  /**
    * The files among `ids` an image job will take from the run user as references (referenceImageState in
    * @bike4mind/common), with their state; others are left out.
    */
@@ -83,6 +91,13 @@ export type ProductionToolConfig = {
   pollIntervalMs?: number;
   /** How long a clip waits for a new take to clear moderation before reporting it pending. */
   inputReadyTimeoutMs?: number;
+  /**
+   * Scopes the job idempotency keys in place of the Quest, for a host with no Quest (a one-click Studio action): a
+   * re-call with the same scope attaches to the jobs it already started instead of paying again.
+   */
+  jobScope?: string;
+  /** Epoch ms by which a call must hand back; inline audio past it is left running and reported pending. */
+  deadlineAt?: number;
 };
 
 export const isProductionToolConfig = (value: unknown): value is ProductionToolConfig =>

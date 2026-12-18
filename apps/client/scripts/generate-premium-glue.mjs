@@ -19,6 +19,7 @@
  *   app/premium-generated/premiumToolDisplayLabels.generated.ts - overlay tool display names
  *   app/premium-generated/premiumToolRunningCopy.generated.ts - overlay tool loading copy
  *   server/premium-generated/premiumContracts.generated.ts - API contract contributions
+ *   server/premium-generated/premiumApiRouteLoaders.generated.ts - lazy loaders for the API stubs
  *   server/premium-generated/deploymentOpenApi.generated.ts - deployment spec patch (null form)
  *
  * plus packages/scripts/migrate/migrations/core.generated.ts, the core migrations registry built
@@ -36,6 +37,9 @@
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
+ *   premiumHighRiskTools.generated.ts - tools the Skill Market scan holds for review
+ *   premiumIntegrationAuditNames.generated.ts - integration names the audit log accepts on write
+ *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
  *   premiumMcpTools.generated.ts - MCP tools advertised by GET /api/mcp/tools
@@ -102,6 +106,7 @@ function pointsAtLink(pkgName, dir) {
 // Overlay discovery here must stay in sync with scripts/link-premium-overlays.mjs, which
 // declares the packages this finds as apps/client dependencies so pnpm links them. Returns
 // packages without b4mContributions too (contributions undefined); only the model check reads those.
+// The dedupe rule must also stay in sync with discoverPremiumPackages() in ./premium-packages.mjs.
 function discoverOverlayPackages() {
   if (!existsSync(PREMIUM_DIR)) return [];
 
@@ -345,10 +350,9 @@ function generateRouteIndexing(packages) {
 // per-route list, so it keeps `LEGACY_SIDENAV_PATH` and warns. Delete this branch - and
 // the constant - once every overlay declares its own path.
 //
-// `LEGACY_SIDENAV_PATH` MUST stay equal to `OPTI_SURFACE`'s `routePrefix` in
-// b4m-core/common/src/surfaces.ts - the one registered workspace with a non-null id, so the bare
-// specifier's route is unambiguous today. A legacy overlay keeps its nav on hosting routes only
-// while the two match.
+// `LEGACY_SIDENAV_PATH` MUST stay equal to the route prefix of the workspace whose id is
+// `OPTI_SURFACE` (b4m-core/common/src/surfaces.ts), which that workspace's overlay now contributes
+// (workspaceSurfaces). A legacy overlay keeps its nav on hosting routes only while the two match.
 const LEGACY_SIDENAV_PATH = '/opti';
 
 // An appShell route path, interpolated raw into a generated string literal and compared
@@ -524,10 +528,11 @@ ${entries},
 const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const ENTITLEMENT_KEY_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
 
-// Open workspace ids from WORKSPACE_SURFACES (b4m-core/common/src/surfaces.ts). Mirrored
-// because install-time codegen only has apps/client/scripts; the test reads the source registry.
-// Guarded ids stay in their owning package's workspaceSurfaceIds contribution.
-const REGISTERED_WORKSPACE_IDS = ['opti'];
+// Non-null workspace ids core itself registers in CORE_WORKSPACE_SURFACES
+// (b4m-core/common/src/surfaces.ts): none, since every workspace past the main list is contributed
+// (workspaceSurfaces). Mirrored because install-time codegen only has apps/client/scripts; the test
+// reads the source registry. Guarded ids stay in their owning package's workspaceSurfaceIds.
+const REGISTERED_WORKSPACE_IDS = [];
 
 // A grant entry may instead be `{ "key", "label", "sessionHref"? }`: the same grant, plus how the
 // workspace is named and opened for a user who reaches it only through that key, in place of the
@@ -694,6 +699,146 @@ function generateWorkspaceDeniedTools(packages) {
   );
 }
 
+// The workspaces a package registers beyond core's main list (b4mContributions.workspaceSurfaces, an
+// array of WorkspaceSurface rows as data, `sessionHref` a template holding one `{sessionId}`). Pure data,
+// so every consumer (client, API routes, workers) reads the same table without an overlay link.
+const SURFACE_FIELDS = new Set([
+  'id',
+  'label',
+  'iconKey',
+  'routePrefix',
+  'sessionHref',
+  'requiredEntitlement',
+  'accessTags',
+  'movable',
+  'hideable',
+  'toolNamePrefix',
+  'primaryNav',
+]);
+const ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const ACCESS_TAG_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
+const TOOL_PREFIX_RE = /^[a-z0-9][a-z0-9_.:-]*$/;
+// A route prefix is a path with no query: the client matches it against route paths.
+const ROUTE_PREFIX_RE = /^\/[a-z0-9._~-][a-z0-9._~/-]*$/i;
+
+function isLabel(value) {
+  return typeof value === 'string' && value.length <= GRANT_LABEL_MAX && GRANT_LABEL_RE.test(value);
+}
+
+function contributedSurfaceIds(pkg) {
+  const declared = pkg.contributions.workspaceSurfaces;
+  return Array.isArray(declared) ? declared.map(entry => entry?.id).filter(id => typeof id === 'string') : [];
+}
+
+// Validated row of one workspaceSurfaces entry, keys and tags lowercased like the grant tables.
+function readWorkspaceSurface(entry, pkg) {
+  const where = `workspaceSurfaces entry ${JSON.stringify(entry?.id)} from package "${pkg.name}"`;
+  const fail = detail => new Error(`[codegen] invalid ${where}: ${detail}`);
+  if (!isPlainObject(entry)) throw fail(`expected an object, got ${JSON.stringify(entry)}`);
+  const unknown = Object.keys(entry).filter(key => !SURFACE_FIELDS.has(key));
+  if (unknown.length > 0) throw fail(`unknown field(s) ${JSON.stringify(unknown)}`);
+  const { id, label, iconKey, routePrefix, sessionHref, requiredEntitlement, accessTags, movable, hideable } = entry;
+  const { toolNamePrefix, primaryNav } = entry;
+  if (typeof id !== 'string' || !WORKSPACE_ID_RE.test(id) || id !== id.toLowerCase() || RESERVED_OBJECT_KEYS.has(id)) {
+    throw fail('id must be a lowercase workspace id of [a-z0-9_-]');
+  }
+  if (!isLabel(label)) throw fail(`label must be one trimmed line of at most ${GRANT_LABEL_MAX} characters`);
+  if (typeof iconKey !== 'string' || !ICON_KEY_RE.test(iconKey)) throw fail('iconKey must be of [a-z0-9_-]');
+  if (typeof routePrefix !== 'string' || !ROUTE_PREFIX_RE.test(routePrefix)) {
+    throw fail(`routePrefix ${JSON.stringify(routePrefix)} must be a same-origin path with no query`);
+  }
+  // Admin pages are matched by path prefix too; a workspace there would claim them.
+  if (/^\/admin(\/|$)/i.test(routePrefix)) throw fail('routePrefix must not sit under /admin');
+  if (
+    typeof sessionHref !== 'string' ||
+    sessionHref.split(SESSION_ID_SLOT).length !== 2 ||
+    sessionHref.startsWith(`/${SESSION_ID_SLOT}`) ||
+    !GRANT_HREF_RE.test(sessionHref.replace(SESSION_ID_SLOT, ''))
+  ) {
+    throw fail(
+      `sessionHref ${JSON.stringify(sessionHref)} must be a same-origin path of [A-Za-z0-9._~/?=&%-] ` +
+        `starting with a route segment and holding exactly one ${SESSION_ID_SLOT}`
+    );
+  }
+  if (
+    requiredEntitlement !== null &&
+    (typeof requiredEntitlement !== 'string' || !ENTITLEMENT_KEY_RE.test(requiredEntitlement))
+  ) {
+    throw fail('requiredEntitlement must be null or an entitlement key of [A-Za-z0-9:_.-]');
+  }
+  if (
+    accessTags !== undefined &&
+    (!Array.isArray(accessTags) || !accessTags.every(tag => typeof tag === 'string' && ACCESS_TAG_RE.test(tag)))
+  ) {
+    throw fail('accessTags must be an array of tags of [A-Za-z0-9:_.-]');
+  }
+  if (typeof movable !== 'boolean' || typeof hideable !== 'boolean')
+    throw fail('movable and hideable must be booleans');
+  if (toolNamePrefix !== undefined && (typeof toolNamePrefix !== 'string' || !TOOL_PREFIX_RE.test(toolNamePrefix))) {
+    throw fail('toolNamePrefix must be a lowercase tool-name prefix');
+  }
+  if (primaryNav !== undefined) {
+    const { label: navLabel, logoTarget, ...extra } = isPlainObject(primaryNav) ? primaryNav : { label: undefined };
+    if (!isPlainObject(primaryNav) || Object.keys(extra).length > 0 || !isLabel(navLabel)) {
+      throw fail('primaryNav must be { label, logoTarget? } with a one-line label');
+    }
+    if (logoTarget !== undefined && typeof logoTarget !== 'boolean')
+      throw fail('primaryNav.logoTarget must be a boolean');
+  }
+  return {
+    id,
+    label,
+    iconKey,
+    routePrefix,
+    sessionHref,
+    requiredEntitlement: requiredEntitlement === null ? null : requiredEntitlement.toLowerCase(),
+    ...(accessTags === undefined ? {} : { accessTags: [...new Set(accessTags.map(tag => tag.toLowerCase()))] }),
+    movable,
+    hideable,
+    ...(toolNamePrefix === undefined ? {} : { toolNamePrefix }),
+    ...(primaryNav === undefined
+      ? {}
+      : { primaryNav: { label: primaryNav.label, ...(primaryNav.logoTarget ? { logoTarget: true } : {}) } }),
+  };
+}
+
+function generateWorkspaceSurfaces(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumWorkspaceSurfaces.generated.ts');
+  const rows = [];
+  const owners = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.workspaceSurfaces;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) {
+      throw new Error(
+        `[codegen] invalid workspaceSurfaces from package "${pkg.name}": expected an array, got ${JSON.stringify(declared)}`
+      );
+    }
+    for (const entry of declared) {
+      const row = readWorkspaceSurface(entry, pkg);
+      if (owners.has(row.id)) {
+        throw new Error(
+          `[codegen] duplicate workspaceSurfaces id "${row.id}": declared by both "${owners.get(row.id)}" and "${pkg.name}"`
+        );
+      }
+      owners.set(row.id, pkg.name);
+      rows.push(row);
+    }
+  }
+  const logoTargets = rows.filter(row => row.primaryNav?.logoTarget).map(row => row.id);
+  if (logoTargets.length > 1) {
+    throw new Error(
+      `[codegen] more than one workspaceSurfaces entry sets primaryNav.logoTarget: ${logoTargets.join(', ')}`
+    );
+  }
+  const body = rows.length === 0 ? '[]' : JSON.stringify(rows, null, 2);
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nimport { buildWorkspaceSurfaces, type WorkspaceSurfaceTable } from '@bike4mind/common';\n\n` +
+      `export const premiumWorkspaceSurfaces: WorkspaceSurfaceTable = buildWorkspaceSurfaces(${body});\n`
+  );
+}
+
 function generateWorkspaceCopyEntitlements(packages) {
   const outPath = join(GENERATED_DIR, 'premiumWorkspaceCopyEntitlements.generated.ts');
   const typeImport = `import type { PremiumWorkspaceCopyEntitlements } from '../premiumContract';`;
@@ -835,6 +980,120 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
   const body = entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
+}
+
+// --- Generate system prompt categories ---
+
+// Admin system prompt categories (b4mContributions.systemPromptCategories, `{ "<value>": "Label" }`),
+// registered by server-utils' lib/systemPrompts/registerContributedSystemPromptCategories.ts. The value
+// and label rules must stay in sync with registerSystemPromptCategories in @bike4mind/common, which
+// also skips a value a core category already uses (not checked here: a package may still contribute
+// one while core lists it).
+const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+// GRANT_LABEL_RE plus no format characters (bidi overrides included) other than the zero-width joiners.
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE = /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
+
+function generateSystemPromptCategories(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
+  const typeImport = `import type { SystemPromptCategoryContribution } from '@bike4mind/common';`;
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid systemPromptCategories from package "${pkg.name}": ${detail}`);
+  };
+
+  // value -> { label, from }
+  const merged = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.systemPromptCategories;
+    if (declared === undefined) continue;
+    if (!isPlainObject(declared)) fail(pkg, `expected an object of value -> label, got ${JSON.stringify(declared)}`);
+    for (const [value, label] of Object.entries(declared)) {
+      if (!SYSTEM_PROMPT_CATEGORY_VALUE_RE.test(value) || RESERVED_OBJECT_KEYS.has(value)) {
+        fail(pkg, `value ${JSON.stringify(value)} must match ${SYSTEM_PROMPT_CATEGORY_VALUE_RE}`);
+      }
+      if (
+        typeof label !== 'string' ||
+        label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
+        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label) ||
+        SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE.test(label)
+      ) {
+        fail(
+          pkg,
+          `label for "${value}" ${JSON.stringify(label)} must be one trimmed line of at most ` +
+            `${SYSTEM_PROMPT_CATEGORY_LABEL_MAX} characters`
+        );
+      }
+      const prior = merged.get(value);
+      if (prior && prior.label !== label) {
+        throw new Error(
+          `[codegen] systemPromptCategories names "${value}" differently in packages "${prior.from}" and ` +
+            `"${pkg.name}"; declare its label in one.`
+        );
+      }
+      if (!prior) merged.set(value, { label, from: pkg.name });
+    }
+  }
+
+  const rows = [...merged].map(([value, { label }]) => ({ value, label }));
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumSystemPromptCategories: readonly SystemPromptCategoryContribution[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
+// Tools the Skill Market scan holds for human review (b4mContributions.highRiskTools), added to
+// DEFAULT_HIGH_RISK_TOOLS by registerHighRiskTools in apps/client/server/skillMarket/scanRules.ts,
+// which also drops a name outside the known tool catalog. Pure data like the labels above.
+function generateHighRiskTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumHighRiskTools.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid highRiskTools from package "${pkg.name}": ${detail}`);
+  };
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.highRiskTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of tool names, got ${JSON.stringify(declared)}`);
+    for (const name of declared) {
+      if (typeof name !== 'string' || !TOOL_ID_RE.test(name)) {
+        fail(pkg, `tool name ${JSON.stringify(name)} must match ${TOOL_ID_RE}`);
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumHighRiskTools: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
+  );
+}
+
+// Integration names the audit log accepts on write (b4mContributions.integrationAuditNames),
+// registered by packages/server-utils/src/integrations/registerContributedIntegrationAuditNames.ts.
+// The pattern must stay in sync with INTEGRATION_AUDIT_NAME_RE in IntegrationAuditLogModel.ts.
+const INTEGRATION_AUDIT_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function generateIntegrationAuditNames(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumIntegrationAuditNames.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid integrationAuditNames from package "${pkg.name}": ${detail}`);
+  };
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.integrationAuditNames;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of names, got ${JSON.stringify(declared)}`);
+    for (const name of declared) {
+      if (typeof name !== 'string' || !INTEGRATION_AUDIT_NAME_RE.test(name)) {
+        fail(pkg, `name ${JSON.stringify(name)} must match ${INTEGRATION_AUDIT_NAME_RE}`);
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumIntegrationAuditNames: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
+  );
 }
 
 // --- Generate entitlement grants ---
@@ -1314,7 +1573,7 @@ function generateLocalStorageKeyPrefixes(packages) {
 
 // --- Generate API route stubs ---
 
-// Resolve a validated bare specifier (e.g. '@bike4mind/premium-optihashi/api/webhooks/qwork')
+// Resolve a validated bare specifier (e.g. '@bike4mind/premium-example/api/webhooks/hook')
 // declared by `pkg` back to the real source file on disk, via that package's own
 // `exports` map in its package.json - so we can inspect the source without executing it.
 // Returns null (never throws) for any shape this doesn't confidently recognize;
@@ -1507,6 +1766,7 @@ function generateApiStubs(packages) {
 
   // No packages -> zero stubs (the "absent" form for API routes).
   const pagesApiRoot = resolve(pagesApiDir);
+  const written = [];
   for (const pkg of packages) {
     if (!pkg.contributions.apiRouteStubs) continue;
     for (const stub of pkg.contributions.apiRouteStubs) {
@@ -1546,8 +1806,28 @@ function generateApiStubs(packages) {
         outPath,
         `${GENERATED_BANNER}// Source: ${pkg.name} via b4mContributions.apiRouteStubs\nexport { default } from '${exportFrom}';\n${configExport}`
       );
+      written.push(rel.split(sep).join('/').replace(/\.ts$/, ''));
     }
   }
+  return written;
+}
+
+// The hosted MCP transport dispatches an operation in-process by importing its route, but a
+// committed import of a stub above breaks every build without the overlay. This map is the one
+// place those imports live: keyed by served path in OPERATIONS form (`/api/x/{id}`), `{}` when
+// nothing is linked. Read by apps/client/server/mcp/hosted/operationHandlers.ts.
+// Must run after generateServerHandlerStubs, which wipes server/premium-generated/.
+function generateApiRouteLoaders(stubs) {
+  const outPath = join(CLIENT_ROOT, 'server/premium-generated/premiumApiRouteLoaders.generated.ts');
+  const entries = stubs.map(rel => {
+    const servedPath = `/api/${rel.replace(/(^|\/)index$/, '')}`.replace(/\/$/, '').replace(/\[(\w+)\]/g, '{$1}');
+    return `  ${JSON.stringify(servedPath)}: () => import('@pages/api/${rel}'),\n`;
+  });
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nimport type { RouteLoader } from '@server/mcp/hosted/operationHandlers';\n\n` +
+      `export const premiumApiRouteLoaders: Readonly<Record<string, RouteLoader>> = {${entries.length ? `\n${entries.join('')}` : ''}};\n`
+  );
 }
 
 // --- Generate server handler stubs ---
@@ -1673,10 +1953,11 @@ function generateSystemPrompts(packages) {
   );
 }
 
-// Premium packages can contribute admin pages to the navigate_view registry
+// Premium packages can contribute admin pages and workspace views to the navigate_view registry
 // (b4mContributions.navigableViewsExport -> a module exporting `navigableViews: NavigableView[]`).
 // server-utils' navigation/registerContributedViews.ts imports this file for its side effect, so it
-// must exist in BOTH forms; the registry validates every entry when it registers.
+// must exist in BOTH forms; the registry validates every entry when it registers. The SPA must not
+// import it (navigationIntentSurface.repo.test.ts guards that).
 function generateNavigableViews(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumNavigableViews.generated.ts');
   const typeImport = `import type { NavigableView } from '@bike4mind/common';`;
@@ -2139,7 +2420,7 @@ function generateWorkspaceSessionSettings(packages) {
           'expected an array of lowercase workspace ids [a-z0-9_-] with no reserved object keys'
       );
     }
-    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds])];
+    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds, ...contributedSurfaceIds(pkg)])];
     const declared = pkg.contributions[field];
     if (declared === undefined) continue;
     if (!isPlainObject(declared)) {
@@ -2214,7 +2495,7 @@ function generateWorkspaceSessionSettings(packages) {
 // resolve only because they live under apps/client, where the overlay package is linked into
 // the resolution scope. This file lives under packages/scripts, which declares only
 // @bike4mind/database - the overlay is NOT resolvable from its node_modules, so a bare
-// specifier fails to bundle ("Could not resolve @bike4mind/premium-optihashi/server/migrations"
+// specifier fails to bundle ("Could not resolve @bike4mind/premium-example/server/migrations"
 // when SST esbuild-bundles the DatabaseMigrator Lambda). A relative .ts source import resolves
 // by filesystem path regardless of linking, and esbuild/vitest transpile it inline.
 function generateMigrations(packages) {
@@ -2333,7 +2614,8 @@ function generateContracts(packages) {
 // --- Generate infra glue ---
 
 // For each premium package that declares `b4mContributions.infra`, emit a thin
-// glue file at infra/premium-generated/<dir>-infra.generated.ts so sst.config.ts
+// glue file at infra/premium-generated/<name>-infra.generated.ts (<name> is
+// b4mContributions.infraGlueName, else the overlay dir) so sst.config.ts
 // can import a stable path instead of the hard-coded overlay source path.
 //
 // TWO forms:
@@ -2360,25 +2642,70 @@ function getExpectedInfraOverlayDirs() {
   return [...new Set(matches.map(m => m[1]))];
 }
 
-function generateInfraGlue(packages) {
-  ensureDir(INFRA_GENERATED_DIR);
+// File-name stem of an overlay's glue: b4mContributions.infraGlueName when set, else its directory.
+// The name is interpolated into a path and an import, so it is held to a narrow charset.
+const INFRA_GLUE_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-  // Build a map of dir -> package for present overlays that declare infra.
+function infraGlueNameOf(pkg) {
+  const declared = pkg.contributions.infraGlueName;
+  if (declared === undefined) return pkg.dir;
+  if (typeof declared !== 'string' || !INFRA_GLUE_NAME_RE.test(declared)) {
+    throw new Error(
+      `[codegen] invalid infraGlueName from package "${pkg.name}": ` +
+        `${JSON.stringify(declared)} must be lowercase [a-z0-9] words joined by single hyphens`
+    );
+  }
+  return declared;
+}
+
+// Map glue name -> overlay package and check it against sst.config.ts. Runs before any
+// generator writes, so a failure leaves the previous generated tree untouched.
+function resolveInfraGlue(packages) {
   const presentByDir = new Map();
   for (const pkg of packages) {
-    if (pkg.contributions.infra) presentByDir.set(pkg.dir, pkg);
+    if (!pkg.contributions.infra) continue;
+    const glueName = infraGlueNameOf(pkg);
+    const prior = presentByDir.get(glueName);
+    if (prior) {
+      throw new Error(
+        `[codegen] infra glue name "${glueName}" is claimed by both "${prior.name}" and "${pkg.name}"`
+      );
+    }
+    presentByDir.set(glueName, pkg);
   }
+
+  // An overlay that declares infra but is not imported by sst.config.ts would have its infra
+  // skipped, and the next deploy would remove what it had created. A tree without sst.config.ts
+  // (the Docker image builds) deploys no infra, so there is nothing to check.
+  const expectedDirs = getExpectedInfraOverlayDirs();
+  const deploysInfra = existsSync(join(REPO_ROOT, 'sst.config.ts'));
+  const unclaimed = expectedDirs.filter(dir => !presentByDir.has(dir));
+  for (const [dir, pkg] of presentByDir) {
+    if (deploysInfra && !expectedDirs.includes(dir)) {
+      throw new Error(
+        `[codegen] packages/premium/${pkg.dir} declares b4mContributions.infra under glue name "${dir}" ` +
+          `but sst.config.ts has no matching import, so its infra would not be wired. Either add ` +
+          `await import('./infra/premium-generated/${dir}-infra.generated') to sst.config.ts, or set ` +
+          `b4mContributions.infraGlueName in its package.json to the name sst.config.ts imports` +
+          (unclaimed.length ? ` (unclaimed: ${unclaimed.join(', ')})` : '')
+      );
+    }
+  }
+  return { presentByDir, expectedDirs };
+}
+
+function generateInfraGlue({ presentByDir, expectedDirs }) {
+  ensureDir(INFRA_GENERATED_DIR);
 
   // Ensure every dir imported by sst.config.ts has a glue file, whether the
   // overlay is present (re-export) or absent (no-op). This is safe on a fresh
   // CI checkout where infra/premium-generated/ has never been populated.
-  const expectedDirs = getExpectedInfraOverlayDirs();
   for (const dir of expectedDirs) {
     const outPath = join(INFRA_GENERATED_DIR, `${dir}-infra.generated.ts`);
 
     if (presentByDir.has(dir)) {
       // Relative path from infra/premium-generated/ up to the overlay source.
-      const relSource = `../../packages/premium/${dir}/src/infra`;
+      const relSource = `../../packages/premium/${presentByDir.get(dir).dir}/src/infra`;
       writeFile(
         outPath,
         `${GENERATED_BANNER}
@@ -2393,25 +2720,13 @@ export type { ContributeInfraParams } from '${relSource}';
       writeFile(
         outPath,
         `${GENERATED_BANNER}
-// Open-core no-op: ${dir} overlay is absent. Provides a callable stub so
+// Open-core no-op: no overlay supplies the ${dir} infra glue. Provides a callable stub so
 // sst.config.ts can import and call contributeInfra() without the overlay present.
 // Record<string, unknown> (not the overlay's ContributeInfraParams) is intentional —
 // the stub must compile without the overlay's types when the overlay is absent.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function contributeInfra(_params: Record<string, unknown>): void {}
 `
-      );
-    }
-  }
-
-  // Warn for any overlay that declares infra contributions but whose dir is not
-  // imported in sst.config.ts - its infra would be silently skipped otherwise.
-  for (const [dir] of presentByDir) {
-    if (!expectedDirs.includes(dir)) {
-      console.warn(
-        `[codegen] WARNING: packages/premium/${dir} declares b4mContributions.infra ` +
-          `but sst.config.ts has no matching import — infra contributions will not be wired. ` +
-          `Add: await import('./infra/premium-generated/${dir}-infra.generated')`
       );
     }
   }
@@ -2427,12 +2742,15 @@ const INFRA_RESOURCE_TARGETS = [
   join(INFRA_GENERATED_DIR, 'infraResources.generated.ts'),
   join(REPO_ROOT, 'packages/server-utils/src/premium-generated/infraResources.generated.ts'),
 ];
-// Mirror QUEUE_HELP_MAX and QUEUE_REPLAY_VALUES in b4m-core/infra/src/contributions.ts; keep in sync.
+// Mirror QUEUE_HELP_MAX, QUEUE_ENTITY_* and QUEUE_REPLAY_VALUES in b4m-core/infra/src/contributions.ts; keep in sync.
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
 const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
+const QUEUE_ENTITY_TYPE_MAX = 64;
+const QUEUE_ENTITY_MAX_PATHS = 4;
+const QUEUE_ENTITY_PATH_RE = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64}){0,7}$/;
 
-// Version of the infra contract a package was written against. Absent means 1; core refuses a
-// package below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
+// Version of the infra contract a package was written against. Absent means 1; core refuses a package
+// that contributes secrets below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
 function readContractLevel(pkg) {
   const raw = pkg.contributions.contractLevel;
   if (raw === undefined) return 1;
@@ -2489,6 +2807,24 @@ function readInfraResources(pkg) {
       v => isString(v) && v.length <= QUEUE_HELP_MAX[field] && GRANT_LABEL_RE.test(v) && !/\p{Cc}/u.test(v),
       `one trimmed line of 1-${QUEUE_HELP_MAX[field]} characters with no control characters`
     );
+  const entity = q => {
+    const value = optional(
+      q,
+      'entity',
+      v =>
+        isPlainObject(v) &&
+        isString(v.type) &&
+        v.type.length <= QUEUE_ENTITY_TYPE_MAX &&
+        GRANT_LABEL_RE.test(v.type) &&
+        !/\p{Cc}/u.test(v.type) &&
+        Array.isArray(v.paths) &&
+        v.paths.length >= 1 &&
+        v.paths.length <= QUEUE_ENTITY_MAX_PATHS &&
+        v.paths.every(path => isString(path) && QUEUE_ENTITY_PATH_RE.test(path)),
+      `{ type, paths } with a one-line type of 1-${QUEUE_ENTITY_TYPE_MAX} characters and 1-${QUEUE_ENTITY_MAX_PATHS} dotted paths`
+    );
+    return value === undefined ? undefined : { type: value.type, paths: [...value.paths] };
+  };
   const queues = list('queues').map(q => {
     for (const field of ['name', 'visibilityTimeout', 'label', 'displayName', 'application']) {
       if (typeof q[field] !== 'string') fail(`queue ${field} must be a string`);
@@ -2516,6 +2852,7 @@ function readInfraResources(pkg) {
       replay: optional(q, 'replay', v => QUEUE_REPLAY_VALUES.includes(v), "'safe', 'side-effects' or 'unsafe'"),
       replayNote: help(q, 'replayNote'),
       owner: help(q, 'owner'),
+      entity: entity(q),
     };
   });
   return { secrets, rotations, queues };
@@ -2623,9 +2960,11 @@ function generateInfraResources(packages) {
       pkg.contributions.contractLevel === undefined
     )
       continue;
-    contractLevels.push(readContractLevel(pkg));
+    const level = readContractLevel(pkg);
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
+    // The level gates the contributed-secrets contract, so a package that contributes none is not held to it.
+    if (secrets.length > 0) contractLevels.push(level);
     merged.secrets.push(...secrets);
     merged.rotations.push(...rotations);
     merged.queues.push(...queues);
@@ -2711,6 +3050,8 @@ if (modelsOutsideRegistry.length > 0 && process.env.CI === 'true') {
   process.exit(1);
 }
 
+const infraGlue = resolveInfraGlue(packages);
+
 ensureDir(GENERATED_DIR);
 ensureDir(SERVER_UTILS_GENERATED_DIR);
 // These used to be generated under apps/client; drop a stale copy so nothing resolves to it.
@@ -2724,8 +3065,9 @@ generateNavItems(linkedPackages);
 generateRouteIndexing(linkedPackages);
 generateNotebookSidenavs(linkedPackages);
 generateReplyAccessories(linkedPackages);
-generateApiStubs(linkedPackages);
+const apiStubs = generateApiStubs(linkedPackages);
 generateServerHandlerStubs(linkedPackages);
+generateApiRouteLoaders(apiStubs);
 generatePartnerSignupHooks(linkedPackages);
 // Relative-import glue the server and workers load at runtime: linked packages only too. The
 // relative path itself resolves without a link, but the overlay source's own imports resolve only
@@ -2745,14 +3087,18 @@ generateWorkspaceSessionSettings(linkedPackages);
 generateCoreMigrations();
 generateMigrations(packages);
 generateContracts(packages);
-generateInfraGlue(packages);
+generateInfraGlue(infraGlue);
 // No-import glue: pure data copied out of package.json, so it imports the overlay
 // not at all and is link-independent for an even simpler reason than the group above.
 generateLocalStorageKeyPrefixes(packages);
 generateWorkspaceCopyEntitlements(packages);
 generateWorkspaceDeniedTools(packages);
+generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
+generateSystemPromptCategories(packages);
+generateHighRiskTools(packages);
+generateIntegrationAuditNames(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

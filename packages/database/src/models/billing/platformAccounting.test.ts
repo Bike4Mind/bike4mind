@@ -81,6 +81,28 @@ afterAll(async () => {
 });
 
 describe('platform accounting prerequisites', () => {
+  it('roundtrips telemetry operation usage and settles duplicate facts once', async () => {
+    const telemetryAttribution = { ...attribution, operation: 'telemetry_analysis' as const };
+    const intent = { ...registration(), attribution: telemetryAttribution };
+    await platformAttemptRepository.register(intent);
+    expect(await platformAttemptRepository.claimDispatch(intent.providerCallId, at)).toBe(true);
+    const event = { ...fact(), attribution: telemetryAttribution };
+    await accounting().settle(intent.providerCallId, event);
+    await accounting().settle(intent.providerCallId, event);
+    expect(await UsageEvent.countDocuments({ providerCallId: intent.providerCallId })).toBe(1);
+    expect(await usageEventRepository.findPlatformCall(intent.providerCallId)).toMatchObject({
+      attribution: telemetryAttribution,
+      source: 'system',
+      creditsCharged: 0,
+    });
+    await expect(
+      platformAttemptRepository.register({
+        ...intent,
+        leaseExpiresAt: new Date(intent.leaseExpiresAt.getTime() + 1000),
+      })
+    ).rejects.toThrow('Conflicting platform');
+  });
+
   it.each(['image_prompt_resolution', 'release_highlights', 'release_note_generation'] as const)(
     'roundtrips %s attribution and idempotent zero-credit settlement',
     async operation => {
@@ -225,7 +247,10 @@ describe('platform accounting prerequisites', () => {
       PlatformAttempt.updateMany(filter, { $rename: { provider: 'usage.userId' } }, { runValidators: true })
     ).rejects.toThrow('context must be replaced');
     await expect(
-      PlatformAttempt.findOneAndUpdate(filter, [{ $set: { usage: { userId: 'subject' } } }], { runValidators: true })
+      PlatformAttempt.findOneAndUpdate(filter, [{ $set: { usage: { userId: 'subject' } } }], {
+        runValidators: true,
+        updatePipeline: true,
+      })
     ).rejects.toThrow('update pipelines are not supported');
     expect((await platformAttemptRepository.get('call-1'))?.attribution).toEqual(attribution);
     expect((await platformAttemptRepository.get('call-1'))?.usage).toBeUndefined();

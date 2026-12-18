@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document explains the Content Security Policy (CSP) implementation added to address the penetration testing finding: "CSP: Failure to Define Directive with No Fallback".
+This document explains the Content Security Policy (CSP) implementation in the client.
 
 ## What is CSP?
 
@@ -10,7 +10,7 @@ Content Security Policy is a browser security feature that helps prevent Cross-S
 
 ## Implementation Details
 
-The CSP has been implemented in `middleware.ts` using Next.js middleware, which intercepts HTTP requests and adds security headers to the responses.
+The CSP has been implemented in `proxy.ts`, which intercepts HTTP requests and adds security headers to the responses.
 
 ### CSP Directives Used
 
@@ -39,13 +39,11 @@ The implementation also adds other security headers:
 If you encounter issues after implementing CSP:
 
 1. Check browser console for CSP violation errors
-2. Add the required sources to the appropriate directive in `middleware.ts`
+2. Add the required sources to the appropriate directive in `proxy.ts`
 3. Restart the development server after changes
 
 ### Common CSP Issues
 
-- **Inline scripts/styles blocked**: Add 'unsafe-inline' to script-src/style-src (already added)
-- **eval() blocked**: Add 'unsafe-eval' to script-src (already added)
 - **External resources blocked**: Add the domain to the appropriate directive
 
 ## Testing Your CSP
@@ -56,4 +54,4 @@ You can use online tools to evaluate your CSP:
 
 ## Modifying the CSP
 
-When adding new external resources, update the middleware.ts file to include the new domains in the appropriate directive. 
+When adding new external resources, update the proxy.ts file to include the new domains in the appropriate directive. 

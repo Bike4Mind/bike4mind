@@ -3,13 +3,15 @@ import { isHttpsUrl } from './linkPolicy';
 import { StatusProjectionError } from './project';
 import type { StatusProductRuntime, StatusProductSiteDoc } from './registry';
 import {
+  MAX_PRODUCT_CHECKS,
+  PRODUCT_CHECK_NAME_PATTERN,
   PublicEcosystemIndexSchema,
   PublicEcosystemProductSchema,
   type PublicEcosystemIndex,
   type PublicEcosystemIndexRow,
   type PublicEcosystemProduct,
 } from './schemas.ecosystem';
-import { STATUS_SCHEMA_VERSION } from './types';
+import { STATUS_HARD_STALE_AFTER_SECONDS, STATUS_SCHEMA_VERSION, STATUS_STALE_AFTER_SECONDS } from './types';
 
 export interface EcosystemProjectionInput {
   now: Date;
@@ -17,6 +19,9 @@ export interface EcosystemProjectionInput {
   products: readonly StatusProductRuntime[];
   /** Hub components shown on the public page, by internal key. A dependency outside this list is left out. */
   hubComponents: readonly { key: string; publicSlug: string }[];
+  /** Must match what the hub summary is projected with, so the product page and the hub agree on staleness. */
+  staleAfterSeconds?: number;
+  hardStaleAfterSeconds?: number;
 }
 
 export interface EcosystemProjectionDrop {
@@ -74,6 +79,22 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
 }
 
 /**
+ * Name and state only; a name outside the check-name rule or seen twice is left out rather than failing the product.
+ * These come from the product's detailed tier, so naming a detail token publishes the check names on the status page.
+ */
+function publicChecks(runtime: StatusProductRuntime): PublicEcosystemProduct['product']['checks'] {
+  const seen = new Set<string>();
+  const checks: PublicEcosystemProduct['product']['checks'] = [];
+  for (const check of runtime.checks ?? []) {
+    if (typeof check.name !== 'string' || !PRODUCT_CHECK_NAME_PATTERN.test(check.name) || seen.has(check.name))
+      continue;
+    seen.add(check.name);
+    checks.push({ name: check.name, state: check.state });
+  }
+  return checks.sort((a, b) => cmpStr(a.name, b.name)).slice(0, MAX_PRODUCT_CHECKS);
+}
+
+/**
  * Builds the ecosystem index and one summary per published product. Like projectPublicSnapshot,
  * public values are copied by name; egress, owners, notes, probe keys and internal keys never reach
  * the output. A product that fails the strict parse is dropped and reported; the rest publish.
@@ -81,6 +102,8 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
 export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcosystem {
   if (Number.isNaN(input.now.getTime())) throw new StatusProjectionError('invalid now');
   const generatedAt = iso(input.now);
+  const staleAfterSeconds = input.staleAfterSeconds ?? STATUS_STALE_AFTER_SECONDS;
+  const hardStaleAfterSeconds = input.hardStaleAfterSeconds ?? STATUS_HARD_STALE_AFTER_SECONDS;
   const slugByKey = new Map(input.hubComponents.map(component => [component.key, component.publicSlug]));
   const dropped: EcosystemProjectionDrop[] = [];
   const products: Record<string, PublicEcosystemProduct> = {};
@@ -109,6 +132,8 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
         schemaVersion: STATUS_SCHEMA_VERSION,
         seq: input.seq,
         generatedAt,
+        staleAfterSeconds,
+        hardStaleAfterSeconds,
         product: {
           slug: product.publicSlug,
           name: product.name,
@@ -118,6 +143,7 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
           state: runtime.automaticState,
           dependsOn,
           sites: publicSites(runtime, siteDrops),
+          checks: publicChecks(runtime),
         },
       };
     } catch {
@@ -146,9 +172,11 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
     schemaVersion: STATUS_SCHEMA_VERSION,
     seq: input.seq,
     generatedAt,
+    staleAfterSeconds,
+    hardStaleAfterSeconds,
     products: rows,
   });
-  // Rows come from summaries that already passed the strict parse, so only a bad seq lands here.
+  // Rows come from summaries that already passed the strict parse, so only a bad seq or threshold lands here.
   if (!index.success) throw new StatusProjectionError('ecosystem index failed the strict schema');
 
   return { index: index.data, products, dropped };

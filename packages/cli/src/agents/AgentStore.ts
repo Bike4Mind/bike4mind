@@ -404,8 +404,10 @@ export class AgentStore {
 
     const name = path.basename(filePath, '.md');
 
-    const modelInput = parsed.model || DEFAULT_AGENT_MODEL;
-    const resolution = resolveModelAlias(modelInput, name, filePath);
+    // No declared model: leave it unresolved so the agent inherits (see resolveEffectiveModel).
+    const resolution: ModelResolutionResult = parsed.model
+      ? resolveModelAlias(parsed.model, name, filePath)
+      : { model: DEFAULT_AGENT_MODEL, resolved: false };
 
     if (!resolution.resolved && resolution.warning) {
       console.warn(`\n⚠️  ${resolution.warning}\n`);

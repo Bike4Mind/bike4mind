@@ -301,7 +301,7 @@ export class RepoHistoricalInsightsRepository extends BaseRepository<IRepoHistor
     repoFullName: string,
     data: Partial<IRepoHistoricalInsightsDocument>
   ): Promise<IRepoHistoricalInsightsDocument> {
-    return this.repoModel.findOneAndUpdate({ repoFullName }, { $set: data }, { upsert: true, new: true });
+    return this.repoModel.findOneAndUpdate({ repoFullName }, { $set: data }, { upsert: true, returnDocument: 'after' });
   }
 
   async setAnalysisStatus(

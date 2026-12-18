@@ -5,9 +5,10 @@ import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import FloatingChatWindow from '@client/app/components/Session/FloatingChatWindow';
 import AppTheme from '../AppTheme';
 
-// The real control cluster reaches SessionsContext/react-query; the header slot below carries the
-// same kinds of Joy controls (a Select, an icon button) instead.
+// The real control cluster and the Temporary chat marker reach SessionsContext/react-query; the
+// header slot below carries the same kinds of Joy controls (a Select, an icon button) instead.
 vi.mock('@client/app/components/Session/ChatPanelControls', () => ({ default: () => null }));
+vi.mock('@client/app/components/Session/TemporaryChatMarker', () => ({ default: () => null }));
 
 // No border-color: jsdom cannot resolve the var()s in Joy's border shorthand, so it reports a
 // serialisation difference that a browser does not render.

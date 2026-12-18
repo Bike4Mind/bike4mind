@@ -25,6 +25,29 @@ export const GET = createStatusHandler({
 export const HEAD = GET;
 ```
 
+## Point `status.<domain>` at the status page
+
+Deploy this as the whole app behind `status.<domain>`, for example `app/[[...path]]/route.ts` in a Next.js project:
+
+```ts
+import { createStatusDomainHandler } from '@bike4mind/status-kit';
+
+export const GET = createStatusDomainHandler({ product: 'example-app', statusPage: 'https://status.bike4mind.com' });
+export const HEAD = GET;
+```
+
+Every request gets a `302` to the product's page on the status site, marked so the status hub reads the domain as verified. [STATUS_DOMAIN.md](./STATUS_DOMAIN.md) is the contract and the check (`probeStatusDomain`) for a redirect written another way.
+
+## Show the status badge
+
+```tsx
+import { StatusBadge } from '@bike4mind/status-kit/react';
+
+<StatusBadge product="example-app" name="Example App" statusPage="https://status.bike4mind.com" />;
+```
+
+It renders the live badge image from the status site, linked to the product page. Pass `link={false}` for the bare image.
+
 ## The two tiers
 
 An anonymous `GET` returns exactly three keys:

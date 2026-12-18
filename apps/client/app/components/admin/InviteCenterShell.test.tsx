@@ -9,10 +9,11 @@ const routerMock = vi.hoisted(() => ({
   search: {} as Record<string, unknown>,
   navigate: vi.fn(),
   isAdmin: true,
+  adminPermissions: ['credits:adjust'] as string[],
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: () => ({ currentUser: { isAdmin: routerMock.isAdmin, adminPermissions: ['credits:adjust'] } }),
+  useUser: () => ({ currentUser: { isAdmin: routerMock.isAdmin, adminPermissions: routerMock.adminPermissions } }),
 }));
 
 vi.mock('./InviteCenter/Pending/HeldGrantActions', () => ({
@@ -23,6 +24,10 @@ vi.mock('./InviteCenter/Packages/GrantPackagesTab', () => ({
   default: ({ embedded }: { embedded?: boolean }) => (
     <div data-testid="grant-packages-tab-stub" data-embedded={String(embedded)} />
   ),
+}));
+
+vi.mock('./InviteCenter/Inviters/InvitersSection', () => ({
+  default: () => <div data-testid="inviters-section-stub" />,
 }));
 
 vi.mock('./InviteCenter/Partners/PartnerRulesSection', () => ({
@@ -60,6 +65,7 @@ describe('InviteCenterShell', () => {
   beforeEach(() => {
     routerMock.search = {};
     routerMock.isAdmin = true;
+    routerMock.adminPermissions = ['credits:adjust'];
     routerMock.navigate.mockClear();
   });
 
@@ -80,6 +86,39 @@ describe('InviteCenterShell', () => {
     expect(screen.queryByTestId('grant-packages-tab-stub')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pending-section-stub')).not.toBeInTheDocument();
     expect(screen.queryByTestId('invite-center-sections')).not.toBeInTheDocument();
+  });
+
+  it('mounts only partner signup rules for an identity manager', () => {
+    routerMock.isAdmin = false;
+    routerMock.adminPermissions = ['identity:manage'];
+    routerMock.search = { inviteSection: 'packages' };
+    renderShell();
+    expect(screen.getByTestId('invite-center-section-partners')).toContainElement(
+      screen.getByTestId('partner-signup-rules-tab-stub')
+    );
+    expect(screen.queryByTestId('held-grant-actions-stub')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('grant-packages-tab-stub')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('invite-center-sections')).not.toBeInTheDocument();
+  });
+
+  it('offers a delegate holding both permissions just those two sections', () => {
+    routerMock.isAdmin = false;
+    routerMock.adminPermissions = ['credits:adjust', 'identity:manage'];
+    routerMock.search = { inviteSection: 'partners' };
+    renderShell();
+    const tabs = screen.getByTestId('invite-center-sections');
+    expect(tabs).toHaveTextContent('Pending');
+    expect(tabs).toHaveTextContent('Partner signups');
+    expect(tabs).not.toHaveTextContent('Waitlist');
+    expect(screen.getByTestId('partner-signup-rules-tab-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('held-grant-actions-stub')).not.toBeInTheDocument();
+  });
+
+  it('renders nothing for a delegate holding neither permission', () => {
+    routerMock.isAdmin = false;
+    routerMock.adminPermissions = ['support:read'];
+    const { container } = renderShell();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('falls back to the waitlist for an unknown section', () => {
@@ -150,6 +189,16 @@ describe('InviteCenterShell', () => {
     expect(screen.getByTestId('invite-center-section-packages')).toContainElement(tab);
     expect(tab).toHaveAttribute('data-embedded', 'true');
     expect(screen.queryByTestId('admin-empty-state')).not.toBeInTheDocument();
+  });
+
+  it('hosts the inviters table in the inviters section', () => {
+    routerMock.search = { inviteSection: 'inviters' };
+    renderShell();
+    expect(screen.getByTestId('invite-center-section-inviters')).toContainElement(
+      screen.getByTestId('inviters-section-stub')
+    );
+    fireEvent.click(screen.getByTestId('invite-center-sections-inviters-btn'));
+    expect(routerMock.navigate.mock.calls[0][0].search({})).toEqual({ inviteSection: 'inviters' });
   });
 
   it('hosts the bulk invite and codes body in the invites section', () => {

@@ -37,6 +37,13 @@ describe('loadHostId', () => {
     expect(await readdir(directory)).toEqual(['host-id']);
   });
 
+  it('loads an uppercase id from the file as its lowercase form', async () => {
+    const directory = await dataDirectory();
+    await writeFile(join(directory, 'host-id'), '6A1F0C2E-9D8B-4C7A-B5E4-3F2A1B0C9D8E\n');
+
+    expect(await loadHostId(directory)).toBe('6a1f0c2e-9d8b-4c7a-b5e4-3f2a1b0c9d8e');
+  });
+
   it('makes a random UUID once and returns the same one after a restart', async () => {
     const directory = await dataDirectory();
 

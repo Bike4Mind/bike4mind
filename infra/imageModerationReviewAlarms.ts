@@ -16,7 +16,7 @@ import {
 import { dlqAlarmTopic } from './dlqAlarms';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 // The sweep cron only exists on scheduled stages; an ENABLE_MONITORING preview has nothing to watch.

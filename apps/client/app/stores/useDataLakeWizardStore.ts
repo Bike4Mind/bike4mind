@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   deriveTagPrefixFromLakeName,
+  isCadenceAllowedForSource,
   isReservedTagPrefix,
   MAX_TAG_PREFIX_SUFFIX_ATTEMPTS,
   withTagPrefixSuffix,
@@ -10,6 +11,7 @@ import type {
   DataLakeStatus,
   ResearchPresetId,
   ResearchScheduleCadence,
+  ResearchSource,
   ResearchUnlistedSources,
   TaxonomyStatus,
 } from '@bike4mind/common';
@@ -71,6 +73,8 @@ export interface DataLakeFormValues {
   /** Namespaced entitlement key (e.g. "product:pro") gating this lake; blank means no entitlement gate. */
   requiredEntitlement: string;
   conflictResolution: 'skip' | 'update' | 'duplicate';
+  /** Admin-only: create the lake owned by the platform (private until released). */
+  platformLake?: boolean;
 }
 
 /**
@@ -123,6 +127,8 @@ export interface UploadProgress {
 /** What a topic create will set up, seeded from a template and editable before create. */
 export interface TopicDraft {
   templateId: LakeTopicTemplateId | null;
+  source: ResearchSource;
+  feedUrl: string;
   query: string;
   trustedDomains: string[];
   reviewDomains: string[];
@@ -174,10 +180,13 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
   requiredUserTag: '',
   requiredEntitlement: '',
   conflictResolution: 'skip',
+  platformLake: false,
 };
 
 const DEFAULT_TOPIC: TopicDraft = {
   templateId: null,
+  source: 'search',
+  feedUrl: '',
   query: '',
   trustedDomains: [],
   reviewDomains: [],
@@ -324,6 +333,11 @@ export interface RecoverableLake {
    * and doesn't need to: nothing in the new scope claims the prefix.
    */
   organizationId?: string;
+  /**
+   * Whether the lake was created as a platform lake. A retry that flips the checkbox must not
+   * reuse it: the reused lake would silently keep the other ownership.
+   */
+  platformLake?: boolean;
   /**
    * Set once the unarchive has landed. The steps after it can still fail, and re-issuing an
    * unarchive against a lake already back in 'active' status is a 400 - which, not being the
@@ -564,7 +578,12 @@ export const useDataLakeWizardStore = create<DataLakeWizardStore>((set, get) => 
       };
     }),
 
-  setTopic: topic => set(state => ({ topic: { ...state.topic, ...topic } })),
+  setTopic: topic =>
+    set(state => {
+      const merged = { ...state.topic, ...topic };
+      if (!isCadenceAllowedForSource(merged.source, merged.cadence)) merged.cadence = 'every_6_hours';
+      return { topic: merged };
+    }),
 
   updateTopicProgress: progress => set(state => ({ topicProgress: { ...state.topicProgress, ...progress } })),
 

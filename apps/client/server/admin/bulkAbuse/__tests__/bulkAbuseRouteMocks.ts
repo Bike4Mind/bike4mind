@@ -28,6 +28,7 @@ export const adminApiMock = async () => {
         },
         {
           use: () => chain,
+          get: (fn: (req: unknown, res: unknown) => unknown) => ((h.GET = fn), chain),
           post: (fn: (req: unknown, res: unknown) => unknown) => ((h.POST = fn), chain),
           patch: (fn: (req: unknown, res: unknown) => unknown) => ((h.PATCH = fn), chain),
           delete: (fn: (req: unknown, res: unknown) => unknown) => ((h.DELETE = fn), chain),

@@ -15,6 +15,8 @@ import {
   Textarea,
   Typography,
 } from '@mui/joy';
+import { useDeepAgentRoles } from '@client/app/hooks/data/deepAgents';
+import { resolveRoleOptions, roleOptionLabel } from './roleOptions';
 
 export interface NewMissionValues {
   goal: string;
@@ -39,6 +41,7 @@ interface NewMissionModalProps {
 const NewMissionModal: FC<NewMissionModalProps> = ({ open, agentName, onClose, onCreate, pending, errorMessage }) => {
   const [goal, setGoal] = useState('');
   const [role, setRole] = useState('default');
+  const roleOptions = resolveRoleOptions(useDeepAgentRoles(open).data);
   const [enableTools, setEnableTools] = useState(true);
 
   const canSubmit = goal.trim().length > 0 && !pending;
@@ -65,8 +68,11 @@ const NewMissionModal: FC<NewMissionModalProps> = ({ open, agentName, onClose, o
             <FormControl>
               <FormLabel>Work profile</FormLabel>
               <Select value={role} onChange={(_e, v) => v && setRole(v)} data-testid="mission-role-select">
-                <Option value="default">default — general web work</Option>
-                <Option value="paper-repro">paper-repro — deep research &amp; reproduction</Option>
+                {roleOptions.map(option => (
+                  <Option key={option.role} value={option.role} data-testid={`role-option-${option.role}`}>
+                    {roleOptionLabel(option)}
+                  </Option>
+                ))}
               </Select>
             </FormControl>
             <FormControl orientation="horizontal" sx={{ justifyContent: 'space-between' }}>

@@ -60,6 +60,7 @@ import {
 import type { ModelRuntimeStatus } from '@shared/models';
 import type { SidebarSectionsState } from '@shared/sidebarSections';
 import { appendArrived, OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
+import { lastPromptId, type AutoCompaction } from './autoCompaction';
 import { addDirPath } from './commands';
 import { forgetSessionPrefs } from './orchestrator/orchestratorPrefs';
 import { describeReturn } from './queuedMessages';
@@ -115,15 +116,12 @@ export interface SessionsController {
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
-  toggleArchived: (session: ChatSessionSummary) => Promise<void>;
+  /** False when the host did not apply the change. */
+  toggleArchived: (session: ChatSessionSummary) => Promise<boolean>;
   /** Rename any listed session, shown at once and rolled back (with `renameError`) if main refuses. */
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
   renameError: string | null;
   clearRenameError: () => void;
-  /** Save a conversation to a file the user picks; a failure sets `exportError`. */
-  exportSession: (session: ChatSessionSummary) => Promise<void>;
-  exportError: string | null;
-  clearExportError: () => void;
   /** Apply a summary main just returned, so the sidebar reorders without a full reload. */
   apply: (summary: ChatSessionSummary) => void;
   /** More sessions exist past the pages loaded so far, on some host. */
@@ -135,7 +133,7 @@ export interface SessionsController {
   /** Sessions in every listed host's whole list, loaded or not. */
   total: number;
   /** Title matches across every connected host's whole list, loaded or not, newest first. */
-  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number }>;
+  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number; partial?: boolean }>;
 }
 
 /** A user sidebar section to start a session in; see CreateSessionRequest. */
@@ -244,7 +242,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const [creatingCode, setCreatingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const keepKey = keepIds.join('\n');
   const sessions = useMemo(
@@ -431,10 +428,12 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       const failure = answers.find(answer => answer.status === 'rejected');
       throw failure?.status === 'rejected' ? failure.reason : new Error('No host answered the search');
     }
-    if (found.length === 1) return found[0];
+    const partial = found.length < answers.length;
+    if (found.length === 1) return { ...found[0], partial };
     return {
       sessions: found.flatMap(result => result.sessions).sort(byUpdatedDesc),
       total: found.reduce((sum, result) => sum + result.total, 0),
+      partial,
     };
   }, []);
 
@@ -659,9 +658,10 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const toggleArchived = useCallback(
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionArchived(session.id, !session.archived);
-      if (!updated) return;
+      if (!updated) return false;
       const row = stamped(updated);
       editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
+      return true;
     },
     [editHostSessions]
   );
@@ -695,16 +695,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
 
   const clearCodeError = useCallback(() => setCodeError(null), []);
   const clearRenameError = useCallback(() => setRenameError(null), []);
-  const clearExportError = useCallback(() => setExportError(null), []);
-
-  const exportSession = useCallback(async (session: ChatSessionSummary) => {
-    setExportError(null);
-    try {
-      await window.b4m.chat.exportSession(session.id);
-    } catch {
-      setExportError(`Could not download "${session.title}".`);
-    }
-  }, []);
 
   // Only a serving host can page further; an offline host's rows count once it is back.
   const pagings = servingHosts.flatMap(hostId => pagingByHost.get(hostId) ?? []);
@@ -727,9 +717,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     rename,
     renameError,
     clearRenameError,
-    exportSession,
-    exportError,
-    clearExportError,
     apply,
     hasMore: pagings.some(paging => paging.nextCursor !== null),
     loadingMore: pagesInFlight > 0,
@@ -1100,7 +1087,14 @@ export interface ConversationController {
   dismissNotice: () => void;
   /** False when main refused the turn; the text is already back in the composer. */
   /** `notes` reach the model with this turn and are never drawn; see SendMessageRequest.notes. */
-  send: (text: string, attachments?: readonly ChatAttachment[], notes?: readonly string[]) => Promise<boolean>;
+  send: (
+    text: string,
+    attachments?: readonly ChatAttachment[],
+    notes?: readonly string[],
+    onQueued?: () => void,
+    /** What the person typed, for a send from the composer; see SendMessageRequest.typedText. */
+    typedText?: string
+  ) => Promise<boolean>;
   /** Device-local: move a conversation whose model is not installed to the one a send would use. */
   settleLocalModel: () => Promise<void>;
   stop: () => void;
@@ -1120,6 +1114,8 @@ export interface ConversationController {
   runCommand: (name: string, args: string) => Promise<void>;
   /** What a running command is doing, for the progress line. Null when none is. */
   commandProgress: string | null;
+  /** The open session's automatic compaction, drawn in the thread rather than by the composer. */
+  autoCompaction: AutoCompaction | null;
   /** Messages typed ahead of the live turn, oldest first. Empty unless one is streaming. */
   queued: ChatQueuedMessage[];
   /** Take one back. Its text returns through `returned`, which is also how it is edited. */
@@ -1212,6 +1208,10 @@ export function useConversation(
   localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
   const [commandProgress, setCommandProgress] = useState<string | null>(null);
+  const [autoCompaction, setAutoCompaction] = useState<AutoCompaction | null>(null);
+  // Read by the stream handler, which is subscribed once and would otherwise see the first render's messages.
+  const messagesNow = useRef(messages);
+  messagesNow.current = messages;
   /**
    * Batch counter for returned text, monotonic for the life of this hook.
    *
@@ -1314,6 +1314,7 @@ export function useConversation(
     setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
+    setAutoCompaction(null);
     setPreparing(null);
     setWebUploads(NO_WEB_UPLOADS);
     setPhase(null);
@@ -1646,6 +1647,8 @@ export function useConversation(
         workspaceVersion.current++;
         setPhase(null);
         setPreparing(null);
+        // The turn line takes over from the compaction's; a failure stays under its prompt.
+        setAutoCompaction(current => (current?.status === 'running' ? null : current));
         setStreaming(true);
         reasoning = '';
         const startedAt = Date.now();
@@ -1702,13 +1705,17 @@ export function useConversation(
         return;
       }
 
+      // Main compacts before it stores the prompt, so the prompt the user just sent is still the
+      // last one here; a failure is pinned to it so a later prompt cannot carry it off.
       if (event.type === 'auto-compact') {
-        setCommandProgress(event.running ? 'Context limit reached - compacting before your message goes out...' : null);
-        if (event.error) {
-          setNotice(
-            `Could not compact automatically, so your message went out with the whole conversation. ${event.error}`
-          );
-        }
+        if (event.running) setAutoCompaction({ status: 'running', startedAt: Date.now() });
+        else if (event.error)
+          setAutoCompaction({
+            status: 'failed',
+            error: event.error,
+            afterMessageId: lastPromptId(messagesNow.current),
+          });
+        else setAutoCompaction(null);
         return;
       }
 
@@ -1769,7 +1776,9 @@ export function useConversation(
     async (
       text: string,
       attachments: readonly ChatAttachment[] = [],
-      notes: readonly string[] = []
+      notes: readonly string[] = [],
+      onQueued?: () => void,
+      typedText?: string
     ): Promise<boolean> => {
       if (!sessionId) return true;
       const prompt = text.trim();
@@ -1779,6 +1788,8 @@ export function useConversation(
       transcriptVersion.current++;
       setSendError(null);
       setNotice(null);
+      // Not a running one: a message sent during a compaction queues behind the turn it is for.
+      setAutoCompaction(current => (current?.status === 'failed' ? null : current));
       setWebUploads(NO_WEB_UPLOADS);
 
       // A turn already being prepared counts as one in flight: main queues behind it.
@@ -1816,6 +1827,7 @@ export function useConversation(
           text: prompt,
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           ...(notes.length > 0 ? { notes: [...notes] } : {}),
+          ...(typedText !== undefined ? { typedText } : {}),
         })
         .finally(() => {
           if (!goingOut) return;
@@ -1876,9 +1888,9 @@ export function useConversation(
           });
         return false;
       }
-      // It queued after all: the pending row above the composer is where it lives now.
       if (result.queued) {
         discardOptimistic();
+        onQueued?.();
         return true;
       }
       if (result.notice) setNotice(result.notice);
@@ -2030,17 +2042,6 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
-      if (session?.id === target && isLinkedWebSession(session)) {
-        setLocalCopy({
-          sessionId: target,
-          reason: 'folder',
-          replay: async copyId => {
-            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
-            return shared.status === 'refused' ? shared.error : null;
-          },
-        });
-        return;
-      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -2060,7 +2061,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, session, applySummary]
+    [sessionId, applySummary]
   );
 
   /**
@@ -2091,7 +2092,7 @@ export function useConversation(
         return;
       }
       if (name === 'loop') {
-        const result = await window.b4m.chat.loopCommand(sessionId, args);
+        const result = await hostChat.loopCommand(sessionId, args);
         if (activeSessionId.current !== sessionId) return;
         if (!result.ok) setSendError(result.error);
         else
@@ -2555,6 +2556,7 @@ export function useConversation(
     regenerate,
     runCommand,
     commandProgress,
+    autoCompaction,
     queued,
     cancelQueued,
     sendQueuedNow,

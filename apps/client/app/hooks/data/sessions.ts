@@ -15,6 +15,7 @@ import {
 } from '@client/app/utils/sessionsAPICalls';
 import type { SessionUpdatePayload } from '@client/app/utils/sessionsAPICalls';
 import {
+  hashKey,
   InfiniteData,
   QueryClient,
   useInfiniteQuery,
@@ -33,8 +34,9 @@ import {
   FavoriteDocumentType,
   SessionListFilters,
   normalizeSurfaceId,
+  isTemporarySession,
 } from '@bike4mind/common';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { api } from '@client/app/contexts/ApiContext';
 import { useSearch } from '@tanstack/react-router';
@@ -44,10 +46,11 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { useJobStatus } from '@client/app/hooks/useJobStatus';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { isOptimisticId } from '@client/app/utils/llm';
-import { formatSessionTitle } from '@client/app/utils/sessionTitle';
+import { formatSessionTitle, hasOnlyLowSignalPrompts } from '@client/app/utils/sessionTitle';
 import { visibleReplyForExport } from '@bike4mind/server-utils/shared/replyUtils';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStore';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 export function useDeleteAllSessions(options: { onSuccess?: () => void } = {}) {
   const queryClient = useQueryClient();
@@ -162,7 +165,9 @@ export function updateSessionsQueryData(
 ) {
   updateAllQueryData(queryClient, 'sessions', type, session, {
     keysAllowedToCreate,
+    // A temporary chat never appears in a list (the server's list read excludes it too).
     canCreateAt: (queryKey, data) =>
+      !isTemporarySession(data) &&
       !keyHasActiveSearch(queryKey) &&
       sessionMatchesKeySurface(queryKey, data) &&
       sessionMatchesListFilters(data, filtersFromQueryKey(queryKey)),
@@ -340,6 +345,30 @@ export function useGetSessionQuests(sessionId: string | null) {
     enabled: !!sessionId && !isOptimistic,
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
+}
+
+/**
+ * Whether the session's cached prompts are all low-signal, so the server will not auto-name it
+ * yet. Reads the quest cache only (the send path and the open chat fill it) and never fetches;
+ * false while nothing is cached, so an unknown notebook keeps the "Naming chat..." label.
+ */
+export function useSessionHasOnlyLowSignalPrompts(sessionId: string, enabled: boolean): boolean {
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(() => ['quests', 'session', sessionId], [sessionId]);
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (!enabled) return () => {};
+      const queryHash = hashKey(queryKey);
+      return queryClient.getQueryCache().subscribe(event => {
+        if (event.query.queryHash === queryHash) onChange();
+      });
+    },
+    [enabled, queryClient, queryKey]
+  );
+  const pages = useSyncExternalStore(subscribe, () =>
+    enabled ? queryClient.getQueryData<InfiniteData<{ data: IChatHistoryItemDocument[] }>>(queryKey) : undefined
+  );
+  return useMemo(() => hasOnlyLowSignalPrompts(pages?.pages.flatMap(page => page.data) ?? []), [pages]);
 }
 
 export function useGetSession(sessionId: string | null) {
@@ -836,18 +865,22 @@ export const useCreateNewSession = (callbacks?: {
     mutationFn: async () => {
       const newSessionName: string = `New ${t('llm.session')}`;
       const projectIdParam = projectId as string;
+      // Roll dice and attach-file on /new create the session here, so they honor the switch too.
+      const retentionMode = useTemporaryChat.getState().enabled ? 'temporary' : undefined;
       const newSession = await generateNewSession(
         newSessionName,
         workBenchFiles.map(file => file.id),
         workBenchAgents.map(agent => agent.id),
         projectIdParam,
         model,
-        useUser.getState().currentUser?.organizationId ?? undefined
+        useUser.getState().currentUser?.organizationId ?? undefined,
+        { retentionMode }
       );
 
       return newSession;
     },
     onSuccess: session => {
+      useTemporaryChat.getState().reset();
       updateSessionsQueryData(queryClient, 'write', session);
       if (projectId) {
         queryClient.invalidateQueries({ queryKey: ['sessions', 'projects', projectId] });

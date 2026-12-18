@@ -566,6 +566,11 @@ describe('verifyEmbedApiKey (embed credential-class gates)', () => {
     expect(info.organizationId).toBe('org-1');
   });
 
+  it('carries identifiedOnly through, since the session and chat routes refuse anonymous use on it', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...validEmbed, identifiedOnly: true });
+    expect((await verifyEmbedApiKey({})).identifiedOnly).toBe(true);
+  });
+
   it('rejects a key without the embed:chat scope', async () => {
     vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
       ...validEmbed,
@@ -626,6 +631,11 @@ describe('verifyEmbedKeyById (session-token path re-validation)', () => {
     vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue(validResult);
     const info = await verifyEmbedKeyById('key-1');
     expect(info).toMatchObject({ keyId: 'key-1', agentId: 'agent-1', organizationId: 'org-1' });
+  });
+
+  it('carries identifiedOnly through on the session-token path', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue({ ...validResult, identifiedOnly: true });
+    expect((await verifyEmbedKeyById('key-1')).identifiedOnly).toBe(true);
   });
 
   it('rejects a revoked/disabled key (revocation caught within the token TTL)', async () => {
@@ -758,6 +768,67 @@ describe('verifyApiKey scope gate', () => {
       additionalInfo: { required_scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] },
     });
     await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+});
+
+describe('verifyApiKey MCP keys', () => {
+  beforeEach(() => {
+    vi.mocked(extractApiKeyFromHeaders).mockReturnValue('b4m_live_somekey');
+    vi.mocked(userApiKeyService.validateUserApiKey).mockReset();
+    vi.mocked(User.findById).mockReset();
+    vi.mocked(User.findById).mockResolvedValue({ id: 'u1', isBanned: false });
+  });
+
+  it('refuses an MCP key with a 403', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      isValid: true,
+      userId: 'u1',
+      keyId: 'k1',
+      scopes: [ApiKeyScope.ME_READ],
+      rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+      explicitScopeOnly: true,
+    });
+    const rejection = verifyApiKey({});
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toMatchObject({ statusCode: 403 });
+    expect(vi.mocked(userApiKeyService.validateUserApiKey).mock.calls[0][2]).toMatchObject({ recordUse: false });
+  });
+
+  const mcpKey = {
+    isValid: true,
+    userId: 'u1',
+    keyId: 'k1',
+    scopes: [ApiKeyScope.AI_CHAT],
+    rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+    explicitScopeOnly: true,
+  };
+
+  it('admits an MCP key when the caller allows them, with the key flagged explicitScopeOnly', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue(mcpKey);
+    await expect(
+      verifyApiKey({}, { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT] })
+    ).resolves.toMatchObject({ keyId: 'k1', explicitScopeOnly: true });
+  });
+
+  it('still checks the required scopes of an admitted MCP key', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, scopes: [ApiKeyScope.ME_READ] });
+    const rejection = verifyApiKey(
+      {},
+      { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] }
+    );
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+
+  it('does not admit an exchange key through allowMcpKeys', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, oauthExchangeClientId: 'client-1' });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      ...mcpKey,
+      explicitScopeOnly: false,
+      oauthExchangeClientId: 'client-1',
+    });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 

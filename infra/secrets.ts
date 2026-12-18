@@ -133,9 +133,7 @@ export const secrets = {
   // Secrets for Website Security (OWASP ZAP) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
-  SECOPS_ZAP_DISPATCH_TOKEN: new sst.Secret('SECOPS_ZAP_DISPATCH_TOKEN', 'not-configured'),
   SECOPS_ZAP_INGEST_TOKEN: new sst.Secret('SECOPS_ZAP_INGEST_TOKEN', 'not-configured'),
-  GITHUB_ZAP_REF: new sst.Secret('GITHUB_ZAP_REF', 'main'),
   // Secrets for Cloud Security (Prowler) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
@@ -185,13 +183,6 @@ export const secrets = {
   // End-to-end token refresh requires OAuth callback routes in #8079.
   LINKEDIN_CLIENT_ID: new sst.Secret('LINKEDIN_CLIENT_ID', 'not-configured'),
   LINKEDIN_CLIENT_SECRET: new sst.Secret('LINKEDIN_CLIENT_SECRET', 'not-configured'),
-  // Bearer token for an internal service, plus the previous one for zero-downtime rotation.
-  // 'not-configured' disables consumption.
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_TOKEN', 'not-configured'),
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS: new sst.Secret(
-    'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
-    'not-configured'
-  ),
   // Overwatch HTTP ingest kill switch. Default 'true' (enabled).
   // Set to 'false' to disable the POST /api/overwatch/v1/events endpoint.
   // Per-stage. Flipping takes effect on next Lambda cold-start (~10-30min under traffic).
@@ -219,6 +210,16 @@ export const secrets = {
   // incoming-webhook URL: {"<product>": "https://hooks..."}. A product without an entry logs only.
   // Set per stage: sst secret set QA_ALARM_SLACK_WEBHOOKS '<json>' --stage <stage>
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). Give it only the Project Read Only role on
+  // this stage's project, and add the stage's egress addresses to its API access list. Left at the
+  // placeholder, the view shows driver checks only. Set per stage:
+  //   sst secret set STATUS_ATLAS_CLIENT_ID '<client id>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_CLIENT_SECRET '<client secret>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_PROJECT_ID '<project id>' --stage <stage>
+  STATUS_ATLAS_CLIENT_ID: new sst.Secret('STATUS_ATLAS_CLIENT_ID', 'not-configured'),
+  STATUS_ATLAS_CLIENT_SECRET: new sst.Secret('STATUS_ATLAS_CLIENT_SECRET', 'not-configured'),
+  STATUS_ATLAS_PROJECT_ID: new sst.Secret('STATUS_ATLAS_PROJECT_ID', 'not-configured'),
 };
 
 assertContractLevels(contributedContractLevels);

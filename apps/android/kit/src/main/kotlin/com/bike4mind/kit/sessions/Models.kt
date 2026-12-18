@@ -10,7 +10,14 @@ data class SessionSummary(val id: String, val title: String, val lastUsedModel: 
 data class SessionPage(val sessions: List<SessionSummary>, val nextCursor: String?)
 
 enum class QuestStatus {
-    PENDING, RUNNING, DONE, STOPPED, UNKNOWN;
+    PENDING, RUNNING, DONE, STOPPED,
+
+    /**
+     * A stored turn with no status: written before status tracking, or an image turn still generating (ImageGeneration
+     * and ImageEdit in b4m-core/services leave it unset until they settle). Only the session quests list maps to it.
+     */
+    LEGACY,
+    UNKNOWN;
 
     val isTerminal: Boolean get() = this == DONE || this == STOPPED
 
@@ -40,7 +47,22 @@ data class Quest(
 ) {
     val failed: Boolean get() = status == QuestStatus.STOPPED || type == "error"
 
+    /**
+     * False while the reply is queued or streams; such a turn is not copied or exported. Not gated on
+     * [pendingAction]: the server sends it only to the session owner, and a shared viewer must export the same text.
+     */
+    val settled: Boolean get() = status.isTerminal || status == QuestStatus.LEGACY
+
+    /**
+     * The reply as Copy/Share and the transcript export see it: null while it streams, for error, system and
+     * out-of-band turns, or when it has no text. A stopped reply keeps what it wrote. The menu in apps/android app
+     * ChatTurn.kt and [TranscriptFormatter] both read this.
+     */
+    val shareableReply: String? get() = reply?.takeIf { settled && type !in UNSHARED_TYPES && it.isNotBlank() }
+
     companion object {
+        private val UNSHARED_TYPES = setOf("error", "system", "oob")
+
         /** The joined non-empty `replies`, else a non-empty `reply`; null when neither has text. Twin of iOS replyText. */
         fun replyText(reply: String?, replies: List<String>?): String? =
             replies.orEmpty().filter { it.isNotEmpty() }.joinToString("").ifEmpty { null }

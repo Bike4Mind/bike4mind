@@ -39,13 +39,17 @@ To answer from a data lake's files, the key needs `datalake:read`,
 2. `POST /api/v1/sessions` with `{"name", "dataLakeId"}`: keep the response
    `id`. `dataLakeId` already turns on forced retrieval, so do not send
    `forceKnowledgeRetrieval`.
-3. `POST /api/chat` with `{"sessionId", "message"}`: read
-   `tracking_info.quest_id` from the reply.
-4. Poll `GET /api/v1/quests/{quest_id}` while `status` is `pending` or
-   `running`; stop at `done` or `stopped`.
+3. `POST /api/v1/turns` with `{"session_id", "message", "model"}` (list model
+   ids with `GET /api/v1/models`): the reply is an SSE stream of `meta`, `turn`,
+   `delta`, `replace`, `settled` and `error` events, then `[DONE]`. `turn`
+   carries `quest_id`. `POST /api/chat` is deprecated (sunset 2027-06-30).
+4. Read the stream to `settled`, or, after a dropped connection, poll
+   `GET /api/v1/quests/{quest_id}` while `status` is `pending` or `running`;
+   stop at `done` or `stopped`.
 
-- Check for failure before reading the answer: `type: "error"` (with
-  `errorCode` when classified) or a `stopped` status is a failed turn. A run
+- Check for failure before reading the answer: `settled.failed` is true (with
+  `error_code` when classified), or on a polled quest `type: "error"` (with
+  `errorCode`) or a `stopped` status, is a failed turn. A run
   that died part-way still polls back as `done`, with `promptMeta.finishReason`
   set to `timeout` or `abandoned`: treat that text as partial.
 - Read `reply`: the visible answer, with `<think>...</think>` blocks and any

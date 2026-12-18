@@ -38,6 +38,7 @@ export * from './mailAlarms';
 export * from './vectorizeAlarms';
 export * from './signupAlarms';
 export * from './sideAppMintAlarms';
+export * from './statusExternalWatch';
 export * from './statusPageAlarms';
 export * from './statusSite';
 export * from './turnstileAlarms';

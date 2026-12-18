@@ -15,12 +15,14 @@ const harness = vi.hoisted(() => {
     sessionStatuses: vi.fn<() => ChatSessionStatusEvent[]>(() => []),
     registerUpdates: vi.fn<(deps: UpdateDeps) => void>(),
     showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
-    cookies: { clearOnQuit: shutdown() },
+    clearCookiesOnQuit: shutdown(),
+    purgeTemporarySessions: shutdown(),
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
     quit: vi.fn(),
+    exit: vi.fn(),
     windows: [] as EventEmitter[],
   };
 });
@@ -37,6 +39,7 @@ vi.mock('electron', async () => {
       isPackaged: true,
       getVersion: () => '0.0.0',
       quit: harness.quit,
+      exit: harness.exit,
     }),
     BrowserWindow: class extends EventEmitter {
       constructor() {
@@ -124,11 +127,11 @@ vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose:
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
-    service: { sessionStatuses: harness.sessionStatuses },
+    service: { sessionStatuses: harness.sessionStatuses, purgeTemporarySessions: harness.purgeTemporarySessions },
     background: harness.background,
     mcp: harness.mcp,
     modelServers: harness.modelServers,
-    browser: { cookies: harness.cookies },
+    browser: { clearCookiesOnQuit: harness.clearCookiesOnQuit },
     spareWorktrees: harness.spareWorktrees,
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
@@ -143,9 +146,10 @@ const cleanupTasks = [
   harness.background.shutdown,
   harness.mcp.shutdown,
   harness.terminals.shutdown,
-  harness.cookies.clearOnQuit,
+  harness.clearCookiesOnQuit,
   harness.spareWorktrees.dispose,
   harness.stopLocalServers,
+  harness.purgeTemporarySessions,
 ];
 const originalPlatform = process.platform;
 
@@ -153,6 +157,7 @@ describe('application quit', () => {
   beforeEach(async () => {
     vi.resetModules();
     harness.quit.mockReset();
+    harness.exit.mockReset();
     harness.initialize.mockReset().mockResolvedValue(undefined);
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
@@ -200,6 +205,25 @@ describe('application quit', () => {
       harness.runLiveEvaluation.mock.invocationCallOrder[0]
     );
     expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it('exits non-zero once an opted-in live evaluation is refused, and never when not opted in', async () => {
+    expect(harness.exit).not.toHaveBeenCalled();
+    vi.resetModules();
+    harness.runLiveEvaluation.mockResolvedValue({
+      status: 'server-administrative-authorization-required',
+      reason: 'Add the account to the allowlist.',
+    } as never);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const argv = process.argv;
+    process.argv = [...argv, '--controlled-cost-evaluation-live'];
+    try {
+      await import('./index');
+      await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(1));
+    } finally {
+      process.argv = argv;
+    }
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Add the account to the allowlist.'));
   });
 
   it('resumes a single quit on a new event-loop turn after cleanup', async () => {

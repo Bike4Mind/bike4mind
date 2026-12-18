@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
-import Link from 'next/link';
+import React, { useId, useState } from 'react';
 
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { toast } from 'sonner';
 
 import {
   DialogContent,
+  DialogTitle,
   Button,
   Modal,
   ModalDialog,
@@ -15,6 +15,7 @@ import {
   Stack,
   IconButton,
   Box,
+  Link as JoyLink,
 } from '@mui/joy';
 import { createFeedbackOnServer } from '@client/app/utils/feedbackAPICalls';
 import { buildFeedbackClientContext } from '@client/app/utils/feedbackClientContext';
@@ -32,6 +33,8 @@ import { useLogEvent } from '../hooks/data/analytics';
 import { FeedbackEvents } from '@bike4mind/common';
 import useGetLogo from '../hooks/useGetLogo';
 import { APP_NAME } from '@client/config/general';
+import { useFileBrowser } from '@client/app/components/Files/fileBrowserStore';
+import { openHelpCenter } from '@client/app/hooks/useHelpPanel';
 
 // Internal discriminant only (never displayed); the displayed brand is APP_NAME.
 enum ProductType {
@@ -46,11 +49,15 @@ export const HelpModal: React.FC = () => {
   const { currentSessionId } = useSessions();
   const queryClient = useQueryClient();
   const [feedbackContent, setFeedbackContent] = useState<string>('');
+  const [feedbackError, setFeedbackError] = useState(false);
+  const feedbackLabelId = useId();
+  const feedbackErrorId = useId();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const theme = useTheme();
   const [productType] = useState<ProductType>(ProductType.Bike4Mind);
   const [productTitle] = useState<string>(APP_NAME);
   const logoUrl = useGetLogo();
+  const setFileBrowserOpen = useFileBrowser(s => s.setOpen);
 
   // Function that matches the signature expected by the `onClose` prop of Modal
   const handleClose = (
@@ -71,15 +78,16 @@ export const HelpModal: React.FC = () => {
     updatePreferences({ showHelp });
   };
 
-  const toggleSettingsMenu = () => updatePreferences({ showHelp: false });
+  const closeHelp = () => updatePreferences({ showHelp: false });
 
-  const handleLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    toggleShowHelp();
-    const href = event.currentTarget.getAttribute('href');
-    if (href) {
-      window.location.href = href;
-    }
+  const openFilesManager = () => {
+    closeHelp();
+    setFileBrowserOpen(true);
+  };
+
+  const openHelp = () => {
+    closeHelp();
+    openHelpCenter();
   };
 
   /**
@@ -98,7 +106,7 @@ export const HelpModal: React.FC = () => {
   const handleSubmitFeedback = async () => {
     if (isSubmitting) return;
     if (!feedbackContent.trim()) {
-      console.error('Feedback content is empty');
+      setFeedbackError(true);
       return;
     }
     setIsSubmitting(true);
@@ -110,7 +118,7 @@ export const HelpModal: React.FC = () => {
         tags: ['feedback', 'cs'],
         content: feedbackContent,
         status: FeedbackStatus.New,
-        clientContext: buildFeedbackClientContext(queryClient),
+        clientContext: buildFeedbackClientContext(),
         ...sessionContext(),
       });
 
@@ -157,6 +165,8 @@ export const HelpModal: React.FC = () => {
       setIsSubmitting(false);
     }
   };
+  // The modal stays mounted while hidden, so drop a stale error before the next open.
+  if (!settings.showHelp && feedbackError) setFeedbackError(false);
   if (!settings.showHelp) return null;
 
   const renderContent = () => {
@@ -169,24 +179,25 @@ export const HelpModal: React.FC = () => {
               <li>Chat with leading AI models from OpenAI, Anthropic, Google, xAI and more</li>
               <li>Try the voice to text and dictate your prompts</li>
               <li>
-                Upload new <Link href="/knowledge" onClick={handleLinkClick}></Link> - Add your own PDF, TXT, CSV, and
-                JSON data sources.
+                Upload your files - Add your own PDF, TXT, CSV, and JSON data sources in the{' '}
+                <JoyLink
+                  component="button"
+                  type="button"
+                  data-testid="help-modal-files-link"
+                  onClick={openFilesManager}
+                >
+                  Files Manager
+                </JoyLink>
+                .
               </li>
               <li>
-                Upload your files - See{' '}
-                <Link href="/knowledge" target="_blank" rel="noopener noreferrer" onClick={handleLinkClick}>
-                  Knowledge
-                </Link>{' '}
-                for more.
+                Experiment with all of the LLM settings such as temperature, presence penalty and frequency penalty
               </li>
-              <li>Experiment with all of the LLM settings such as temperature, presence and frequency penalties, </li>
             </ul>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <div style={{ marginRight: '10px' }}>For a deep dive, read the</div>
-              <Button variant="outlined">
-                <Link href="/guide" target="_blank" rel="noopener noreferrer" onClick={handleLinkClick}>
-                  Guide
-                </Link>
+              <div style={{ marginRight: '10px' }}>For a deep dive, visit the</div>
+              <Button variant="outlined" data-testid="help-modal-help-center-btn" onClick={openHelp}>
+                Help Center
               </Button>
             </div>
           </>
@@ -209,13 +220,19 @@ export const HelpModal: React.FC = () => {
       >
         <DialogContent>
           {/* The title shrinks and wraps (minWidth 0) so the fixed-size logo and buttons never push
-              the row wider than the dialog on a phone-width screen. */}
+              the row wider than the dialog on a phone-width screen. One title fits both openers (Send
+              Feedback and the Settings help toggle): showHelp is a persisted preference, so a dialog
+              restored after a reload has no record of which one opened it. */}
           <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
             <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} style={{ flexShrink: 0 }} />
 
-            <Typography level="h4" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}>
-              Welcome{productTitle ? ` to ${productTitle}` : ''}!
-            </Typography>
+            <DialogTitle
+              level="h4"
+              data-testid="help-modal-title"
+              sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center', color: 'text.primary' }}
+            >
+              Help &amp; Feedback
+            </DialogTitle>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               <Tooltip title="Settings">
                 <IconButton
@@ -223,7 +240,7 @@ export const HelpModal: React.FC = () => {
                   aria-label="Settings"
                   variant="outlined"
                   size="sm"
-                  onClick={() => toggleSettingsMenu()}
+                  onClick={closeHelp}
                 >
                   <SettingsIcon />
                 </IconButton>
@@ -242,7 +259,7 @@ export const HelpModal: React.FC = () => {
           {renderContent()}
         </DialogContent>
 
-        <Typography level="body-sm" mt="20px">
+        <Typography id={feedbackLabelId} level="body-sm" mt="20px">
           Bug Reports, Questions and Feedback:
         </Typography>
 
@@ -251,9 +268,31 @@ export const HelpModal: React.FC = () => {
             data-testid="help-modal-feedback-textarea"
             minRows={8}
             value={feedbackContent}
-            onChange={e => setFeedbackContent(e.target.value)}
+            onChange={e => {
+              setFeedbackContent(e.target.value);
+              setFeedbackError(false);
+            }}
+            error={feedbackError}
+            slotProps={{
+              textarea: {
+                'aria-labelledby': feedbackLabelId,
+                ...(feedbackError ? { 'aria-invalid': true, 'aria-describedby': feedbackErrorId } : {}),
+              },
+            }}
             sx={theme => ({ width: '100%', mt: 1, color: theme.palette.feedback.border })}
           />
+          {feedbackError && (
+            <Typography
+              id={feedbackErrorId}
+              data-testid="help-modal-feedback-error"
+              role="alert"
+              level="body-sm"
+              color="danger"
+              sx={{ alignSelf: 'flex-start', mt: 0.5 }}
+            >
+              Please describe your feedback before sending.
+            </Typography>
+          )}
           <Button
             data-testid="help-modal-feedback-submit-btn"
             sx={{

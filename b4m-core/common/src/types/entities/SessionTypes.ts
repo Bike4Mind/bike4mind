@@ -13,6 +13,7 @@ import type { PersistedSessionSummaryTrigger } from '../../constants/sessionSumm
 import type { ApiErrorCode } from '../../apiErrorCodes';
 import type { GenerationJobRef } from './GenerationJobTypes';
 import type { IQuestCallback } from '../../schemas/generationCallback';
+import type { ResearchModeParameters } from '../../schemas/llm';
 import type { SuggestedChoices } from '../../utils/replyChoices';
 
 /**
@@ -40,6 +41,12 @@ export interface IPendingAction {
   /** Set when `tool` is a custom connector tool: names the connection the confirm call runs against. */
   customConnector?: CustomConnectorPendingRef;
 }
+
+/**
+ * Built-in blog tools whose pending action the confirm route runs (runBlogPendingAction in
+ * @bike4mind/services/llm). Shared by the route and the chat card.
+ */
+export const BLOG_CONFIRMABLE_TOOLS: ReadonlySet<string> = new Set(['blog_publish', 'blog_edit']);
 
 export interface CustomConnectorPendingRef {
   connectionId: string;
@@ -411,6 +418,11 @@ export interface IChatHistoryItem {
    */
   researchModeResults?: Array<{
     configurationId: string;
+    /** The configuration's requested model; absent on results saved before it was stored. */
+    model?: string;
+    label?: string;
+    /** The configuration's settings for the run; absent when it set none or on older results. */
+    parameters?: ResearchModeParameters;
     success: boolean;
     response?: string;
     error?: string;
@@ -550,6 +562,7 @@ export interface IChatHistoryItem {
     navigationType: 'route' | 'tab' | 'action';
     target: string;
     reason: string;
+    surface?: string;
   }>;
 
   /**
@@ -985,6 +998,9 @@ export interface ISession {
    * Neutral default (unset) = the engine's normal unbounded tool loop.
    */
   maxToolCalls?: number;
+  /** Per-session overrides of the knowledge-base tools' per-completion caps, integers 1-10; unset keeps the defaults (3 and 2). */
+  kbMaxSearches?: number;
+  kbMaxRetrieves?: number;
   /**
    * Fields the user set explicitly that a contributed workspace may own. On that workspace its resolver
    * still decides them; moving or copying off it keeps them (see `WorkspaceSessionSettingsTable` in
@@ -1085,6 +1101,12 @@ export interface ISession {
    * ledger row billed against the hold, for per-key spend rollups; absent for a JWT caller.
    */
   voiceHoldApiKeyId?: string | null;
+
+  /**
+   * The least the open voice hold settles for once connected, set and cleared with voiceHoldUserId.
+   * Absent for a hold billed by connected time alone.
+   */
+  voiceMinimumCredits?: number;
 }
 
 ///////////
@@ -1299,10 +1321,15 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     createdAfter: Date
   ) => Promise<ISessionDocument | null>;
   /**
-   * Ids of temporary sessions (deleted or not) created before `createdBefore`, oldest first, at most
-   * `limit`. Feeds the temporary-session cleanup job.
+   * Ids of temporary sessions due for erasure, oldest first, at most `limit`: the admin assistant's
+   * and those created through the public API once created before `createdBefore`, and any other once
+   * it is deleted (closed by its user) or was last updated before `idleBefore`. Never a held one.
+   * Feeds the temporary-session cleanup job.
    */
-  findExpiredTemporarySessionIds: (createdBefore: Date, limit: number) => Promise<string[]>;
+  findExpiredTemporarySessionIds: (
+    cutoffs: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
+    limit: number
+  ) => Promise<string[]>;
 
   /**
    * Find all sessions by IDs

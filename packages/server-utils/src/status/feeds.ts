@@ -3,6 +3,7 @@ import {
   parseMarkdown,
   renderMarkdownHtml,
   type LinkPolicyOptions,
+  type PublicEcosystemProduct,
   type PublicIncidentDetail,
   type PublicIncidentsIndex,
   type PublicSummary,
@@ -95,12 +96,21 @@ export function buildFeedEntries(
   return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1)).slice(0, FEED_MAX_ENTRIES);
 }
 
-/** The incidents a feed reads, most recently updated first. */
-export function feedIncidentIds(index: PublicIncidentsIndex): string[] {
-  return [...index.incidents]
+const newestIds = (rows: PublicIncidentsIndex['incidents']): string[] =>
+  [...rows]
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? -1 : 1))
     .slice(0, FEED_MAX_INCIDENTS)
     .map(row => row.id);
+
+/** The incidents a feed reads, most recently updated first. */
+export function feedIncidentIds(index: PublicIncidentsIndex): string[] {
+  return newestIds(index.incidents);
+}
+
+/** Like feedIncidentIds, kept to incidents on any of `slugs`; filtered before the cap so a busy hub cannot crowd them out. */
+export function feedIncidentIdsFor(index: PublicIncidentsIndex, slugs: readonly string[]): string[] {
+  const wanted = new Set(slugs);
+  return newestIds(index.incidents.filter(row => row.components.some(component => wanted.has(component.slug))));
 }
 
 /** Both the app route and the status site build their feeds through this, so the two never drift. */
@@ -117,6 +127,30 @@ export function buildFeedInput(
     siteUrl
   );
   return { title: summary.page.title, siteUrl, feedUrl, updatedAt: entries[0]?.at ?? index.generatedAt, entries };
+}
+
+/** One product's feed: incidents on the hub components it depends on, linking to the hub incident pages. */
+export function buildProductFeedInput(
+  file: PublicEcosystemProduct,
+  summary: PublicSummary,
+  index: PublicIncidentsIndex,
+  details: readonly PublicIncidentDetail[],
+  siteUrl: string,
+  feedUrl: string
+): FeedInput {
+  const ids = new Set(feedIncidentIdsFor(index, file.product.dependsOn));
+  const entries = buildFeedEntries(
+    details.filter(detail => ids.has(detail.incident.id)),
+    { linkHosts: summary.page.linkHosts, supportEmail: summary.page.supportEmail },
+    siteUrl
+  );
+  return {
+    title: `${file.product.name} status`,
+    siteUrl,
+    feedUrl,
+    updatedAt: entries[0]?.at ?? file.generatedAt,
+    entries,
+  };
 }
 
 const permalink = (input: FeedInput, entry: FeedEntry): string => `${input.siteUrl}/incidents/${entry.incidentId}`;

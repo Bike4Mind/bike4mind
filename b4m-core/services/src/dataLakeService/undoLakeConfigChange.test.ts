@@ -282,6 +282,20 @@ describe('undoLakeConfigChange', () => {
       expect(err.additionalInfo).toMatchObject({ field: 'unlistedSources' });
     });
 
+    it('turns the search schedule floor into a 409 naming the current schedule', async () => {
+      ctx.world.config.push(configEvent(1, { leverChanges: [{ lever: 'source', before: 'search', after: 'feed' }] }));
+      ctx.world.configs.push(researchConfig({ cadence: 'hourly', source: 'feed' }));
+      ctx.actions.updateResearchConfig.mockRejectedValueOnce(
+        new BadRequestError('Web search research can run every 6 hours at most.', { field: 'cadence' })
+      );
+
+      const err = await undoLakeConfigChange(hex(1), LAKE, ctx.adapters).catch(e => e);
+
+      expect(err).toBeInstanceOf(ConflictError);
+      expect(err.message).toMatch(/the schedule is now hourly/);
+      expect(err.additionalInfo).toMatchObject({ field: 'cadence' });
+    });
+
     it('can be retried once the blocker is cleared, because a refusal releases the claim', async () => {
       ctx.world.config.push(
         configEvent(1, { leverChanges: [{ lever: 'unlistedSources', before: 'drop', after: 'review' }] })

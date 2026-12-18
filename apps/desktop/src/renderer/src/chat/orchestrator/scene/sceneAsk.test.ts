@@ -25,14 +25,14 @@ const askUser = (questions: unknown) => approval(call('ask_user', { questions })
 describe('sceneAskOf', () => {
   it('summarizes a tool approval as the tool and its target', () => {
     expect(sceneAskOf(approval(call('bash_execute', { command: 'ls -la' })))).toEqual({
-      what: 'bash_execute ls -la',
+      what: 'Run ls -la',
       options: [],
     });
   });
 
   it('names only the tool when the card collects secrets', () => {
     const ask = sceneAskOf(approval(call('mcp_setup', { command: 'API_KEY=hunter2 run' }), true));
-    expect(ask).toEqual({ what: 'mcp_setup', options: [] });
+    expect(ask).toEqual({ what: 'Use mcp setup', options: [] });
   });
 
   it('cuts a long summary to 60 characters', () => {
@@ -71,7 +71,7 @@ describe('sceneAskOf', () => {
   it('falls back to the tool summary when the ask_user questions do not parse', () => {
     const ask = sceneAskOf(askUser('not an array'));
     expect(ask.options).toEqual([]);
-    expect(ask.what.startsWith('ask_user')).toBe(true);
+    expect(ask.what.startsWith('Ask')).toBe(true);
   });
 
   it('shows a task question and its options', () => {

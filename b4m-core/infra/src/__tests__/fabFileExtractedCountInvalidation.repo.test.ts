@@ -41,6 +41,8 @@ const UPLOAD_PATTERN = new RegExp(`${UPLOAD_CALL.source}|PutObjectCommand|putObj
 const NOT_A_REWRITE = new Set([
   // First write of a new object; the key is hashed from user, tag, name and slot.
   'packages/server-utils/src/tutorials/sheet.ts',
+  // Create-only writes of installed-app bundle files under installed-apps/ (per-owner generations and shared runtime scripts); no FabFile row.
+  'packages/server-utils/src/installedApps/appFileStorage.ts',
   // Overwrites the model price snapshot in its own bucket; no FabFile row exists.
   'apps/workers/src/cron/modelPriceSnapshotWriter.ts',
   'b4m-core/services/src/fabFileService/create.ts',
@@ -83,6 +85,8 @@ const NOT_A_REWRITE = new Set([
   'apps/client/server/qa/storage.ts',
   'apps/client/server/utils/publicSettingsArtifact.ts',
   'apps/client/server/services/publish/publishStoredArtifact.ts',
+  'apps/client/server/services/publish/publishBundle.ts',
+  'apps/client/server/services/publish/restorePublishedVersion.ts',
   'apps/client/server/utils/cacheExternalImage.ts',
   'apps/client/server/utils/generatedAudioDelivery.ts',
   'apps/client/server/utils/mailer/emailAttachments.ts',
@@ -99,6 +103,8 @@ const NOT_A_REWRITE = new Set([
   'packages/server-utils/src/callableFunctions/dataPins.ts',
   // Publishes the public status files to the snapshot bucket; it writes no FabFile bytes.
   'packages/server-utils/src/status/publish/s3Publisher.ts',
+  // Writes the external reachability file to the status snapshot bucket; no FabFile row exists.
+  'packages/server-utils/src/status/externalWatch.ts',
 ]);
 
 /**

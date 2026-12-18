@@ -78,8 +78,8 @@ function mount(node: React.ReactNode, bridge: Record<string, unknown> = {}) {
     // The avatar reads the credits glance on mount; left pending unless a test brings its own.
     account: { getProfile: pending, getSelection: pending, onSelectionChanged: () => () => {} },
     usage: { getHistory: pending },
-    ...bridge,
     getAppInfo: () => new Promise(() => {}),
+    ...bridge,
     attention: { openServerSessions: vi.fn(async () => {}) },
     auth: { signOut: vi.fn(async () => {}), retryIdentity: vi.fn(async () => {}) },
   };
@@ -418,5 +418,49 @@ describe('the credits orb above the rail avatar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the version row in the account menu', () => {
+  const appInfo = { appVersion: '0.349.0-rc.20261211.4f8a2c1d9e' };
+  // The menu mounts its items on open, and the version is read then, so open inside an async act.
+  const mountLoaded = async (status: UpdateStatus) => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn(status)} context={contextWith()} />, {
+      getAppInfo: async () => appInfo,
+    });
+    await act(async () => byTestId('place-rail-account-btn')?.click());
+  };
+
+  it('opens the About section on click, even when Settings is already open', async () => {
+    route.pathname = '/settings';
+    await mountLoaded('idle');
+    expect(byTestId('account-menu-app-version-btn')?.textContent).toContain(appInfo.appVersion);
+    act(() => byTestId('account-menu-app-version-btn')?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' } });
+  });
+
+  it('is a menu item, so the keyboard reaches it like the other rows', async () => {
+    await mountLoaded('idle');
+    expect(byTestId('account-menu-app-version-btn')?.getAttribute('role')).toBe('menuitem');
+  });
+
+  it('shows no dot when there is no update', async () => {
+    await mountLoaded('up-to-date');
+    expect(byTestId('account-menu-app-version-dot')).toBeNull();
+  });
+
+  it.each([
+    ['available', 'Update available'],
+    ['ready', 'Restart to update'],
+  ] as const)('shows a dot that says so when the update is %s', async (status, text) => {
+    await mountLoaded(status);
+    expect(byTestId('account-menu-app-version-dot')).not.toBeNull();
+    expect(byTestId('account-menu-app-version-btn')?.textContent).toContain(text);
+  });
+
+  it('is not a button until the version is known', () => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn('idle')} context={contextWith()} />);
+    open();
+    expect(byTestId('account-menu-app-version-btn')).toBeNull();
   });
 });

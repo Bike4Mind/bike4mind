@@ -75,6 +75,7 @@ const brief: DetectionCaseBrief = {
   ],
   recommendedVerdict: 'confirmed_abuse',
   recommendedAction: { kind: 'block_domain', domain: 'mailinator.com', userIds: [NAMED, PEER] },
+  excludedFromAction: [],
 };
 
 const accounts = new Map([
@@ -143,11 +144,80 @@ describe('DetectionCaseBriefSection', () => {
   });
 });
 
+describe('DetectionCaseBriefSection: active accounts left out of the action', () => {
+  const LEFT_ON_DEVICE = 'cccccccccccccccccccccccc';
+  const LEFT_OFF_DEVICE = 'dddddddddddddddddddddddd';
+  const partial: DetectionCaseBrief = {
+    ...brief,
+    members: [
+      ...brief.members,
+      { userId: LEFT_ON_DEVICE, role: 'named', gapMinutes: 5, sharesDevice: true },
+      { userId: LEFT_OFF_DEVICE, role: 'peer', gapMinutes: 6, sharesDevice: false },
+    ],
+    recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+    excludedFromAction: [
+      { userId: LEFT_ON_DEVICE, reason: 'no_own_evidence' },
+      { userId: LEFT_OFF_DEVICE, reason: 'not_device_linked' },
+    ],
+  };
+  const partialAccounts = new Map([
+    ...accounts,
+    [LEFT_ON_DEVICE, account({ userId: LEFT_ON_DEVICE, maskedEmail: 'pe***@gmail.com' })],
+  ]);
+
+  it('counts the action against every active account', () => {
+    render(<DetectionCaseBriefSection brief={partial} accounts={partialAccounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    expect(screen.getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> suspend 1 of 3 active accounts'
+    );
+  });
+
+  it('lists each left-out account with its reason, linked to its user page', () => {
+    render(<DetectionCaseBriefSection brief={partial} accounts={partialAccounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    const excluded = screen.getByTestId('detection-case-brief-excluded');
+    expect(excluded.textContent).toContain('Left out of the recommendation (2 accounts still active)');
+    expect(screen.getByTestId(`detection-case-brief-excluded-${LEFT_ON_DEVICE}`).textContent).toBe(
+      'pe***@gmail.com - On the shared device, but no farming marker of its own and its grant is not drained'
+    );
+    expect(screen.getByTestId(`detection-case-brief-excluded-${LEFT_OFF_DEVICE}`).textContent).toBe(
+      `${LEFT_OFF_DEVICE} - Not on the shared device; in this case by signup network or timing only`
+    );
+    expect(screen.getByTestId(`detection-case-brief-excluded-link-${LEFT_ON_DEVICE}`).getAttribute('href')).toBe(
+      `/admin/users/${LEFT_ON_DEVICE}`
+    );
+  });
+
+  it('shows no list when the action covers every active account', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.queryByTestId('detection-case-brief-excluded')).toBeNull();
+  });
+});
+
 describe('recommendationText', () => {
   it('names the verdict and the suspension', () => {
     expect(recommendationText({ ...brief, recommendedAction: { kind: 'suspend', userIds: [NAMED] } })).toBe(
       'Recommended: Confirmed abuse -> suspend 1 account'
     );
+  });
+
+  it('counts a domain block against the active accounts it leaves out', () => {
+    expect(recommendationText({ ...brief, excludedFromAction: [{ userId: 'x', reason: 'not_device_linked' }] })).toBe(
+      'Recommended: Confirmed abuse -> block mailinator.com and suspend 2 of 3 active accounts'
+    );
+  });
+
+  it('says active accounts remain when no account is named for action', () => {
+    expect(
+      recommendationText({
+        ...brief,
+        recommendedAction: { kind: 'none' },
+        excludedFromAction: [{ userId: 'x', reason: 'not_device_linked' }],
+      })
+    ).toBe('Recommended: Confirmed abuse -> no account action; 1 account still active');
   });
 
   it('says there is nothing to do on the accounts for a legitimate case', () => {

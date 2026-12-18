@@ -132,7 +132,7 @@ export function useStatusIncidents(state: IncidentListState) {
 
 export type StatusIncidentDetail = {
   incident: StatusIncident;
-  components: { componentKey: string; impact: ComponentImpact; slug: string | null }[];
+  components: { componentKey: string; impact: ComponentImpact; slug: string | null; name: string | null }[];
 };
 
 export function useStatusIncident(publicId: string | null) {
@@ -185,6 +185,15 @@ export type OpsCronFreshness = {
 
 export type OpsExternalTransition = { at: string; state: 'up' | 'down' | 'unknown' };
 
+export type OpsExternalNow = {
+  reading: 'up' | 'down' | 'unknown';
+  checkedAt: string | null;
+  since: string | null;
+  webAppState: 'operational' | 'degraded' | 'partial_outage' | 'major_outage' | 'unknown' | null;
+  disagrees: boolean;
+  error?: string;
+};
+
 export type StatusOpsSignals = {
   generatedAt: string;
   queues: OpsSection<OpsQueueSignal>;
@@ -193,6 +202,7 @@ export type StatusOpsSignals = {
   alarms: OpsSection<OpsAlarm> & { total: number | null };
   crons: OpsSection<OpsCronFreshness>;
   external: OpsSection<OpsExternalTransition>;
+  externalNow: OpsExternalNow;
 };
 
 /** Billed CloudWatch reads behind it, so it loads only while the view is open. */
@@ -217,6 +227,45 @@ export type DatabaseDriverCheck = {
   label: string;
   state: 'pass' | 'warn' | 'fail' | 'info';
   detail: string;
+};
+
+export type DatabaseAtlasState =
+  'not_configured' | 'pending' | 'ok' | 'access_denied' | 'rate_limited' | 'cluster_not_found' | 'unavailable';
+
+export type DatabaseAtlasMember = {
+  host: string;
+  role: 'primary' | 'secondary' | 'arbiter' | 'router' | 'config' | 'standalone' | 'other';
+  version: string | null;
+};
+
+export type DatabaseAtlasMetric = {
+  key: 'cpu' | 'connections' | 'queries' | 'memory';
+  label: string;
+  value: number | null;
+  units: string | null;
+  at: string | null;
+};
+
+export type DatabaseAtlasAlert = { id: string; eventType: string; metric: string | null; createdAt: string | null };
+
+export type DatabaseAtlasView = {
+  state: DatabaseAtlasState;
+  fetchedAt: string | null;
+  stale: boolean;
+  detail?: string;
+  cluster: {
+    name: string;
+    state: string | null;
+    paused: boolean;
+    version: string | null;
+    tier: string | null;
+    clusterType: string | null;
+  } | null;
+  members: DatabaseAtlasMember[];
+  metrics: DatabaseSection<DatabaseAtlasMetric[]>;
+  alerts: DatabaseSection<DatabaseAtlasAlert[]>;
+  backup: DatabaseSection<{ latestAt: string | null; status: string | null; type: string | null }>;
+  previewDatabases: DatabaseSection<string[]> | null;
 };
 
 export type StatusDatabaseView = {
@@ -256,6 +305,8 @@ export type StatusDatabaseView = {
     compressors: string[];
   } | null;
   checks: DatabaseDriverCheck[];
+  /** Absent from servers older than the Atlas adapter. */
+  atlas?: DatabaseAtlasView;
 };
 
 /** Runs live database commands, so it loads only while the view is open. */
@@ -292,7 +343,12 @@ export type StatusProductDetail = {
   product: StatusProduct;
   dependsOn: { componentKey: string; slug: string | null }[];
   openAlerts: StatusProductAlert[];
-  lastCheck: { tickFinishedAt: string | null; results: StatusProductProbeResult[] };
+  lastCheck: {
+    tickFinishedAt: string | null;
+    /** The product's own `product:<key>` check; null unless the product is probed. */
+    product: { probeKey: string; result: StatusProductProbeResult['result'] } | null;
+    results: StatusProductProbeResult[];
+  };
 };
 
 export type ProductSiteInput = {
@@ -315,6 +371,8 @@ export type ProductFields = {
   monitoring: ProductMonitoring;
   dependsOn?: string[];
   sites?: ProductSiteInput[];
+  /** The live status domains; a stored host left out is kept as removed until it stops redirecting. */
+  statusDomains?: string[];
   linkedClientId?: string;
   contactEmail?: string;
   internalNotes?: string;

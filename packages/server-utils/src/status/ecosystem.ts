@@ -11,9 +11,10 @@ import {
   type StatusProductDoc,
   type StatusProductRuntime,
 } from '@bike4mind/common/status';
-import { StatusProduct, StatusSnapshot } from '@bike4mind/database';
+import { StatusProbeState, StatusProduct, StatusSnapshot } from '@bike4mind/database';
 import type { IntervalTickEntry } from './intervals';
-import type { PublicFile } from './publish/types';
+import type { ProductProbeView } from './productProbes';
+import { productBadgeKey, productUnfurlKey, type PublicFile } from './publish/types';
 
 const PRODUCT_FILE_PREFIX = 'ecosystem/products/';
 
@@ -47,12 +48,29 @@ export function deriveProductState(
 
 const isListed = (product: StatusProductDoc) => product.lifecycle === 'published' && !product.retiredAt;
 
-/** A derived product's sites run on the hub too, so they share its state; other monitoring modes have no signal yet. */
+const PROBED_MODES: readonly string[] = ['contract', 'static', 'alias'];
+
+/** A listed product with its stored probe state, when it is probed and has been run. */
+export type ListedProduct = StatusProductDoc & { probe?: ProductProbeView };
+
+/**
+ * A derived product's sites run on the hub too, so they share its state; a probed product and its sites
+ * take the product probe's state, unknown until it first runs.
+ */
 export function buildProductRuntimes(
-  products: readonly StatusProductDoc[],
+  products: readonly ListedProduct[],
   components: readonly StatusComponentRuntime[]
 ): StatusProductRuntime[] {
   return products.map(product => {
+    if (PROBED_MODES.includes(product.monitoring)) {
+      const state = product.probe?.state ?? 'unknown';
+      return {
+        product,
+        automaticState: state,
+        siteStates: Object.fromEntries(product.sites.map(site => [site.key, state])),
+        checks: product.probe?.checks ?? [],
+      };
+    }
     const derived = deriveProductState(product, components);
     if (!derived) {
       return { product, automaticState: product.monitoring === 'manual' ? 'operational' : 'unknown' };
@@ -66,27 +84,47 @@ export function buildProductRuntimes(
   });
 }
 
-/** History entries for listed derived products, from the raw dependency states. */
+/** History entries for listed products: derived ones from the raw dependency states, probed ones from their probe state. */
 export function productIntervalEntries(
   products: readonly StatusProductDoc[],
-  components: readonly StatusComponentRuntime[]
+  components: readonly StatusComponentRuntime[],
+  views: ReadonlyMap<string, ProductProbeView> = new Map()
 ): IntervalTickEntry[] {
   return products.filter(isListed).flatMap(product => {
-    const derived = deriveProductState(product, components);
-    return derived
-      ? [
-          {
-            componentKey: productIntervalKey(product.key),
-            monitoring: 'probed' as const,
-            state: derived.automaticState,
-          },
-        ]
-      : [];
+    const view = PROBED_MODES.includes(product.monitoring) ? views.get(product.key) : undefined;
+    const state = view?.state ?? deriveProductState(product, components)?.automaticState;
+    return state ? [{ componentKey: productIntervalKey(product.key), monitoring: 'probed' as const, state }] : [];
   });
 }
 
-export function loadListedProducts(): Promise<StatusProductDoc[]> {
-  return StatusProduct.find({ lifecycle: 'published', retiredAt: { $exists: false } }).lean<StatusProductDoc[]>();
+export async function loadListedProducts(): Promise<ListedProduct[]> {
+  const products = await StatusProduct.find({ lifecycle: 'published', retiredAt: { $exists: false } }).lean<
+    StatusProductDoc[]
+  >();
+  const probed = products.filter(product => PROBED_MODES.includes(product.monitoring));
+  if (probed.length === 0) return products;
+  const states = await StatusProbeState.find({
+    probeKey: { $in: probed.map(product => productIntervalKey(product.key)) },
+  })
+    .select('probeKey state lastChangeAt lastResultAt lastErrorClass checks')
+    .lean<(ProductProbeView & { probeKey: string })[]>();
+  const byKey = new Map(states.map(({ probeKey, ...view }) => [probeKey, view]));
+  return products.map(product => {
+    const probe = PROBED_MODES.includes(product.monitoring) ? byKey.get(productIntervalKey(product.key)) : undefined;
+    return probe ? { ...product, probe } : product;
+  });
+}
+
+/** Probed products as the auto-draft step reads them. An alias only mirrors probes that already raise their own drafts. */
+export function productDraftStates(
+  products: readonly StatusProductDoc[],
+  views: ReadonlyMap<string, ProductProbeView> = new Map()
+): { key: string; name: string; state: DisplayState }[] {
+  return products.filter(isListed).flatMap(product => {
+    const view =
+      product.monitoring === 'contract' || product.monitoring === 'static' ? views.get(product.key) : undefined;
+    return view ? [{ key: product.key, name: product.name, state: view.state }] : [];
+  });
 }
 
 export interface EcosystemFiles {
@@ -99,12 +137,16 @@ export interface EcosystemFiles {
 export function buildEcosystemFiles(input: {
   now: Date;
   seq: number;
-  products: readonly StatusProductDoc[];
+  products: readonly ListedProduct[];
   components: readonly StatusComponentRuntime[];
+  /** The hub summary's own thresholds, so a product file and the hub agree on when it is stale. */
+  staleness?: { staleAfterSeconds: number; hardStaleAfterSeconds: number };
 }): EcosystemFiles {
   const projected = projectEcosystem({
     now: input.now,
     seq: input.seq,
+    staleAfterSeconds: input.staleness?.staleAfterSeconds,
+    hardStaleAfterSeconds: input.staleness?.hardStaleAfterSeconds,
     products: buildProductRuntimes(input.products, input.components),
     hubComponents: input.components
       .filter(runtime => runtime.component.visibility === 'public')
@@ -129,12 +171,37 @@ export async function staleProductKeys(written: readonly PublicFile[]): Promise<
   const stored = await StatusSnapshot.find({ key: { $regex: `^${PRODUCT_FILE_PREFIX}` } })
     .select('key')
     .lean<{ key: string }[]>();
-  return stored.map(doc => doc.key).filter(key => !keep.has(key));
+  // Feeds, badges and unfurl stubs live only in the bucket, so they are found through their product file.
+  return stored
+    .map(doc => doc.key)
+    .filter(key => !keep.has(key))
+    .flatMap(key => {
+      const slug = productSlugOf(key);
+      return slug === undefined
+        ? [key]
+        : [
+            key,
+            ...PRODUCT_FEED_EXTENSIONS.map(extension => `${PRODUCT_FILE_PREFIX}${slug}.${extension}`),
+            productBadgeKey(slug),
+            productUnfurlKey(slug),
+          ];
+    });
 }
 
-const EcosystemDeleteKeys = z.array(
-  z.string().regex(new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`))
+const PRODUCT_FEED_EXTENSIONS = ['atom', 'rss'] as const;
+const SLUG_SOURCE = PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '');
+const PRODUCT_KEY = new RegExp(
+  `^ecosystem/(?:products/(${SLUG_SOURCE})\\.(?:json|atom|rss)|badges/(${SLUG_SOURCE})\\.svg|` +
+    `unfurl/(${SLUG_SOURCE})\\.html)$`
 );
+
+/** The product slug a product file, feed, badge or unfurl key belongs to. */
+function productSlugOf(key: string): string | undefined {
+  const match = PRODUCT_KEY.exec(key);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+}
+
+const EcosystemDeleteKeys = z.array(z.string().regex(PRODUCT_KEY));
 
 /** Current product writes cancel old deletion intent before any publisher receives the batch. */
 export function planEcosystemDeletes(input: {
@@ -142,7 +209,10 @@ export function planEcosystemDeletes(input: {
   staleKeys: readonly string[];
   files: readonly PublicFile[];
 }): string[] {
-  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => file.key));
+  // A written product file cancels pending deletes of its bucket-only siblings, whether or not this run rebuilt them.
+  const active = new Set(
+    input.files.filter(file => file.kind === 'ecosystemProduct').map(file => productSlugOf(file.key))
+  );
   const keys = EcosystemDeleteKeys.parse([...input.pendingKeys, ...input.staleKeys]);
-  return [...new Set(keys)].filter(key => !active.has(key)).sort();
+  return [...new Set(keys)].filter(key => !active.has(productSlugOf(key))).sort();
 }

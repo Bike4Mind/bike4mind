@@ -8,6 +8,7 @@ import {
   StudioCompositionResponseSchema,
   StudioCompositionSchema,
   StudioCompositionSummaryResponseSchema,
+  DirectorStepsSchema,
   defaultStudioTimeline,
   type IStudioComposition,
 } from '@bike4mind/common';
@@ -40,6 +41,7 @@ describe('StudioComposition model / Zod parity', () => {
   it.each([
     ['brief', StudioCompositionBriefSchema.shape],
     ['brandKit', StudioBrandKitSchema.shape],
+    ['directorSteps', DirectorStepsSchema.shape],
   ])('declares exactly the %s fields', (field, zodShape) => {
     const subdocument = StudioComposition.schema.path(field) as unknown as { schema: mongoose.Schema };
     expect(topLevelPaths(subdocument.schema)).toEqual(Object.keys(zodShape).sort());
@@ -158,6 +160,18 @@ describe('StudioCompositionRepository', () => {
     const summary = StudioCompositionSummaryResponseSchema.parse(row);
     expect(summary).toMatchObject({ id: created.id, title: 'Spring ad' });
     expect(summary).not.toHaveProperty('userId');
+  });
+
+  it('records the Direct session only for the owner, without moving updatedAt', async () => {
+    const created = await studioCompositionRepository.createOwned(composition());
+    await studioCompositionRepository.setDirectSession(created.id, OTHER, 'session-other');
+    expect((await studioCompositionRepository.findOwned(created.id, OWNER))?.directSessionId).toBeUndefined();
+
+    await studioCompositionRepository.setDirectSession(created.id, OWNER, 'session-1');
+    const found = await studioCompositionRepository.findOwned(created.id, OWNER);
+    expect(found?.directSessionId).toBe('session-1');
+    expect(found?.updatedAt).toEqual(created.updatedAt);
+    expect(StudioCompositionResponseSchema.parse(found).directSessionId).toBe('session-1');
   });
 
   it('deletes an owned composition', async () => {

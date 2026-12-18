@@ -1,6 +1,6 @@
 /**
  * POST /api/studio/image-jobs - start `count` image jobs that share a groupId ("make N"); 202 with the jobs.
- * GET  /api/studio/image-jobs - the caller's image jobs, newest first.
+ * GET  /api/studio/image-jobs - the caller's image jobs, newest first, minus jobs whose output file was deleted.
  *
  * Studio only: a signed-in session (no API key) behind the EnableStudioImage flag, so there is no public contract.
  * Validation, billing and the job lifecycle live in createImageJobs and the generation-job engine. A request the
@@ -15,6 +15,7 @@ import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 import { imageJobRefusalBody, toStudioImageJob } from '@bike4mind/server-utils/generationJobs/studioImageJobResponse';
@@ -76,7 +77,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
         kind: 'image',
         cursorScope: CURSOR_SCOPE,
       });
-      return res.json({ data: jobs.map(toStudioImageJob), next_cursor: nextCursor });
+      // Deleting a file leaves its job behind, and its card could only show a dead image. next_cursor comes
+      // from the unfiltered rows, so a page can come back short and paging still works.
+      const fileIds = jobs.flatMap(job => job.payload.output?.fileId || []);
+      const existing = new Set(fileIds.length ? await fabFileRepository.findExistingIdsByIds(fileIds) : []);
+      const visible = jobs.filter(job => !job.payload.output?.fileId || existing.has(job.payload.output.fileId));
+      return res.json({ data: visible.map(toStudioImageJob), next_cursor: nextCursor });
     })
   );
 

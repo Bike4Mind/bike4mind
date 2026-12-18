@@ -15,18 +15,15 @@ vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({
     get: (handler: ListHandler) => {
       route.handler = handler;
-      return {};
+      return { delete: () => ({}) };
     },
   }),
 }));
-vi.mock('@server/services/publish', async () => {
-  const visibility = await import('@server/services/publish/buildListFilter');
-  const query = await import('@server/services/publish/buildListQuery');
-  const owners = await import('@server/services/publish/loadLiveOwner');
+vi.mock('@server/services/publish/loadLiveOwner', async importOriginal => {
+  const actual = await importOriginal<typeof import('@server/services/publish/loadLiveOwner')>();
   return {
-    ...visibility,
-    ...query,
-    excludeNonLiveOwners: route.ownerGate.mockImplementation(owners.excludeNonLiveOwners),
+    ...actual,
+    excludeNonLiveOwners: route.ownerGate.mockImplementation(actual.excludeNonLiveOwners),
   };
 });
 vi.mock('@server/services/publish/thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn() }));

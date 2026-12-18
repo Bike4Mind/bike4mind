@@ -1,6 +1,20 @@
 import { describe, it, expect, vi } from 'vitest';
 import { cloneSession } from './clone';
-import { MAX_TOOL_CALLS_CEILING } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, MAX_TOOL_CALLS_CEILING } from '@bike4mind/common';
+
+const ACME = 'acme';
+const workspaceSurfaces = buildWorkspaceSurfaces([
+  {
+    id: 'acme',
+    label: 'Acme',
+    iconKey: 'acme',
+    routePrefix: '/acme',
+    sessionHref: '/acme?session={sessionId}',
+    requiredEntitlement: 'acme:pro',
+    movable: true,
+    hideable: true,
+  },
+]);
 
 // ObjectId-shaped: createSession drops knowledgeIds that cannot address a row, and the lake
 // derivation reads them through `_id: { $in: ... }`.
@@ -25,6 +39,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
     const created: Array<Record<string, unknown>> = [];
     const createdSessions: Array<Record<string, unknown>> = [];
     return {
+      workspaceSurfaces,
       db: {
         users: { findById: vi.fn().mockResolvedValue({ id: 'caller-1' }) },
         sessions: {
@@ -100,7 +115,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       retrievalTags: ['datalake:acme'],
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ retrievalTags: ['datalake:acme'] }));
   });
@@ -129,7 +144,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       forceKnowledgeRetrieval: true,
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -162,7 +177,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       maxToolCalls: 7,
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     const created = db.sessions.create.mock.calls[0][0];
     expect(created.temperature).toBe(0.2);
@@ -181,7 +196,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       maxToolCalls: 1000,
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create.mock.calls[0][0].maxToolCalls).toBe(MAX_TOOL_CALLS_CEILING);
   });
@@ -206,7 +221,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
         systemPromptId: 'triage_router',
       });
 
-      await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+      await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
       expect(db.sessions.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -235,7 +250,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       taggedAt,
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ taggedAt, tags: [{ name: 'racing', strength: 0.9 }] })
@@ -259,7 +274,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       taggedAt,
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ taggedAt }));
   });
@@ -274,16 +289,16 @@ describe('cloneSession - redaction at the copy boundary', () => {
       name: 'Original',
       knowledgeIds: [],
       tags: [],
-      surface: 'opti',
+      surface: ACME,
     });
 
     await cloneWithEmptyTable(
       'caller-1',
       { id: 'session-1' },
-      { db, resolveSurfaceAccess: async () => ({ entitlements: ['optihashi:pro'] }) }
+      { workspaceSurfaces, db, resolveSurfaceAccess: async () => ({ entitlements: ['acme:pro'] }) }
     );
 
-    expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'opti' }));
+    expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: ACME }));
   });
 
   // A share holder without the workspace's entitlement could not open a copy left there.
@@ -295,13 +310,13 @@ describe('cloneSession - redaction at the copy boundary', () => {
       name: 'Original',
       knowledgeIds: [],
       tags: [],
-      surface: 'opti',
+      surface: ACME,
     });
 
     await cloneSession(
       'caller-1',
       { id: 'session-1' },
-      { db, workspaceSessionSettings: {}, resolveSurfaceAccess: async () => ({ entitlements: [] }) }
+      { workspaceSurfaces, db, workspaceSessionSettings: {}, resolveSurfaceAccess: async () => ({ entitlements: [] }) }
     );
 
     expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
@@ -320,14 +335,18 @@ describe('cloneSession - redaction at the copy boundary', () => {
       surface: 'some-private-surface',
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, resolveSurfaceAccess, workspaceSessionSettings: {} });
+    await cloneSession(
+      'caller-1',
+      { id: 'session-1' },
+      { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'some-private-surface' }));
     expect(resolveSurfaceAccess).not.toHaveBeenCalled();
   });
 
   describe('targetSurface', () => {
-    const OPTI_ACCESS = async () => ({ entitlements: ['optihashi:pro'] });
+    const ACME_ACCESS = async () => ({ entitlements: ['acme:pro'] });
     const NO_ACCESS = async () => ({ entitlements: [] });
     const cloneFrom = (
       surface: string | undefined,
@@ -348,44 +367,44 @@ describe('cloneSession - redaction at the copy boundary', () => {
         run: cloneSession(
           'caller-1',
           { id: 'session-1', targetSurface },
-          { db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+          { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
         ),
       };
     };
 
     it('clones a main-list session into opti for an entitled caller', async () => {
-      const { db, run } = cloneFrom(undefined, 'opti', OPTI_ACCESS);
+      const { db, run } = cloneFrom(undefined, ACME, ACME_ACCESS);
       await run;
-      expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'opti' }));
+      expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: ACME }));
     });
 
     it('clones an opti session into the main list', async () => {
-      const { db, run } = cloneFrom('opti', null, NO_ACCESS);
+      const { db, run } = cloneFrom(ACME, null, NO_ACCESS);
       await run;
       expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
     });
 
     it('403s a destination the caller is not entitled to, copying nothing', async () => {
-      const { db, run } = cloneFrom(undefined, 'opti', NO_ACCESS);
+      const { db, run } = cloneFrom(undefined, ACME, NO_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 403 });
       expect(db.sessions.create).not.toHaveBeenCalled();
       expect(db.chatHistories.create).not.toHaveBeenCalled();
     });
 
     it('400s an unregistered destination', async () => {
-      const { db, run } = cloneFrom(undefined, 'some-private-surface', OPTI_ACCESS);
+      const { db, run } = cloneFrom(undefined, 'some-private-surface', ACME_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 400 });
       expect(db.sessions.create).not.toHaveBeenCalled();
     });
 
     it('400s a targeted clone out of an unregistered surface', async () => {
-      const { db, run } = cloneFrom('some-private-surface', null, OPTI_ACCESS);
+      const { db, run } = cloneFrom('some-private-surface', null, ACME_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 400 });
       expect(db.sessions.create).not.toHaveBeenCalled();
     });
 
     it('refuses a targeted clone when the route supplied no access resolver', async () => {
-      const { run } = cloneFrom(undefined, 'opti');
+      const { run } = cloneFrom(undefined, ACME);
       await expect(run).rejects.toMatchObject({ statusCode: 403 });
     });
   });
@@ -393,7 +412,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
   it('leaves the clone of a main-list session without a surface', async () => {
     const { db } = makeAdapters('caller-1');
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
   });
@@ -413,7 +432,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       tags: [{ name: 'racing', strength: 0.9 }],
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     // The copy passes the field through explicitly, so the key is present holding undefined.
     expect(db.sessions.create.mock.calls[0][0].taggedAt).toBeUndefined();
@@ -439,7 +458,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       summaryTrigger: 'manual',
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ summary: 'the gist', summaryAt, summaryTrigger: 'manual' })
@@ -463,7 +482,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       summaryTrigger: 'project',
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ summaryTrigger: 'project' }));
   });
@@ -489,7 +508,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       summaryTrigger: 'throttling',
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create.mock.calls[0][0].summaryTrigger).toBeUndefined();
     expect(db.sessions.create.mock.calls[0][0].summary).toBe('the gist');
@@ -506,7 +525,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       summary: 'the gist',
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(db.sessions.create.mock.calls[0][0].summaryTrigger).toBeUndefined();
   });
@@ -529,7 +548,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       retrievalTags: ['datalake:acme'],
     });
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     // Exact: `not.objectContaining` would also pass if some OTHER tag had been written, which is a
     // different (and worse) outcome than the absence this asserts.
@@ -612,7 +631,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
   it('strips returnValue/error when the caller only holds a share, not ownership', async () => {
     const { db, created } = makeAdapters('owner-1');
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(created).toHaveLength(1);
     const clonedFunctionCalls = created[0].promptMeta.functionCalls;
@@ -623,11 +642,19 @@ describe('cloneSession - redaction at the copy boundary', () => {
 
   it('drops the pending tool approval when the caller only holds a share, and keeps it for the owner', async () => {
     const shared = makeAdapters('owner-1');
-    await cloneSession('caller-1', { id: 'session-1' }, { db: shared.db, workspaceSessionSettings: {} });
+    await cloneSession(
+      'caller-1',
+      { id: 'session-1' },
+      { workspaceSurfaces, db: shared.db, workspaceSessionSettings: {} }
+    );
     expect(shared.created[0]).not.toHaveProperty('pendingAction');
 
     const owned = makeAdapters('caller-1');
-    await cloneSession('caller-1', { id: 'session-1' }, { db: owned.db, workspaceSessionSettings: {} });
+    await cloneSession(
+      'caller-1',
+      { id: 'session-1' },
+      { workspaceSurfaces, db: owned.db, workspaceSessionSettings: {} }
+    );
     expect(owned.created[0].pendingAction).toEqual({ tool: 'send_email', params: { to: 'x' }, ts: 1 });
   });
 
@@ -646,7 +673,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       { id: 'msg-3', sessionId: 'session-1', prompt: 'no promptMeta at all' },
     ]);
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(created[0].promptMeta).toEqual({
       session: { id: 'cloned-session-1', userId: 'caller-1', projectId: 'project-1' },
@@ -667,7 +694,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       { id: 'msg-1', sessionId: 'session-1', prompt: 'a correction', correctsQuestId: 'quest-in-source-session' },
     ]);
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(created[0]).not.toHaveProperty('correctsQuestId');
   });
@@ -675,7 +702,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
   it('keeps returnValue/error when the caller owns the session being cloned', async () => {
     const { db, created } = makeAdapters('caller-1');
 
-    await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+    await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
     expect(created).toHaveLength(1);
     expect(created[0].promptMeta.functionCalls[0]).toMatchObject({
@@ -695,7 +722,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
     const { db, createdSessions } = makeAdapters('caller-1', [GOOD, 'legacy-uuid-not-an-objectid']);
 
     await expect(
-      cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} })
+      cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} })
     ).resolves.toBeDefined();
 
     expect(createdSessions[0].knowledgeIds).toEqual([GOOD]);
@@ -717,7 +744,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       db.sessions.shareable.findAccessibleById.mockResolvedValueOnce(boundSession('owner-1'));
       db.organizations = { findById: vi.fn().mockResolvedValue(organization) };
 
-      await cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+      await cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
       expect(db.organizations.findById).toHaveBeenCalledWith('org-1');
       expect(createdSessions[0].organizationId).toBeUndefined();
@@ -729,7 +756,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
       db.sessions.shareable.findAccessibleById.mockResolvedValueOnce(boundSession('owner-1'));
       db.organizations = { findById: vi.fn().mockResolvedValue(organization) };
 
-      await cloneSession('member-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} });
+      await cloneSession('member-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} });
 
       expect(createdSessions[0].organizationId).toBe('org-1');
     });
@@ -747,7 +774,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
     });
 
     await expect(
-      cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} })
+      cloneSession('caller-1', { id: 'session-1' }, { workspaceSurfaces, db, workspaceSessionSettings: {} })
     ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'copy' } });
 
     expect(db.sessions.create).not.toHaveBeenCalled();

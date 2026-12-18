@@ -4,6 +4,8 @@ import { Logger } from '@bike4mind/observability';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
   AdminAuditLogModel,
+  McpConfirmationModel,
+  mcpConfirmationRepository,
   Invite,
   Organization,
   OrgDomainClaim,
@@ -14,7 +16,7 @@ import {
   userApiKeyRepository,
 } from '@bike4mind/database';
 import { organizationRepository } from '@bike4mind/database/infra';
-import { InviteType, ApiKeyScope, CreditHolderType } from '@bike4mind/common';
+import { InviteType, ApiKeyScope, CreditHolderType, Permission } from '@bike4mind/common';
 import { SubscriptionOwnerType, SubscriptionSource } from '../lib/subscriptions/types';
 import { Subscription } from '../models/Subscription';
 import { organizationService, userApiKeyService, authSessionService } from '@bike4mind/services';
@@ -30,9 +32,15 @@ const h = vi.hoisted(() => ({
   redactStripe: vi.fn(),
 }));
 vi.mock('../utils/config', () => ({ Config: { JWT_SECRET: 'test-jwt-secret' } }));
-vi.mock('./purgeAccountFiles', () => ({ purgeAccountFiles: h.purgeFiles }));
+vi.mock('./purgeAccountFiles', async original => ({
+  ...(await original<typeof import('./purgeAccountFiles')>()),
+  purgeAccountFiles: h.purgeFiles,
+}));
 vi.mock('../billing/redactAccountStripeCustomer', () => ({ redactAccountStripeCustomer: h.redactStripe }));
-vi.mock('./purgeAccountContent', () => ({ purgeAccountContent: h.purgeContent }));
+vi.mock('./purgeAccountContent', async original => ({
+  ...(await original<typeof import('./purgeAccountContent')>()),
+  purgeAccountContent: h.purgeContent,
+}));
 vi.mock('./accountDeletionEmail', () => ({ sendAccountDeletionCompleteEmail: h.sendComplete }));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
@@ -58,6 +66,8 @@ vi.mock('../services/hardDeleteUser', async () => {
   };
 });
 import { completeAccountDeletion, type ErasureRegistry } from './completeAccountDeletion';
+import { SubjectErasureExecutor } from '../dataSubject/subjectErasureExecutor';
+import { DATA_HOLDER_REGISTRY } from '../dataSubject/registry';
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 let database: MongoMemoryReplSet;
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -262,7 +272,7 @@ describe('account deletion purge claims with Mongo', () => {
       name: 'Shared',
       userId,
       personal: false,
-      users: [{ userId: new mongoose.Types.ObjectId().toString(), permissions: ['read'] }],
+      users: [{ userId: new mongoose.Types.ObjectId().toString(), permissions: [Permission.read] }],
     });
     await expect(complete(userId)).rejects.toThrow('still owns an organization with other members');
     expect(await Organization.exists({ _id: org.id })).not.toBeNull();
@@ -482,4 +492,65 @@ it('rolls sole-owner org key retirement back with failed domain cleanup, then te
     { apiKeyId: created.id },
     expect.objectContaining({ db: expect.anything() })
   );
+});
+
+describe('confirmation admission versus the actual account purge claim', () => {
+  const confirmationRegistry: ErasureRegistry = {
+    ...erasureRegistry,
+    async erase(subject, assertLease, stage) {
+      if (stage !== 'beforeDelete') return;
+      await new SubjectErasureExecutor(subject, assertLease, {
+        McpConfirmation: DATA_HOLDER_REGISTRY.McpConfirmation,
+      }).run();
+    },
+  };
+  const createConfirmation = (userId: string) =>
+    mcpConfirmationRepository.create({
+      userId,
+      credentialKeyId: 'key-1',
+      operation: 'updateSettings',
+      publicId: 'pg1',
+      frozen: { params: { patch: { visibility: 'public' }, private_note: 'private frozen data' } },
+      summary: { title: 'Private draft', to: 'public' },
+    });
+  const purge = (userId: string) =>
+    completeAccountDeletion(userId, {
+      logger: logger as never,
+      now,
+      erasureRegistry: confirmationRegistry,
+    });
+
+  it('rejects an already-admitted request resumed after beforeDelete and final User deletion', async () => {
+    const userId = await seedUser();
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The route already checked credential/page state; hold only before the repository admission.
+    const late = (async () => {
+      await gate;
+      return createConfirmation(userId);
+    })();
+    try {
+      await expect(purge(userId)).resolves.toEqual({ deleted: true });
+      expect(await User.exists({ _id: userId })).toBeNull();
+      release();
+      await expect(late).rejects.toThrow('The account is unavailable');
+      expect(await McpConfirmationModel.countDocuments({ userId })).toBe(0);
+    } finally {
+      release();
+      await Promise.allSettled([late]);
+    }
+  });
+
+  it('erases a confirmation committed first and refuses any later creator', async () => {
+    const userId = await seedUser();
+    await createConfirmation(userId);
+    expect(await McpConfirmationModel.countDocuments({ userId })).toBe(1);
+    await expect(purge(userId)).resolves.toEqual({ deleted: true });
+    expect(await User.exists({ _id: userId })).toBeNull();
+    expect(await McpConfirmationModel.countDocuments({ userId })).toBe(0);
+    await expect(createConfirmation(userId)).rejects.toThrow('The account is unavailable');
+    expect(await McpConfirmationModel.countDocuments({ userId })).toBe(0);
+  });
 });

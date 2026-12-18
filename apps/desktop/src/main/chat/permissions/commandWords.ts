@@ -18,17 +18,17 @@ export type CommandWords = {
   wrapped: string[];
   /** The words as invoked, wrappers stepped past but runners not: `npx -y changeset publish`. */
   invoked: string[];
+  /** `invoked` with the quotes left on (read once, for a reader that must tell `env` from `"env"`). */
+  literal: string[];
 };
 
 /**
  * The command words as run: redirects and leading `VAR=value` assignments dropped, wrappers such as
- * `nice`, `timeout 60` and `env X=1` stepped past (the scan's own reading), quotes stripped.
+ * `nice`, `timeout 60` and `env X=1` stepped past (the scan's own reading), quotes stripped. Text is
+ * split on whitespace; pass words already split (shellText.ts shellWords) to keep a quoted word whole.
  */
-export function commandWords(text: string): CommandWords {
-  const tokens = text
-    .trim()
-    .split(/\s+/)
-    .filter(word => word.length > 0);
+export function commandWords(command: string | readonly string[]): CommandWords {
+  const tokens = (typeof command === 'string' ? command.trim().split(/\s+/) : command).filter(word => word.length > 0);
   const kept: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     if (REDIRECT_OPERATOR.test(tokens[index])) index += 1;
@@ -37,7 +37,8 @@ export function commandWords(text: string): CommandWords {
   let start = 0;
   while (start < kept.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(kept[start])) start += 1;
   const wrapped = kept.slice(start).map(unquoted);
-  const rest = withoutWrappers(kept.slice(start)).map(unquoted);
+  const literal = withoutWrappers(kept.slice(start));
+  const rest = literal.map(unquoted);
   if (rest.length > 0) rest[0] = basename(rest[0]);
   let words = rest;
   // A runner may launch another (`npx pnpm exec ...`); a few steps cover any real chain.
@@ -46,7 +47,7 @@ export function commandWords(text: string): CommandWords {
     if (launched === null) break;
     words = launched;
   }
-  return { words, wrapped, invoked: rest };
+  return { words, wrapped, invoked: rest, literal };
 }
 
 export const PACKAGE_RUNNERS: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx']);

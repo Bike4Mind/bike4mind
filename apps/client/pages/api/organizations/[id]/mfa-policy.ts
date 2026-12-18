@@ -51,7 +51,11 @@ const handler = baseApi({ auth: 'jwtOnly' })
           required,
           graceEndsAt: required ? new Date(Date.now() + graceDays * 86_400_000) : null,
         };
-        const result = await Organization.findByIdAndUpdate(organization.id, { $set: { mfaPolicy } }, { new: true });
+        const result = await Organization.findByIdAndUpdate(
+          organization.id,
+          { $set: { mfaPolicy } },
+          { returnDocument: 'after' }
+        );
         if (!result) throw new NotFoundError('Organization not found');
         await recordOrganizationAuditEvent({
           organizationId: organization.id,

@@ -15,6 +15,7 @@ import {
   type DataColumn,
 } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
+import { DatabaseAtlasCard } from './DatabaseAtlasCard';
 
 const CHECK_CHIPS: Record<DatabaseDriverCheck['state'], { tone: AdminStatusTone; label: string }> = {
   pass: { tone: 'good', label: 'Pass' },
@@ -241,6 +242,10 @@ export function DatabaseView() {
         </Fact>
         <Fact label="Compression">{driver ? driver.compressors.join(', ') || 'None' : null}</Fact>
       </SectionCard>
+
+      {data?.hosting === 'mongodb_cloud' && data.atlas && (
+        <DatabaseAtlasCard atlas={data.atlas} onRetry={() => void query.refetch()} />
+      )}
     </Stack>
   );
 }

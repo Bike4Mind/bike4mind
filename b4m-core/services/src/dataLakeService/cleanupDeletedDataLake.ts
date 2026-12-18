@@ -10,6 +10,7 @@ import type {
   ILakeMembershipDecisionRepository,
   ILakeConfigSnapshotRepository,
   ILakeConfigUndoClaimRepository,
+  ILakeDigestSubscriptionRepository,
   ILakeSkippedFileRepository,
   IDataLakeRepository,
   IDataLakeBatchRepository,
@@ -24,6 +25,7 @@ import { lakeMembershipScope, registryMembershipScope } from './lakeMembershipSc
 import { resolveLakeTeardownScope } from './lakeTeardownScope';
 import { lakeMembershipSignals, satisfiesMembershipScope } from './lakeMembership';
 import { loadPrefixArmCandidateLakes } from './prefixArmMembership';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { registryCandidateLakes } from './registryCandidateLakes';
 import { warnOnPrefixCollision } from './tagPrefixCollision';
 import { strictIndexRemove, type RetrievalIndexPort } from './ports';
@@ -54,6 +56,8 @@ interface CleanupDeletedDataLakeAdapters {
     lakeConfigSnapshots?: Pick<ILakeConfigSnapshotRepository, 'deleteForLake'>;
     /** Optional like the rows above: the undo claims are lake-scoped ids with no user data. */
     lakeConfigUndoClaims?: Pick<ILakeConfigUndoClaimRepository, 'deleteForLake'>;
+    /** Optional like the rows above: digest subscriptions are keyed on the lake id and mean nothing once it is gone. */
+    lakeDigestSubscriptions?: Pick<ILakeDigestSubscriptionRepository, 'deleteAllForLake'>;
     /**
      * Optional for the same reason again: research configs and their run history (#1682) are
      * lake-scoped, and a host that never wired the producer has no rows to sweep.
@@ -231,7 +235,7 @@ export const cleanupDeletedDataLake = async (
   // (the memory API 400s on `lake`), leaving facts extracted from a deleted lake alive forever. A throw
   // here aborts the sweep so a DLQ retry re-runs it (shred is idempotent: destroyDek then markShredded).
   if (shredMemory && existing.datalakeTag && existing.createdByUserId) {
-    await shredMemory({ datalakeTag: existing.datalakeTag, ownerUserId: existing.createdByUserId });
+    await shredMemory({ datalakeTag: existing.datalakeTag, ownerUserId: lakeMemoryOwnerId(existing) });
   }
 
   // 1c. Release the lake's Drive connection BEFORE the file sweep, so the re-sync poll cannot claim
@@ -459,6 +463,9 @@ export const cleanupDeletedDataLake = async (
 
   // 4j. And the undo claims, which have no use once the lake's History is gone. Idempotent.
   await db.lakeConfigUndoClaims?.deleteForLake(dataLakeId);
+
+  // 4k. And the digest subscriptions, so no email names a lake that no longer exists. Idempotent.
+  await db.lakeDigestSubscriptions?.deleteAllForLake(dataLakeId);
 
   // 5. Delete the lake record last, so a mid-sweep failure leaves it recoverable/re-runnable.
   await db.dataLakes.delete(dataLakeId);

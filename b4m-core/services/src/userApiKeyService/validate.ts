@@ -1,6 +1,7 @@
 import { Logger } from '@bike4mind/observability';
 import {
   ApiKeyBillingOwnerType,
+  ApiKeyExposureCeiling,
   ApiKeyStoredSecret,
   ApiKeyScopeValue,
   ApiKeyStatus,
@@ -51,6 +52,8 @@ export interface ValidationResult {
   allowedOrigins?: string[];
   /** OAuth clients allowed to mint identified sessions on this embed key. */
   identifiedClientIds?: string[];
+  /** Signed-in only: anonymous embed sessions and chats are refused. */
+  identifiedOnly?: boolean;
   /** Lake ids this key is bound to for the manage-but-not-member session admission. */
   preauthorizedLakeIds?: string[];
   /** White-label config for an embed key; consumed by the widget serve route. */
@@ -65,6 +68,10 @@ export interface ValidationResult {
   createdAt?: Date;
   /** OAuth client that minted the key, present only for a federated exchange key. */
   oauthExchangeClientId?: string;
+  /** An MCP key: admitted only on routes naming a scope it holds (IUserApiKey.explicitScopeOnly). */
+  explicitScopeOnly?: boolean;
+  /** Widest audience the key may publish or share to without owner confirmation (MCP keys). */
+  exposureCeiling?: ApiKeyExposureCeiling;
   /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
   payerStanding?: PayerStanding;
   /** An org-owned key's reach grants (IUserApiKey.orgOwned.grants); present iff the key is org-owned. */
@@ -134,6 +141,7 @@ function finalizeApiKeyValidation(
     agentId: apiKey.agentId,
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
+    identifiedOnly: apiKey.identifiedOnly,
     preauthorizedLakeIds: apiKey.preauthorizedLakeIds,
     branding: apiKey.branding,
     spendCap: apiKey.spendCap,
@@ -142,6 +150,8 @@ function finalizeApiKeyValidation(
     createdAt: apiKey.createdAt,
     oauthExchangeClientId: isExchangeKeyMetadata(apiKey.metadata) ? apiKey.metadata.oauthClientId : undefined,
     payerStanding: isExchangeKeyMetadata(apiKey.metadata) ? apiKey.metadata.payerStanding : undefined,
+    explicitScopeOnly: apiKey.explicitScopeOnly === true ? true : undefined,
+    exposureCeiling: apiKey.exposureCeiling,
     orgOwnedGrants: apiKey.orgOwned ? (apiKey.orgOwned.grants ?? []) : undefined,
   };
 }
@@ -225,6 +235,24 @@ export const findOwnerOfDisabledUserApiKey = async (
     }
   }
   return null;
+};
+
+/**
+ * Whether `key` is the full secret of an MCP key that has expired, so the caller can be told to renew it
+ * rather than given a bare "Invalid API key". The secret must match, so a guessed prefix learns nothing.
+ */
+export const isExpiredExplicitScopeOnlyKey = async (
+  key: string,
+  adapters: { db: { userApiKeys: Pick<IUserApiKeyRepository, 'findExpiredExplicitScopeOnlyByKeyPrefix'> } }
+): Promise<boolean> => {
+  if (!key.startsWith('b4m_live_')) return false;
+  const candidates = await adapters.db.userApiKeys.findExpiredExplicitScopeOnlyByKeyPrefix(
+    key.substring(0, KEY_PREFIX_LENGTH)
+  );
+  for (const candidate of candidates) {
+    if (await matchStoredSecret(key, candidate)) return true;
+  }
+  return false;
 };
 
 /**

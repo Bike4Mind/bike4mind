@@ -150,15 +150,17 @@ export async function loadLinkRuleFacts(
         // An account with no email cannot be checked against partner domains and reads false, so only
         // the device rule can still fire for it.
         partnerDomain: email ? await read('partnerDomain', () => deps.isOrganizationDomain(email), true) : false,
-        // No spend read leaves every account at zero, which no spend-gated rule fires on.
+        // An unread spend leaves every account at zero, which the spend-gated rules do not fire on; the device
+        // rule reads zero as "no spend yet", so it is withheld below when spend is unknown.
         creditsSpent: account.createdAt ? spentOf(account.id) : 0,
         ownedDomainCluster: cluster && spend ? await clusterFacts(account.id, cluster, spentOf, isPaying) : null,
         adminHeldDomain: email
           ? await read('heldSignupDomain', () => deps.findAdminBlockedDomain(emailDomainCandidates(email)), null)
           : null,
-        bannedSameDevice: deviceLinks
-          ? new Set(blockedDevices.map(match => match.blockedUserId).filter(id => !members.has(id))).size
-          : null,
+        bannedSameDevice:
+          deviceLinks && spend && account.createdAt
+            ? new Set(blockedDevices.map(match => match.blockedUserId).filter(id => !members.has(id))).size
+            : null,
       };
     })
   );

@@ -71,6 +71,16 @@ describe('binding', () => {
       monitor.dispose();
     });
 
+    it('reads the stored binding without reading GitHub, and null when nothing is bound', async () => {
+      const { store, fake, monitor } = setup();
+      expect(await monitor.bindingOf(SESSION)).toBeNull();
+      await store.set(SESSION, { ...REF, source: 'manual', boundAt: '', lastState: 'OPEN' });
+      expect(await monitor.bindingOf(SESSION)).toMatchObject({ number: 611, lastState: 'OPEN' });
+      await monitor.idle();
+      expect(fake.calls).toEqual([]);
+      monitor.dispose();
+    });
+
     it('ignores a failed command and a non-shell tool', async () => {
       const { store, monitor } = setup();
       monitor.observeToolEnd(SESSION, shellCall('gh pr create', REF.url, 'error'));

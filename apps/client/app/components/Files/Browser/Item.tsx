@@ -94,7 +94,7 @@ const VideoRowThumbnail: FC<{ file: IFabFileDocument; fallback: React.ReactNode 
       component="button"
       type="button"
       onClick={openViewer}
-      aria-label={t('media_player.open_video', { name: file.fileName })}
+      aria-label={t('media_player.open_video', { name: file.fileName, interpolation: { escapeValue: false } })}
       data-testid="file-browser-item-video-thumbnail"
       sx={{
         position: 'relative',

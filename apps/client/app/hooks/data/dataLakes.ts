@@ -69,7 +69,14 @@ import type {
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
@@ -232,15 +239,19 @@ export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean })
  * The lake list labelled with `retrievable` (contract: DataLakeRetrievabilityLabel). Pass the
  * current session id so the server counts that session's pre-authorizations; `null` for none.
  */
-export function useGetDataLakesWithRetrievability(sessionId: string | null | undefined, enabled = true) {
+export function useGetDataLakesWithRetrievability(
+  sessionId: string | null | undefined,
+  enabled = true,
+  scope?: DataLakeListScope
+) {
   const sid = sessionId || null;
   return useQuery({
-    queryKey: dataLakeKeys.listWithRetrievability(sid),
+    queryKey: dataLakeKeys.listWithRetrievability(sid, scope),
     enabled,
     retry: false,
     queryFn: async () => {
       const response = await api.get<{ data: RetrievabilityLabeledDataLake[] }>('/api/data-lakes', {
-        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}) },
+        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}), ...(scope ? { scope } : {}) },
       });
       return response.data.data;
     },
@@ -475,6 +486,85 @@ export function useTransferLakeOwnership() {
       const refusal = serverRefusalMessage(error);
       toast.error(refusal || error.message || 'Failed to send the ownership offer');
     },
+  });
+}
+
+function invalidateLakeAfterPlatformChange(queryClient: QueryClient, id: string) {
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.access(id) });
+  queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(id) });
+}
+
+/**
+ * Move a personal lake the caller solely owns to platform ownership (admin only). The refusal text
+ * (another person's files, a connector) is the user's next step, so callers show it inline.
+ */
+export function useTransferLakeToPlatform() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, budgetUsd }: { id: string; budgetUsd?: number }) => {
+      const response = await api.post(`/api/data-lakes/${id}/platform`, budgetUsd === undefined ? {} : { budgetUsd });
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Lake transferred to the platform');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+export interface PlatformLakeAccessBody {
+  isPublic?: boolean;
+  requiredUserTag?: string | null;
+  requiredEntitlement?: string | null;
+}
+
+/** Set who may read a platform lake once it is released (admin only). */
+export function useSetPlatformLakeAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...body }: { id: string } & PlatformLakeAccessBody) => {
+      const response = await api.post(`/api/data-lakes/${id}/platform-access`, body);
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Read access updated');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+/** Release a platform lake to its readers, or pull it back to Private (admin only). */
+export function useSetPlatformLakeRelease() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, released }: { id: string; released: boolean }) => {
+      const response = await api.post(`/api/data-lakes/${id}/release`, { released });
+      return response.data;
+    },
+    onSuccess: (_data, { id, released }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success(released ? 'Lake released' : 'Lake pulled back to Private');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
+  });
+}
+
+/** Set a platform lake's monthly research budget in USD; null falls back to the default (admin only). */
+export function useSetPlatformLakeBudget() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, researchBudgetMonthlyUsd }: { id: string; researchBudgetMonthlyUsd: number | null }) => {
+      const response = await api.put(`/api/data-lakes/${id}/platform-budget`, { researchBudgetMonthlyUsd });
+      return response.data;
+    },
+    onSuccess: (_data, { id }) => {
+      invalidateLakeAfterPlatformChange(queryClient, id);
+      toast.success('Research budget updated');
+    },
+    onError: (_error, { id }) => invalidateLakeAfterPlatformChange(queryClient, id),
   });
 }
 
@@ -1051,6 +1141,7 @@ function useLakeFollowMutation(follow: boolean) {
     onSuccess: (_data, { name }) => {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCountsRoot });
       const lake = name ? `"${name}"` : 'lake';
       toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
     },
@@ -1068,6 +1159,62 @@ export function useFollowDataLake() {
 
 export function useUnfollowDataLake() {
   return useLakeFollowMutation(false);
+}
+
+export interface LakeDigestSubscriptionItem {
+  dataLakeId: string;
+  /** Null when the lake is gone, no longer active or no longer readable by the caller. */
+  name: string | null;
+  subscribedAt: string;
+}
+
+export const LAKE_DIGEST_SUBSCRIPTIONS_KEY = ['lakeDigestSubscriptions'] as const;
+
+/** The caller's daily lake digest subscriptions. Pass `enabled` false while EnableLakeDigest is off. */
+export function useLakeDigestSubscriptions(enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY,
+    enabled: enabled && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<{ data: LakeDigestSubscriptionItem[] }>('/api/lake-digest/subscriptions');
+      return response.data.data;
+    },
+    refetchOnWindowFocus: false,
+  });
+}
+
+function useLakeDigestMutation(subscribe: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const response = subscribe
+        ? await api.post('/api/lake-digest/subscriptions', { dataLakeId: id })
+        : await api.delete(`/api/lake-digest/subscriptions/${encodeURIComponent(id)}`);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY });
+      const lake = name ? `"${name}"` : 'this lake';
+      toast.success(subscribe ? `You will get a daily digest for ${lake}` : `Daily digest turned off for ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) ||
+          error.message ||
+          (subscribe ? 'Failed to turn on the daily digest' : 'Failed to turn off the daily digest')
+      );
+    },
+  });
+}
+
+export function useSubscribeLakeDigest() {
+  return useLakeDigestMutation(true);
+}
+
+export function useUnsubscribeLakeDigest() {
+  return useLakeDigestMutation(false);
 }
 
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';
@@ -2469,15 +2616,21 @@ export interface DataLakeTagCountsResponse {
 export type DataLakeBrowseSource = 'opti' | 'datalakes';
 const browseBase = (_source: DataLakeBrowseSource) => '/api/data-lakes';
 
+/** `panel` is the workspace panel's lake set: what the caller reaches as a member and follows, even for an admin. */
+export type DataLakeListScope = 'panel';
+
 /**
  * Fetches tag counts for the Data Lake Explorer tag tree via server-side aggregation.
  * Much lighter than fetching all articles - returns ~50 tag/count pairs instead of 2000 documents.
  */
-export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti') {
+export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti', scope?: DataLakeListScope) {
   return useQuery({
-    queryKey: dataLakeKeys.tagCounts(source),
+    queryKey: dataLakeKeys.tagCounts(source, scope),
     queryFn: async () => {
-      const response = await api.get<DataLakeTagCountsResponse>(`${browseBase(source)}/tag-counts`);
+      const response = await api.get<DataLakeTagCountsResponse>(
+        `${browseBase(source)}/tag-counts`,
+        scope ? { params: { scope } } : undefined
+      );
       return response.data;
     },
     refetchOnWindowFocus: false,
@@ -2519,16 +2672,27 @@ export function useGetScopedDataLakeTagCounts(source: DataLakeBrowseSource, lake
  * and that is mounted by the manager surfaces, not the picker. Rows stay on screen while it runs.
  * `cancelRefetch: false` lets a read already in flight finish instead of restarting it.
  */
-export function useRefreshLakePickerReads(sessionId: string | null | undefined, source: DataLakeBrowseSource) {
+export function useRefreshLakePickerReads(
+  sessionId: string | null | undefined,
+  source: DataLakeBrowseSource,
+  scope?: DataLakeListScope
+) {
   const queryClient = useQueryClient();
   const sid = sessionId || null;
   return useCallback(() => {
     void queryClient.invalidateQueries(
-      { queryKey: dataLakeKeys.listWithRetrievability(sid), exact: true },
+      { queryKey: dataLakeKeys.listWithRetrievability(sid, scope), exact: true },
       { cancelRefetch: false }
     );
-    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source) }, { cancelRefetch: false });
-  }, [queryClient, sid, source]);
+    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source, scope) }, { cancelRefetch: false });
+    // The panel key is a sibling of the scoped one, so it does not cover it.
+    if (scope) {
+      void queryClient.invalidateQueries(
+        { queryKey: dataLakeKeys.tagCountsScopedRoot(source) },
+        { cancelRefetch: false }
+      );
+    }
+  }, [queryClient, sid, source, scope]);
 }
 
 /**
@@ -2770,7 +2934,7 @@ export function useReviewDataLakeProposal(dataLakeId: string) {
 export type ResearchConfigInput = {
   name?: string;
   trigger?: ResearchRunTrigger;
-  /** off/daily/weekly/monthly. The server derives `trigger` from this - clients send cadence, not trigger. */
+  /** A research schedule cadence (off, hourly, every_4_hours ... monthly). The server derives `trigger` from this - clients send cadence, not trigger. */
   cadence?: ResearchScheduleCadence;
   /** Pending-proposal count at which a due scheduled run is skipped. See RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT. */
   reviewBacklogLimit?: number;
@@ -3360,4 +3524,55 @@ export function useStartDataLakeResearchRun(dataLakeId: string) {
       toast.error(serverRefusalMessage(error) || 'Could not start that research run.');
     },
   });
+}
+
+export interface ResearchAssistLakeInput {
+  name: string;
+  description?: string;
+  query: string;
+}
+
+export interface ResearchAssistLists {
+  trusted: string[];
+  review: string[];
+  blocked: string[];
+}
+
+export interface ImproveQueryResult {
+  query: string | null;
+  reason: string | null;
+}
+
+export interface SuggestedSite {
+  host: string;
+  reason: string;
+}
+
+export function useImproveResearchQuery() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput) => {
+      const response = await api.post<ImproveQueryResult>('/api/data-lakes/research-assist', {
+        op: 'improve-query',
+        ...input,
+      });
+      return response.data;
+    },
+  });
+}
+
+export function useSuggestResearchSites() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput & { lists: ResearchAssistLists }) => {
+      const response = await api.post<{ sites: SuggestedSite[] }>('/api/data-lakes/research-assist', {
+        op: 'suggest-sites',
+        ...input,
+      });
+      return response.data.sites;
+    },
+  });
+}
+
+export function researchAssistErrorText(error: unknown): string {
+  if (isAxiosError(error) && error.response?.status === 429) return 'Too many requests. Try again in a while.';
+  return serverRefusalMessage(error) ?? 'Could not get a suggestion. Try again.';
 }

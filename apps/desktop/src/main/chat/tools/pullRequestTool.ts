@@ -14,10 +14,12 @@ export const setSessionPullRequest: ToolDefinition = {
   schema: {
     name: SET_SESSION_PULL_REQUEST_TOOL_NAME,
     description: [
-      "Set the pull request this session's PR bar and sidebar icon follow, or close the bar.",
+      "Assign a pull request to this session's PR widget and sidebar icon, or close the widget.",
       '',
       'Use it ONLY when the user asks to change, set or clear the PR for this session, or confirms a',
       'correction you offered ("that is the wrong PR, use #123", "the PR for this session is <url>").',
+      'Pass role: "reviewer" if the user wants the session to review a PR or display the PR review widget.',
+      'Pass role: "author" if the user requests the author PR status widget. Omit role only for an unspecified PR link.',
       'Never call it on your own after creating or pushing to a PR: the app detects that by itself.',
       '',
       'A PR set here stays until the user or you change it, or it is merged or closed; a PR detected',
@@ -32,6 +34,11 @@ export const setSessionPullRequest: ToolDefinition = {
           description:
             'A GitHub PR URL (https://github.com/<owner>/<repo>/pull/<n>), <owner>/<repo>#<n>, or #<n> (or <n>) for ' +
             'a PR in the same repository as the one bound now.',
+        },
+        role: {
+          type: 'string',
+          enum: ['author', 'reviewer'],
+          description: 'Which widget to show for this PR. Requires pull_request.',
         },
         clear: {
           type: 'boolean',
@@ -48,6 +55,11 @@ export const setSessionPullRequest: ToolDefinition = {
     if (!pullRequests) throw new Error('The PR bar can only be changed in a turn the user typed.');
     const target = typeof input.pull_request === 'string' ? input.pull_request.trim() : '';
     const clear = input.clear === true;
+    const role = input.role;
+    if (role !== undefined && role !== 'author' && role !== 'reviewer') {
+      throw new Error('Pass author or reviewer for role.');
+    }
+    if (clear && role !== undefined) throw new Error('Pass role only with pull_request.');
     if (clear && target) throw new Error('Pass either pull_request or clear, not both.');
 
     if (clear) {
@@ -58,9 +70,13 @@ export const setSessionPullRequest: ToolDefinition = {
     }
 
     if (!target) throw new Error('Pass pull_request, or clear: true.');
-    const result = await pullRequests.bind(target);
+    const result = await pullRequests.bind(target, role);
     if (!result.ok) throw new Error(result.error);
     const { owner, repo, number, url } = result.pr;
+    if (role === 'reviewer') {
+      context.report?.label(`Assigned ${owner}/${repo}#${number} for review`);
+      return `The session is now tracking its review of ${owner}/${repo}#${number} (${url}).`;
+    }
     context.report?.label(`Set the session's PR to ${owner}/${repo}#${number}`);
     return `The session's pull request is now ${owner}/${repo}#${number} (${url}).`;
   },

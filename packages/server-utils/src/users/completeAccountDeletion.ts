@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ADMIN_ERASURE_COMPLETED_ACTION, type AdminErasureCollection, type IUserDeletion } from '@bike4mind/common';
+import {
+  ADMIN_ERASURE_COMPLETED_ACTION,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  type AdminErasureCollection,
+  type IUserDeletion,
+} from '@bike4mind/common';
 import {
   Organization,
   User,
@@ -19,11 +24,16 @@ import { systemAuditActor } from '../utils/adminAudit';
 import { sendPendingDeletionNotice } from './accountDeletionNotice';
 import { classifyOwnedOrganizations, deleteSoleOwnedOrganizations } from './ownedOrganizations';
 import { purgeAccountContent } from './purgeAccountContent';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { purgeAccountFiles } from './purgeAccountFiles';
 
 type DeletionLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
-/** `busy`: due, but another purge or a data export holds the account's lease; retry later. */
-export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy';
+/**
+ * `busy`: due, but another purge or a data export holds the account's lease; retry later.
+ * `awaiting_moderation`: the account still owns a file whose moderation verdict is due; a later run
+ * retries, and the overdue-request alarm (infra/alarms.ts accountDeletionDeadline) catches one stuck too long.
+ */
+export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy' | 'awaiting_moderation';
 export type AccountDeletionCompletion = { deleted: true } | { deleted: false; reason: AccountDeletionSkipReason };
 
 export type ErasureSubject = DataSubject;
@@ -93,7 +103,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
   const firstClaim = await User.findOneAndUpdate(
     { ...dueFilter(userId, now), 'deletion.purgeStartedAt': null, ...noLiveExport },
     { $set: { ...lease, 'deletion.purgeStartedAt': new Date() } },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
   if (firstClaim) return firstClaim;
 
@@ -108,7 +118,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
       ],
     },
     { $set: lease },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
 }
 
@@ -126,6 +136,10 @@ export async function completeAccountDeletion(
     now = new Date(),
   }: { logger: DeletionLogger; erasureRegistry: ErasureRegistry; now?: Date }
 ): Promise<AccountDeletionCompletion> {
+  // The purge deletes the principal's files, memory and the platform-lake spend ledger it owns.
+  if (String(userId) === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new Error('Account deletion refused: the platform lakes system user is never purged');
+  }
   if (!(await User.exists(dueFilter(userId, now)))) {
     return { deleted: false, reason: (await User.exists({ _id: userId })) ? 'not_due' : 'not_found' };
   }
@@ -232,6 +246,10 @@ export async function completeAccountDeletion(
       );
     } catch (releaseError) {
       logger.error(`Failed to release account deletion lease for user ${userId}: ${String(releaseError)}`);
+    }
+    if (error instanceof AccountPurgeAwaitingModerationError) {
+      logger.warn(`[AccountDeletion] Deferred user ${userId}: ${error.message}`);
+      return { deleted: false, reason: 'awaiting_moderation' };
     }
     throw error;
   }

@@ -70,6 +70,7 @@ export const FEATURE_OPERATION_CLIENTS = [
   'desktop',
   'api',
   'agent',
+  'mcp',
 ] as const satisfies readonly FeatureOperationClient[];
 
 export interface IFeatureOperation {

@@ -488,6 +488,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
               requiredCredits: usdToCredits(missCostUsd),
               enforceCredits: true,
               featureLabel: 'file indexing',
+              ...(existingFabFile.apiKeyId && { spendFreezeApiKey: { keyId: existingFabFile.apiKeyId } }),
             });
           } catch (err) {
             await releaseFileEmbeddingWindow(fileWindowGrant, 'credit refusal', logger);
@@ -639,9 +640,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // Guards against a future Atlas index/chunk-vector width mismatch (e.g. a Voyage model
     // called with a non-default outputDimension): a chunk written at the wrong width would
     // silently corrupt that model's shared Atlas index once embeddingModel is stamped on it.
-    // Validated up front, before any write is dispatched: throwing from inside the `.map()`
-    // below would abort the transaction while sibling `update()` calls it already kicked off
-    // are still in flight, leaving unhandled rejections racing the rollback.
+    // Validated up front, so a bad vector fails the message before a transaction is opened.
     const expectedDimensions = getAtlasIndexForModel(embeddingModel)?.numDimensions;
     if (expectedDimensions !== undefined) {
       embeddableChunks.forEach((chunk, index) => {
@@ -656,31 +655,30 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
     const indexesToOpenSearch = selfHostOpenSearchEnabled();
 
-    // Write this message's chunk vectors in a transaction.
+    // Write this message's chunk vectors in a transaction, one at a time: run in parallel, each first
+    // operation carries startTransaction and the server rejects all but one, so no Promise.all here.
     await withTransaction(async () => {
-      await Promise.all(
-        embeddableChunks.map((chunk, index) => {
-          chunk.vector = vectors[index];
-          // The model THIS message resolved, written beside the vector it produced and in the same
-          // transaction, so a chunk's label can never name a model other than the one its vector
-          // came from. A file's chunks are fanned across several messages that each resolve
-          // independently, so if a credential appears or lapses mid-ingest the halves genuinely
-          // differ in model AND width; labeling per message is what keeps each one honest and lets
-          // the file-complete stamp detect the split instead of flattening it (see
-          // stampChunkEmbeddingModel and updateEmbeddingModel).
-          chunk.embeddingModel = embeddingModel;
-          // Index residency, recorded per MESSAGE - see IFabFileChunk.retrievalIndexModel.
-          // Deliberately written BEFORE the fail-open OpenSearch write it predicts: removing from
-          // an index that holds nothing is a no-op, missing one orphans documents forever.
-          if (indexesToOpenSearch) chunk.retrievalIndexModel = embeddingModel;
-          return fabFileChunkRepository.update({
-            id: chunk.id,
-            vector: chunk.vector,
-            embeddingModel: chunk.embeddingModel,
-            ...(indexesToOpenSearch ? { retrievalIndexModel: chunk.retrievalIndexModel } : {}),
-          });
-        })
-      );
+      for (const [index, chunk] of embeddableChunks.entries()) {
+        chunk.vector = vectors[index];
+        // The model THIS message resolved, written beside the vector it produced and in the same
+        // transaction, so a chunk's label can never name a model other than the one its vector
+        // came from. A file's chunks are fanned across several messages that each resolve
+        // independently, so if a credential appears or lapses mid-ingest the halves genuinely
+        // differ in model AND width; labeling per message is what keeps each one honest and lets
+        // the file-complete stamp detect the split instead of flattening it (see
+        // stampChunkEmbeddingModel and updateEmbeddingModel).
+        chunk.embeddingModel = embeddingModel;
+        // Index residency, recorded per MESSAGE - see IFabFileChunk.retrievalIndexModel.
+        // Deliberately written BEFORE the fail-open OpenSearch write it predicts: removing from
+        // an index that holds nothing is a no-op, missing one orphans documents forever.
+        if (indexesToOpenSearch) chunk.retrievalIndexModel = embeddingModel;
+        await fabFileChunkRepository.update({
+          id: chunk.id,
+          vector: chunk.vector,
+          embeddingModel: chunk.embeddingModel,
+          ...(indexesToOpenSearch ? { retrievalIndexModel: chunk.retrievalIndexModel } : {}),
+        });
+      }
     });
 
     // Self-host OpenSearch dual-write: outside the transaction (an OpenSearch write cannot be

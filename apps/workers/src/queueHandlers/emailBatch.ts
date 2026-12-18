@@ -15,6 +15,12 @@ import {
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
+import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
+import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
+import {
+  campaignUnsubscribeHeaders,
+  campaignUnsubscribePageUrl,
+} from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
 import { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
@@ -72,6 +78,9 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
+      // Read once per record: the global sender is an admin setting, and the template's fields fall back to it.
+      const sender = resolveCampaignSender(template, (await resolveMailSender()).from);
+
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
 
@@ -96,7 +105,9 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       for (let i = 0; i < openAttempts.length; i += PARALLEL_SEND_SIZE) {
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
-        const results = await Promise.allSettled(chunk.map(attempt => processAttempt(attempt, job, template, logger)));
+        const results = await Promise.allSettled(
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger))
+        );
 
         for (const result of results) {
           if (result.status === 'rejected') {
@@ -141,6 +152,7 @@ async function processAttempt(
   attempt: IEmailSendAttemptDocument,
   job: { variables?: Record<string, string> },
   template: IEmailTemplateDocument,
+  sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void }
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
@@ -200,7 +212,13 @@ async function processAttempt(
     try {
       const result = await queuedMailer.sendEmail(
         attempt.recipientEmail,
-        { subject: finalSubject, html: rendered.html },
+        {
+          subject: finalSubject,
+          html: rendered.html,
+          text: rendered.text,
+          headers: campaignUnsubscribeHeaders(requireEnv('APP_URL', process.env.APP_URL), attempt.trackingToken),
+          ...sender,
+        },
         { ref: { kind: 'emailAttempt', attemptId: attempt.id } }
       );
       if (!result) throw new Error('Mailer returned false');
@@ -306,49 +324,43 @@ async function getRecipientData(
 }
 
 export function renderTemplate(
-  template: IEmailTemplateDocument,
+  template: Pick<IEmailTemplateDocument, 'subject' | 'htmlContent' | 'textContent'>,
   variables: Record<string, string>,
   trackingToken: string
-): { subject: string; html: string } {
+): { subject: string; html: string; text: string } {
   const baseUrl = requireEnv('APP_URL', process.env.APP_URL);
+  const unsubscribeUrl = campaignUnsubscribePageUrl(baseUrl, trackingToken);
 
   // Function replacers, not string replacements: a string replacement expands `$&`, `$1`,
   // etc. in the value, so a substitution value containing those splices raw template text
   // (and, in HTML, past escapeHtml). A replacer function receives the value verbatim.
+  // {{unsubscribeUrl}} goes in last, so a job variable of that name still wins as it always has.
+  const substitute = (source: string, encode: (value: string) => string) => {
+    let out = source;
+    for (const [key, value] of Object.entries(variables)) {
+      const encoded = encode(value);
+      out = out.replace(new RegExp(`{{${key}}}`, 'g'), () => encoded);
+    }
+    return out.replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
+  };
+  const asIs = (value: string) => value;
 
-  // 1. Substitute variables in subject (plain text, no HTML escaping needed)
-  let subject = template.subject;
-  for (const [key, value] of Object.entries(variables)) {
-    const regex = new RegExp(`{{${key}}}`, 'g');
-    subject = subject.replace(regex, () => value);
-  }
+  const subject = substitute(template.subject, asIs);
+  // Values are escaped in HTML to prevent XSS; the unsubscribe URL has no characters escapeHtml changes.
+  const personalizedHtml = substitute(template.htmlContent, escapeHtml);
 
-  // 2. Substitute variables in HTML (escape values to prevent XSS)
-  let html = template.htmlContent;
-  for (const [key, value] of Object.entries(variables)) {
-    const regex = new RegExp(`{{${key}}}`, 'g');
-    const escaped = escapeHtml(value);
-    html = html.replace(regex, () => escaped);
-  }
+  // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
+  const text = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(personalizedHtml);
 
-  // 3. Inject tracking pixel (1x1 transparent GIF) before </body>
+  // Tracking pixel (1x1 transparent GIF) before </body>
   const trackingPixel = `<img src="${baseUrl}/api/email/track/open/${trackingToken}" width="1" height="1" style="display:none;" alt="" />`;
-  if (html.includes('</body>')) {
-    html = html.replace('</body>', () => `${trackingPixel}</body>`);
-  } else {
-    html = html + trackingPixel;
-  }
+  let html = personalizedHtml.includes('</body>')
+    ? personalizedHtml.replace('</body>', () => `${trackingPixel}</body>`)
+    : personalizedHtml + trackingPixel;
 
-  // 4. Wrap links for click tracking
   html = wrapLinksForTracking(html, trackingToken, baseUrl);
 
-  // 5. Inject unsubscribe link variable
-  // Fragment, not query: the token stays out of the unsubscribe URL sent to a server (app/utils/emailLinkToken.ts).
-  const unsubscribeUrl = `${baseUrl}/email/unsubscribe#token=${trackingToken}`;
-  html = html.replace(/{{unsubscribeUrl}}/g, () => unsubscribeUrl);
-  subject = subject.replace(/{{unsubscribeUrl}}/g, () => unsubscribeUrl);
-
-  return { subject, html };
+  return { subject, html, text };
 }
 
 function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {

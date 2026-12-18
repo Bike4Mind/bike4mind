@@ -6,6 +6,7 @@ import { IOrganizationDocument } from './OrganizationTypes';
 import { ICounters } from './CounterTypes';
 import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
+import type { TextSize } from '../../textSize';
 import { IMementoDocument } from './MementoTypes';
 import {
   ICreditHolder,
@@ -270,6 +271,8 @@ export interface IUserPreferences {
   desktopPromoDismissed?: boolean;
   /** Prompt-cache lifetime for web chats that haven't picked their own, on models that support both. Default: '5m'. */
   promptCacheTtl?: '5m' | '1h';
+  /** Whole-UI text size percentage, one of TEXT_SIZES (textSize.ts). Default: 100. */
+  textSize?: TextSize;
   /** Per-category push opt-outs for first-party native clients; a missing key means on (see isPushCategoryEnabled). */
   pushNotifications?: PushNotificationPreferences;
   /**
@@ -317,6 +320,11 @@ export interface IModerationHit {
   source: ModerationHitSource;
   /** The quest whose prompt was flagged, when available. */
   questId?: string;
+  /**
+   * Whether the hit counts toward escalation (see `isModerationStrike` in the services package).
+   * Absent on hits recorded before the field existed; those count.
+   */
+  strike?: boolean;
 }
 
 /**
@@ -349,6 +357,22 @@ export interface IUserModeration {
  */
 export const MODERATION_SEVERE_CATEGORIES: readonly string[] = ['sexual/minors'];
 
+/**
+ * Self-harm categories: the prompt is still blocked, but a hit is never a strike. Instead the user is
+ * queued for a welfare review until an admin next acts on them.
+ */
+export const MODERATION_WELFARE_CATEGORIES: readonly string[] = [
+  'self-harm',
+  'self-harm/intent',
+  'self-harm/instructions',
+];
+
+/**
+ * How far back a welfare hit can be and still queue a review or hold back a new welfare alert (ms). Keeps
+ * old self-harm hits, kept for up to MODERATION_HITS_RETAINED entries, from flooding the review list.
+ */
+export const MODERATION_WELFARE_REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Display names for each {@link ModerationHitSource}, shared by the review list and the escalation alert. */
 export const MODERATION_SOURCE_LABELS: Record<ModerationHitSource, string> = {
   openai: 'OpenAI moderation',
@@ -371,6 +395,11 @@ export interface ModerationReviewUser {
   moderation: IUserModeration;
   /** Whether a retained hit carries a {@link MODERATION_SEVERE_CATEGORIES} label newer than the last status change. */
   hasUnreviewedSevereHit: boolean;
+  /**
+   * Whether a retained hit carries a {@link MODERATION_WELFARE_CATEGORIES} label newer than the last status change
+   * and inside {@link MODERATION_WELFARE_REVIEW_WINDOW_MS}.
+   */
+  hasUnreviewedWelfareHit: boolean;
 }
 
 export const THROTTLE_TIERS = ['none', 'shadow'] as const;
@@ -546,6 +575,11 @@ export interface IUser extends ICreditHolder {
    */
   freeCreditClaimEmail?: string | null;
   /**
+   * SHA-256 of the inbox the email delivers to (linkMailboxOf), kept in step with `email` by the
+   * user model. Links accounts on aliases of one mailbox by index; never returned to any client.
+   */
+  mailboxKey?: string | null;
+  /**
    * The opaque id LLM providers receive for this account (toProviderEndUserId of `_id`). Stored only so
    * an admin can resolve a provider safety notice to the account; `select: false` on the model.
    */
@@ -609,6 +643,9 @@ export interface IUser extends ICreditHolder {
   /** Server-side lease preventing a data export from racing permanent account cleanup. */
   /** `jobId` names the export job holding it; leases taken before it was recorded have none. */
   accountDataExportLease?: { id: string; jobId?: string; expiresAt: Date };
+  activityInsightsReportAdmissions?: string[];
+  /** Private monotonic write fence serializing analytics with account erasure; never returned by ordinary reads. */
+  activityCounterWriteFence?: number;
   /**
    * Marks a non-human system account (e.g., the Overwatch ingest user).
    * All auth surfaces must call requireNonSystemUser() - system accounts cannot log in.
@@ -1163,6 +1200,18 @@ export interface IAuthProviders {
 
 export interface IUserDocument extends IUser, IMongoDocument {}
 
+/** The fields findPendingRiskReviews projects. */
+export type PendingRiskReviewUser = Pick<
+  IUserDocument,
+  'id' | 'email' | 'username' | 'createdAt' | 'riskScore' | 'signupGrant' | 'signupGrantAssessment'
+>;
+
+/** The fields findRiskAutoApprovals projects. */
+export type RiskAutoApprovalUser = Pick<
+  IUserDocument,
+  'id' | 'email' | 'username' | 'riskScore' | 'riskReviewAutoApproval'
+>;
+
 export const SIGNUP_INVITE_SOURCES = ['referral', 'organization'] as const;
 export type SignupInviteSource = (typeof SIGNUP_INVITE_SOURCES)[number];
 
@@ -1172,6 +1221,16 @@ export interface SignupInvite {
   inviteId: string;
   organizationId?: string;
   at: Date;
+}
+
+/** A user a lake digest may be sent to. */
+export interface LakeDigestRecipient {
+  id: string;
+  email: string;
+  isAdmin: boolean;
+  tags: string[];
+  lastCreditsPurchasedAt: Date | null;
+  serviceAccountOrganizationId: string | null;
 }
 
 export interface IUserRepository
@@ -1294,6 +1353,14 @@ export interface IUserRepository
   >;
   /** Active (non-soft-deleted), emailed users among `ids` - for a notification addressee resolver. */
   findActiveEmailsByIds: (ids: string[]) => Promise<Array<{ id: string; email: string }>>;
+  /** Platform admins with a deliverable address, system users excluded. */
+  findActiveAdminEmails?: (limit: number) => Promise<Array<{ id: string; email: string }>>;
+  /**
+   * Users among `ids` a digest email may go to: not soft-deleted, no pending account deletion, a
+   * verified address. Carries the fields the entitlement and lake-access reads need, so the caller
+   * does not load each user again.
+   */
+  findDigestRecipientsByIds: (ids: string[]) => Promise<LakeDigestRecipient[]>;
   searchCollections: (
     userId: string,
     options: {
@@ -1354,7 +1421,8 @@ export interface IUserRepository
   recordModerationHit: (userId: string, hit: IModerationHit) => Promise<IUserDocument | null>;
   /**
    * The admin text-moderation review list: users in a {@link MODERATION_REVIEW_STATUSES} status, plus
-   * users with a severe-category hit newer than their last status change. Most recent hit first.
+   * users with a severe-category hit newer than their last status change, plus users with a welfare
+   * (self-harm) hit newer than that and inside MODERATION_WELFARE_REVIEW_WINDOW_MS. Most recent hit first.
    */
   findModerationReviewQueue: (limit: number) => Promise<ModerationReviewUser[]>;
   /** How many users {@link findModerationReviewQueue} would list, counting stops at `limit`. */
@@ -1385,7 +1453,7 @@ export interface IUserRepository
    */
   countSignupsOnEmailHost: (host: string, from: Date, to: Date) => Promise<{ total: number; banned: number }>;
   /** Unbanned users whose risk review is pending, highest score first, at most `limit`. */
-  findPendingRiskReviews: (limit: number) => Promise<IUserDocument[]>;
+  findPendingRiskReviews: (limit: number) => Promise<PendingRiskReviewUser[]>;
   /** Count of the users findPendingRiskReviews would return; `options.limit` stops counting there. */
   countPendingRiskReviews: (options?: { limit?: number }) => Promise<number>;
   /**
@@ -1415,7 +1483,7 @@ export interface IUserRepository
    */
   reopenRiskAutoApproval: (userId: string, policy: SignupRiskAutoApprovalPolicy) => Promise<boolean>;
   /** Users still approved by an automatic approval decided at or after `since`, newest first. */
-  findRiskAutoApprovals: (options: { since: Date; limit: number }) => Promise<IUserDocument[]>;
+  findRiskAutoApprovals: (options: { since: Date; limit: number }) => Promise<RiskAutoApprovalUser[]>;
   /**
    * Mark an evidence refresh queued, only if none is pending or the pending one is older than
    * `staleBefore` (its message was lost). True when this call claimed it and should enqueue.

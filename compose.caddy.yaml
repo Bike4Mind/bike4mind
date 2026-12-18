@@ -8,7 +8,7 @@
 #   docker compose -f compose.selfhost.yaml -f compose.caddy.yaml \
 #     --env-file .env.selfhost --profile proxy up -d
 #
-# Prerequisites (see "Share your instance with friends" in SELF_HOST.md):
+# Prerequisites (see https://docs.bike4mind.com/self-host/security#share-your-instance-with-friends-secure-internet-exposure):
 #   - A DNS A/AAAA record for B4M_DOMAIN pointing at this host's public IP.
 #   - Ports 80 and 443 reachable from the internet (the ONLY ports you open).
 #   - B4M_DOMAIN set, and WEBSOCKET_URL changed to wss://<domain>/ws, in

@@ -141,6 +141,17 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     action: SIGNUP_ACTION,
     links: SIGNUP_LINKS,
   },
+  'signup-limit-fail-open': {
+    title: 'Signup network limit check could not run',
+    level: 'warn',
+    category: 'abuse',
+    unit: 'signups let through',
+    meaning:
+      'The signup network limit check could not read its settings or count recent signups, so it let the signup through without the limit.',
+    action:
+      'Check the Next.js server log for the signup-limit-failed-open lines and the error on each. A database outage shows up in the hourly health alert queue as well.',
+    links: ['signup-activity'],
+  },
   'api-key-create-burst': {
     title: 'API keys being created unusually fast',
     level: 'page',
@@ -524,8 +535,9 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed, so the provider-side spend alarms are blind until it recovers.',
-    action: 'Check the poller Lambda log for the error. A missing or rotated admin key is the usual cause.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+    action:
+      'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },
   'spend-reconciliation-drift': {
     title: 'Provider billing and our credit costs disagree',

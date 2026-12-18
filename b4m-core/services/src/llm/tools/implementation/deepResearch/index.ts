@@ -9,6 +9,8 @@ import { plainFetchScrape, isPdfUrl } from '../webfetch/plainFetch';
 import { resolveWebSearchProviders, searchWithHedge } from '../websearch';
 import { parseTolerantJson } from './parseJson';
 
+const EXTRACT_TIMEOUT_MS = 60_000;
+
 // Shape the planner prompt asks the model to return (inside an `analysis` envelope).
 interface AnalysisResult {
   summary: string;
@@ -217,9 +219,11 @@ export async function performDeepResearch(
         if (firecrawlApp) {
           const result = await firecrawlApp.scrapeUrl(url, {
             formats: ['markdown'],
-            actions: [{ type: 'wait', milliseconds: 1000 }],
+            waitFor: 1000,
+            // One slow page must not hold the worker for the SDK's 300s default.
+            timeout: EXTRACT_TIMEOUT_MS,
           });
-          if (result && !result.error && 'markdown' in result && result.markdown) {
+          if (result && 'markdown' in result && result.markdown) {
             text = result.markdown.slice(0, 10_000); // Limit to 10000 characters
           }
         } else if (isPdfUrl(url)) {

@@ -743,6 +743,9 @@ export async function listAppWorktrees(
   return listed;
 }
 
+// Git also removes ignored dependency trees, which can take longer than a regular Git command.
+const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
 /**
  * Without `allowDiscard` only a safe checkout goes, as before the delete dialog could warn; with it
  * a dirty or unproven checkout is force-removed and its branch kept.
@@ -765,12 +768,16 @@ export async function removeSessionWorktree(
     await removeWorktreeAt(project.directory, inspection.path, inspection.branch, inspection.preservedRef);
     return;
   }
-  await git(project.directory, ['worktree', 'remove', '--force', gitArgumentPath(project.directory, inspection.path)]);
+  await git(project.directory, ['worktree', 'remove', '--force', gitArgumentPath(project.directory, inspection.path)], {
+    timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+  });
 }
 
 /** Removes the checkout, then its branch with `-d` only, judged against the ref that proved it preserved. */
 async function removeWorktreeAt(directory: string, path: string, branch: string, preservedRef: string): Promise<void> {
-  await git(directory, ['worktree', 'remove', gitArgumentPath(directory, path)]);
+  await git(directory, ['worktree', 'remove', gitArgumentPath(directory, path)], {
+    timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+  });
   try {
     const upstream = (await git(directory, ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`])).trim();
     // Without an upstream, use the proven base rather than this checkout's possibly stale HEAD.
@@ -880,7 +887,7 @@ export async function resolveWorkspace(
   request: WorkspaceRequest
 ): Promise<WorkspaceResolution> {
   const { timer } = request;
-  const registered = await listWorktrees(projectDirectory);
+  let registered = await listWorktrees(projectDirectory);
   timer?.lap('worktreeList');
   const base = (request.base ?? '').trim();
 
@@ -903,7 +910,15 @@ export async function resolveWorkspace(
   // Keyed on the session's OWN branch, so this hits only for a worktree this session already
   // has - never for the user's checkout of the base.
   const existingForBranch = registered.find(entry => entry.branch === branch);
-  if (existingForBranch) return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+  if (existingForBranch) {
+    if (await directoryExists(existingForBranch.path)) {
+      return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+    }
+    // Its folder was deleted without `git worktree remove`. The stale registration still holds
+    // the branch, so `worktree add` below would refuse it until pruned.
+    await git(projectDirectory, ['worktree', 'prune']);
+    registered = await listWorktrees(projectDirectory);
+  }
 
   const container = await containerDirectory(projectDirectory);
   const path = join(appWorktreeRoot(container), worktreeFolderName(branch));

@@ -4,6 +4,7 @@ import { PROJECTS_SHEET_NAME } from './sheet';
 export const PROJECTS_PROMPT = `Using ${PROJECTS_SHEET_NAME}, what is due in week 2, and who owns each task?`;
 
 // Plain point steps: the walk crosses to the Projects page and back, and the host keeps the card on screen there.
+// Steps 2-8 keep the card where the one before left it, so it does not hop between corners.
 export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-open',
@@ -18,6 +19,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-create',
     type: 'guided-point',
+    keepPosition: true,
     anchor: 'new-project-btn',
     placement: 'below',
     params: { completeWhen: { element: 'name-input' } },
@@ -29,6 +31,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-name',
     type: 'guided-point',
+    keepPosition: true,
     placement: 'left',
     avoid: '[data-testid="create-project-submit-btn"]',
     // A rerun of the tutorial finds the earlier run's project, so the sample name takes a free suffix.
@@ -42,6 +45,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-files-tab',
     type: 'point',
+    keepPosition: true,
     anchor: 'project-tab-files',
     placement: 'below',
     // Once File Browser opens over the tab, the card docks clear of the button that adds the picked file.
@@ -52,6 +56,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-pick-file',
     type: 'guided-point',
+    keepPosition: true,
     placement: 'left',
     avoid: '[data-testid="file-browser-add-files-btn"]',
     params: { ringFile: { fileName: PROJECTS_SHEET_NAME } },
@@ -61,6 +66,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-notebooks-tab',
     type: 'point',
+    keepPosition: true,
     anchor: 'project-tab-notebooks',
     placement: 'below',
     avoid: '[data-testid="generic-add-items-submit-btn"]',
@@ -70,6 +76,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-pick-notebook',
     type: 'point',
+    keepPosition: true,
     placement: 'left',
     avoid: '[data-testid="generic-add-items-submit-btn"]',
     title: 'Pick this notebook',
@@ -78,6 +85,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
   {
     id: 'projects-open-notebook',
     type: 'guided-point',
+    keepPosition: true,
     anchor: 'project-session-title-link',
     placement: 'below',
     params: { completeWhen: { routeNot: '^/projects' } },

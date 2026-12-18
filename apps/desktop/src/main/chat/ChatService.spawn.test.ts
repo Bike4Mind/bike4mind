@@ -464,5 +464,21 @@ describe('sideChat', () => {
       const third = await service.startSideChat({ sessionId: second.session.id, selection: 'c' });
       expect(third).toMatchObject({ ok: false });
     });
+
+    it('refuses a temporary chat, so none of it lands in a listed chat', async () => {
+      const temporary = await store.create('test-model', { temporary: true });
+      await store.appendMessage(temporary.id, {
+        id: 'u1',
+        role: 'user',
+        content: 'What is a monad?',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+      const before = await store.list();
+      expect(await service.startSideChat({ sessionId: temporary.id, selection: 'monad' })).toEqual({
+        ok: false,
+        error: 'A temporary chat cannot start a side chat.',
+      });
+      expect(await store.list()).toEqual(before);
+    });
   });
 });

@@ -126,6 +126,7 @@ re-deciding per endpoint:
 | Missing or invalid credential | `401` | - |
 | Valid key, missing scope | `403` | - (the body carries `required_scopes`, and `also_required_scopes` when set) |
 | Valid credential, but an admin suspended the owner's account | `403` | `account_suspended` (the body carries `suspension`: `reason_category`, and `terms_url` / `appeal_url` when the deployment has a website; never the signals behind the decision; not retryable) |
+| A real secret of an expired MCP key | `401` | `api_key_expired` (the body carries `renewal.renew_url` when the deployment has an app URL; remediation is minting a replacement key) |
 | Method the contract does not declare | `405` | - (`Allow` header; answered before auth, auto-documented on every operation) |
 | Provider rejected *our* credentials | `401` | `provider_rejected` |
 | Provider failed to generate (upstream error) | `502` | - |
@@ -170,7 +171,9 @@ re-deciding per endpoint:
 | Org-billed API key names a billing organization other than its own | `403` | `billing_organization_mismatch` |
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |
-| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key) |
+| An organization sharing policy refuses a public page or share link (publish routes) | `403` | `public_sharing_blocked` or `external_sharing_blocked` |
+| A skill or Skill Market write would reach people beyond the API key's exposure ceiling, or a key with a ceiling withdraws a listing (skill routes) | `403` | `exposure_ceiling_exceeded` (the body carries `exposure_ceiling`, and `audience` when the write has one; nothing is held for confirmation) |
+| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key); the publish routes classify a gone organization as `billing_organization_unavailable` |
 | Cancel of a job the provider is already rendering and billing | `409` | `not_cancellable` (do not retry; the job runs to its end and is charged if it produces output) |
 | Declared client build (`X-Client-Name` + `X-Client-Version`) is below the minimum served for that client | `426` | `upgrade_required` (the body carries `client_name` and `minimum_version`; answered by every transport, auto-documented on every operation, see [section 9](#9-client-versions)) |
 

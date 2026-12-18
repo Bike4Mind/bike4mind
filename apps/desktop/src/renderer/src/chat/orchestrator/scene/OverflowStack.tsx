@@ -9,6 +9,7 @@ import { AGENT_STATE_LABEL, type AgentView } from '../roster';
 import { AgentPrIndicator } from '../AgentPrIndicator';
 import { stateLampColor } from '../statePalette';
 import { hueFilter, type SceneArt } from './cast';
+import type { DialogueLook } from './dialogueTokens';
 import type { ScenePoint } from './sceneDefinition';
 
 /** Above seated sprites (at most 100), below a lifted one (SceneStage's LIFTED_Z). */
@@ -27,6 +28,7 @@ export type StackedAgent = { agent: AgentView; sprite: SceneArt; name: string };
  * agent is out of reach however crowded the room gets.
  */
 export function OverflowStack({
+  look,
   testId,
   zone,
   place,
@@ -37,6 +39,7 @@ export function OverflowStack({
   onOpenPr,
   faceY,
 }: {
+  look: DialogueLook;
   /** Prefixes the test ids: `<testId>-overflow-<zone>`, its `-count` and `-list`. */
   testId: string;
   zone: string;
@@ -109,7 +112,7 @@ export function OverflowStack({
                 zIndex: STACK_TOKENS - index,
                 borderRadius: '50%',
                 overflow: 'hidden',
-                bgcolor: '#2a1d10',
+                bgcolor: look.bubble.border,
                 border: `2px solid ${stateLampColor(agent.state)}`,
                 boxShadow:
                   agent.id === selectedId
@@ -142,8 +145,8 @@ export function OverflowStack({
           sx={{
             px: '0.5em',
             borderRadius: '999px',
-            bgcolor: urgent ? stateLampColor('needs-you') : 'rgba(20, 12, 6, 0.85)',
-            color: urgent ? '#2a1d10' : '#fbe9c8',
+            bgcolor: urgent ? stateLampColor('needs-you') : look.bubble.chipFill,
+            color: urgent ? look.bubble.ink : look.bubble.chipInk,
             outline: holdsSelection ? '2px solid #f5c542' : 'none',
             fontWeight: 700,
             fontSize: 'clamp(10px, 2.2cqh, 14px)',

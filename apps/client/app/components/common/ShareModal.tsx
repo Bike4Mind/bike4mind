@@ -55,7 +55,7 @@ import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
 import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
 import { brandAlpha } from '../../utils/themes/colors';
@@ -143,6 +143,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const [recipients, setRecipients] = useState<{ value: string[]; error?: string | null }>({ value: [] });
   const [currentInputValue, setCurrentInputValue] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const titleId = useId();
   const [tabIndex, setTabIndex] = useState(1);
   const [sharingPolicy, setSharingPolicy] = useState<OrganizationSharingPolicy | null>(null);
   useEffect(() => {
@@ -636,15 +637,19 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     >
       <Sheet
         className="share-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         sx={{
           width: '660px',
+          maxWidth: '95vw',
           boxShadow: 'lg',
           padding: '0px',
         }}
       >
         <ModalClose />
         <Box textAlign={'center'}>
-          <Typography mt={'30px'} mb={'20px'} component={'h2'} level="h4">
+          <Typography id={titleId} mt={'30px'} mb={'20px'} component={'h2'} level="h4">
             Share {type === InviteType.Session ? 'Notebook' : type} - {displayName}
           </Typography>
           {isBulkSharing && (
@@ -662,23 +667,26 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
         >
           <TabList
             variant="plain"
-            sx={{
+            sx={theme => ({
               fontSize: 'small',
               padding: '1em 2em',
               borderBottom: `1px solid ${brandAlpha[600][20]}`,
               borderColor: 'border.light',
               boxShadow: 'unset',
               gap: '5px',
-            }}
+              [theme.breakpoints.down('sm')]: { padding: '1em' },
+            })}
           >
             <Tooltip title={'By Users'}>
               <Tab
                 className="share-modal-tab"
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   height: '35px',
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -688,10 +696,12 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             <Tooltip title={linkBlockedReason || 'By Link'}>
               <Tab
                 data-testid="share-modal-link-tab"
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -700,10 +710,12 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             </Tooltip>
             <Tooltip title={'Via Email'}>
               <Tab
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -942,7 +954,8 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                 size="md"
                 sx={theme => ({
                   backgroundColor: theme.palette.notebooklist.focusedBackground,
-                  width: '500px',
+                  // Divider's ::before/::after bases fill the row; without this the label truncates
+                  flexShrink: 0,
                 })}
               >
                 Shared To
@@ -971,6 +984,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                         sx={theme => ({
                           backgroundColor: theme.palette.notebooklist.focusedBackground,
                           width: canSetMemberRole ? '100%' : '500px',
+                          [theme.breakpoints.down('sm')]: { width: 'auto', maxWidth: '100%' },
                         })}
                         endDecorator={
                           <ChipDelete

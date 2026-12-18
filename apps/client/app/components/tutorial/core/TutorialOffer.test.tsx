@@ -12,7 +12,10 @@ vi.mock('@client/app/hooks/useChatInput', () => ({ useChatInput: { getState: () 
 vi.mock('@client/app/hooks/useStreamingState', () => ({
   useStreamingState: { getState: () => ({ isAnyStreaming: () => false }) },
 }));
-vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => enabled.current }));
+vi.mock('@client/app/hooks/data/tutorials', () => ({
+  useTutorialsEnabled: () => enabled.current,
+  useCoreTutorialsOff: () => false,
+}));
 vi.mock('@client/app/hooks/tutorials/useTutorialRun', () => ({
   useTutorialRunModules: () => ({ data: modules.current }),
 }));

@@ -416,7 +416,7 @@ describe('/api/data-lakes/[id]/research/configs', () => {
   it('refuses a cadence the scheduler does not know', async () => {
     const { res } = makeRes();
     await expect(
-      call(indexHandler, req('POST', { id: 'l' }, { name: 'n', query: 'q', cadence: 'hourly' }), res)
+      call(indexHandler, req('POST', { id: 'l' }, { name: 'n', query: 'q', cadence: 'every_2_hours' }), res)
     ).rejects.toThrow();
     expect(h.createResearchConfig).not.toHaveBeenCalled();
   });

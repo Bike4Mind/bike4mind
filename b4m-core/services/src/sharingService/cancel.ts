@@ -8,6 +8,7 @@ import {
   ISessionDocument,
   ISpaceRepository,
   IUserDocument,
+  isLinkOnlyInvite,
   isOrgMember,
   isSpaceManager,
   isSpaceMember,
@@ -36,6 +37,7 @@ interface CancelInviteAdapters {
       findAllByDocumentId: (documentId: string) => Promise<IInviteDocument[]>;
       update: (data: Partial<IInviteDocument>) => Promise<unknown>;
       cancelPendingRecipient: (id: string, email: string) => Promise<IInviteDocument | null>;
+      markRevoked: (id: string) => Promise<IInviteDocument | null>;
     };
     users: {
       findById: (id: string) => Promise<IUserDocument | null>;
@@ -133,6 +135,11 @@ export const cancelInvite = async (
         ? await db.invites.cancelPendingRecipient(invite.id, email)
         : null;
       result.push(cancelled ?? invite);
+    } else if (invite.remaining !== 0 && isLinkOnlyInvite(invite)) {
+      // canViewInvite reads revokedAt to tell a share link's holder it was revoked rather than missing.
+      // Same rule as the single-invite revokes in pages/api/invites/[id] and the v1 sessions route.
+      invite.remaining = 0;
+      result.push((await db.invites.markRevoked(invite.id)) ?? invite);
     } else {
       if (invite.remaining !== 0) {
         invite.remaining = 0;

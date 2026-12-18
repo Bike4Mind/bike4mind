@@ -216,6 +216,35 @@ describe('POST /api/projects/:id/invites', () => {
     );
   });
 
+  const postAsKey = async (exposureCeiling?: 'private' | 'organization' | 'public') => {
+    const { req, res } = createMocks({
+      method: 'POST',
+      query: { id: '507f1f77bcf86cd799439033' },
+      body: { permissions: ['read'], recipients: ['a@example.com'] },
+    });
+    Object.assign(req, {
+      user: { id: 'u1' },
+      apiKeyInfo: { scopes: ['projects:write'], ...(exposureCeiling && { exposureCeiling }) },
+    });
+    return mockRefs.postHandler!(req, res);
+  };
+
+  it('refuses an invite from a key whose exposure ceiling is private, creating nothing', async () => {
+    await expect(postAsKey('private')).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'exposure_ceiling_exceeded', exposure_ceiling: 'private', audience: 'organization' },
+    });
+    expect(createInvite).not.toHaveBeenCalled();
+  });
+
+  it.each([[undefined], ['organization' as const], ['public' as const]])(
+    'creates the invite for a key with exposure ceiling %s',
+    async ceiling => {
+      await postAsKey(ceiling);
+      expect(createInvite).toHaveBeenCalledTimes(1);
+    }
+  );
+
   const postInvite = async (
     pending: string[],
     user: Record<string, unknown> = { id: 'u1', name: 'Sharer', email: 'sharer@example.com' }

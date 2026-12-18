@@ -50,10 +50,16 @@ export interface StartRequest {
   cwd: string;
   roots: readonly string[];
   protectedPaths: readonly string[];
-  /** Run under the macOS sandbox, as approval routed it (sandboxRouting.ts). */
+  /** Run under the sandbox, as approval routed it (sandboxRouting.ts). */
   sandboxed?: boolean;
+  /** With `guarded`: the engine variant of the profile (sandbox.ts `GuardVariant`). */
+  engineState?: boolean;
+  /** Run under only the protected-locations profile (sandbox.ts `protectedOnlyCommand`). */
+  guarded?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
   wakeOnExit?: boolean;
+  /** A server meant to keep running: its exit is news, but the agent is not waiting for it to finish. */
+  longRunning?: boolean;
 }
 
 /**
@@ -101,6 +107,7 @@ interface Tracked {
   killTimer: NodeJS.Timeout | null;
   closed: Promise<void>;
   wakeOnExit: boolean;
+  longRunning: boolean;
   /** The model has already been shown this process as finished, so a notice would repeat it. */
   exitSeen: boolean;
 }
@@ -163,6 +170,8 @@ export class BackgroundProcessRegistry {
     const wrapped = wrapWithParentWatchdog(request.command);
     const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd, {
       sandboxed: request.sandboxed,
+      guarded: request.guarded,
+      ...(request.engineState ? { engineState: true } : {}),
     });
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, new Date().toISOString());
@@ -188,7 +197,14 @@ export class BackgroundProcessRegistry {
       throw err instanceof Error ? spawnFailure(err, request.cwd, launch) : err;
     }
 
-    const tracked = this.track(info, child, child.pid ?? null, launch, request.wakeOnExit === true);
+    const tracked = this.track(
+      info,
+      child,
+      child.pid ?? null,
+      launch,
+      request.wakeOnExit === true,
+      request.longRunning === true
+    );
 
     // Never written to, only held open. Unref'd so an idle pipe cannot be the thing keeping
     // the app alive at quit.
@@ -221,7 +237,7 @@ export class BackgroundProcessRegistry {
     this.enforceLimits(request.sessionId);
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, request.startedAt);
-    const tracked = this.track(info, request.child, request.pgid, request.launch, request.wakeOnExit === true);
+    const tracked = this.track(info, request.child, request.pgid, request.launch, request.wakeOnExit === true, false);
 
     for (const chunk of request.captured ?? []) {
       if (chunk.text) tracked.buffer.push(chunk.stream, chunk.text);
@@ -252,7 +268,8 @@ export class BackgroundProcessRegistry {
     child: ChildProcess,
     pgid: number | null,
     launch: SandboxedCommand,
-    wakeOnExit: boolean
+    wakeOnExit: boolean,
+    longRunning: boolean
   ): Tracked {
     const tracked: Tracked = {
       info,
@@ -267,6 +284,7 @@ export class BackgroundProcessRegistry {
       killTimer: null,
       closed: Promise.resolve(),
       wakeOnExit,
+      longRunning,
       exitSeen: false,
     };
 
@@ -345,14 +363,15 @@ export class BackgroundProcessRegistry {
   /**
    * The session's running commands whose exit wakes it, labelled by the newest; undefined when none.
    * Only these keep an agent waiting: a dependency install or anything else the app started is not
-   * work the agent will come back for. See SessionActivity.backgroundChanged.
+   * work the agent will come back for, and neither is a long-running server such as an app launch. See SessionActivity.backgroundChanged.
    */
   wakingJobs(sessionId: string): SessionBackgroundJobs | undefined {
     let running = 0;
     let newest: BackgroundProcessInfo | undefined;
     for (const tracked of this.processes.values()) {
       const { info } = tracked;
-      if (info.sessionId !== sessionId || info.status !== 'running' || !tracked.wakeOnExit) continue;
+      if (info.sessionId !== sessionId || info.status !== 'running' || !tracked.wakeOnExit || tracked.longRunning)
+        continue;
       running += 1;
       if (!newest || info.startedAt >= newest.startedAt) newest = info;
     }

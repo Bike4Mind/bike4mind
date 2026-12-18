@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,7 +16,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.IntentCompat
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.MainActivity
-import com.bike4mind.app.R
 import com.bike4mind.app.capture.CaptureFiles
 import com.bike4mind.app.capture.CaptureWorker
 import com.bike4mind.app.ui.B4MTheme
@@ -48,11 +46,8 @@ class ShareActivity : ComponentActivity() {
                     ShareScreen(
                         app = app,
                         content = content,
-                        onSent = {
-                            app.scope.launch { CaptureWorker.schedule(app) }
-                            Toast.makeText(this, R.string.share_sending, Toast.LENGTH_SHORT).show()
-                            finish()
-                        },
+                        onQueued = { app.scope.launch { CaptureWorker.schedule(app) } },
+                        onDone = ::finish,
                         onOpenApp = {
                             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             finish()

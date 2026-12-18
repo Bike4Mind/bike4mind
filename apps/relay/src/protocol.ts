@@ -25,6 +25,12 @@ export const CloseCode = {
   hostOffline: 4404,
   /** A newer socket for the same (account, host) replaced this one. */
   replaced: 4409,
+  /** A pairing rendezvous ran past its wait or session time. */
+  pairExpired: 4410,
+  /** The pairing code already has two sockets, or was used by a pair that has since left. */
+  pairBusy: 4411,
+  /** The other side of a pairing rendezvous left. */
+  pairPeerLeft: 4412,
   /** The peer did not drain its socket fast enough; it resumes by cursor after reconnecting. */
   backpressure: 4413,
   /** Over a per-host, per-device or per-socket limit. */
@@ -61,6 +67,9 @@ export const clientControlMessage = z.discriminatedUnion('t', [
 ]);
 export type ClientControlMessage = z.infer<typeof clientControlMessage>;
 
+export const pairControlMessage = z.discriminatedUnion('t', [pingMessage, reauthMessage]);
+export type PairControlMessage = z.infer<typeof pairControlMessage>;
+
 /** Messages the relay sends. Built only through these helpers so the shapes stay in one place. */
 export const outbound = {
   open: (ch: number, deviceId: string) => JSON.stringify({ t: 'open', ch, deviceId }),
@@ -69,6 +78,8 @@ export const outbound = {
   presence: (online: readonly string[]) => JSON.stringify({ t: 'presence', online }),
   pong: () => JSON.stringify({ t: 'pong' }),
   reauthOk: () => JSON.stringify({ t: 'reauthOk' }),
+  /** To both pairing sockets once the second one joined; binary frames flow only after it. */
+  paired: () => JSON.stringify({ t: 'paired' }),
 } as const;
 
 export function parseControl<T>(schema: z.ZodType<T>, data: Buffer): T | undefined {

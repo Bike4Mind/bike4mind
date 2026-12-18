@@ -226,6 +226,11 @@ ArtifactSchema.index({ sourceQuestId: 1 });
 // Pre-built by 20260921235993_ensure-artifact-owned-keyset-index rather than left to autoIndex: the
 // build is fire-and-forget and would start on a cold Lambda boot, on a user request.
 ArtifactSchema.index({ userId: 1, deletedAt: 1, _id: 1 });
+// The owner's library (artifactService.list) sorts by updatedAt or createdAt with an _id tiebreak and
+// pages with skip/limit; ascending sorts walk the same index backwards. Pre-built by
+// 20261214131837_ensure-artifact-owner-sort-indexes for the same reason as the keyset index above.
+ArtifactSchema.index({ userId: 1, deletedAt: 1, updatedAt: -1, _id: -1 });
+ArtifactSchema.index({ userId: 1, deletedAt: 1, createdAt: -1, _id: -1 });
 
 // Text search index for title and description
 ArtifactSchema.index(
@@ -243,17 +248,15 @@ ArtifactSchema.index(
 );
 
 // Pre-save middleware to update timestamps
-ArtifactSchema.pre('save', function (next) {
+ArtifactSchema.pre('save', function () {
   if (this.isModified() && !this.isNew) {
     this.updatedAt = new Date();
   }
-  next();
 });
 
 // Pre-update middleware
-ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function (next) {
+ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function () {
   this.set({ updatedAt: new Date() });
-  next();
 });
 
 // Virtual for checking if artifact is deleted
@@ -386,7 +389,7 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
       .findOneAndUpdate(
         { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: true } },
         { $inc: { lastVersionNumber: 1 }, $set: { updatedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .select('+lastVersionNumber');
     if (this._txn) query.session(this._txn);

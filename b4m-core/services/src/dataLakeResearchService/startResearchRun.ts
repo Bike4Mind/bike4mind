@@ -2,12 +2,14 @@ import {
   getQuestErrorCode,
   insufficientCreditsError,
   usdToCredits,
+  type IDataLakeDocument,
   type IDataLakeResearchConfigRepository,
   type IDataLakeResearchRunDocument,
   type IDataLakeResearchRunRepository,
   type IOrganizationRepository,
   type ISpendFreezeRepository,
   type IUserRepository,
+  type ResearchRunTrigger,
   type ResearchScheduleSkipReason,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
@@ -21,6 +23,8 @@ import {
 } from '../dataLakeService/recordLakeConfigChange';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { aiAccessDeniedMessage } from '../userService/accountState';
+import { isPlatformLake } from '../dataLakeService/assertLakeAccess';
+import { assertPlatformResearchBudget, isPlatformBudgetExhaustedError } from './researchBudget';
 import { normalizeResearchLevers } from './researchLevers';
 
 /**
@@ -34,11 +38,12 @@ import { normalizeResearchLevers } from './researchLevers';
 
 /** Who started the run: a person pressing Run, or the scheduler with nobody behind it. */
 export type ResearchRunStarter =
-  { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[] } | { trigger: 'periodic' };
+  | { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[]; apiKeyId?: string | null }
+  | { trigger: 'periodic' };
 
 type ResearchRunRefusalReason = Exclude<
   ResearchScheduleSkipReason,
-  'review_backlog' | 'lake_inactive' | 'insufficient_credits' | 'spend_frozen'
+  'review_backlog' | 'lake_inactive' | 'insufficient_credits' | 'spend_frozen' | 'platform_budget_exhausted'
 >;
 
 /**
@@ -74,10 +79,18 @@ export function isResearchRunCreditRefusal(error: unknown): boolean {
   return getQuestErrorCode(error) === 'insufficient_credits';
 }
 
+/** The platform lake's budget refusal: a 422 `platform_budget_exhausted`, a skipped scheduler tick like the credit refusal. */
+export function isResearchRunBudgetRefusal(error: unknown): boolean {
+  return isPlatformBudgetExhaustedError(error);
+}
+
 export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
     dataLakeResearchConfigs: Pick<IDataLakeResearchConfigRepository, 'findByIdInLake' | 'recordRunStarted'>;
-    dataLakeResearchRuns: Pick<IDataLakeResearchRunRepository, 'createRun' | 'countActiveByLake' | 'countStartedSince'>;
+    dataLakeResearchRuns: Pick<
+      IDataLakeResearchRunRepository,
+      'createRun' | 'countActiveByLake' | 'countStartedSince' | 'findActiveRunTrigger' | 'listBudgetLedgerRows'
+    >;
     // REQUIRED - see the matching note on ResearchConfigAdapters.
     lakeConfigChangeEvents: NonNullable<LakeConfigAuditAdapters['db']['lakeConfigChangeEvents']>;
     // REQUIRED, not optional: the balance pre-flight cannot run without them, and a caller that
@@ -93,17 +106,22 @@ export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
 }
 
 /**
- * How many runs one lake may start per day. A spend rail rather than an abuse control - the manage
- * gate already decides who may start one at all - so it is generous, and it is per LAKE rather than
- * per user because the money a run spends is charged against the lake's owner, not its starter.
+ * How many manual runs, and separately how many scheduled runs, one lake may start per day. A spend
+ * rail rather than an abuse control - the manage gate already decides who may start one at all - so
+ * it is generous, and it is per LAKE rather than per user because the money a run spends is charged against the lake's owner, not its starter.
  */
 export const RESEARCH_RUNS_PER_LAKE_PER_DAY = 25;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const MANUAL_TRIGGERS: readonly ResearchRunTrigger[] = ['on_demand'];
+const SCHEDULED_TRIGGERS: readonly ResearchRunTrigger[] = ['periodic', 'scheduled'];
+
+export const SCHEDULED_RUN_IN_PROGRESS_MESSAGE = 'A scheduled run is in progress. Run now again when it finishes.';
+
 /**
  * Refuse to start a run the lake owner cannot pay for. The per-run ceiling bounds ONE run; this is
- * what bounds them across runs, and it is the rail the 25-runs-a-day cap deliberately does not
+ * what bounds them across runs, and it is the rail the per-lake daily caps deliberately do not
  * substitute for ($125/day per lake at the $5 ceiling).
  *
  * The ceiling, not the expected spend, is what has to be covered: a run may legitimately spend its
@@ -162,7 +180,7 @@ async function assertResearchRunAffordable(
 
 export async function startResearchRun(
   configId: string,
-  lake: LakeConfigAuditLakeRef,
+  lake: LakeConfigAuditLakeRef & Pick<IDataLakeDocument, 'researchBudgetMonthlyUsd'>,
   starter: ResearchRunStarter,
   { db, logger, now = () => new Date() }: StartResearchRunAdapters
 ): Promise<IDataLakeResearchRunDocument> {
@@ -187,16 +205,29 @@ export async function startResearchRun(
   // primitive, and `claimForExecution` is where correctness actually lives.
   const active = await db.dataLakeResearchRuns.countActiveByLake(dataLakeId);
   if (active > 0) {
-    throw researchRunRefused('A research run is already in progress for this data lake', 'run_in_progress');
+    const activeTrigger =
+      starter.trigger === 'on_demand' ? await db.dataLakeResearchRuns.findActiveRunTrigger(dataLakeId) : null;
+    throw researchRunRefused(
+      activeTrigger && activeTrigger !== 'on_demand'
+        ? SCHEDULED_RUN_IN_PROGRESS_MESSAGE
+        : 'A research run is already in progress for this data lake',
+      'run_in_progress'
+    );
   }
 
+  // Manual and scheduled runs are counted apart so a busy schedule never uses up Run now's budget.
   const startedAt = now();
-  const started = await db.dataLakeResearchRuns.countStartedSince(dataLakeId, new Date(startedAt.getTime() - DAY_MS));
+  const scheduled = starter.trigger !== 'on_demand';
+  const started = await db.dataLakeResearchRuns.countStartedSince(
+    dataLakeId,
+    new Date(startedAt.getTime() - DAY_MS),
+    scheduled ? SCHEDULED_TRIGGERS : MANUAL_TRIGGERS
+  );
   if (started >= RESEARCH_RUNS_PER_LAKE_PER_DAY) {
     // "in the last 24 hours", not "today": the window is rolling (see DAY_MS), so a manager
     // refused at 10am because of a 3pm burst yesterday can act on the former and not the latter.
     throw researchRunRefused(
-      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} research runs in the last 24 hours`,
+      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} ${scheduled ? 'scheduled' : 'manual'} research runs in the last 24 hours`,
       'daily_cap'
     );
   }
@@ -211,17 +242,26 @@ export async function startResearchRun(
 
   // Last of the three rails, so the two cheap common mistakes (a double-clicked Run, a burst) keep
   // their clearer messages, and before the row is written so a refusal leaves no run behind.
-  const owner = await db.users.findById(lake.createdByUserId);
-  // The owner pays, so a blocked owner refuses the run whoever starts it, and whether or not credits are enforced.
-  if (owner && aiAccessDeniedMessage(owner)) {
-    throw new ForbiddenError("This data lake's owner account cannot run research. Please contact support.");
+  if (isPlatformLake(lake)) {
+    // The platform pays and nobody is debited, so the creator's account state is not read at all:
+    // the monthly budget is the only spend rail.
+    await assertPlatformResearchBudget(lake, levers.costCeilingMicroUsd, {
+      db: { dataLakeResearchRuns: db.dataLakeResearchRuns, adminSettings: db.adminSettings },
+      now,
+    });
+  } else {
+    const owner = await db.users.findById(lake.createdByUserId);
+    // The owner pays, so a blocked owner refuses the run whoever starts it, and whether or not credits are enforced.
+    if (owner && aiAccessDeniedMessage(owner)) {
+      throw new ForbiddenError("This data lake's owner account cannot run research. Please contact support.");
+    }
+    // The owner pays, so it is the owner's freeze that counts, with credits enforced or not. A lake with
+    // no owner has nobody to freeze; the balance pre-flight below refuses it when credits are enforced.
+    if (owner) {
+      await assertSpendNotFrozen({ userId: owner.id, organizationId: owner.organizationId ?? null }, { db });
+    }
+    await assertResearchRunAffordable(owner, levers.costCeilingMicroUsd, { db });
   }
-  // The owner pays, so it is the owner's freeze that counts, with credits enforced or not. A lake with
-  // no owner has nobody to freeze; the balance pre-flight below refuses it when credits are enforced.
-  if (owner) {
-    await assertSpendNotFrozen({ userId: owner.id, organizationId: owner.organizationId ?? null }, { db });
-  }
-  await assertResearchRunAffordable(owner, levers.costCeilingMicroUsd, { db });
 
   const run = await db.dataLakeResearchRuns.createRun({
     dataLakeId,
@@ -230,6 +270,7 @@ export async function startResearchRun(
     // How THIS run started, not the config's trigger: Run now on a scheduled config is still on-demand.
     trigger: starter.trigger,
     startedByUserId: starter.trigger === 'on_demand' ? starter.actor.userId : null,
+    apiKeyId: starter.trigger === 'on_demand' ? (starter.apiKeyId ?? null) : null,
     startedAt: null,
     completedAt: null,
   });

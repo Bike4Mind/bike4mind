@@ -72,7 +72,7 @@ const handler = adminApi({
           },
           $unset: { thumbnail: 1 },
         },
-        { new: false }
+        { returnDocument: 'before' }
       );
       if (!takenDown) return null;
 
@@ -127,8 +127,19 @@ const handler = adminApi({
         // sort until its reports resolve organically; preferred over erasing history.
         const restored = await PublishedArtifact.findOneAndUpdate(
           { publicId, moderationStatus: 'taken_down', ...ownerFilter },
-          { $set: { moderationStatus: 'active', takedownReason: null, deletedAt: null, deletedBy: null } },
-          { new: true }
+          // A pipeline, to copy reportCount: Explore counts only the reports made after this review.
+          [
+            {
+              $set: {
+                moderationStatus: 'active',
+                takedownReason: null,
+                deletedAt: null,
+                deletedBy: null,
+                reviewedReportCount: { $ifNull: ['$reportCount', 0] },
+              },
+            },
+          ],
+          { returnDocument: 'after', updatePipeline: true }
         );
         if (!restored) return null;
 

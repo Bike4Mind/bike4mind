@@ -5,6 +5,7 @@ import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common
 
 const post = vi.hoisted(() => vi.fn());
 const enabled = vi.hoisted(() => ({ current: false }));
+const off = vi.hoisted(() => ({ current: false }));
 const runData = vi.hoisted(() => ({
   modules: [] as TutorialRunModule[],
   progress: {} as Record<string, TutorialProgressEntry>,
@@ -17,7 +18,10 @@ const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
-vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => enabled.current }));
+vi.mock('@client/app/hooks/data/tutorials', () => ({
+  useTutorialsEnabled: () => enabled.current,
+  useCoreTutorialsOff: () => off.current,
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ currentSessionId: runData.session }) }));
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSessionQuests: (sessionId: string | null) => {
@@ -103,7 +107,14 @@ afterEach(() => {
   runData.path = '/notebooks/s1';
   sessionStorage.clear();
   vi.clearAllMocks();
-  useTutorialPicker.setState({ open: false, requestedTrack: null, walkOnScreen: false, walkPrompt: null });
+  off.current = false;
+  useTutorialPicker.setState({
+    open: false,
+    requestedTrack: null,
+    walkOnScreen: false,
+    walkPrompt: null,
+    walkResuming: false,
+  });
 });
 
 describe('CoreTutorialHost', () => {
@@ -405,5 +416,67 @@ describe('CoreTutorialHost', () => {
       act(() => tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().end());
       expect(readTabWalk()).toBeNull();
     });
+  });
+});
+
+describe('the hold on first-run surfaces while a reloaded walk is awaited', () => {
+  const resuming = () => useTutorialPicker.getState().walkResuming;
+  const holdFor = (path: string) => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = true;
+    runData.session = null;
+    runData.path = path;
+  };
+
+  it('ends once core tutorials are known to be off', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = false;
+    off.current = true;
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('stays while the settings that say whether tutorials are on still load', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = false;
+    off.current = false;
+    renderHost();
+    expect(resuming()).toBe(true);
+  });
+
+  it('ends when there is nothing to pick up off a notebook', () => {
+    holdFor('/projects');
+    writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends when the tutorial lists fail to load', () => {
+    holdFor('/projects');
+    runData.failed = true;
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends once the walk is picked up and shown', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = true;
+    runData.modules = [firstSteps];
+    runData.progress = { 'first-steps': inProgressOnS1 };
+    renderHost();
+    expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends when the host unmounts', () => {
+    holdFor('/projects');
+    runData.failed = false;
+    runData.modules = [firstSteps];
+    writeTabWalk({ moduleId: 'first-steps', sessionId: 's1' });
+    runData.progress = {};
+    const { unmount } = renderHost();
+    useTutorialPicker.setState({ walkResuming: true });
+    unmount();
+    expect(resuming()).toBe(false);
   });
 });

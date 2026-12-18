@@ -7,6 +7,9 @@ vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
 vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
   default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
 }));
+vi.mock('@client/app/components/DataLakeWizard/lakePage/PlatformLakeSection', () => ({
+  PlatformLakeSection: () => null,
+}));
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -79,6 +82,9 @@ const useGetDataLakesMock = vi.fn((..._args: unknown[]) => ({
 }));
 
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
+  useImproveResearchQuery: () => ({ mutate: vi.fn(), isPending: false }),
+  useSuggestResearchSites: () => ({ mutate: vi.fn(), isPending: false }),
+  researchAssistErrorText: () => 'error',
   useUpdateDataLake: () => ({ mutate: updateMutate, isPending: false }),
   useSetLakeVisibility: () => ({ mutate: visibilityMutate, isPending: false }),
   serverRefusalMessage: (e: unknown) => (e instanceof Error ? e.message : undefined),

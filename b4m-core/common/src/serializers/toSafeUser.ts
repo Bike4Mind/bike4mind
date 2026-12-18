@@ -61,6 +61,8 @@ export const USER_SECRET_FIELDS = [
   // Automated holds carry the abuse evidence in `reason`; the user sees the accountState message instead.
   'interventionHolds',
   'freeCreditClaimEmail',
+  // Links accounts on one inbox for abuse review; the hash of an address is still the address.
+  'mailboxKey',
   'freeQuestStartId',
   'grantPackageId',
   'signupGrantAssessment',
@@ -72,6 +74,8 @@ export const USER_SECRET_FIELDS = [
   // Server-side lease against an export racing account cleanup; never client state.
   'accountDataExportLease',
   'accountFilePurge',
+  'activityInsightsReportAdmissions',
+  'activityCounterWriteFence',
   // The provider-facing end-user id: admin lookup only, never client state.
   'providerEndUserId',
 ] as const;

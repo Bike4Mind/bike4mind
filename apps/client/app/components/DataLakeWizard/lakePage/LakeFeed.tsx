@@ -100,6 +100,7 @@ function OpenedFile({
   fabFileId,
   dataLakeId,
   lakeName,
+  tagPrefix,
   canManage,
   canRebuild,
   onBack,
@@ -107,6 +108,7 @@ function OpenedFile({
   fabFileId: string;
   dataLakeId: string;
   lakeName: string;
+  tagPrefix?: string;
   canManage: boolean;
   canRebuild: boolean;
   onBack: () => void;
@@ -139,6 +141,7 @@ function OpenedFile({
           file={file}
           dataLakeId={dataLakeId}
           lakeName={lakeName}
+          tagPrefix={tagPrefix}
           canManage={canManage}
           canRebuild={canRebuild}
           onRemoved={onBack}
@@ -155,12 +158,14 @@ function OpenedFile({
 export default function LakeFeed({
   lakeId,
   lakeName,
+  tagPrefix,
   canManage,
   canRebuild,
   onOpenDecisions,
 }: {
   lakeId: string;
   lakeName: string;
+  tagPrefix?: string;
   canManage: boolean;
   canRebuild: boolean;
   onOpenDecisions?: () => void;
@@ -174,6 +179,7 @@ export default function LakeFeed({
         fabFileId={openedFileId}
         dataLakeId={lakeId}
         lakeName={lakeName}
+        tagPrefix={tagPrefix}
         canManage={canManage}
         canRebuild={canRebuild}
         onBack={() => setOpenedFileId(null)}

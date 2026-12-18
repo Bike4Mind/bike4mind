@@ -66,6 +66,7 @@ const {
   lakesState: {
     isLoading: false,
     isError: false,
+    unscoped: undefined as unknown[] | undefined,
     value: [
       { id: 'lake-1', name: 'Lake A', datalakeTag: 'datalake:lake-a', fileTagPrefix: 'lakea', canManage: true },
     ] as unknown[],
@@ -195,7 +196,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
     };
   },
   useGetDataLakes: () => ({ data: lakesState.value }),
-  useGetDataLakesWithRetrievability: (sessionId: string | null | undefined) => {
+  useGetDataLakesWithRetrievability: (sessionId: string | null | undefined, enabled = true, scope?: 'panel') => {
+    if (!scope) return { data: enabled ? lakesState.unscoped : undefined, isLoading: false, isError: false };
     lakesHookSessionIds.push(sessionId);
     return { data: lakesState.value, isLoading: lakesState.isLoading, isError: lakesState.isError };
   },
@@ -255,16 +257,18 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 // stub missing it hands the Add-files button `undefined` - the click throws, and a test that
 // only asserts the button is PRESENT never finds out. Hoisted spies so the tests below can
 // assert on them.
-const { openManagerSpy, openWizardForLakeSpy } = vi.hoisted(() => ({
+const { openManagerSpy, openWizardForLakeSpy, closeManagerSpy, navigateSpy } = vi.hoisted(() => ({
   openManagerSpy: vi.fn(),
   openWizardForLakeSpy: vi.fn(),
+  closeManagerSpy: vi.fn(),
+  navigateSpy: vi.fn(),
 }));
 vi.mock('@client/app/stores/useDataLakeWizardStore', async importOriginal => ({
   // Keep the real toWizardTargetLake: it is a pure projection, and stubbing it would hide a
   // drifted field from every caller this suite covers.
   ...(await importOriginal<typeof import('@client/app/stores/useDataLakeWizardStore')>()),
   useDataLakeWizardStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ openManager: openManagerSpy, openWizardForLake: openWizardForLakeSpy }),
+    selector({ openManager: openManagerSpy, openWizardForLake: openWizardForLakeSpy, closeManager: closeManagerSpy }),
 }));
 
 // Collapsed-sidenav clearance reads this store; default open (no extra indent) for these tests.
@@ -426,12 +430,17 @@ const renderExplorer = (props: Partial<React.ComponentProps<typeof DataLakeExplo
 // test picks is the scope the next one opens with unless the session is rebuilt between them -
 // and the later describes have beforeEach blocks of their own that would not inherit a reset
 // nested inside the first one.
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateSpy }));
+
 beforeEach(() => {
+  navigateSpy.mockClear();
+  closeManagerSpy.mockClear();
   sessionState.currentSessionId = 'sess-1';
   sessionState.current = { id: 'sess-1', retrievalTags: [], lakeScopeExplicit: false };
   usePendingLakeScope.getState().setLakeTags([]);
   emptyStateProps.last = undefined;
   mockIsMobile.value = false;
+  lakesState.unscoped = undefined;
 });
 
 describe('DataLakeExplorer chat-first surface', () => {
@@ -1115,7 +1124,44 @@ describe('DataLakeExplorer - lake scope in chat mode (#1943)', () => {
     expect(openWizardForLakeSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake-1' }));
 
     fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
-    expect(openManagerSpy).toHaveBeenCalledWith('mine', 'lake-1');
+    expect(navigateSpy).toHaveBeenCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-1' },
+      search: { settings: 'settings' },
+    });
+    expect(openManagerSpy).not.toHaveBeenCalled();
+  });
+
+  it('opens a reader lake page without the settings sheet, from Configure and from the picker row', () => {
+    renderExplorer();
+
+    fireEvent.click(screen.getByTestId('datalake-lake-picker-btn'));
+    fireEvent.click(screen.getByTestId('datalake-lake-picker-lake-lake-2'));
+    fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
+    expect(navigateSpy).toHaveBeenLastCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-2' },
+      search: undefined,
+    });
+
+    fireEvent.click(screen.getByTestId('datalake-picker-open-page-lake-1'));
+    expect(navigateSpy).toHaveBeenLastCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-1' },
+      search: undefined,
+    });
+  });
+
+  it('hands Configure to onConfigureLake when the host passes it', () => {
+    const onConfigureLake = vi.fn();
+    renderExplorer({ onConfigureLake });
+
+    fireEvent.click(screen.getByTestId('datalake-lake-picker-btn'));
+    fireEvent.click(screen.getByTestId('datalake-lake-picker-lake-lake-1'));
+    fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
+
+    expect(onConfigureLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake-1' }));
+    expect(navigateSpy).not.toHaveBeenCalled();
   });
 
   it('falls back to the all-lakes scope when the scoped lake leaves the list', () => {
@@ -1327,6 +1373,22 @@ describe('DataLakeExplorer - lake scope in chat mode (#1943)', () => {
 
     expect(screen.getByTestId('datalake-lake-picker-label')).toHaveTextContent('Lake B');
     expect(tree()).toHaveAttribute('data-segments', 'lakeb');
+  });
+
+  it('names a session lake that is absent from the panel list instead of reading as the all-lakes scope', () => {
+    lakesState.unscoped = [
+      {
+        id: 'lake-x',
+        name: 'Org External Lake',
+        datalakeTag: 'datalake:lake-x',
+        fileTagPrefix: 'lakex',
+        canManage: true,
+      },
+    ];
+    sessionState.current = { id: 'sess-1', retrievalTags: ['datalake:lake-x'], lakeScopeExplicit: false };
+    renderExplorer();
+
+    expect(screen.getByTestId('datalake-lake-picker-label')).toHaveTextContent('Org External Lake');
   });
 
   it('calls the deliberate empty scope what it is, rather than the all-lakes scope it inverts', () => {
@@ -1557,6 +1619,7 @@ describe('DataLakeExplorer phone layout', () => {
   const body = () => document.querySelector('.datalake-explorer-body');
   const showTree = () => screen.queryByTestId('datalake-mobile-show-tree-btn');
   const showChat = () => screen.queryByTestId('datalake-mobile-show-chat-btn');
+  const sidePadding = (el: Element, side: 'paddingLeft' | 'paddingRight') => parseFloat(getComputedStyle(el)[side]);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1646,6 +1709,30 @@ describe('DataLakeExplorer phone layout', () => {
     expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
   });
 
+  // jsdom has no layout, so the 375px phone geometry is worked from the body's computed padding:
+  // the phone composer is 100vw wide (SessionBottom), so it starts at the left padding and its
+  // right edge must not pass the body's inner right edge, where overflow:hidden clips it.
+  it('runs the chat pane edge to edge so the 375px composer is not shifted 12px right or clipped', () => {
+    const viewport = 375;
+    renderExplorer();
+    const composerLeft = sidePadding(body()!, 'paddingLeft');
+    const visibleRight = viewport - sidePadding(body()!, 'paddingRight');
+    expect(composerLeft).toBe(0);
+    expect(composerLeft + viewport).toBeLessThanOrEqual(visibleRight);
+    expect(getComputedStyle(body()!).transition).toBe('none');
+    // The switch keeps its place above the chat.
+    expect(sidePadding(showTree()!.parentElement!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(showTree()!.parentElement!, 'paddingRight')).toBe(12);
+  });
+
+  it('keeps the 12px gutters around the tree pane', () => {
+    renderExplorer();
+    fireEvent.click(showTree()!);
+    expect(sidePadding(body()!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(body()!, 'paddingRight')).toBe(12);
+    expect(sidePadding(showChat()!.parentElement!, 'paddingLeft')).toBe(0);
+  });
+
   it('keeps the side-by-side layout on an overlay host', () => {
     renderExplorer({ chatEmbedded: false });
     expect(body()).not.toHaveAttribute('data-mobile-pane');
@@ -1662,5 +1749,8 @@ describe('DataLakeExplorer phone layout', () => {
     expect(screen.getByTestId('mock-tree')).toBeInTheDocument();
     expect(screen.getByTestId('my-chat')).toBeInTheDocument();
     expect(screen.getByTestId('mock-tree')).toHaveAttribute('data-display', '');
+    expect(sidePadding(body()!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(body()!, 'paddingRight')).toBe(12);
+    expect(getComputedStyle(body()!).transition).toBe('padding-left 0.2s ease');
   });
 });

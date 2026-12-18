@@ -6,6 +6,7 @@ describe('statusPageMetricSpecs', () => {
   it('pins the namespace and metric names emitted to CloudWatch', () => {
     expect(STATUS_PAGE_NAMESPACE).toBe('Lumina5/StatusPage');
     expect(STATUS_PAGE_METRICS).toEqual({
+      ExternalCheckAgeSeconds: 'ExternalCheckAgeSeconds',
       PublishSucceeded: 'PublishSucceeded',
       UnacknowledgedImpairments: 'UnacknowledgedImpairments',
     });

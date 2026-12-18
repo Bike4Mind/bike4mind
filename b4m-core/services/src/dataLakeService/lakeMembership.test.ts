@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DATA_LAKES, DATALAKE_TAG_STRENGTH, type IDataLakeDocument } from '@bike4mind/common';
+import {
+  DATA_LAKES,
+  DATALAKE_TAG_STRENGTH,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  type IDataLakeDocument,
+} from '@bike4mind/common';
 import { addFileToLake, removeFileFromLake } from './lakeMembership';
 import { withStorageOwnerFakes } from '../__tests__/utils/storageOwnerTransferFakes';
 
@@ -212,6 +217,19 @@ describe('removeFileFromLake', () => {
         pullTagsByFabFileId: vi.fn().mockResolvedValue(1),
       },
     }),
+  });
+
+  it('shreds a platform lake source under the platform principal, not the creator', async () => {
+    const adapters = makeAdapters();
+
+    await removeFileFromLake({ ...owner, isAdmin: true }, lake({ ownerKind: 'platform' }), 'f1', adapters);
+
+    expect(adapters.db.memoryLedger.markSourceShredded).toHaveBeenCalledWith(
+      'lake',
+      'datalake:lake',
+      PLATFORM_LAKES_SYSTEM_USER_ID,
+      'f1'
+    );
   });
 
   it('recomputes the owner even when another writer already pulled the tags', async () => {

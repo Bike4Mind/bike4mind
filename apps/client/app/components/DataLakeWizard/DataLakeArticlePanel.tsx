@@ -9,6 +9,7 @@ import { useReprocessFabFile, type DataLakeMemberFile } from '@client/app/hooks/
 import MarkdownViewer from '@client/app/components/Knowledge/MarkdownViewer';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { citedPassageForFile } from '@client/app/components/Knowledge/citedPassage';
+import { isMarkdownSource, lakeChipLabel } from '@client/app/components/datalake/lakeFileText';
 import MembershipArmBadge from '@client/app/components/datalake/MembershipArmBadge';
 import PurgeLakeDocumentAction from '@client/app/components/DataLakeWizard/PurgeLakeDocumentAction';
 import RemoveFileFromLakeDialog from './RemoveFileFromLakeDialog';
@@ -29,6 +30,8 @@ interface DataLakeArticlePanelProps {
   file: DataLakeMemberFile | null;
   dataLakeId: string;
   lakeName: string;
+  /** The lake's own tag prefix; a file tag equal to it reads as the lake name in the chips. */
+  tagPrefix?: string;
   /**
    * Whether the caller may manage this lake (admin or creator). Gates the per-file
    * management actions (Re-process, Remove) - lake lists surface other users'
@@ -65,6 +68,7 @@ export default function DataLakeArticlePanel({
   file,
   dataLakeId,
   lakeName,
+  tagPrefix,
   canManage,
   canRebuild,
   canPurge,
@@ -202,7 +206,7 @@ export default function DataLakeArticlePanel({
             <MembershipArmBadge arm={file.membershipArm} />
             {tags.map(tag => (
               <Chip key={tag} size="sm" variant="soft" color="neutral" sx={{ fontSize: '11px' }}>
-                {tag}
+                {lakeChipLabel(tag, { name: lakeName, fileTagPrefix: tagPrefix })}
               </Chip>
             ))}
           </Box>
@@ -222,7 +226,12 @@ export default function DataLakeArticlePanel({
             <Skeleton variant="text" level="body-md" sx={{ width: '70%' }} />
           </Box>
         ) : content ? (
-          <MarkdownViewer content={content} citedPassage={citedPassage} stripFrontmatter />
+          <MarkdownViewer
+            content={content}
+            citedPassage={citedPassage}
+            stripFrontmatter
+            preserveLineBreaks={!isMarkdownSource(file)}
+          />
         ) : (
           <Typography level="body-sm" sx={{ color: 'text.tertiary' }}>
             Unable to load file content.

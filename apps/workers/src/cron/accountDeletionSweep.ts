@@ -74,6 +74,7 @@ export async function runAccountDeletionSweep(
     not_due: 0,
     not_found: 0,
     busy: 0,
+    awaiting_moderation: 0,
     failed: 0,
     overdue,
     notices,
@@ -94,6 +95,7 @@ export async function runAccountDeletionSweep(
       counts.not_due +
       counts.not_found +
       counts.busy +
+      counts.awaiting_moderation +
       counts.failed +
       overdue +
       sent +

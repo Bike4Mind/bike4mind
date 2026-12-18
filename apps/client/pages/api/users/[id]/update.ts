@@ -97,9 +97,7 @@ async function getPreviousConsentLevel(
   prefs: { contextTelemetryConsentedAt?: Date } | null | undefined
 ): Promise<string | undefined> {
   const currentUserDoc = await User.findById(userId).select('preferences.contextTelemetryLevel').lean();
-  const previousLevel =
-    (currentUserDoc as Record<string, unknown> & { preferences?: { contextTelemetryLevel?: string } })?.preferences
-      ?.contextTelemetryLevel ?? 'basic';
+  const previousLevel = currentUserDoc?.preferences?.contextTelemetryLevel ?? 'basic';
   if (previousLevel !== incomingLevel && prefs) {
     prefs.contextTelemetryConsentedAt = new Date();
   }
@@ -543,6 +541,7 @@ const handler = baseApi({
             wasSuspended: !!blockSnapshot.isBanned,
             isSuspended: !!blockUpdated.isBanned,
             reason: statusChangeReason,
+            category: blockUpdated.suspensionReasonCategory,
             undo: undoSuspension === true,
           },
           { writeAudit: requestAuditWriter(req), logger: req.logger }

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -187,7 +188,8 @@ const ROWS: [string, string, string][] = [
   ['git worktree remove ../wt', '', 'rrrr'],
   ['git init newrepo', '', 'rrrr'],
   ['git config user.email t@example.com', '', 'rrrr'],
-  ['git apply changes.patch', '', 'rrrr'],
+  // A patch may rewrite a hooks folder, so with a session git asks outside the full sandbox.
+  ['git apply changes.patch', '', 'rrar'],
   ['git format-patch -1 HEAD', '', 'rrrr'],
   ['git fetch', '', 'rrrr'],
   ['git fetch origin', '', 'rrrr'],
@@ -313,7 +315,7 @@ describe('shell approval of common agent git commands', () => {
   let base: string;
   let userData: string;
   let rules: PermissionRuleSet;
-  let roots: readonly string[];
+  let roots: readonly ProtectedRoot[];
 
   const file = (path: string, text: string): void => {
     mkdirSync(dirname(path), { recursive: true });
@@ -363,7 +365,7 @@ describe('shell approval of common agent git commands', () => {
     git('config', 'branch.main.merge', 'refs/heads/main');
     const ambient = (process.env.PATH ?? '').split(':').filter(entry => !entry.endsWith('node_modules/.bin'));
     vi.stubEnv('PATH', ambient.join(':'));
-    roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+    roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of ['git', 'head', 'cat', 'echo', 'ls']) {
       const parsed = parseRule(`Bash(${program}:*)`, { native: program === 'git' });

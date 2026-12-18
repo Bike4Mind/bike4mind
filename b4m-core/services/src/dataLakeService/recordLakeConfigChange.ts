@@ -37,7 +37,7 @@ export interface LakeConfigAuditAdapters {
  * ever has this much of the lake, never the full document) shares one type instead of each
  * re-declaring the same `Pick` locally.
  */
-export type LakeConfigAuditLakeRef = Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'organizationId'>;
+export type LakeConfigAuditLakeRef = Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind' | 'organizationId'>;
 
 export interface RecordLakeConfigChangeParams {
   actor: ManageActor;

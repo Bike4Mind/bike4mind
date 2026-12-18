@@ -13,7 +13,9 @@ const hrefFor = (route: StatusRoute): string =>
     ? '/status/history'
     : route.name === 'incident'
       ? `/status/incidents/${route.id}`
-      : '/status';
+      : route.name === 'product'
+        ? `/status/products/${route.slug}`
+        : '/status';
 
 /** The public status page, rendered bare (no app chrome, no sign-in) from /api/status. */
 export default function StatusRoutePage({ route }: { route: StatusRoute }) {

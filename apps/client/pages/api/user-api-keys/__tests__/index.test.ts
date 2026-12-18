@@ -24,6 +24,7 @@ const mockRefs = vi.hoisted(() => ({
   getHandler: null as null | ((req: any, res: any) => unknown),
 }));
 
+const mintedKeyShapeMock = vi.hoisted(() => vi.fn());
 const isApiKeyAccessAllowedMock = vi.hoisted(() =>
   vi.fn(async (_user: unknown, _billing?: unknown, _request?: unknown) => true)
 );
@@ -33,7 +34,8 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', async () => {
   return {
     API_KEY_ACCESS_DENIED_MESSAGE: message,
     isApiKeyAccessAllowed: isApiKeyAccessAllowedMock,
-    assertApiKeyAccessAllowed: async (user: unknown, billing?: unknown, request?: unknown) => {
+    assertApiKeyMintAllowed: async (user: unknown, billing: unknown, key: unknown, request?: unknown) => {
+      mintedKeyShapeMock(key);
       if (!(await isApiKeyAccessAllowedMock(user, billing, request))) throw new ForbiddenError(message);
     },
   };
@@ -129,7 +131,6 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlemen
 // below are unaffected. The resolver itself is covered in server/entitlements/apiKeyScopeAccess.test.ts.
 const scopeAccess = vi.hoisted(() => ({
   current: {
-    hasOptiAccess: true,
     hasOverwatchAccess: true,
     hearthEnabled: true,
     bypass: false,
@@ -158,6 +159,7 @@ const resolveApiKeyTrust = vi.hoisted(() => vi.fn().mockResolvedValue({ assessme
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({ resolveApiKeyTrust }));
 
 import { ApiKeyScope, CreditHolderType } from '@bike4mind/common';
+import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { resolveApiKeyScopeAccess } from '@server/entitlements/apiKeyScopeAccess';
 import { requestRiskEvidenceRefresh } from '@bike4mind/server-utils/auth/riskEvidence';
 import '@pages/api/user-api-keys/index';
@@ -693,6 +695,44 @@ describe('POST /api/user-api-keys - analytics is best effort', () => {
   });
 });
 
+describe('POST /api/user-api-keys - MCP key is session-only', () => {
+  beforeEach(() => createUserApiKey.mockClear());
+
+  it('forwards the flag and ceiling from a session caller', async () => {
+    const { req, res } = post({
+      name: 'mcp',
+      scopes: ['me:read'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'organization',
+    });
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(createUserApiKey).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ explicitScopeOnly: true, exposureCeiling: 'organization' }),
+      expect.anything()
+    );
+  });
+
+  it.each([{ explicitScopeOnly: true }, { exposureCeiling: 'public' }])(
+    'refuses an API-key caller sending %o, without calling the service',
+    async extra => {
+      const { req, res } = post({ name: 'mcp', scopes: ['me:read'], ...extra });
+      (req as { apiKeyInfo?: unknown }).apiKeyInfo = { scopes: ['me:read'] };
+      await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+      expect(createUserApiKey).not.toHaveBeenCalled();
+    }
+  );
+
+  it('forwards neither field for an ordinary mint', async () => {
+    const { req, res } = post({ name: 'k', scopes: ['me:read'] });
+    await mockRefs.postHandler!(req, res);
+    const [, forwarded] = createUserApiKey.mock.calls[0];
+    expect(forwarded).not.toHaveProperty('explicitScopeOnly');
+    expect(forwarded).not.toHaveProperty('exposureCeiling');
+  });
+});
+
 // Wiring only: the containment rule itself is covered by the service's create.test.ts.
 describe('POST /api/user-api-keys - caller key scopes forwarded for containment', () => {
   beforeEach(() => createUserApiKey.mockClear());
@@ -750,7 +790,6 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
   beforeEach(() => {
     createUserApiKey.mockClear();
     scopeAccess.current = {
-      hasOptiAccess: false,
       hasOverwatchAccess: false,
       hearthEnabled: false,
       bypass: false,
@@ -758,7 +797,21 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
     };
   });
 
-  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', 'optihashi:compute'])(
+  // Scopes gated by the access flag alone, derived from the registry rather than named.
+  const offeredFor = (hasOverwatchAccess: boolean) =>
+    genericApiKeyScopesFor({
+      hasOverwatchAccess,
+      hearthEnabled: true,
+      bypass: false,
+      entitlements: new Set<string>(),
+    }).map(s => s.value as string);
+  const flagGated = offeredFor(true).filter(value => !offeredFor(false).includes(value));
+
+  it('derives at least one scope gated by the access flag', () => {
+    expect(flagGated.length).toBeGreaterThan(0);
+  });
+
+  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', ...flagGated])(
     'refuses %s to a user without that product and never calls the service',
     async scope => {
       const { req, res } = post({ name: 'k', scopes: ['me:read', scope] });
@@ -836,7 +889,6 @@ describe('POST /api/user-api-keys - contributed scopes', () => {
   beforeEach(() => {
     createUserApiKey.mockClear();
     scopeAccess.current = {
-      hasOptiAccess: false,
       hasOverwatchAccess: false,
       hearthEnabled: false,
       bypass: false,
@@ -950,6 +1002,35 @@ describe('POST /api/user-api-keys - paid-only access switch', () => {
     expect(error).toMatchObject({ statusCode: 403, message: 'API keys require an active paid subscription' });
     expect(createUserApiKey).not.toHaveBeenCalled();
     expect(resolveApiKeyTrust).not.toHaveBeenCalled();
+  });
+
+  it('hands the gate the requested scopes, MCP flag and ceiling, so a free owner is judged per scope', async () => {
+    mintedKeyShapeMock.mockClear();
+    const { req, res } = post({
+      name: 'k',
+      scopes: ['me:read', 'notebooks:read'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'private',
+    });
+    await mockRefs.postHandler!(req, res);
+    expect(mintedKeyShapeMock).toHaveBeenCalledWith({
+      scopes: ['me:read', 'notebooks:read'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'private',
+    });
+  });
+
+  it('judges a personal mint with no billing ref', async () => {
+    const { req, res } = post({ name: 'k', scopes: ['me:read'], explicitScopeOnly: true });
+    await mockRefs.postHandler!(req, res);
+    expect(isApiKeyAccessAllowedMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'u1' }), undefined, req);
+  });
+
+  it('treats a non-boolean MCP flag as a non-MCP key', async () => {
+    mintedKeyShapeMock.mockClear();
+    const { req, res } = post({ name: 'k', scopes: ['me:read'], explicitScopeOnly: 'true' });
+    await mockRefs.postHandler!(req, res).catch(() => undefined);
+    expect(mintedKeyShapeMock).toHaveBeenCalledWith(expect.objectContaining({ explicitScopeOnly: false }));
   });
 
   it('answers an unauthorized org-billed mint with the org-permission 403 before reading any plan', async () => {

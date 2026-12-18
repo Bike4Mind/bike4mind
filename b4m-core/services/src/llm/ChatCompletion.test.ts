@@ -75,6 +75,7 @@ import {
   ADMIN_ASSISTANT_TOOL_NAMES,
   CALLABLE_FUNCTIONS_PROMPT_NOTE,
   ChatModels,
+  B4MLLMToolsList,
   CreditHolderType,
   DATA_LAKE_TOOL_NAMES,
   DATA_LAKE_WRITE_TOOL_NAMES,
@@ -100,26 +101,38 @@ import {
   type BuildToolPromptArgs,
   type BuildToolsArgs,
 } from './tools/ToolBuilder';
+import type { ToolDefinition } from './tools/base/types';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
-import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
+import {
+  AiAccessRefusedError,
+  EmptyConversationError,
+  ModerationThrottleError,
+  TooManyRequestsError,
+  insufficientCreditsError,
+} from '@bike4mind/common';
 import { FlaggedContentError, BedrockGuardrailsService, OpenaiModerationsService } from '@bike4mind/utils';
 import { applyModerationHit } from '../userService/moderationPolicy';
 
 vi.mock('../userService/moderationPolicy', async importOriginal => {
   const actual = await importOriginal<typeof import('../userService/moderationPolicy')>();
   return {
-    applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null }),
+    applyModerationHit: vi
+      .fn()
+      .mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null, firstUnreviewedWelfareHit: false }),
     MODERATION_POLICY: {},
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
     moderationEscalationAlert: actual.moderationEscalationAlert,
+    isModerationStrike: actual.isModerationStrike,
+    moderationStrikeWarning: actual.moderationStrikeWarning,
   };
 });
 
@@ -234,6 +247,8 @@ const mockedUsdToCredits = vi.mocked(usdToCredits);
 const mockedUsdToCreditsStochastic = vi.mocked(usdToCreditsStochastic);
 const mockedGetSettingsValue = vi.mocked(getSettingsValue);
 const mockedGetSettingsMap = vi.mocked(getSettingsMap);
+// Capture before collected fixtures install their shared no-tools prototype spy.
+const actualBuildTools = ToolBuilder.prototype.buildTools;
 // Sets string admin settings read through getSettingsValue, keeping other keys' wiring; restored after the test.
 const setAdminSettingValues = (values: Record<string, string>) => {
   const prev = mockedGetSettingsValue.getMockImplementation();
@@ -376,7 +391,7 @@ describe('ChatCompletionProcess', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = mockDb;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn() };
+    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -3845,10 +3860,10 @@ describe('ChatCompletionProcess', () => {
             model: RESEARCH_MODEL,
             success: true,
             response: 'Answer complete',
-            streamedChars: 'Answer complete'.length,
             completionInfo: undefined,
           },
         ]);
+        expect(mockQuest.researchModeResults[0]).not.toHaveProperty('streamedChars');
       });
 
       it('sends the relocated per-turn context to each configuration', async () => {
@@ -4585,6 +4600,51 @@ describe('ChatCompletionProcess', () => {
           expect(lastCompleteOpts().omitIdentityReminder).toBe(false);
         });
 
+        it.each([true, false])('MCP tools-off contract reaches the final adapter (toolsOff=%s)', async toolsOff => {
+          setModel({ supportsTools: true });
+          const toolBuildSpy = vi.spyOn(ToolBuilder.prototype, 'buildTools');
+          const previousBuildTools = toolBuildSpy.getMockImplementation();
+          toolBuildSpy.mockClear();
+          toolBuildSpy.mockImplementation(actualBuildTools);
+          onTestFinished(() => {
+            if (previousBuildTools) toolBuildSpy.mockImplementation(previousBuildTools);
+            else toolBuildSpy.mockReset();
+            toolBuildSpy.mockClear();
+          });
+          mockSession.userId = 'user1';
+          mockSession.enabledTools = ['math_evaluate', 'blog_draft'];
+          const contributedToolCall = vi.fn(async () => 'unused');
+          const contributedTool = {
+            name: 'blog_draft',
+            implementation: () => ({
+              toolFn: contributedToolCall,
+              toolSchema: {
+                name: 'blog_draft',
+                description: 'Contributed fixture',
+                parameters: { type: 'object', properties: {} },
+              },
+            }),
+          } satisfies ToolDefinition;
+
+          // These are the trusted fast-turn fields asserted at the real chat route boundary.
+          const body = turnBody({
+            skipAutoOffers: true,
+            disableUserIntegrations: true,
+            ...(toolsOff ? { deniedTools: [...B4MLLMToolsList, 'blog_draft'] } : {}),
+          });
+          await service.process({
+            body,
+            logger: mockLogger,
+            prefetchedSession: mockSession,
+            externalTools: { blog_draft: contributedTool },
+            contributedToolNames: new Set(['blog_draft']),
+          });
+
+          if (toolsOff) expect(offered()).toEqual([]);
+          else expect(offered()).toEqual(expect.arrayContaining(['math_evaluate', 'blog_draft']));
+          expect(contributedToolCall).not.toHaveBeenCalled();
+        });
+
         it('keeps the identity line on an Ollama model', async () => {
           setModel({ supportsTools: true, backend: ModelBackend.Ollama });
           await service.process({ body: turnBody(), logger: mockLogger });
@@ -4723,6 +4783,16 @@ describe('ChatCompletionProcess', () => {
         await service.process({ body: { ...base, promptMode: 'raw' as const }, logger: mockLogger });
         expect(mockedFetchAndProcessPreviousMessages.mock.calls.at(-1)?.[2]).toEqual(
           expect.objectContaining({ excludeCurrentPrompt: true })
+        );
+      });
+
+      it('tells history which quest is the current turn', async () => {
+        mockTextModel();
+        const base = { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
+
+        await service.process({ body: base, logger: mockLogger });
+        expect(mockedFetchAndProcessPreviousMessages.mock.calls.at(-1)?.[2]).toEqual(
+          expect.objectContaining({ currentQuest: { id: startQuestParams.questId, timestamp: mockQuest.timestamp } })
         );
       });
 
@@ -6485,6 +6555,42 @@ describe('ChatCompletionProcess', () => {
         });
 
         expect(mockQuest.errorCode).toBe('spend_frozen');
+      });
+
+      it('settles the quest as spend_cap_exceeded for a key at its monthly cap, with no hold and no provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        mockDb.users.incrementCredits = vi.fn();
+        mockDb.keySpend = {
+          userApiKeys: {
+            findSpendState: vi.fn().mockResolvedValue({
+              name: 'k',
+              userId: 'user1',
+              monthlySpendCap: 1,
+              monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+            }),
+            incrementSpend: vi.fn(),
+          },
+          oauthGrants: {
+            findSpendState: vi.fn(),
+            findSpendStateById: vi.fn(),
+            incrementMonthlySpend: vi.fn(),
+            incrementMonthlySpendById: vi.fn(),
+          },
+        };
+
+        await service.process({
+          body: { ...reservationBody(), authOrigin: 'apiKey', apiKeyId: 'key-1' },
+          logger: mockLogger,
+        });
+
+        expect(mockDb.keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+        expect(mockQuest.type).toBe('error');
+        expect(mockQuest.errorCode).toBe('spend_cap_exceeded');
+        expect(mockDb.organizations.incrementCredits).not.toHaveBeenCalled();
+        expect(mockDb.users.incrementCredits).not.toHaveBeenCalled();
+        expect(complete).not.toHaveBeenCalled();
       });
 
       it('propagates a freeze lookup failure instead of treating the subject as unfrozen', async () => {
@@ -12406,7 +12512,7 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn() };
+        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16362,7 +16468,7 @@ describe('prompt moderation', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = db as any;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn() };
+    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16649,6 +16755,23 @@ describe('prompt moderation', () => {
     );
   });
 
+  it('records a self-harm flag as a non-strike hit and adds no rate-limit warning', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    enableAdminFlags('ModerationEnabled');
+    vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+      this.checkPrompt = vi
+        .fn()
+        .mockRejectedValue(new FlaggedContentError('refusal text', ['self-harm'], { 'self-harm': 0.95 }));
+    } as never);
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    expect(applyModerationHit).toHaveBeenCalledWith(
+      expect.objectContaining({ hit: expect.objectContaining({ categories: ['self-harm'], strike: false }) })
+    );
+    expect((await service.db.quests.findById('q1'))?.reply).toBe('refusal text');
+  });
+
   it.each([
     ['openai', { openaiKey: 'demo-key', guardrailId: null }, OpenaiModerationsService],
     ['bedrock', { openaiKey: null, guardrailId: 'my-guardrail' }, BedrockGuardrailsService],
@@ -16664,17 +16787,38 @@ describe('prompt moderation', () => {
       // Resolves: a rethrow would send the queue path to retry and the wait route to a 500.
       await service.process({ body: startParams, logger: mockLogger });
 
+      // The default applyModerationHit mock leaves the account active at 1 strike: the reply warns.
+      const expectedReply =
+        'refusal text\n\n2 more flagged prompts in the next 24 hours will temporarily rate-limit your account.';
       const quest = await service.db.quests.findById('q1');
       expect(quest).toMatchObject({
         type: 'error',
         status: 'done',
         errorCode: 'content_blocked',
-        reply: 'refusal text',
-        replies: ['refusal text'],
+        reply: expectedReply,
+        replies: [expectedReply],
       });
       expect(mockedGetLlmWithFallback).not.toHaveBeenCalled();
     }
   );
+
+  it('throws ModerationThrottleError when a throttled user is over the rate limit', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const internals = service as unknown as { user: IUserDocument; cacheRepository: unknown };
+    internals.user = {
+      ...internals.user,
+      moderation: { status: 'throttled', throttledUntil: new Date(Date.now() + 60_000) },
+    } as IUserDocument;
+    internals.cacheRepository = {
+      tryIncrementWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: false }),
+    };
+
+    const failure = await service.process({ body: startParams, logger: mockLogger }).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(ModerationThrottleError);
+    expect(failure).toBeInstanceOf(TooManyRequestsError);
+    expect((failure as ModerationThrottleError).statusCode).toBe(429);
+  });
 
   it('leaves errorCode unset on a turn that fails for an unclassified reason', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
@@ -16723,6 +16867,7 @@ describe('prompt moderation', () => {
         action: 'suspend_pending',
         status: 'suspend_pending',
         transitionedTo: 'suspend_pending',
+        firstUnreviewedWelfareHit: false,
       });
       const notify = vi.fn().mockResolvedValue(undefined);
       service.notifyModerationEscalation = notify;

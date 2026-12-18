@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type mongoose from 'mongoose';
 import {
   buildDriverChecks,
@@ -56,6 +56,35 @@ describe('getDatabaseView while disconnected', () => {
 
   it('answers self-managed before the first connect has made a client', async () => {
     expect((await getDatabaseView(disconnected(undefined))).hosting).toBe('self_managed');
+  });
+});
+
+describe('getDatabaseView Atlas section', () => {
+  const disconnected = (hosts: string[]) =>
+    ({ readyState: 0, db: undefined, getClient: () => ({ options: { hosts } }) }) as unknown as mongoose.Connection;
+  const view = { state: 'ok' } as Awaited<ReturnType<NonNullable<Parameters<typeof getDatabaseView>[2]>>>;
+
+  it('never asks Atlas about a self-managed connection', async () => {
+    const atlas = vi.fn(async () => view);
+    const result = await getDatabaseView(disconnected(['mongo:27017']), new Date(), atlas);
+    expect(result.atlas.state).toBe('not_configured');
+    expect(atlas).not.toHaveBeenCalled();
+  });
+
+  it('passes the configured cloud hosts to the reader and survives it throwing', async () => {
+    const hosts = ['cluster0-shard-00-00.abc12.mongodb.net:27017'];
+    const atlas = vi.fn(async () => view);
+    expect((await getDatabaseView(disconnected(hosts), new Date(), atlas)).atlas.state).toBe('ok');
+    expect(atlas).toHaveBeenCalledWith({ hostnames: ['cluster0-shard-00-00.abc12.mongodb.net'] });
+
+    const failing = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    expect((await getDatabaseView(disconnected(hosts), new Date(), failing)).atlas.state).toBe('unavailable');
+  });
+
+  it('answers not_configured when no reader is given', async () => {
+    expect((await getDatabaseView(disconnected(['a.abc12.mongodb.net:27017']))).atlas.state).toBe('not_configured');
   });
 });
 

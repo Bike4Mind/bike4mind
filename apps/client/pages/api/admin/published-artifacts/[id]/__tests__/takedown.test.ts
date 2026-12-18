@@ -135,7 +135,7 @@ describe('takedown and restore - owner-only thumbnails', () => {
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(mockFindOneAndUpdate.mock.calls[0][1].$unset).toEqual({ thumbnail: 1 });
-    expect(mockFindOneAndUpdate.mock.calls[0][2]).toEqual({ new: false });
+    expect(mockFindOneAndUpdate.mock.calls[0][2]).toEqual({ returnDocument: 'before' });
     expect(thumbnails.deletePublishThumbnail).toHaveBeenCalledWith('pub1', key, expect.anything());
     expect(thumbnails.deletePublishThumbnails).not.toHaveBeenCalled();
   });
@@ -280,7 +280,18 @@ describe('DELETE /api/admin/published-artifacts/:id/takedown — restore', () =>
     expect(res._getStatusCode()).toBe(200);
     const [filter, update] = mockFindOneAndUpdate.mock.calls[0];
     expect(filter).toEqual({ publicId: 'pub1', moderationStatus: 'taken_down' });
-    expect(update.$set).toMatchObject({ moderationStatus: 'active', takedownReason: null, deletedAt: null });
+    expect(update).toEqual([
+      {
+        $set: {
+          moderationStatus: 'active',
+          takedownReason: null,
+          deletedAt: null,
+          deletedBy: null,
+          // Explore counts only the reports made after this review.
+          reviewedReportCount: { $ifNull: ['$reportCount', 0] },
+        },
+      },
+    ]);
     expect(invalidateMock).toHaveBeenCalledWith(expect.objectContaining({ publicId: 'pub1' }), expect.anything());
   });
 

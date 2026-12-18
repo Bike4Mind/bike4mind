@@ -6,11 +6,10 @@ export type SeverityCounts = Partial<Record<'critical' | 'high' | 'medium' | 'lo
 
 /**
  * The scan source each scan's findings are published under by the security-dashboard ingest
- * routes. Cloud baseline and Prowler both publish as 'cloud'.
+ * routes. Prowler publishes as 'cloud'.
  */
 export const FILING_SOURCE_BY_SCAN: Readonly<Record<SecurityScan, string>> = {
   web: 'web-owasp',
-  cloud: 'cloud',
   prowler: 'cloud',
   'active-defense': 'active-defense',
 };
@@ -72,10 +71,9 @@ export function describeIssueOutcome(run: IssueFilingRun): string {
   return `${run.dryRun ? 'Dry run: ' : ''}${changes.length > 0 ? changes.join(', ') : 'No issue changes'}`;
 }
 
-// Cloud baseline and Prowler publish under one source, so a run cannot be pinned on either.
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   'web-owasp': 'Website',
-  cloud: 'Cloud scans',
+  cloud: 'Prowler',
   'active-defense': 'Active defense',
 };
 

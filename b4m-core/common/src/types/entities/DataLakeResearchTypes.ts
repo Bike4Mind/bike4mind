@@ -167,6 +167,9 @@ export type ResearchUnlistedSources = (typeof RESEARCH_UNLISTED_SOURCES)[number]
  */
 export const RESEARCH_RUN_STALE_AFTER_MS = 25 * 60 * 1000;
 
+/** Code default of the `platformLakeResearchBudgetMonthlyUsdDefault` admin setting, in USD. */
+export const PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT = 50;
+
 /**
  * Whether a run still holds the one-at-a-time guard shut, as of `now`.
  *
@@ -367,8 +370,23 @@ export interface ResearchFeedStatus {
 // schedule is NOT a lever: levers are snapshotted onto the run, the schedule only decides whether
 // a run starts at all.
 
-export const RESEARCH_SCHEDULE_CADENCES = ['off', 'daily', 'weekly', 'monthly'] as const;
+export const RESEARCH_SCHEDULE_CADENCES = [
+  'off',
+  'hourly',
+  'every_4_hours',
+  'every_6_hours',
+  'every_8_hours',
+  'daily',
+  'weekly',
+  'monthly',
+] as const;
 export type ResearchScheduleCadence = (typeof RESEARCH_SCHEDULE_CADENCES)[number];
+
+/** Search cadences shorter than 6 hours are refused: each run pays for web search and judging. */
+const SEARCH_BLOCKED_CADENCES: readonly ResearchScheduleCadence[] = ['hourly', 'every_4_hours'];
+
+export const isCadenceAllowedForSource = (source: ResearchSource, cadence: ResearchScheduleCadence): boolean =>
+  source !== 'search' || !SEARCH_BLOCKED_CADENCES.includes(cadence);
 
 /**
  * A due scheduled run is skipped while the lake holds this many pending proposals or more. Gathering
@@ -393,6 +411,8 @@ export const RESEARCH_SCHEDULE_SKIP_REASONS = [
   'spend_frozen',
   /** A manager paused this schedule after the scheduler had already claimed the config. */
   'schedule_paused',
+  /** A platform lake had used up this month's research budget. Clears when the UTC month rolls over or an admin raises it. */
+  'platform_budget_exhausted',
 ] as const;
 export type ResearchScheduleSkipReason = (typeof RESEARCH_SCHEDULE_SKIP_REASONS)[number];
 
@@ -629,6 +649,8 @@ export interface IDataLakeResearchRun {
   trigger: ResearchRunTrigger;
   /** Who started it. Absent for a scheduled run, which has no human behind it. */
   startedByUserId?: string | null;
+  /** The API key or connector grant that started it, for its spend meter. Never public. */
+  apiKeyId?: string | null;
   status: ResearchRunStatus;
   startedAt?: Date | null;
   completedAt?: Date | null;
@@ -744,6 +766,15 @@ export interface IDataLakeResearchConfigRepository extends IBaseRepository<IData
   listTrustedDomainsByLakes(lakeIds: string[], perLake: number): Promise<Record<string, string[]>>;
 }
 
+/** The columns of one run the monthly platform budget reads. */
+export interface ResearchBudgetLedgerRow {
+  status: ResearchRunStatus;
+  startedAt?: Date | string | null;
+  createdAt: Date | string;
+  spentMicroUsd: number;
+  costCeilingMicroUsd: number;
+}
+
 export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLakeResearchRunDocument> {
   createRun(
     input: Omit<IDataLakeResearchRun, 'status' | 'spentMicroUsd' | 'totals'>
@@ -778,8 +809,13 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    * settles. Optional so existing callers keep compiling; an omitted model leaves the field as is.
    */
   recordProgress(id: string, spentMicroUsd: number, totals: ResearchRunTotals, judgeModel?: string): Promise<void>;
+  /**
+   * Budget ledger rows: every run of the lake created at or after `since`, minus `excludeRunId`
+   * (the worker's own claimed row). Backs the platform lake monthly research budget.
+   */
+  listBudgetLedgerRows(dataLakeId: string, since: Date, excludeRunId?: string): Promise<ResearchBudgetLedgerRow[]>;
   /** How many runs a lake started since `since`. Backs the per-lake daily spend cap. */
-  countStartedSince(dataLakeId: string, since: Date): Promise<number>;
+  countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number>;
   /**
    * Runs for this lake that are `queued` or `running`. Backs the one-at-a-time guard, which is the
    * spend control that matters most: a double-clicked Run button is two ceilings, and two runs of
@@ -787,6 +823,8 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    * both find.
    */
   countActiveByLake(dataLakeId: string): Promise<number>;
+  /** The trigger of an active run (same age bound as `countActiveByLake`), or null when none is. */
+  findActiveRunTrigger(dataLakeId: string): Promise<ResearchRunTrigger | null>;
   deleteForLake(dataLakeId: string): Promise<number>;
 }
 

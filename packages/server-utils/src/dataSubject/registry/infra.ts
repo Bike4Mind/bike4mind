@@ -303,6 +303,12 @@ export const infraHolders = {
     // 'model' or 'link_rule': which policy decided, not a person.
     unrelatedPaths: ['decidedBy'],
   },
+  ActivityInsightsReport: {
+    beforeErasure: ['purgeActivityReportAdmissions'],
+    kind: 'holder',
+    references: [{ path: 'subjectIds', matchBy: 'userId', action: 'deleteDocument' }],
+    secretPaths: ['ownerToken'],
+  },
   BusinessMetricState: {
     kind: 'noUserData',
     note: 'Platform metric sampling state; `subscribers` is a count.',

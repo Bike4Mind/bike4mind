@@ -1,10 +1,10 @@
 import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { WORKSPACE_SURFACES, type IChatHistoryItem } from '@bike4mind/common';
+import { type IChatHistoryItem } from '@bike4mind/common';
 
 /**
  * Gating coverage for the per-reply "Send to Data Lake" menu item: it must be
@@ -152,15 +152,28 @@ vi.mock('@client/app/components/BugReportModal', () => ({
     sessionId?: string;
     questId?: string;
     onSubmitted?: () => void;
-  }) =>
-    open ? (
-      <div data-testid="bug-report-modal-mock" data-session-id={sessionId} data-quest-id={questId}>
-        <button data-testid="bug-report-modal-mock-submit" onClick={onSubmitted}>
-          submit
-        </button>
-      </div>
-    ) : null,
+  }) => (open ? <BugReportModalMock sessionId={sessionId} questId={questId} onSubmitted={onSubmitted} /> : null),
 }));
+// Holds a draft in local state, as the real modal does, so a remount shows up as a lost draft.
+function BugReportModalMock({
+  sessionId,
+  questId,
+  onSubmitted,
+}: {
+  sessionId?: string;
+  questId?: string;
+  onSubmitted?: () => void;
+}) {
+  const [draft, setDraft] = React.useState('');
+  return (
+    <div data-testid="bug-report-modal-mock" data-session-id={sessionId} data-quest-id={questId}>
+      <input data-testid="bug-report-modal-mock-draft" value={draft} onChange={e => setDraft(e.target.value)} />
+      <button data-testid="bug-report-modal-mock-submit" onClick={onSubmitted}>
+        submit
+      </button>
+    </div>
+  );
+}
 vi.mock('@client/app/components/ProfileModal/ContentPreviewModal', () => ({ default: () => null }));
 vi.mock('../common/DownloadMenu', () => ({
   default: () => null,
@@ -195,6 +208,12 @@ import { replyPublisher, findPublishedByReply } from '@client/app/utils/publishA
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
 import MessageContent from './MessageContent';
 import { SessionReadOnlyProvider } from './SessionReadOnlyContext';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const replyPublisherMock = replyPublisher as unknown as ReturnType<typeof vi.fn>;
 
@@ -561,6 +580,33 @@ describe('MessageContent report action - persistent affordance (#1869)', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['feedback', 'session', 'session-1', 'user-1'] });
   });
 
+  it('keeps the open report draft when the window crosses the phone breakpoint', () => {
+    const desktopWidth = window.innerWidth;
+    try {
+      renderMessageContent();
+      fireEvent.click(screen.getByTestId('message-report-btn'));
+      fireEvent.change(screen.getByTestId('bug-report-modal-mock-draft'), { target: { value: 'wrong answer' } });
+
+      Object.defineProperty(window, 'innerWidth', { value: 500, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(document.querySelector('.action-buttons-mobile')).not.toBeNull();
+      expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
+
+      Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(document.querySelector('.action-buttons-web')).not.toBeNull();
+      expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
+    }
+  });
+
   describe('mobile action bar', () => {
     const desktopWidth = window.innerWidth;
 
@@ -864,8 +910,8 @@ describe('MessageContent - proactive answer feedback prompt', () => {
 });
 
 describe('MessageContent actions menu - Fork into', () => {
-  const main = WORKSPACE_SURFACES[0];
-  const opti = WORKSPACE_SURFACES[1];
+  const main = premiumWorkspaceSurfaces[0];
+  const workspace = premiumWorkspaceSurfaces[1];
 
   beforeEach(() => {
     isFeatureEnabled.mockReset();
@@ -885,18 +931,18 @@ describe('MessageContent actions menu - Fork into', () => {
   });
 
   it('lists every usable workspace, current first, when there is another one', () => {
-    workspaceTargets.value = { current: main, copyTargets: [main, opti], moveTargets: [opti] };
+    workspaceTargets.value = { current: main, copyTargets: [main, workspace], moveTargets: [workspace] };
 
     renderAndOpenActionsMenu();
 
     expect(screen.getByTestId('message-menu-fork-into-label')).toHaveTextContent('Fork into');
     expect(screen.getByTestId('message-menu-fork-into-main')).toBeInTheDocument();
-    expect(screen.getByTestId('message-menu-fork-into-opti')).toBeInTheDocument();
+    expect(screen.getByTestId('message-menu-fork-into-acme')).toBeInTheDocument();
     expect(screen.queryByTestId('message-menu-fork')).not.toBeInTheDocument();
   });
 
   it('opens the fork at the link its workspace presents to this user', async () => {
-    const home = WORKSPACE_SURFACES.find(surface => surface.id !== null);
+    const home = premiumWorkspaceSurfaces.find(surface => surface.id !== null);
     if (!home) throw new Error('expected a registered workspace');
     forkFlow.mutateAsync.mockResolvedValueOnce({ id: 'fork-1', surface: home.id });
     forkFlow.present.mockImplementationOnce(surface => ({

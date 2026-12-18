@@ -204,7 +204,12 @@ const LeverRequestFields = {
     .optional(),
   proposed_tags: z.array(z.string()).optional(),
   item_rules: z.array(ItemRuleSchema).optional(),
-  cadence: z.enum(RESEARCH_SCHEDULE_CADENCES).optional(),
+  cadence: z
+    .enum(RESEARCH_SCHEDULE_CADENCES)
+    .describe(
+      'How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.'
+    )
+    .optional(),
   review_backlog_limit: z
     .number()
     .int()

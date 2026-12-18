@@ -598,8 +598,8 @@ describe('downloadRelevantLinks', () => {
           { name: 'Important', strength: 1.0 },
         ],
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -633,8 +633,8 @@ describe('downloadRelevantLinks', () => {
       expect.objectContaining({
         prefix: 'research-tasks/test-task-id',
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(mockDb.researchDatas.existsByUrlAndResearchTaskId).toHaveBeenCalledWith(
       'https://example.com/document1.pdf',
@@ -676,8 +676,8 @@ describe('downloadRelevantLinks', () => {
         fileSize: mockFileBuffer.length,
         content: mockFileBuffer,
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 

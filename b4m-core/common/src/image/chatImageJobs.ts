@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GenerateImageToolCallSchema, PromptIntentSchema } from '../llm';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 import type { IChatHistoryItemDocument, ISessionDocument } from '../types/entities/SessionTypes';
 
 // The typed prompt may run past what a job takes; the route truncates the prompt it sends to IMAGE_JOB_PROMPT_MAX_CHARS.
@@ -11,6 +12,8 @@ const ChatImageJobsBaseSchema = z.object({
   prompt: z.string().trim().min(1).max(CHAT_IMAGE_PROMPT_MAX_CHARS),
   sessionId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
+  /** `temporary` asks for a temporary chat; applied only when `sessionId` is absent. */
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
   /** Re-runs this quest of the session in place (a chat retry) instead of adding a turn. */
   questId: z.string().min(1).optional(),
   /** The chat's saved image selection (model, size, quality, ...); the server maps it to a job request. */

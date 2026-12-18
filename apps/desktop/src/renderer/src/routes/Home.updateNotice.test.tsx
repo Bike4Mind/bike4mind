@@ -117,7 +117,7 @@ function stubLoopSession() {
   };
   window.b4m.chat.listSessions = vi.fn(async () => [session]);
   chatStubs().getSession = vi.fn(async () => ({ ...session, messages: [] }));
-  window.b4m.chat.getLoop = vi.fn(async () => ({
+  chatStubs().getLoop = vi.fn(async () => ({
     sessionId: session.id,
     prompt: 'Check',
     intervalMs: 30000,

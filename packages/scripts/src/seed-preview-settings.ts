@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 
 /**
- * Seed a PR preview's admin settings (provider keys, QA toggles) from env vars. Options and the env
+ * Seed a preview's admin settings (provider keys, QA toggles) from env vars. Options and the env
  * var -> setting table: ./seedPreviewSettings.ts (or pass --help).
  *
  * Usage (no sst shell or AWS session needed; it talks to the preview's HTTP API):

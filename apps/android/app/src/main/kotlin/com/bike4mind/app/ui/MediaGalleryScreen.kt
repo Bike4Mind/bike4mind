@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,17 @@ import kotlinx.coroutines.launch
 
 class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
     val controller = graph.mediaGallery(viewModelScope).also { it.load() }
+
+    init {
+        // The newest image feeds the latest-creation widget; only lists that hold every image can say which it is.
+        viewModelScope.launch {
+            controller.state.collect { state ->
+                if (state.kind == null || state.kind == MediaKind.IMAGE) {
+                    state.items.firstOrNull { it.kind == MediaKind.IMAGE }?.let(graph::publishLatestImage)
+                }
+            }
+        }
+    }
 
     /** The create bar; what it starts is followed by [generations], which outlives this screen. */
     val create = graph.studioCreate(viewModelScope).also { it.loadModels() }
@@ -351,7 +363,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.media_title)) },
+                title = { TopBarTitle(stringResource(R.string.media_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) },
             )
         },
@@ -406,6 +418,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                             title = stringResource(R.string.media_load_failed),
                             body = error?.let { errorMessage(it) },
                             tag = "media-error",
+                            liveRegion = LiveRegionMode.Assertive,
                             action = if (error?.isRetryable == true) stringResource(R.string.action_try_again) to controller::refresh else null,
                             actionTag = "media-retry-btn",
                         )
@@ -419,7 +432,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                     )
                     else -> PullToRefreshBox(
                         isRefreshing = state.refreshing,
-                        onRefresh = controller::refresh,
+                        onRefresh = rememberRefreshHaptic(state.refreshing, state.error != null, controller::refresh),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         Grid(state, gridState, graph.mediaImages, onOpen = model::open, onRetry = controller::refresh, onLoadMore = controller::loadMore, onNear = controller::loadMoreIfNeeded)

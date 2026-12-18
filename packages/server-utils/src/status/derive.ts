@@ -9,6 +9,7 @@ import { createIntegrationProbe } from './probes/integrations';
 import { generationJobsProbe } from './probes/generationJobs';
 import { mailTransportProbe } from './probes/mailTransport';
 import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from './probes/oauthDiscovery';
+import { createProviderKeyProbe, isKeyCheckedBackend, providerKeyProbeKey } from './probes/providerKey';
 import { realtimeAlarmsProbe } from './probes/realtimeAlarms';
 import { selfhostWsProbe } from './probes/selfhostWs';
 import { serverStatusProbe } from './probes/serverStatus';
@@ -305,7 +306,8 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
   uniq(ctx.modelBackends).forEach((backend, index) => {
     const entry = findVendor('provider', backend);
     if (!entry) return;
-    rows.push(vendorRow(`provider-${backend}`, entry, 'ai-model-providers', 2000 + index));
+    const keyProbe = isKeyCheckedBackend(backend) ? [providerKeyProbeKey(backend)] : [];
+    rows.push(vendorRow(`provider-${backend}`, entry, 'ai-model-providers', 2000 + index, keyProbe));
   });
 
   return rows;
@@ -335,7 +337,9 @@ export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   }
   for (const backend of uniq(ctx.modelBackends)) {
     const entry = findVendor('provider', backend);
-    if (entry && hasFeed(entry)) probes.push(createVendorFeedProbe(entry, `provider-${backend}`));
+    if (!entry) continue;
+    if (isKeyCheckedBackend(backend)) probes.push(createProviderKeyProbe(backend));
+    if (hasFeed(entry)) probes.push(createVendorFeedProbe(entry, `provider-${backend}`));
   }
   return probes;
 }

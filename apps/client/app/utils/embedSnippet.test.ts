@@ -28,6 +28,12 @@ describe('buildScriptSnippet', () => {
     expect(s).toContain(`src="https://app.example.com${EMBED_WIDGET_PATH}"`);
     expect(s).toContain('data-position="bottom-left"');
   });
+
+  it('adds an escaped data-sign-in-url only when given', () => {
+    expect(buildScriptSnippet(BASE)).not.toContain('data-sign-in-url');
+    const s = buildScriptSnippet({ ...BASE, signInUrl: 'https://news.example.com/login?next="x"' });
+    expect(s).toContain('data-sign-in-url="https://news.example.com/login?next=&quot;x&quot;"');
+  });
 });
 
 describe('buildIframeSnippet', () => {

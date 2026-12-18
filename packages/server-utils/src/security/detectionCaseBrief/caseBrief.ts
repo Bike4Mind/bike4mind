@@ -3,6 +3,7 @@ import {
   type DetectionCaseAccount,
   type DetectionCaseAction,
   type DetectionCaseBrief,
+  type DetectionCaseExclusion,
   type DetectionCaseMember,
   type DetectionCaseReason,
   type DetectionCaseReasonKey,
@@ -18,7 +19,8 @@ import {
  *   sibling drained its grant. A device is only a link when it is uncommon: the same spread-across-
  *   networks guard as the ban-evasion rule (b4m-core/services/src/userService/deviceLinkage.ts), since a
  *   mainstream profile (one managed laptop model on one browser build) is shared by strangers.
- * - A suspend recommendation names only the linked accounts that carry a marker or drained a grant.
+ * - A suspend recommendation names only the linked accounts that carry a marker or drained a grant;
+ *   every other active account in the case is listed with the reason it was left out.
  * - likely_legitimate needs the same name across accounts, no marker at all and little spend.
  * - Everything else needs a human look.
  * Spend is always usage-event spend: a balance of 0 can be a withheld grant, never proof of spend.
@@ -219,6 +221,22 @@ function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseActi
   return suspend.length > 0 ? { kind: 'suspend', userIds: suspend } : { kind: 'none' };
 }
 
+/** The active accounts in the case that `action` leaves out, each with why. */
+function actionExclusions(
+  accounts: readonly CaseBriefAccountInput[],
+  linked: readonly CaseBriefAccountInput[],
+  action: DetectionCaseAction
+): DetectionCaseExclusion[] {
+  const covered = new Set(action.kind === 'none' ? [] : action.userIds);
+  const linkedIds = new Set(linked.map(input => input.account.userId));
+  return accounts
+    .filter(input => input.account.status === 'active' && !covered.has(input.account.userId))
+    .map(({ account }) => ({
+      userId: account.userId,
+      reason: linkedIds.has(account.userId) ? 'no_own_evidence' : 'not_device_linked',
+    }));
+}
+
 function closeSignupReason(members: readonly DetectionCaseMember[]): DetectionCaseReason | null {
   const gaps = members.flatMap(member => member.gapMinutes ?? []);
   if (gaps.length === 0) return null;
@@ -261,13 +279,15 @@ export function buildDetectionCaseBrief(
     const evidence = farmingEvidence(linked);
     if (evidence.farming) {
       const marker = evidence.reasons[0]?.text.toLowerCase() ?? 'farming markers';
+      const action = abuseAction(linked);
       return parse({
         conclusion: 'likely_abuse',
         headline: `${plural(linked.length, 'account')} on one device; ${marker}`,
         // A name match is a same-person signal; listed under abuse it would read as evidence for it.
         reasons: [device, ...evidence.reasons, ...(close ? [close] : []), spend.reason],
         members,
-        recommendedAction: abuseAction(linked),
+        recommendedAction: action,
+        excludedFromAction: actionExclusions(accounts, linked, action),
       });
     }
   }
@@ -317,6 +337,7 @@ type BriefDraft =
       reasons: Reasons;
       members: DetectionCaseMember[];
       recommendedAction: DetectionCaseAction;
+      excludedFromAction: DetectionCaseExclusion[];
     }
   | {
       conclusion: 'likely_legitimate' | 'needs_review';

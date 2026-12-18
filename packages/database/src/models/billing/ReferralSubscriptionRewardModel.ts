@@ -157,7 +157,7 @@ export class ReferralSubscriptionRewardRepository {
       .findOneAndUpdate(
         { _id: id, status: 'pending', releaseAt: { $lte: now } },
         { $set: { status: 'released', releasedAt: now } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean<ReferralSubscriptionRewardDocument>();
     return doc ? toReward(doc) : null;

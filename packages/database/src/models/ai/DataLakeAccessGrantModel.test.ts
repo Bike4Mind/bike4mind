@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import mongoose from 'mongoose';
 import type { IDataLakeAccessGrant } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository as repo,
@@ -6,6 +7,7 @@ import {
   buildActiveGrantFilter,
 } from './DataLakeAccessGrantModel';
 import { setupMongoTest } from '../../__test__/utils';
+import { dataLakeRepository } from './DataLakeModel';
 
 const grant = (overrides: Partial<IDataLakeAccessGrant> = {}): IDataLakeAccessGrant => ({
   dataLakeId: 'lake-1',
@@ -181,5 +183,92 @@ describe('DataLakeAccessGrantRepository', () => {
       expect(await repo.listByLake('lake-1')).toHaveLength(0);
       expect(await repo.listByLake('lake-2')).toHaveLength(1);
     });
+
+    it('removeAllForPrincipal removes every grant of that principal across lakes and leaves others', async () => {
+      const space = { principalType: 'space' as const, principalId: 's1' };
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', ...space }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-2', ...space }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', principalType: 'space', principalId: 's2' }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', principalType: 'user', principalId: 's1' }));
+
+      expect(await repo.removeAllForPrincipal('space', 's1')).toBe(2);
+      expect(await repo.removeAllForPrincipal('space', 's1')).toBe(0);
+      expect((await repo.listByLake('lake-1')).map(g => `${g.principalType}:${g.principalId}`).sort()).toEqual([
+        'space:s2',
+        'user:s1',
+      ]);
+      expect(await repo.listByLake('lake-2')).toHaveLength(0);
+    });
+  });
+});
+
+describe('DataLakeAccessGrantRepository.listSpaceReaderLakes', () => {
+  setupMongoTest();
+  beforeEach(async () => {
+    await DataLakeAccessGrantModel.ensureIndexes();
+  });
+
+  const makeLake = (slug: string, organizationId?: string) =>
+    dataLakeRepository.create({
+      name: slug,
+      slug,
+      fileTagPrefix: `${slug}:`,
+      datalakeTag: `datalake:${slug}`,
+      createdByUserId: 'owner',
+      status: 'active',
+      ...(organizationId ? { organizationId } : {}),
+    } as Parameters<typeof dataLakeRepository.create>[0]);
+
+  const spaceGrant = (dataLakeId: string, over: Partial<IDataLakeAccessGrant> = {}) =>
+    repo.upsertGrant(grant({ dataLakeId, principalType: 'space', principalId: 's1', ...over }));
+
+  it('returns personal and org lakes with the right org', async () => {
+    const orgId = new mongoose.Types.ObjectId().toString();
+    const personal = await makeLake('personal');
+    const orgLake = await makeLake('org-lake', orgId);
+    await spaceGrant(personal.id);
+    await spaceGrant(orgLake.id);
+
+    const res = await repo.listSpaceReaderLakes(['s1']);
+
+    expect(res).toHaveLength(2);
+    expect(res).toEqual(
+      expect.arrayContaining([
+        { dataLakeId: personal.id, lakeOrganizationId: null, spaceIds: ['s1'] },
+        { dataLakeId: orgLake.id, lakeOrganizationId: orgId, spaceIds: ['s1'] },
+      ])
+    );
+  });
+
+  it('excludes curator rows, expired rows and other Spaces', async () => {
+    const reader = await makeLake('reader-lake');
+    const curator = await makeLake('curator-lake');
+    const expired = await makeLake('expired-lake');
+    const other = await makeLake('other-lake');
+    await spaceGrant(reader.id);
+    await spaceGrant(curator.id, { role: 'curator' });
+    await spaceGrant(expired.id, { expiresAt: new Date('2020-01-01T00:00:00Z') });
+    await spaceGrant(other.id, { principalId: 's2' });
+
+    const res = await repo.listSpaceReaderLakes(['s1'], { activeAsOf: new Date('2026-06-01T00:00:00Z') });
+
+    expect(res).toEqual([{ dataLakeId: reader.id, lakeOrganizationId: null, spaceIds: ['s1'] }]);
+  });
+
+  it('collapses two Spaces granting one lake into a row listing both, and omits Spaces not asked for', async () => {
+    const lake = await makeLake('shared-lake');
+    await spaceGrant(lake.id, { principalId: 's1' });
+    await spaceGrant(lake.id, { principalId: 's2' });
+    await spaceGrant(lake.id, { principalId: 's3' });
+
+    const res = await repo.listSpaceReaderLakes(['s1', 's2']);
+
+    expect(res).toHaveLength(1);
+    expect(res[0].dataLakeId).toBe(lake.id);
+    expect([...res[0].spaceIds].sort()).toEqual(['s1', 's2']);
+  });
+
+  it('returns nothing for an empty Space list', async () => {
+    expect(await repo.listSpaceReaderLakes([])).toEqual([]);
   });
 });

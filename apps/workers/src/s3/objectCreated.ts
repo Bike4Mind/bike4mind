@@ -212,7 +212,11 @@ export const func = withContext(async (event, context, logger) => {
       // A won claim records the measured size as `fileSize` itself; a late event for an earlier write
       // of the same path loses the claim and leaves the newer write's size alone.
       await chargeUploadedObject(metadata._id, user, object.size, uploadedAt, statusBeforeUpload, session);
-      await Promise.all([metadata.save({ session }), user.save({ session })]);
+      // Sequential on purpose: with Promise.all a transient rejection from one save lets withTransaction
+      // re-run this callback while the other save is still in flight, and Mongoose then throws
+      // ParallelSaveError on the retry.
+      await metadata.save({ session });
+      await user.save({ session });
 
       return user;
     }).catch(async (err: unknown) => {

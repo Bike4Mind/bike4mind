@@ -29,6 +29,7 @@ import { captureCodeFromFragment } from './routes/personas/personaRedeemCode';
 import { captureEmailLinkToken } from './utils/emailLinkToken';
 import { bootstrapSession } from '@client/app/utils/sessionBootstrap';
 import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
+import { QuestPageVisits } from '@client/app/hooks/useQuestPageVisits';
 
 // Keep layout components as eager imports for optimal performance
 import RestrictedPage from './components/common/RestrictedPage';
@@ -51,7 +52,9 @@ import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/adm
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
+import { validateArtifactLibrarySearch } from './components/artifacts/library/artifactLibrarySearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
+import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
   isIntegrationsPageSource,
   PERSONA_LOGIN_PAGE_PATH,
@@ -128,11 +131,13 @@ const SlackInstallPage = lazy(() => import('./routes/integrations/slack/install'
 const SlackSuccessPage = lazy(() => import('./routes/integrations/slack/success'));
 const SlackErrorPage = lazy(() => import('./routes/integrations/slack/error'));
 const EmailUnsubscribePage = lazy(() => import('./routes/email/unsubscribe'));
+const LakeDigestUnsubscribePage = lazy(() => import('./routes/email/lakeDigestUnsubscribe'));
 const DesktopDownloadPage = lazy(() => import('./routes/desktop'));
 const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
 const AtlassianSelectSitePage = lazy(() => import('./routes/integrations/atlassian/select-site'));
 const ActivatePage = lazy(() => import('./routes/activate'));
+const ConfirmAgentActionPage = lazy(() => import('./routes/confirmAgentAction'));
 const OAuthAuthorizePage = lazy(() => import('./routes/oauth/authorize'));
 const OAuthLogoutPage = lazy(() => import('./routes/oauth/logout'));
 const BedrockNewsClaimPage = lazy(() => import('./routes/partners/bedrocknews-claim'));
@@ -289,6 +294,8 @@ function RootComponent() {
           </Box>
         )}
       </AccountDeletionPendingGate>
+      {/* At the root so every page a Rounds player opens counts, in or out of the app shell. */}
+      <QuestPageVisits />
       {process.env.NEXT_PUBLIC_ENABLE_DEVTOOLS === 'true' && <TanStackRouterDevtools position="top-right" />}
     </>
   );
@@ -644,11 +651,16 @@ export const studioProductionsRoute = createRoute({
 export const studioProductionEditorRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/studio/productions/$compositionId',
+  // `direct` is a Direct run's notebook, shown in the chat panel beside the editor.
+  validateSearch: (search: Record<string, unknown>): { direct?: string } => ({
+    direct: optionalStringParam(search, 'direct'),
+  }),
   component: function StudioProductionEditorRouteComponent() {
     const { compositionId } = studioProductionEditorRoute.useParams();
+    const { direct } = studioProductionEditorRoute.useSearch();
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <StudioProductionEditorPage compositionId={compositionId} />
+        <StudioProductionEditorPage compositionId={compositionId} directSessionId={direct} />
       </Suspense>
     );
   },
@@ -1146,6 +1158,7 @@ const artifactsRoute = createRoute({
       <ArtifactsPage />
     </Suspense>
   ),
+  validateSearch: validateArtifactLibrarySearch,
 });
 
 const artifactRoute = createRoute({
@@ -1324,6 +1337,19 @@ const activateRoute = createRoute({
   },
 });
 
+// The confirm_url of a publish action an API key asked for above its exposure ceiling. Built like
+// activateRoute: own chrome, the consent guard opted into, and the /login redirect in the component.
+const confirmAgentActionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/confirm/agent-action/$id',
+  beforeLoad: ({ location }) => enforceConsentRedirect(location),
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <ConfirmAgentActionPage />
+    </Suspense>
+  ),
+});
+
 // Admin layout: every admin page renders inside it, so the guard, the providers and the sidebar
 // are wired once (AdminLayoutRoute) and no admin page can go full-screen. Pathless, so the
 // children keep their URLs and every `to: '/admin'` stays typed against the console's search.
@@ -1410,6 +1436,8 @@ export const qaStatusRoute = createRoute({
 export const qaRunRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/runs/$id',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>
@@ -1426,6 +1454,8 @@ export const qaRunRoute = createRoute({
 export const qaTestRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/tests/$testKey',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>
@@ -1484,6 +1514,16 @@ export const statusIncidentRoute = createRoute({
   component: function StatusIncidentRoute() {
     const { id } = statusIncidentRoute.useParams();
     return <StatusView route={{ name: 'incident', id }} />;
+  },
+});
+
+export const statusProductRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/products/$slug',
+  beforeLoad: leaveForExternalStatusSite,
+  component: function StatusProductRoute() {
+    const { slug } = statusProductRoute.useParams();
+    return <StatusView route={{ name: 'product', slug }} />;
   },
 });
 
@@ -1556,6 +1596,17 @@ const emailUnsubscribeRoute = createRoute({
   ),
 });
 
+// Lake digest unsubscribe: public, token taken from the address like the route above.
+const lakeDigestUnsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/email/lake-digest/unsubscribe',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakeDigestUnsubscribePage />
+    </Suspense>
+  ),
+});
+
 // Desktop app download page - no layout, public, so it can be linked from anywhere.
 const desktopDownloadRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1609,27 +1660,7 @@ const oauthAuthorizeRoute = createRoute({
       <OAuthAuthorizePage />
     </Suspense>
   ),
-  validateSearch: (
-    search: Record<string, unknown>
-  ): {
-    client_id?: string;
-    redirect_uri?: string;
-    response_type?: string;
-    scope?: string;
-    state?: string;
-    code_challenge?: string;
-    code_challenge_method?: string;
-    nonce?: string;
-  } => ({
-    client_id: optionalStringParam(search, 'client_id'),
-    redirect_uri: optionalStringParam(search, 'redirect_uri'),
-    response_type: optionalStringParam(search, 'response_type'),
-    scope: optionalStringParam(search, 'scope'),
-    state: optionalStringParam(search, 'state'),
-    code_challenge: optionalStringParam(search, 'code_challenge'),
-    code_challenge_method: optionalStringParam(search, 'code_challenge_method'),
-    nonce: optionalStringParam(search, 'nonce'),
-  }),
+  validateSearch: parseOAuthAuthorizeSearch,
 });
 
 // OIDC RP-Initiated Logout (end_session_endpoint) - no layout, public. No consent redirect: signing
@@ -1716,6 +1747,7 @@ const routeTree = rootRoute.addChildren([
   ]),
   statusHistoryRoute,
   statusIncidentRoute,
+  statusProductRoute,
   legacyQaRunRoute,
   legacyQaTestRoute,
   ...legacyQaSegmentlessRoutes,
@@ -1735,6 +1767,7 @@ const routeTree = rootRoute.addChildren([
   gitHubLakeCallbackRoute,
   subscribeRoute,
   activateRoute,
+  confirmAgentActionRoute,
   adminLayoutRoute.addChildren([
     adminRoute,
     adminUserProfileRoute,
@@ -1754,6 +1787,7 @@ const routeTree = rootRoute.addChildren([
   slackSuccessRoute,
   slackErrorRoute,
   emailUnsubscribeRoute,
+  lakeDigestUnsubscribeRoute,
   desktopDownloadRoute,
   // Atlassian integration routes (no layout)
   atlassianSelectSiteRoute,

@@ -18,7 +18,10 @@ export interface DayGroup {
   failed: number;
 }
 
-/** A failed run or any failed test. infra-error alone is the env-down warning, not a failure. */
+/**
+ * A failed run or any failed test. infra-error alone is the env-down warning, not a failure.
+ * getQaDayTotals in server/qa/reads.ts counts with the same rule; keep the two in sync.
+ */
 export const isFailingRun = (run: QaRunSummary): boolean => run.counts.failed > 0 || run.status === 'failed';
 
 export function localDayKey(d: Date): string {

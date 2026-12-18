@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WORKSPACE_SURFACES } from '../../../b4m-core/common/src/surfaces';
+import { CORE_WORKSPACE_SURFACES } from '../../../b4m-core/common/src/surfaces';
 
 /**
  * Guard for the workspace session-settings contribution: ids are declared as data so the generator
@@ -78,7 +78,7 @@ beforeEach(() => {
 const EMPTY = 'premiumWorkspaceSessionSettings: WorkspaceSessionSettingsTable = {};';
 
 /** Non-null ids in the registry; the generator mirrors this set as `REGISTERED_WORKSPACE_IDS`. */
-const REGISTERED = WORKSPACE_SURFACES.map(surface => surface.id).filter((id): id is string => id !== null);
+const REGISTERED = CORE_WORKSPACE_SURFACES.map(surface => surface.id).filter((id): id is string => id !== null);
 
 function expectFailure(stderrFragment: string) {
   const result = runCodegen();
@@ -100,30 +100,38 @@ describe('premium workspace session settings', () => {
   });
 
   it('imports each contributed module under its workspace id', () => {
-    writeOverlay('alpha', { workspaceSessionSettingsExport: { opti: '@bike4mind/premium-alpha/session-settings' } });
+    writeOverlay('alpha', {
+      workspaceSurfaceIds: ['example-workspace'],
+      workspaceSessionSettingsExport: { 'example-workspace': '@bike4mind/premium-alpha/session-settings' },
+    });
 
     const out = generate();
 
     expect(out).toContain(
       "import { workspaceSessionSettings as settings0 } from '../../../premium/alpha/src/session-settings';"
     );
-    expect(out).toContain('"opti": settings0,');
+    expect(out).toContain('"example-workspace": settings0,');
     expect(out).toContain('= defineWorkspaceSessionSettingsTable({');
   });
 
-  it('accepts every workspace id registered in WORKSPACE_SURFACES', () => {
-    expect(REGISTERED.length).toBeGreaterThan(0);
-    writeOverlay('registered', {
-      workspaceSessionSettingsExport: Object.fromEntries(
-        REGISTERED.map(id => [id, `@bike4mind/premium-registered/${id}`])
-      ),
+  it('accepts a workspace id the package contributes as a workspace surface', () => {
+    writeOverlay('contributed', {
+      workspaceSurfaces: [
+        {
+          id: 'acme',
+          label: 'Acme',
+          iconKey: 'acme',
+          routePrefix: '/acme',
+          sessionHref: '/acme?mode=canvas&session={sessionId}',
+          requiredEntitlement: 'acme:pro',
+          movable: true,
+          hideable: true,
+        },
+      ],
+      workspaceSessionSettingsExport: { acme: '@bike4mind/premium-contributed/settings' },
     });
 
-    const out = generate();
-
-    REGISTERED.forEach((id, i) => {
-      expect(out).toContain(`"${id}": settings${i},`);
-    });
+    expect(generate()).toContain('"acme": settings0,');
   });
 
   it('rejects a workspace id that is not a registered surface', () => {
@@ -149,16 +157,16 @@ describe('premium workspace session settings', () => {
 
   it('emits public and guarded settings together', () => {
     writeOverlay('mixed', {
-      workspaceSurfaceIds: ['private-example'],
+      workspaceSurfaceIds: ['example-workspace', 'private-example'],
       workspaceSessionSettingsExport: {
-        opti: '@bike4mind/premium-mixed/open-settings',
+        'example-workspace': '@bike4mind/premium-mixed/open-settings',
         'private-example': '@bike4mind/premium-mixed/private-settings',
       },
     });
 
     const out = generate();
 
-    expect(out).toContain('"opti": settings0,');
+    expect(out).toContain('"example-workspace": settings0,');
     expect(out).toContain('"private-example": settings1,');
     expect(out).toContain(
       "import { workspaceSessionSettings as settings1 } from '../../../premium/mixed/src/private-settings';"
@@ -233,16 +241,25 @@ describe('premium workspace session settings', () => {
   );
 
   it('rejects the same workspace id from two packages', () => {
-    writeOverlay('alpha', { workspaceSessionSettingsExport: { opti: '@bike4mind/premium-alpha/a' } });
-    writeOverlay('beta', { workspaceSessionSettingsExport: { opti: '@bike4mind/premium-beta/b' } });
+    writeOverlay('alpha', {
+      workspaceSurfaceIds: ['example-workspace'],
+      workspaceSessionSettingsExport: { 'example-workspace': '@bike4mind/premium-alpha/a' },
+    });
+    writeOverlay('beta', {
+      workspaceSurfaceIds: ['example-workspace'],
+      workspaceSessionSettingsExport: { 'example-workspace': '@bike4mind/premium-beta/b' },
+    });
 
-    expectFailure('duplicate workspaceSessionSettingsExport workspace id "opti"');
+    expectFailure('duplicate workspaceSessionSettingsExport workspace id "example-workspace"');
   });
 
   it.each(['../escape/settings', './local', "x'; process.exit(0); //", '', 42])(
     'rejects the module specifier %s',
     specifier => {
-      writeOverlay('badSpec', { workspaceSessionSettingsExport: { opti: specifier } });
+      writeOverlay('badSpec', {
+        workspaceSurfaceIds: ['example-workspace'],
+        workspaceSessionSettingsExport: { 'example-workspace': specifier },
+      });
 
       expectFailure('invalid workspaceSessionSettingsExport from package');
     }

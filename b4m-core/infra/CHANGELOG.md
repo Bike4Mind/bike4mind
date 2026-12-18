@@ -1,5 +1,35 @@
 # @bike4mind/infra
 
+## 8.6.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+## 8.5.0
+
+### Minor Changes
+
+- [#10272](https://github.com/Bike4Mind/bike4mind/pull/10272) [`5be58c3`](https://github.com/Bike4Mind/bike4mind/commit/5be58c3a02e47dd4d8c6fb468c23a602fe173c99) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a contributed queue name its DLQ entity and receive the queue pairs
+
+## 8.4.0
+
+### Minor Changes
+
+- [#9401](https://github.com/Bike4Mind/bike4mind/pull/9401) [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07) Thanks [@onoya](https://github.com/onoya)! - installed-app records, bundles and org policy
+
+## 8.3.0
+
+### Minor Changes
+
+- [#9807](https://github.com/Bike4Mind/bike4mind/pull/9807) [`b1f1054`](https://github.com/Bike4Mind/bike4mind/commit/b1f105453dcc433bf3720354bec24b61f3ae61d0) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add an off-app check of the app URL for the status page
+
+## 8.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
 ## 8.1.0
 
 ### Minor Changes
@@ -336,6 +366,6 @@
 
 - pin fab-file chunk/vectorize SQS subscribers to batch size 1
 
-- namespace external instance-service env/secrets under OPTIHASHI_*
+- namespace external instance-service env/secrets under a dedicated prefix
 
 - pin single-record SQS subscribers to batch size 1

@@ -115,8 +115,8 @@ describe('refreshRiskEvidence', () => {
 
     await refresh(adapters);
 
-    const { signupNetwork, edgeFingerprint, wafSignals } = stored[0].facts;
-    for (const fact of [signupNetwork, edgeFingerprint, wafSignals]) {
+    const { signupNetwork, edgeFingerprint, wafSignals, anonymizingRelay } = stored[0].facts;
+    for (const fact of [signupNetwork, edgeFingerprint, wafSignals, anonymizingRelay]) {
       expect(fact).toEqual({ status: 'missing', provenance: 'signup_request', reason: 'not_captured' });
     }
   });
@@ -143,6 +143,49 @@ describe('refreshRiskEvidence', () => {
 
     expect(stored[0].facts.edgeFingerprint).toMatchObject({ status: 'observed', value: { ja4Present: true } });
     expect(stored[0].facts.wafSignals).toMatchObject({ status: 'observed', value: { anonIp: false, botSignal: true } });
+  });
+
+  it('records a signup through a listed relay as an anonymizing relay, apart from the WAF label', async () => {
+    const meta = {
+      ...SIGNUP_META,
+      ip: '104.28.194.10',
+      asn: 13335,
+      isDatacenter: false,
+      wafAnonIp: false,
+      wafBotSignal: false,
+    };
+    const { adapters, stored } = setup({ user: { signupMeta: meta } });
+
+    await refresh(adapters);
+
+    expect(stored[0].facts.anonymizingRelay).toMatchObject({
+      status: 'observed',
+      value: { relay: true, provider: 'cloudflare_relay' },
+    });
+    expect(stored[0].facts.wafSignals).toMatchObject({ value: { anonIp: false } });
+  });
+
+  it('records a known signup network outside the relay list as no relay', async () => {
+    const { adapters, stored } = setup({ user: { signupMeta: SIGNUP_META } });
+
+    await refresh(adapters);
+
+    expect(stored[0].facts.anonymizingRelay).toMatchObject({
+      status: 'observed',
+      value: { relay: false, provider: null },
+    });
+  });
+
+  it('keeps the relay fact unknown when the signup captured neither IP nor ASN', async () => {
+    const { adapters, stored } = setup({ user: { signupMeta: { ...SIGNUP_META, ip: null, asn: null } } });
+
+    await refresh(adapters);
+
+    expect(stored[0].facts.anonymizingRelay).toEqual({
+      status: 'missing',
+      provenance: 'signup_request',
+      reason: 'not_captured',
+    });
   });
 
   it('marks usage truncated when the ledger scan hits its cap', async () => {

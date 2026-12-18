@@ -27,6 +27,7 @@ import { Resource } from 'sst';
 import { z } from 'zod';
 import { OrganizationAuditEventModel } from '@bike4mind/database/infra';
 import { claimAccountFilePurgeLease, type AccountFilePurgeLease } from './accountFilePurgeLease';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { purgeCallableFunctionDataForUser } from '../callableFunctions/dataPins';
 import { erasableStoragePrefixes } from '../dataSubject/storagePrefixes';
 import {
@@ -39,6 +40,31 @@ const hasPrefixTag = (file: IFabFileDocument) => (file.tags ?? []).some(tag => t
 
 type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLease: () => Promise<void> };
 const BATCH_SIZE = 50;
+
+// SigV4 caps a presigned URL at 7 days, so a row older than that whose object is missing will
+// never receive its bytes, whatever lifetime its upload URL was signed with.
+const ABANDONED_UPLOAD_AGE_MS = 7 * 24 * 60 * 60_000;
+
+const isMissingObject = (error: unknown) =>
+  error instanceof Error && (error.name === 'NotFound' || error.name === 'NoSuchKey');
+
+/**
+ * A presigned upload whose bytes never arrived stays 'pending' forever: the moderation rescue sweep
+ * never selects it (apps/workers/src/s3/moderationRescueSweep.ts), so waiting on it would block the
+ * account's deletion for good. With no bytes there is nothing to moderate or retain.
+ */
+async function hasNothingToModerate(file: IFabFileDocument, now: number): Promise<boolean> {
+  if (!file.createdAt || now - new Date(file.createdAt).getTime() < ABANDONED_UPLOAD_AGE_MS) return false;
+  if ((file.versions ?? []).some(version => version.filePath && version.filePath !== file.filePath)) return false;
+  if (!file.filePath) return true;
+  try {
+    await getFilesStorage().getMetadata(file.filePath);
+    return false;
+  } catch (error) {
+    if (isMissingObject(error)) return true;
+    throw error;
+  }
+}
 
 /**
  * Preserve legacy org uploads which predate the organizationId ownership stamp. Also decides what
@@ -55,12 +81,15 @@ const findLakes = async (filter: Parameters<LakeLookup['find']>[0]): Promise<Mem
   (await DataLakeModel.find(filter).setOptions({ includeDeleted: true })).map(lake => lake.toObject());
 
 /**
- * The ids of the files an organization keeps (`isOrganizationFile`), with the lakes and personal
- * workspaces the whole batch needs read up front instead of up to three queries per file.
+ * The ids of the files an organization or a platform lake keeps (`isOrganizationFile`), with the lakes
+ * and personal workspaces the whole batch needs read up front instead of up to three queries per file.
+ * `creatorLakes` are `userId`'s own lakes as read before an erasure cleared their creator: only the
+ * platform ones count, because the prefix arm anchors on the creator and a cleared one matches nothing.
  */
 export async function findOrganizationFileIds(
   files: readonly IFabFileDocument[],
-  userId: string
+  userId: string,
+  creatorLakes: readonly MemberLake[] = []
 ): Promise<Set<string>> {
   const unowned = files.filter(file => !file.organizationId);
   const rawTags = unowned.flatMap(file => (file.tags ?? []).flatMap(tag => (tag?.name ? [tag.name] : [])));
@@ -73,7 +102,9 @@ export async function findOrganizationFileIds(
   const byTag = new Map<string, MemberLake>();
   for (const lake of tagged) if (lake.datalakeTag && !byTag.has(lake.datalakeTag)) byTag.set(lake.datalakeTag, lake);
   const byCreator = new Map<string, MemberLake[]>();
-  for (const lake of owned) {
+  const seen = new Set(owned.map(lake => lake.id));
+  const prior = creatorLakes.filter(lake => lake.ownerKind === 'platform' && !seen.has(lake.id));
+  for (const lake of [...owned, ...prior]) {
     const creator = String(lake.createdByUserId);
     byCreator.set(creator, [...(byCreator.get(creator) ?? []), lake]);
   }
@@ -96,14 +127,13 @@ export async function findOrganizationFileIds(
   };
 
   const owners = new Map<string, string>();
+  // A platform lake is org-less and its files stay where they are, so membership alone keeps one.
+  const platformFileIds = new Set<string>();
   for (const file of files) {
-    const organizationId =
-      file.organizationId ||
-      fabFilesService.pickOwnerOrganizationId(
-        await dataLakeService.findMemberLakesForFile(file, prefetched),
-        file.sourceLakeId
-      );
+    const lakes = file.organizationId ? [] : await dataLakeService.findMemberLakesForFile(file, prefetched);
+    const organizationId = file.organizationId || fabFilesService.pickOwnerOrganizationId(lakes, file.sourceLakeId);
     if (organizationId) owners.set(file.id, organizationId);
+    if (lakes.some(lake => lake.ownerKind === 'platform')) platformFileIds.add(file.id);
   }
   // An id that is not an ObjectId names no workspace, so it can only be an organization's.
   const workspaceIds = [...new Set(owners.values())].filter(id => mongoose.isObjectIdOrHexString(id));
@@ -116,7 +146,8 @@ export async function findOrganizationFileIds(
           .setOptions({ includeDeleted: true })
           .select('_id');
   const personal = new Set(personalWorkspaces.map(workspace => String(workspace._id)));
-  return new Set([...owners].filter(([, organizationId]) => !personal.has(organizationId)).map(([id]) => id));
+  const kept = [...owners].filter(([, organizationId]) => !personal.has(organizationId)).map(([id]) => id);
+  return new Set([...kept, ...platformFileIds]);
 }
 
 async function purgeFile(
@@ -195,6 +226,7 @@ async function purgeKnowledgeFiles(userId: string, options: PurgeOptions, cdn: C
     .setOptions({ includeDeleted: true })
     .select('_id');
   const personalWorkspaceIds = personalWorkspaces.map(workspace => String(workspace._id));
+  const awaitingModeration: string[] = [];
   let afterId: string | undefined;
   while (true) {
     await options.assertLease();
@@ -205,19 +237,24 @@ async function purgeKnowledgeFiles(userId: string, options: PurgeOptions, cdn: C
       .setOptions({ includeDeleted: true })
       .sort({ _id: 1 })
       .limit(BATCH_SIZE);
-    if (batch.length === 0) return;
+    if (batch.length === 0) break;
     for (const file of batch) {
       if (file.moderationStatus === 'blocked' || (await isOrganizationFile(file, userId))) {
         options.logger.info('Account purge retained organization or moderation-held file', { fileId: file.id });
         continue;
       }
       if (file.moderationStatus === 'pending') {
-        throw new Error(`Account purge is waiting for moderation of file ${file.id}`);
+        if (!(await hasNothingToModerate(file, Date.now()))) {
+          awaitingModeration.push(file.id);
+          continue;
+        }
+        options.logger.info('Account purge removing an upload whose bytes never arrived', { fileId: file.id });
       }
       await purgeFile(file, options, cdn);
     }
     afterId = batch[batch.length - 1].id;
   }
+  if (awaitingModeration.length > 0) throw new AccountPurgeAwaitingModerationError(awaitingModeration);
 }
 
 const storedFileSchema = z.object({ path: z.string().min(1) });

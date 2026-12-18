@@ -123,7 +123,7 @@ describe('GET /api/v1/models', () => {
     await run(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId);
+    expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId, { audit: false });
     expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: orgId });
   });
 
@@ -384,10 +384,10 @@ describe('GET /api/v1/models', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
   });
 
-  it('admits ai:chat and ai:generate keys, and exempts reads from the daily limit', () => {
+  it('admits me:read, ai:chat and ai:generate keys, and exempts reads from the daily limit', () => {
     expect(baseApiOptions[0]).toMatchObject({
       auth: true,
-      requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+      requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
       exemptReadsFromDailyRateLimit: true,
     });
   });

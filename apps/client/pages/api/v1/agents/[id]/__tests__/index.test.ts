@@ -166,7 +166,10 @@ describe('PATCH /api/v1/agents/{id}', () => {
     const res = await call('PATCH', AGENT_ID, { preferred_model: 'catalog-model' });
 
     expect(res._getStatusCode()).toBe(200);
-    expect(mockUpdate).toHaveBeenCalledWith({ id: AGENT_ID, preferredModel: 'catalog-model' }, { new: true });
+    expect(mockUpdate).toHaveBeenCalledWith(
+      { id: AGENT_ID, preferredModel: 'catalog-model' },
+      { returnDocument: 'after' }
+    );
     expect(mockGetCallerModelList).toHaveBeenCalledWith(USER, logger);
   });
 
@@ -188,7 +191,7 @@ describe('PATCH /api/v1/agents/{id}', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(mockUpdate).toHaveBeenCalledWith(
       { id: AGENT_ID, temperature: 0.9, triggerWords: ['@sources'] },
-      { new: true }
+      { returnDocument: 'after' }
     );
     expect(res._getJSONData()).toMatchObject({ temperature: 0.9, trigger_words: ['@sources'], name: 'Researcher' });
   });
@@ -204,7 +207,7 @@ describe('PATCH /api/v1/agents/{id}', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(mockUpdate).toHaveBeenCalledWith(
       { id: AGENT_ID, name: 'x' },
-      { new: true, unset: ['preferredModel', 'temperature', 'maxTokens'] }
+      { returnDocument: 'after', unset: ['preferredModel', 'temperature', 'maxTokens'] }
     );
     expect(res._getJSONData()).toMatchObject({ name: 'x', preferred_model: null, temperature: null, max_tokens: null });
   });
@@ -213,7 +216,7 @@ describe('PATCH /api/v1/agents/{id}', () => {
     const res = await call('PATCH', AGENT_ID, {});
 
     expect(res._getStatusCode()).toBe(200);
-    expect(mockUpdate).toHaveBeenCalledWith({ id: AGENT_ID }, { new: true });
+    expect(mockUpdate).toHaveBeenCalledWith({ id: AGENT_ID }, { returnDocument: 'after' });
     expect(res._getJSONData()).toMatchObject({ name: 'Researcher', preferred_model: 'gpt-4o', temperature: 0.7 });
   });
 

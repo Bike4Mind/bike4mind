@@ -59,6 +59,30 @@ describe('ApprovalLog', () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600);
   });
 
+  it('stamps the app version on every decision it writes', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
+    const log = new ApprovalLog(path, vi.fn(), undefined, '0.9.0-canary.12');
+
+    await log.append(entry());
+    await log.append(entry({ sessionId: 'session-b' }));
+
+    const written = await lines(path);
+    expect(written).toEqual([
+      entry({ appVersion: '0.9.0-canary.12' }),
+      entry({ sessionId: 'session-b', appVersion: '0.9.0-canary.12' }),
+    ]);
+  });
+
+  it('writes no appVersion when none was given, and reads an old entry without one', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
+    const log = new ApprovalLog(path, vi.fn());
+
+    await log.append(entry());
+
+    expect(await lines(path)).toEqual([entry()]);
+    expect(await lines(path)).not.toContainEqual(expect.objectContaining({ appVersion: expect.anything() }));
+  });
+
   it('rotates to one previous file once the size cap would be passed', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
     const lineBytes = Buffer.byteLength(`${JSON.stringify(entry())}\n`);
@@ -154,5 +178,39 @@ describe('describeToolInput', () => {
     const described = describeToolInput({ command: `curl -H "Authorization: Bearer ${secret}" https://x` });
     expect(described.input).not.toContain(secret);
     expect(described.inputChars).toBe(described.input.length);
+  });
+});
+
+describe('the sandbox-run line', () => {
+  it('is written beside the decision, and readers of decisions skip it', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'b4m-approval-log-'));
+    const file = join(directory, 'approvals.jsonl');
+    const log = new ApprovalLog(file, () => undefined);
+    await log.append(entry({ callId: 'c1', sandboxed: true }));
+    await log.appendSandboxRun({
+      ts: approval.decidedAt,
+      event: 'sandbox-run',
+      sessionId: 'session-a',
+      callId: 'c1',
+      tool: 'bash_execute',
+      exitCode: 0,
+      denialCount: 2,
+      denialFolders: ['~/.cache/turbo'],
+      durationMs: 40,
+      unsandboxedRequested: false,
+      keyHash: '0123456789abcdef',
+    });
+
+    const lines = (await readFile(file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatchObject({ event: 'sandbox-run', callId: 'c1', exitCode: 0, denialCount: 2 });
+    // An entry written before these fields existed has none of them and is still an entry.
+    const { readApprovalLog } = await import('./approvalSummary');
+    const read = await readApprovalLog([file]);
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({ callId: 'c1' });
   });
 });

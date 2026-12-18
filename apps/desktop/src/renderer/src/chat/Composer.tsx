@@ -48,9 +48,8 @@ import {
 } from './composerInput';
 import { useShowDollarCosts } from './costDisplay';
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, StopIcon } from './icons';
-import { contentColumnSx } from './layout';
+import { COLUMN_PADDING, contentColumnSx } from './layout';
 import { isMac } from './platform';
-import { QueuedMessageList } from './QueuedMessageList';
 import { mergeIntoDraft } from './queuedMessages';
 import { highlightedTokens, insertSkill, matchSkills, skillChipColor, skillQuery } from './skillMenu';
 import { SessionMentionPicker } from './SessionMentionPicker';
@@ -114,9 +113,6 @@ export function Composer({
   onRunCommand,
   offeredCommands,
   sessionMode = 'chat',
-  queued,
-  onCancelQueued,
-  onSendQueuedNow,
   returned,
   onReturnedConsumed,
   fill,
@@ -201,14 +197,6 @@ export function Composer({
   addFolder?: { onClick: () => void; disabled?: boolean } | null;
   /** Decides which commands are offered: some act only on a Code session. */
   sessionMode?: ChatSessionMode;
-  /** Typed ahead of the live turn, waiting to be sent. Drawn above the input. */
-  queued?: readonly ChatQueuedMessage[];
-  onCancelQueued?: (queuedId: string) => void;
-  /**
-   * Cut a queued message in front of the reply it is waiting behind: the live turn is stopped
-   * and this one runs next. Only offered while `streaming` - see QueuedMessageList.
-   */
-  onSendQueuedNow?: (queuedId: string) => void;
   /**
    * Messages the queue handed back, to take into the draft. Anything the user is midway
    * through typing is kept: the returned text is appended to it, never swapped for it.
@@ -815,13 +803,6 @@ export function Composer({
         </Box>
       )}
 
-      <QueuedMessageList
-        messages={queued ?? []}
-        onCancel={onCancelQueued ?? (() => undefined)}
-        onSendNow={onSendQueuedNow}
-        canSendNow={streaming}
-      />
-
       {quote && (
         <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
           <QuoteChip quote={quote} onRemove={() => onRemoveQuote?.()} />
@@ -846,27 +827,26 @@ export function Composer({
         </Stack>
       )}
 
-      {/* Above the input, where an autocomplete belongs: the list has to sit between what was
-          typed and the transcript, not cover the transcript the user is answering. */}
-      {pickerOpen && (
-        <SkillPicker
-          commands={commandMatches}
-          skills={matches}
-          installedCount={skills?.skills.length ?? 0}
-          query={query ?? ''}
-          activeIndex={activeIndex}
-          untrustedProject={skills?.untrustedProject ?? null}
-          skillsUnavailable={skills?.unavailable ?? false}
-          onPickCommand={runCommand}
-          onPick={skill => pick(skill.name)}
-          onTrustProject={() => void skills?.trustProject()}
-          onBrowseMarket={onBrowseSkillMarket}
-        />
-      )}
-
       {mentionOpen && <SessionMentionPicker sessions={mentionMatches} activeIndex={activeIndex} onPick={pickMention} />}
 
       <Box sx={{ ...contentColumnSx, pt: 1.5, position: 'relative' }}>
+        {pickerOpen && (
+          <Box sx={{ position: 'absolute', bottom: '100%', insetInline: `${COLUMN_PADDING}px`, zIndex: 'popup' }}>
+            <SkillPicker
+              commands={commandMatches}
+              skills={matches}
+              installedCount={skills?.skills.length ?? 0}
+              query={query ?? ''}
+              activeIndex={activeIndex}
+              untrustedProject={skills?.untrustedProject ?? null}
+              skillsUnavailable={skills?.unavailable ?? false}
+              onPickCommand={runCommand}
+              onPick={skill => pick(skill.name)}
+              onTrustProject={() => void skills?.trustProject()}
+              onBrowseMarket={onBrowseSkillMarket}
+            />
+          </Box>
+        )}
         {/* Tab indents inside a block, so the way out has to be said. Floated above the box
             rather than given a row, so the composer does not jump as the caret enters a block. */}
         {inBlock && !disabled && (

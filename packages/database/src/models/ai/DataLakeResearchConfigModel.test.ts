@@ -220,6 +220,16 @@ describe('DataLakeResearchConfigRepository', () => {
       expect((await repo.findByIdInLake(due.id, LAKE))?.nextRunAt).toEqual(LEASE);
     });
 
+    it.each(['hourly', 'every_4_hours', 'every_6_hours', 'every_8_hours'] as const)(
+      'saves and claims a %s feed config when due',
+      async cadence => {
+        const due = await scheduled(new Date('2026-03-10T09:00:00.000Z'), { cadence, source: 'feed' });
+
+        expect((await repo.findByIdInLake(due.id, LAKE))?.cadence).toBe(cadence);
+        expect((await repo.claimDueConfigs(NOW, LEASE, 10)).map(c => c.id)).toEqual([due.id]);
+      }
+    );
+
     it('does not claim a paused config, and still records an outcome for one paused mid-tick', async () => {
       const paused = await scheduled(new Date('2026-03-10T09:00:00.000Z'), { schedulePaused: true });
 

@@ -118,6 +118,27 @@ describe('getAccessibleDataLakes — any-of-declared-requirements rule', () => {
   });
 });
 
+describe('curated opti-knowledge lake access', () => {
+  const curated = (tags: string[], keys: string[]) =>
+    getAccessibleDataLakes(tags, undefined, keys).some(l => l.id === 'opti-knowledge');
+
+  it('is keyed on the product-neutral entitlement', () => {
+    expect(DATA_LAKES.find(l => l.id === 'opti-knowledge')?.requiredEntitlement).toBe('opti-knowledge:read');
+  });
+
+  it('grants the neutral key without the tag', () => {
+    expect(curated([], ['opti-knowledge:read'])).toBe(true);
+  });
+
+  it('grants the Opti tag without any key', () => {
+    expect(curated(['Opti'], [])).toBe(true);
+  });
+
+  it('denies a user with neither the tag nor the key', () => {
+    expect(curated(['unrelated'], ['unrelated:read'])).toBe(false);
+  });
+});
+
 describe('lakeMatchesAccess — the one shared any-of predicate (list + canAccessLake + findAccessible)', () => {
   // Inputs are PRE-NORMALIZED (tags lowercased; keys via normalizeEntitlementKey) by callers.
   it('a lake with no requirement matches anyone', () => {

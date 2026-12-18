@@ -147,6 +147,7 @@ describe('composeHost with headless dependencies', () => {
       'folderCreate',
       'history',
       'backgroundControl',
+      'loops',
     ]);
     const options = lastRuntimeOptions();
     // Only the screen, which is reached through a connected app window.
@@ -155,6 +156,7 @@ describe('composeHost with headless dependencies', () => {
     expect(keys(options.collaborators)).toEqual([
       'attachments',
       'history',
+      'messageSearch',
       'models',
       'permissions',
       'shareableUnderProtected',

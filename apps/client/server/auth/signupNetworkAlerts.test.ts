@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   findLinkStatesByIds: vi.fn(),
   spendProfileByUsers: vi.fn(),
   deletedSignupCounts: vi.fn(),
+  isCommonSignupFingerprint: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
@@ -95,6 +96,9 @@ vi.mock('@bike4mind/server-utils/auth/signupNetworkSignals', () => ({
   hashSignupNetwork: (ip: string | null) => ({ ipHash: ip ? `hash:${ip}` : null, prefixHash: null }),
   MAX_COUNTED_ROWS: 5000,
 }));
+vi.mock('@bike4mind/server-utils/auth/commonFingerprint', () => ({
+  isCommonSignupFingerprint: mocks.isCommonSignupFingerprint,
+}));
 vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
   postMessageToSlackWithOutcome: mocks.postMessageToSlackWithOutcome,
 }));
@@ -109,8 +113,14 @@ import {
   readIpCorroboration,
   readSignupNetworkAlertThresholds,
   SIGNUP_NETWORK_BURST_POLICY_VERSION,
+  SIGNUP_NETWORK_CORROBORATIONS,
   type SignupNetworkAlertThresholds,
 } from './signupNetworkAlerts';
+import { SHARED_EGRESS_CORROBORATIONS } from '@bike4mind/server-utils/auth/sharedEgressAsns';
+import { SHADOW_DETECTION_SIGNAL_RULES } from '@bike4mind/common';
+import { SIGNUP_CORROBORATION_TEXT } from '@client/app/components/admin/signupCorroborationText';
+
+const HOUR_AGO = () => new Date(Date.now() - 60 * 60_000);
 
 const THRESHOLDS: SignupNetworkAlertThresholds = {
   enabled: true,
@@ -476,7 +486,7 @@ describe('alertSignupNetworkBurst', () => {
 
   it('stays silent for two residential signups from one IP with nothing tying them together', async () => {
     mocks.countRecentSignups.mockResolvedValue({ ipSignups: 2, prefixSignups: null, asnSignups: null });
-    mocks.findRecentSignupsOnIp.mockResolvedValue([{ userId: 'u0', ja4: null }]);
+    mocks.findRecentSignupsOnIp.mockResolvedValue([{ userId: 'u0', ja4: null, createdAt: HOUR_AGO() }]);
     mocks.findLinkStatesByIds.mockResolvedValue([
       { id: 'u1', email: 'asha@gmail.com' },
       { id: 'u0', email: 'ravi@gmail.com' },
@@ -491,7 +501,7 @@ describe('alertSignupNetworkBurst', () => {
 
   it('fires for two residential signups that share a mailbox, naming the corroboration', async () => {
     mocks.countRecentSignups.mockResolvedValue({ ipSignups: 2, prefixSignups: null, asnSignups: null });
-    mocks.findRecentSignupsOnIp.mockResolvedValue([{ userId: 'u0', ja4: null }]);
+    mocks.findRecentSignupsOnIp.mockResolvedValue([{ userId: 'u0', ja4: null, createdAt: HOUR_AGO() }]);
     mocks.findLinkStatesByIds.mockResolvedValue([
       { id: 'u1', email: 'farm+x7k2q9@outlook.com' },
       { id: 'u0', email: 'farm+p3m8z1@outlook.com' },
@@ -499,7 +509,7 @@ describe('alertSignupNetworkBurst', () => {
     await alertSignupNetworkBurst({ network: CONSUMER, userId: 'u1', method: 'otc' });
     expect(mocks.recordShadowDetection).toHaveBeenCalledWith(
       expect.objectContaining({
-        policyVersion: 2,
+        policyVersion: SIGNUP_NETWORK_BURST_POLICY_VERSION,
         signals: [
           expect.objectContaining({ key: 'ipSignups', observed: 2 }),
           expect.objectContaining({ key: 'sharedMailbox', observed: 1 }),
@@ -565,7 +575,7 @@ describe('buildSignupNetworkShadowDetection', () => {
       })
     ).toEqual({
       detector: 'signupNetworkBurst',
-      policyVersion: 2,
+      policyVersion: SIGNUP_NETWORK_BURST_POLICY_VERSION,
       wouldAction: 'contain',
       summary: '3 self-serve signups from one network in 60 minutes',
       userIds: ['u1'],
@@ -621,15 +631,21 @@ describe('buildSignupNetworkShadowDetection', () => {
 describe('readIpCorroboration', () => {
   const window = { since: new Date('2026-10-01T00:00:00Z'), until: new Date('2026-10-01T03:00:00Z') };
   const deps = (input: {
-    siblings: { userId: string; ja4: string | null }[];
-    emails?: { id: string; email: string | null }[];
+    siblings: { userId: string; ja4: string | null; createdAt?: Date }[];
+    emails?: { id: string; email: string | null; isBanned?: boolean; moderation?: { status: string } | null }[];
     spend?: Record<string, { totalCredits: number }>;
     deletedSignups?: number | null;
+    commonJa4?: boolean;
   }) => ({
-    findRecentSignupsOnIp: vi.fn().mockResolvedValue(input.siblings),
-    findEmails: vi.fn().mockResolvedValue(input.emails ?? []),
+    findRecentSignupsOnIp: vi
+      .fn()
+      .mockResolvedValue(input.siblings.map(sibling => ({ createdAt: window.since, ...sibling }))),
+    findEmails: vi
+      .fn()
+      .mockResolvedValue((input.emails ?? []).map(account => ({ isBanned: false, moderation: null, ...account }))),
     spendSince: vi.fn().mockResolvedValue(input.spend ?? {}),
     countDeletedSignupsOnIp: vi.fn().mockResolvedValue(input.deletedSignups === undefined ? 0 : input.deletedSignups),
+    isCommonFingerprint: vi.fn().mockResolvedValue(input.commonJa4 ?? false),
   });
 
   it('finds nothing for unrelated household signups', async () => {
@@ -711,6 +727,40 @@ describe('readIpCorroboration', () => {
     ).toEqual([]);
   });
 
+  it('on shared egress, counts a JA4 match only when the JA4 is uncommon', async () => {
+    const run = (commonJa4: boolean, sharedEgress: 'relay' | null) => {
+      const d = deps({ siblings: [{ userId: 'u0', ja4: 't13d1516h2_a' }], commonJa4 });
+      return readIpCorroboration({
+        network: { ip: '198.51.100.4', ja4: 't13d1516h2_a' },
+        userId: 'u1',
+        ...window,
+        sharedEgress,
+        deps: d,
+      }).then(result => ({ result, d }));
+    };
+    expect((await run(false, 'relay')).result).toEqual(['sharedJa4']);
+    const common = await run(true, 'relay');
+    expect(common.result).toEqual([]);
+    expect(common.d.isCommonFingerprint).toHaveBeenCalledWith('t13d1516h2_a');
+    const offShared = await run(true, null);
+    expect(offShared.result).toEqual(['sharedJa4']);
+    expect(offShared.d.isCommonFingerprint).not.toHaveBeenCalled();
+  });
+
+  it('on shared egress, a truncated deleted-signup scan is not a deleted sibling', async () => {
+    const network = { ip: '198.51.100.4', ja4: null };
+    const read = (deletedSignups: number | null) =>
+      readIpCorroboration({
+        network,
+        userId: 'u1',
+        ...window,
+        sharedEgress: 'carrier',
+        deps: deps({ siblings: [], deletedSignups }),
+      });
+    expect(await read(null)).toEqual([]);
+    expect(await read(1)).toEqual(['siblingDeleted']);
+  });
+
   it('never counts a shared privacy-relay domain', async () => {
     const result = await readIpCorroboration({
       network: { ip: '198.51.100.4', ja4: null },
@@ -750,5 +800,226 @@ describe('readIpCorroboration', () => {
       await readIpCorroboration({ network: { ip: '198.51.100.4', ja4: null }, userId: 'u1', ...window, deps: d })
     ).toEqual([]);
     expect(d.findEmails).not.toHaveBeenCalled();
+  });
+});
+
+describe('signup network burst policy v3 on shared-egress networks', () => {
+  const ipOnly = { ipSignups: 2, asnSignups: null };
+
+  it('keeps the shared-egress corroborations a subset of the burst corroborations', () => {
+    expect(SHARED_EGRESS_CORROBORATIONS.filter(signal => !SIGNUP_NETWORK_CORROBORATIONS.includes(signal))).toEqual([]);
+  });
+
+  it('gives every burst corroboration an admin UI description, and no other keys', () => {
+    expect(Object.keys(SIGNUP_CORROBORATION_TEXT).sort()).toEqual([...SIGNUP_NETWORK_CORROBORATIONS].sort());
+  });
+
+  it('drops anonymous-network and spend corroboration on a carrier pair', () => {
+    const bursts = evaluateSignupNetworkBursts({
+      counts: ipOnly,
+      hosting: true,
+      thresholds: THRESHOLDS,
+      corroboration: ['siblingSpent', 'sharedMailDomain'],
+      sharedEgress: 'carrier',
+    });
+    expect(bursts).toEqual([]);
+  });
+
+  it.each(['sharedJa4', 'sharedMailbox', 'siblingBlocked', 'siblingDeleted', 'siblingLockstep'] as const)(
+    'fires on a carrier pair corroborated by %s',
+    signal => {
+      const bursts = evaluateSignupNetworkBursts({
+        counts: ipOnly,
+        hosting: false,
+        thresholds: THRESHOLDS,
+        corroboration: ['siblingSpent', signal],
+        sharedEgress: 'carrier',
+      });
+      expect(bursts).toEqual([{ scope: 'ip', signups: 2, max: 1, corroboratedBy: [signal] }]);
+    }
+  );
+
+  it('still fires uncorroborated on shared egress at the uncorroborated count or a truncated scan', () => {
+    for (const ipSignups of [3, Infinity]) {
+      const bursts = evaluateSignupNetworkBursts({
+        counts: { ipSignups, asnSignups: null },
+        hosting: true,
+        thresholds: THRESHOLDS,
+        sharedEgress: 'relay',
+      });
+      expect(bursts).toEqual([{ scope: 'ip', signups: ipSignups, max: 1, corroboratedBy: [] }]);
+    }
+  });
+
+  it('never lets siblingBlocked or siblingLockstep corroborate off shared egress', () => {
+    for (const signal of ['siblingBlocked', 'siblingLockstep'] as const) {
+      const bursts = evaluateSignupNetworkBursts({
+        counts: ipOnly,
+        hosting: false,
+        thresholds: THRESHOLDS,
+        corroboration: [signal],
+        sharedEgress: null,
+      });
+      expect(bursts).toEqual([]);
+    }
+  });
+
+  it('skips the hosting ASN threshold on shared egress but keeps the any-network one', () => {
+    const asnOnly = { ipSignups: null, asnSignups: 3 };
+    expect(
+      evaluateSignupNetworkBursts({ counts: asnOnly, hosting: true, thresholds: THRESHOLDS, sharedEgress: 'relay' })
+    ).toEqual([]);
+    expect(evaluateSignupNetworkBursts({ counts: asnOnly, hosting: true, thresholds: THRESHOLDS })).toEqual([
+      { scope: 'asn', signups: 3, max: 2, hosting: true },
+    ]);
+    expect(
+      evaluateSignupNetworkBursts({
+        counts: { ipSignups: null, asnSignups: 11 },
+        hosting: true,
+        thresholds: { ...THRESHOLDS, maxPerAsn: 10 },
+        sharedEgress: 'relay',
+      })
+    ).toEqual([{ scope: 'asn', signups: 11, max: 10, hosting: true }]);
+  });
+
+  it('keeps v2 corroboration off shared egress', () => {
+    for (const sharedEgress of [null, undefined]) {
+      const bursts = evaluateSignupNetworkBursts({
+        counts: ipOnly,
+        hosting: true,
+        thresholds: THRESHOLDS,
+        corroboration: ['siblingSpent'],
+        sharedEgress,
+      });
+      expect(bursts).toEqual([
+        { scope: 'ip', signups: 2, max: 1, corroboratedBy: ['anonymousNetwork', 'siblingSpent'] },
+      ]);
+    }
+  });
+
+  it('records the shared-egress kind as a context-only signal with no grading rule', () => {
+    const record = buildSignupNetworkShadowDetection({
+      bursts: [{ scope: 'ip', signups: 2, max: 1, corroboratedBy: ['siblingBlocked', 'siblingLockstep'] }],
+      network: { ...CONSUMER, asn: 21928 },
+      userId: 'u1',
+      windowMinutes: 180,
+      detectedAt: new Date('2026-10-01T00:00:00Z'),
+      sharedEgress: 'carrier',
+    });
+    expect(record.policyVersion).toBe(3);
+    expect(record.signals).toContainEqual({
+      key: 'sharedEgress',
+      label: 'Shared-egress network (carrier)',
+      observed: 1,
+      threshold: null,
+    });
+    for (const key of ['sharedEgress', 'siblingBlocked', 'siblingLockstep']) {
+      expect(SHADOW_DETECTION_SIGNAL_RULES[key]).toBeUndefined();
+    }
+  });
+
+  describe('readIpCorroboration second-axis signals', () => {
+    const until = new Date('2026-10-01T03:00:00Z');
+    const run = (
+      siblings: { userId: string; ja4: string | null; createdAt: Date }[],
+      accounts: {
+        id: string;
+        email: string | null;
+        isBanned: boolean;
+        disputePending: boolean;
+        moderation: { status: 'suspended' | 'suspend_pending' | 'active' } | null;
+      }[] = []
+    ) =>
+      readIpCorroboration({
+        network: { ip: '198.51.100.4', ja4: null },
+        userId: 'u1',
+        since: new Date('2026-10-01T00:00:00Z'),
+        until,
+        sharedEgress: 'carrier',
+        deps: {
+          findRecentSignupsOnIp: vi.fn().mockResolvedValue(siblings),
+          findEmails: vi.fn().mockResolvedValue(accounts),
+          spendSince: vi.fn().mockResolvedValue({}),
+          countDeletedSignupsOnIp: vi.fn().mockResolvedValue(0),
+          isCommonFingerprint: vi.fn().mockResolvedValue(false),
+        },
+      });
+
+    it('counts a sibling signup exactly 2 minutes earlier as lockstep, and not 1ms beyond', async () => {
+      const at = (msBefore: number) => new Date(until.getTime() - msBefore);
+      expect(await run([{ userId: 'u0', ja4: null, createdAt: at(120_000) }])).toEqual(['siblingLockstep']);
+      expect(await run([{ userId: 'u0', ja4: null, createdAt: at(120_001) }])).toEqual([]);
+    });
+
+    it('names a sibling blocked per accountBlockReasons, but not the signing-up account itself', async () => {
+      const sibling = [{ userId: 'u0', ja4: null, createdAt: new Date('2026-10-01T01:00:00Z') }];
+      const account = (
+        id: string,
+        over: { isBanned?: boolean; disputePending?: boolean; status?: 'suspended' | 'suspend_pending' }
+      ) => ({
+        id,
+        email: null,
+        isBanned: over.isBanned ?? false,
+        disputePending: over.disputePending ?? false,
+        moderation: over.status ? { status: over.status } : null,
+      });
+      expect(await run(sibling, [account('u0', { isBanned: true })])).toEqual(['siblingBlocked']);
+      expect(await run(sibling, [account('u0', { status: 'suspended' })])).toEqual(['siblingBlocked']);
+      expect(await run(sibling, [account('u0', { disputePending: true })])).toEqual(['siblingBlocked']);
+      // Awaits a human's confirmation, so not blocked yet (accountState.ts).
+      expect(await run(sibling, [account('u0', { status: 'suspend_pending' })])).toEqual([]);
+      expect(await run(sibling, [account('u1', { isBanned: true }), account('u0', {})])).toEqual([]);
+    });
+  });
+
+  describe('alertSignupNetworkBurst on a relay network', () => {
+    const WARP: INetworkMeta = { ...CONSUMER, asn: 13335, asnOrg: 'Cloudflare', wafAnonIp: true };
+
+    beforeEach(() => {
+      mocks.settings = {};
+      mocks.countRecentSignups.mockReset().mockResolvedValue({ ipSignups: 2, prefixSignups: null, asnSignups: 1 });
+      mocks.claimDedup.mockReset().mockResolvedValue({ claimed: true });
+      mocks.postMessageToSlackWithOutcome.mockReset().mockResolvedValue('sent');
+      mocks.recordShadowDetection.mockReset().mockResolvedValue('d1');
+      mocks.findLinkStatesByIds.mockReset().mockResolvedValue([]);
+      mocks.spendProfileByUsers.mockReset().mockResolvedValue({ u0: { totalCredits: 50 } });
+      mocks.deletedSignupCounts.mockReset().mockResolvedValue({ ipSignups: 0, prefixSignups: null, asnSignups: null });
+      mocks.isCommonSignupFingerprint.mockReset().mockResolvedValue(false);
+    });
+
+    it('reads corroboration despite the anonymous-IP label and stays silent on spend alone', async () => {
+      mocks.findRecentSignupsOnIp.mockReset().mockResolvedValue([{ userId: 'u0', ja4: null, createdAt: HOUR_AGO() }]);
+      await alertSignupNetworkBurst({ network: WARP, userId: 'u1', method: 'otc' });
+      expect(mocks.findRecentSignupsOnIp).toHaveBeenCalled();
+      expect(mocks.recordShadowDetection).not.toHaveBeenCalled();
+      expect(mocks.postMessageToSlackWithOutcome).not.toHaveBeenCalled();
+    });
+
+    it('does not trip the hosting ASN threshold on a relay network', async () => {
+      mocks.countRecentSignups.mockResolvedValue({ ipSignups: 1, prefixSignups: null, asnSignups: 50 });
+      mocks.findRecentSignupsOnIp.mockReset().mockResolvedValue([]);
+      await alertSignupNetworkBurst({ network: WARP, userId: 'u1', method: 'otc' });
+      expect(mocks.recordShadowDetection).not.toHaveBeenCalled();
+      expect(mocks.postMessageToSlackWithOutcome).not.toHaveBeenCalled();
+    });
+
+    it('records and alerts a lockstep pair as v3 with the shared-egress line', async () => {
+      mocks.findRecentSignupsOnIp
+        .mockReset()
+        .mockResolvedValue([{ userId: 'u0', ja4: null, createdAt: new Date(Date.now() - 30_000) }]);
+      await alertSignupNetworkBurst({ network: WARP, userId: 'u1', method: 'otc' });
+      expect(mocks.recordShadowDetection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          policyVersion: 3,
+          signals: expect.arrayContaining([
+            expect.objectContaining({ key: 'siblingLockstep' }),
+            expect.objectContaining({ key: 'sharedEgress', label: 'Shared-egress network (relay)' }),
+          ]),
+        })
+      );
+      const [message] = mocks.postMessageToSlackWithOutcome.mock.calls[0];
+      expect(message).toContain('Shared-egress network (relay)');
+      expect(message).not.toContain('Hosting or anonymous-IP network');
+    });
   });
 });

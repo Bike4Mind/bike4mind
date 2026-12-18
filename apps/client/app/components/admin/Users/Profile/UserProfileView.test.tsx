@@ -307,6 +307,16 @@ describe('UserProfileView', () => {
       expect(await screen.findByTestId(dialogId)).toBeInTheDocument();
     });
 
+    it('the Apply package item opens its dialog for a full admin', async () => {
+      useUser.setState({ currentUser: { id: 'admin1', isAdmin: true } as never });
+      setup();
+
+      fireEvent.click(screen.getByTestId('user-profile-more-btn'));
+      fireEvent.click(await screen.findByTestId('user-profile-menu-applyPackage-item'));
+
+      expect(await screen.findByTestId('apply-package-dialog')).toBeInTheDocument();
+    });
+
     it('the Compliance record item opens the compliance modal for this user', async () => {
       const user = buildProfile();
       setup(user);

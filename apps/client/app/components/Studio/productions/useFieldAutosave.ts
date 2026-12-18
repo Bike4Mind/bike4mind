@@ -15,10 +15,38 @@ export const FIELD_AUTOSAVE_DELAY_MS = 600;
 export type FieldSaveStatus =
   { kind: 'saved' } | { kind: 'pending' } | { kind: 'saving' } | { kind: 'error'; message: string };
 
-/** Lets the editor know which fields hold unsaved edits, so closing the tab can ask first. */
-export const FieldDirtyReporterContext = createContext<((field: AutosavedField, isDirty: boolean) => void) | null>(
+/**
+ * Lets the editor know which fields hold unsaved edits, so closing the tab can ask first and the AI actions wait. Keyed
+ * by an AutosavedField, or by any other unique string for a field that saves on blur (ShotsBoard text, the title).
+ */
+export const FieldDirtyReporterContext = createContext<((key: string, isDirty: boolean) => void) | null>(null);
+
+/** Reports a field's unsaved state to FieldDirtyReporterContext, and clears it when the field unmounts. */
+export const useReportDirty = (key: string, isDirty: boolean) => {
+  const reportDirty = useContext(FieldDirtyReporterContext);
+  useEffect(() => {
+    reportDirty?.(key, isDirty);
+  }, [reportDirty, key, isDirty]);
+  useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
+};
+
+/** Collects each field's save state, so the editor header shows one status for the whole production. */
+export const FieldStatusReporterContext = createContext<((key: string, status: FieldSaveStatus | null) => void) | null>(
   null
 );
+
+const useReportStatus = (key: string, status: FieldSaveStatus) => {
+  const reportStatus = useContext(FieldStatusReporterContext);
+  const message = status.kind === 'error' ? status.message : undefined;
+  const { kind } = status;
+  useEffect(() => {
+    reportStatus?.(key, kind === 'error' ? { kind, message: message ?? '' } : { kind });
+  }, [reportStatus, key, kind, message]);
+  useEffect(() => () => reportStatus?.(key, null), [reportStatus, key]);
+};
+
+/** True while a Direct run is editing the production: the field drafts send nothing, not even on unmount. */
+export const AutosavePausedContext = createContext(false);
 
 const saveErrorMessage = (error: unknown) =>
   compositionErrorIssues(error)[0]?.message ?? compositionErrorMessage(error);
@@ -56,9 +84,10 @@ export function useFieldAutosave<Field extends AutosavedField>(
 
   const isDirty = value !== saved;
   const isFailedDraft = failure?.value === value;
+  const paused = useContext(AutosavePausedContext);
 
   useEffect(() => {
-    if (!isDirty || isFailedDraft || value === sentRef.current) return;
+    if (paused || !isDirty || isFailedDraft || value === sentRef.current) return;
     const timer = setTimeout(() => {
       setSavingCount(count => count + 1);
       enqueueSave(value)
@@ -76,13 +105,13 @@ export function useFieldAutosave<Field extends AutosavedField>(
         .finally(() => setSavingCount(count => count - 1));
     }, FIELD_AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [isDirty, isFailedDraft, value, enqueueSave]);
+  }, [paused, isDirty, isFailedDraft, value, enqueueSave]);
 
   const exitSaveRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const isUnsent = isDirty && value !== sentRef.current;
     exitSaveRef.current =
-      isUnsent && !(isFailedDraft && failure?.isRejected)
+      !paused && isUnsent && !(isFailedDraft && failure?.isRejected)
         ? () => {
             enqueueSave(value).catch((error: unknown) =>
               toast.error(`Your last edit was not saved: ${saveErrorMessage(error)}`)
@@ -92,17 +121,14 @@ export function useFieldAutosave<Field extends AutosavedField>(
   });
   useEffect(() => () => exitSaveRef.current?.(), []);
 
-  const reportDirty = useContext(FieldDirtyReporterContext);
-  useEffect(() => {
-    reportDirty?.(field, isDirty);
-  }, [reportDirty, field, isDirty]);
-  useEffect(() => () => reportDirty?.(field, false), [reportDirty, field]);
+  useReportDirty(field, isDirty);
 
   const status = ((): FieldSaveStatus => {
     if (isFailedDraft && failure) return { kind: 'error', message: failure.message };
     if (savingCount > 0) return { kind: 'saving' };
     return isDirty ? { kind: 'pending' } : { kind: 'saved' };
   })();
+  useReportStatus(field, status);
 
   return { value, set: setValue, status, isDirty };
 }

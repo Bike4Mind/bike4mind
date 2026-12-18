@@ -20,6 +20,7 @@ import { ensureToolPairingIntegrity, stripAllToolBlocks } from '@bike4mind/llm-a
 import {
   DEFAULT_HISTORY_FETCH_LIMIT,
   FORMAT_PROMPT_TEMPLATE,
+  QUEST_TIMEOUT_THRESHOLD_MS,
   UNLIMITED_HISTORY_COUNT,
   extractChoicesBlock,
   formatChoicesBlock,
@@ -4992,5 +4993,116 @@ describe('history window alignment', () => {
         expect(oldest).toBe(makeItem(STEP + 1).id);
       });
     });
+  });
+});
+
+describe('fetchAndProcessPreviousMessages - two turns in one session at once', () => {
+  const now = Date.now();
+  const makeItem = (n: number, overrides: Record<string, unknown> = {}) => ({
+    id: String(n).padStart(24, '0'),
+    sessionId: 'session1',
+    prompt: `prompt ${n}`,
+    reply: `reply ${n}`,
+    replies: [`reply ${n}`],
+    timestamp: new Date(now - 60_000 + n * 1000),
+    updatedAt: new Date(now - 60_000 + n * 1000),
+    type: 'message',
+    status: 'done',
+    ...overrides,
+  });
+  const running = (n: number, overrides: Record<string, unknown> = {}) =>
+    makeItem(n, {
+      status: 'running',
+      reply: 'half a rep',
+      replies: ['half a rep'],
+      updatedAt: new Date(now),
+      ...overrides,
+    });
+  const session = { id: 'session1' } as unknown as ISessionDocument;
+
+  /** The mock receives the page selected by the repository, newest first. */
+  const historyFor = async (
+    items: Record<string, unknown>[],
+    currentQuest?: { id: string; timestamp: Date },
+    excludeCurrentPrompt = false
+  ) => {
+    const db = { quests: { getMostRecentChatHistory: vi.fn().mockResolvedValue([...items].reverse()) } };
+    const [messages] = await fetchAndProcessPreviousMessages(session, 10, { db, currentQuest, excludeCurrentPrompt });
+    return messages;
+  };
+  const contents = (messages: IMessage[]) => messages.map(m => m.content);
+
+  it('leaves out an older turn still being generated, prompt and partial reply alike', async () => {
+    const current = running(3, { replies: [] });
+    const messages = await historyFor([makeItem(1), running(2), current], current);
+
+    expect(contents(messages)).toEqual(['prompt 1', 'reply 1']);
+  });
+
+  it('reads and counts history relative to the current turn before selecting the window', async () => {
+    const { id, timestamp } = running(2);
+    const db = {
+      quests: {
+        getMostRecentChatHistory: vi.fn().mockResolvedValue([running(2), makeItem(1)]),
+        countBySessionId: vi.fn().mockResolvedValue(1),
+      },
+    };
+
+    const [messages] = await fetchAndProcessPreviousMessages(session, 1, { db, currentQuest: { id, timestamp } });
+
+    expect(db.quests.getMostRecentChatHistory).toHaveBeenCalledWith('session1', 2, { id, timestamp });
+    expect(db.quests.countBySessionId).toHaveBeenCalledWith('session1', { id, timestamp });
+    expect(contents(messages)).toEqual(['prompt 1', 'reply 1']);
+  });
+
+  it('uses the full prior-turn window when the current row is missing', async () => {
+    const db = { quests: { getMostRecentChatHistory: vi.fn().mockResolvedValue([makeItem(2), makeItem(1)]) } };
+
+    const [messages] = await fetchAndProcessPreviousMessages(session, 1, {
+      db,
+      currentQuest: running(3),
+      excludeCurrentPrompt: true,
+    });
+
+    expect(contents(messages)).toEqual(['prompt 2', 'reply 2']);
+  });
+
+  it('does not guess a history window when the current timestamp is missing', async () => {
+    const db = { quests: { getMostRecentChatHistory: vi.fn() } };
+    const [messages] = await fetchAndProcessPreviousMessages(session, 1, {
+      db,
+      currentQuest: { id: running(2).id },
+    });
+
+    expect(db.quests.getMostRecentChatHistory).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
+  it('still replays finished older turns', async () => {
+    const current = running(3, { replies: [] });
+    const messages = await historyFor([makeItem(1), makeItem(2), current], current);
+
+    expect(contents(messages)).toEqual(['prompt 1', 'reply 1', 'prompt 2', 'reply 2']);
+  });
+
+  it('replays a turn left running with no update past the stale threshold, as a dead run', async () => {
+    const current = running(3, { replies: [] });
+    const dead = running(2, { updatedAt: new Date(now - QUEST_TIMEOUT_THRESHOLD_MS - 1000) });
+    const messages = await historyFor([makeItem(1), dead, current], current);
+
+    expect(contents(messages)).toEqual(['prompt 1', 'reply 1', 'prompt 2', 'half a rep']);
+  });
+
+  it('keeps a session-first turn in history as before when given its own id', async () => {
+    const current = running(1, { replies: [] });
+    const messages = await historyFor([current], current);
+
+    expect(contents(messages)).toEqual(['prompt 1']);
+  });
+
+  it('without a current turn, still drops the newest quest and replays everything else', async () => {
+    const messages = await historyFor([makeItem(1), running(2), running(3, { replies: [] })]);
+
+    expect(contents(messages)).toEqual(['prompt 1', 'reply 1', 'prompt 2', 'half a rep']);
   });
 });

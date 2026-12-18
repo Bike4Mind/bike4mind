@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Box, Button, Chip, FormControl, FormLabel, Input, Option, Select, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import { INVITE_HOSTNAME_PATTERN, MAX_INVITE_ALLOWED_DOMAINS, MAX_ORG_LINK_AVAILABLE } from '@bike4mind/common';
@@ -42,6 +42,8 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const create = useCreateSpaceInviteLink(spaceId);
   const revoke = useRevokeSpaceInviteLink(spaceId);
   const confirm = useConfirmation();
+  // A ref, not create.isPending: isPending only flips after a re-render, so a fast second click would still get through.
+  const createInFlight = useRef(false);
 
   const capValue = cap.trim() === '' ? undefined : Number(cap);
   const capInvalid = capValue !== undefined && (!Number.isInteger(capValue) || capValue < 1);
@@ -50,14 +52,20 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
     allowedDomains.length > MAX_INVITE_ALLOWED_DOMAINS || allowedDomains.some(d => !INVITE_HOSTNAME_PATTERN.test(d));
 
   const handleCreate = () => {
-    if (capInvalid || domainsInvalid) return;
+    if (capInvalid || domainsInvalid || createInFlight.current) return;
+    createInFlight.current = true;
     create.mutate(
       {
         expiresAt: linkExpiry(days),
         ...(capValue !== undefined && { available: capValue }),
         ...(allowedDomains.length > 0 && { allowedDomains }),
       },
-      { onSuccess: () => setCap('') }
+      {
+        onSuccess: () => setCap(''),
+        onSettled: () => {
+          createInFlight.current = false;
+        },
+      }
     );
   };
 

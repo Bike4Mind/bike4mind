@@ -26,7 +26,12 @@ import {
   useAdminListUrlState,
 } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
-import { ADMIN_ORGANIZATIONS_TAB_SLUG, adminSearchForTab, type AdminSearch } from '../adminTabParams';
+import {
+  ADMIN_ORGANIZATIONS_TAB_SLUG,
+  adminSearchForTab,
+  usersCountrySearch,
+  type AdminSearch,
+} from '../adminTabParams';
 import { adminTabToSlug } from '../adminTabSlugs';
 import { AdminTab } from '../adminSidebarConfig';
 import { ORGS_ORG_ID_PARAM } from '../organizationsTabSearch';
@@ -82,7 +87,7 @@ const ACCOUNTS_OPTIONS = [
 ] as const;
 const FOOTERS: Record<AnalyticsAccounts, string> = {
   external:
-    'Active users: an AI request that UTC day from the web app, CLI, Desktop or an agent run; internal, Developer-tagged, test, banned and AI-held accounts are not counted. A signup is real when the email is verified, the account is not banned or held, and it made an AI request within 7 days; every other signup, banned or held ones included, is suspected. External API users are shown separately regardless of Accounts and not counted. Days are UTC.',
+    'Active users: an AI request that UTC day from the web app, CLI, Desktop, an MCP host or an agent run; internal, Developer-tagged, test, banned and AI-held accounts are not counted. A signup is real when the email is verified, the account is not banned or held, and it made an AI request within 7 days; every other signup, banned or held ones included, is suspected. External API users are shown separately regardless of Accounts and not counted. Days are UTC.',
   internal:
     'Active users count only admin, system, flagged test, staff-domain, Developer-tagged and test-persona accounts; signups, usage and top accounts always exclude them. The separate API series always counts external accounts. Days are UTC.',
   all: 'Active users include admin, system, flagged test, staff-domain, Developer-tagged and test-persona accounts; signups, usage and top accounts always exclude them. The separate API series always counts external accounts. Days are UTC.',
@@ -311,6 +316,12 @@ const AnalyticsTab = () => {
       }),
     });
   };
+
+  const openCountry = (country: string) =>
+    void navigate({
+      to: '/admin',
+      search: (previous: AdminSearch) => usersCountrySearch(previous, country),
+    });
 
   const openAcquisitionRow = (row: AcquisitionRow, converted: boolean) => {
     const acquisition = acquisitionQuery.data;
@@ -579,6 +590,7 @@ const AnalyticsTab = () => {
           onMeasureChange={setCountryMeasure}
           onRetry={() => void byCountryQuery.refetch()}
           onShowDefaultRange={showDefaultRange}
+          onSelectCountry={openCountry}
         />
       </Box>
 

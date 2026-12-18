@@ -24,6 +24,7 @@ import {
   IMAGE_PROMPT_PERSISTENCE_RESERVE_MS,
   IMAGE_PROMPT_PROVIDER_TIMEOUT_MS,
   isFatalImagePromptAccountingError,
+  isRecordedImagePromptAccountingError,
   recoverImagePromptAccounting,
   type ImagePromptExecution,
 } from './imagePromptAccounting';
@@ -334,6 +335,13 @@ export const resolveImagePrompt = async (args: {
     return validated.data;
   } catch (error) {
     if (isFatalImagePromptAccountingError(error)) throw error;
+    if (isRecordedImagePromptAccountingError(error)) {
+      logger.warn('[resolveImagePrompt] Resolver call ended without settled usage; using fallback', {
+        reason: error.reason,
+        providerCallId: error.providerCallId,
+      });
+      return fallback;
+    }
     logger.error('[resolveImagePrompt] Error resolving prompt; using fallback', {
       error: serializeError(error),
     });

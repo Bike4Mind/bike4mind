@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,13 +36,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -54,51 +61,148 @@ import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.account.AccountCallError
 import com.bike4mind.kit.account.AccountDeletionController
+import com.bike4mind.kit.account.AccountProfile
+import com.bike4mind.kit.account.SettingsState
+import com.bike4mind.kit.briefs.BusyBlockBriefState
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.credits.CreditsState
 import com.bike4mind.kit.push.NotificationCategory
+import com.bike4mind.kit.voice.VoiceCatalog
+import java.math.BigDecimal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.settings(viewModelScope).also { it.load() }
     val credits = graph.credits(viewModelScope).also { it.load() }
     val busyBlocks = graph.busyBlockBrief(viewModelScope).also { it.load() }
+    val voiceCatalog = graph.voiceCatalog
+    val voices = graph.voicePicker().also { picker -> viewModelScope.launch { picker.load() } }
+
+    override fun onCleared() {
+        // viewModelScope is already cancelled, and a sample may still be playing.
+        CoroutineScope(Dispatchers.Main.immediate).launch(NonCancellable) { voices.stopSample() }
+    }
+}
+
+/**
+ * Settings wired to the app: the ViewModel, the calendar permission, the system settings pages and sign-out. The
+ * screen itself is [SettingsScreen].
+ */
+@Composable
+fun SettingsRoute(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Unit) {
+    val model = viewModel { SettingsViewModel(graph) }
+    val state by model.controller.state.collectAsStateWithLifecycle()
+    val credits by model.credits.state.collectAsStateWithLifecycle()
+    val busyBlocks by model.busyBlocks.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var systemAllows by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        model.busyBlocks.setEnabled(true, accessGranted = granted)
+    }
+
+    // Read here so the route recomposes, and offersVoices is re-read, whenever the catalog state changes.
+    val catalogState by model.voiceCatalog.state.collectAsStateWithLifecycle()
+    val voiceSelection by model.voiceCatalog.selection.collectAsStateWithLifecycle()
+    val playingSampleId by model.voices.playingSampleId.collectAsStateWithLifecycle()
+    val offersVoices = catalogState.let { model.voiceCatalog.offersVoices }
+    var pickingVoice by rememberSaveable { mutableStateOf(false) }
+    if (pickingVoice) {
+        val catalog = catalogState
+        VoicePickerDialog(
+            state = VoicePickerUiState(
+                voices = (catalog as? VoiceCatalog.State.Loaded)?.voices.orEmpty(),
+                selectedId = voiceSelection?.id,
+                playingSampleId = playingSampleId,
+                loading = catalog == VoiceCatalog.State.Idle || catalog == VoiceCatalog.State.Loading,
+                empty = catalog is VoiceCatalog.State.Failed || (catalog is VoiceCatalog.State.Loaded && catalog.voices.isEmpty()),
+            ),
+            onSelect = { voice -> scope.launch { model.voices.select(voice) } },
+            onToggleSample = { voice -> scope.launch { model.voices.toggleSample(voice) } },
+            onDismiss = {
+                pickingVoice = false
+                scope.launch { model.voices.stopSample() }
+            },
+        )
+    }
+
+    SettingsScreen(
+        state = state,
+        credits = credits,
+        busyBlocks = busyBlocks,
+        systemAllowsNotifications = systemAllows,
+        serverUrl = graph.environment.baseUrl,
+        offersVoices = offersVoices,
+        voiceName = voiceSelection?.name,
+        onBack = onBack,
+        onRetryLoad = model.controller::load,
+        onCategoryChange = model.controller::setEnabled,
+        onRetryCredits = model.credits::load,
+        onOpenSystemNotifications = {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+            )
+        },
+        onBusyBlocksChange = { on ->
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+            if (!on || granted) {
+                model.busyBlocks.setEnabled(on, accessGranted = granted)
+            } else {
+                // Read by CalendarBusyBlockReader.access(): once asked, a missing grant means denied, not undecided.
+                graph.busyBlockPermissions.markRequested()
+                calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+            }
+        },
+        onOpenAppSettings = {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        },
+        onSignOut = { scope.launch { graph.signOut() } },
+        onDeleteAccount = onDeleteAccount,
+        onPickVoice = { pickingVoice = true },
+    )
+
+    // Coming back from the system settings page re-reads whether notifications are allowed.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        systemAllows = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
 }
 
 /** The profile header, a switch per push category, sign out and the way to account deletion. Twin of apps/ios SettingsView. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Unit) {
-    val model = viewModel { SettingsViewModel(graph) }
-    val state by model.controller.state.collectAsStateWithLifecycle()
-    val credits by model.credits.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var systemAllows by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
-    val busyBlocks by model.busyBlocks.state.collectAsStateWithLifecycle()
-    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        model.busyBlocks.setEnabled(true, accessGranted = granted)
-    }
-    val toggleBusyBlocks: (Boolean) -> Unit = { on ->
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-        if (!on || granted) {
-            model.busyBlocks.setEnabled(on, accessGranted = granted)
-        } else {
-            // Read by CalendarBusyBlockReader.access(): once asked, a missing grant means denied, not undecided.
-            graph.busyBlockPermissions.markRequested()
-            calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-        }
-    }
-
+fun SettingsScreen(
+    state: SettingsState,
+    credits: CreditsState,
+    busyBlocks: BusyBlockBriefState,
+    systemAllowsNotifications: Boolean,
+    serverUrl: String,
+    offersVoices: Boolean,
+    voiceName: String?,
+    onBack: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onCategoryChange: (NotificationCategory, Boolean) -> Unit,
+    onRetryCredits: () -> Unit,
+    onOpenSystemNotifications: () -> Unit,
+    onBusyBlocksChange: (Boolean) -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteAccount: () -> Unit,
+    onPickVoice: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = { TopBarTitle(stringResource(R.string.settings_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("settings-back-btn")) },
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).testTag("settings-list")) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).readableWidth().testTag("settings-list")) {
             item {
                 ProfileHeader(
                     name = state.profile?.displayName,
@@ -107,17 +211,17 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     loading = state.loading && state.profile == null,
                 )
             }
-            state.loadError?.let { error ->
-                item {
-                    Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.settings_load_failed) + " " + accountErrorText(error),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
-                    }
+            item(key = "load-error") {
+                val error = state.loadError
+                Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+                    LiveRegionText(
+                        error?.let { stringResource(R.string.settings_load_failed) + " " + accountErrorText(it) },
+                        LiveRegionMode.Assertive,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (error != null) TextButton(onClick = onRetryLoad) { Text(stringResource(R.string.action_try_again)) }
                 }
             }
 
@@ -130,42 +234,30 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     modifier = Modifier.padding(horizontal = Spacing.m),
                 )
             }
-            if (!systemAllows) {
+            if (!systemAllowsNotifications) {
                 item {
-                    ListItem(
-                        headlineContent = { Text(stringResource(R.string.settings_notifications_off)) },
-                        supportingContent = { Text(stringResource(R.string.settings_notifications_open_system)) },
-                        modifier = Modifier.clickable {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                            )
-                        }.testTag("settings-notifications-system-btn"),
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.settings_notifications_off)) },
+                        supporting = { Text(stringResource(R.string.settings_notifications_open_system)) },
+                        actionLabel = stringResource(R.string.settings_notifications_open_system_action),
+                        tag = "settings-notifications-system-btn",
+                        onClick = onOpenSystemNotifications,
                     )
                 }
             }
-            if (showsBusyBlockBrief(systemAllows, busyBlocks)) {
+            if (showsBusyBlockBrief(systemAllowsNotifications, busyBlocks)) {
                 item {
-                    BusyBlockBriefSection(
-                        state = busyBlocks,
-                        onToggle = toggleBusyBlocks,
-                        onOpenSettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                            )
-                        },
-                    )
+                    BusyBlockBriefSection(state = busyBlocks, onToggle = onBusyBlocksChange, onOpenSettings = onOpenAppSettings)
                 }
             }
-            state.saveError?.let { error ->
-                item {
-                    Text(
-                        stringResource(R.string.settings_save_failed) + " " + accountErrorText(error),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
-                    )
-                }
+            item(key = "save-error") {
+                LiveRegionText(
+                    state.saveError?.let { stringResource(R.string.settings_save_failed) + " " + accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
+                )
             }
             items(NotificationCategory.entries, key = { it.wire }) { category ->
                 val (title, detail) = categoryText(category)
@@ -175,7 +267,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     trailingContent = {
                         Switch(
                             checked = state.isEnabled(category),
-                            onCheckedChange = { model.controller.setEnabled(category, it) },
+                            onCheckedChange = { onCategoryChange(category, it) },
                             enabled = state.profile != null,
                             modifier = Modifier.testTag("settings-notification-${category.wire}-switch"),
                         )
@@ -183,34 +275,58 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                 )
             }
 
+            if (offersVoices) {
+                item(key = "voice") {
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.voice_picker_title)) },
+                        supporting = { Text(voiceName ?: stringResource(R.string.voice_picker_device)) },
+                        actionLabel = stringResource(R.string.voice_picker_change),
+                        tag = "settings-voice-btn",
+                        onClick = onPickVoice,
+                    )
+                }
+            }
+
             item { SectionHeader(stringResource(R.string.settings_account)) }
-            item { CreditsRow(credits, onRetry = model.credits::load) }
+            item { CreditsRow(credits, onRetry = onRetryCredits) }
             item {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.settings_sign_out)) },
-                    supportingContent = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
-                    modifier = Modifier.clickable { scope.launch { graph.signOut() } }.testTag("settings-signout-btn"),
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_sign_out)) },
+                    supporting = { Text(stringResource(R.string.settings_server, serverUrl)) },
+                    actionLabel = stringResource(R.string.settings_sign_out_action),
+                    tag = "settings-signout-btn",
+                    onClick = onSignOut,
                 )
             }
             item { HorizontalDivider() }
             item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error)
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS))
-                    },
-                    modifier = Modifier.clickable(onClick = onDeleteAccount).testTag("settings-delete-account-btn"),
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error) },
+                    supporting = { Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS)) },
+                    actionLabel = stringResource(R.string.settings_delete_account_action),
+                    tag = "settings-delete-account-btn",
+                    onClick = onDeleteAccount,
                 )
             }
         }
     }
+}
 
-    // Coming back from the system settings page re-reads whether notifications are allowed.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        systemAllows = NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
+/** A settings row that runs an action: TalkBack reads it as a button and announces [actionLabel] as what a double tap does. */
+@Composable
+internal fun SettingsActionRow(
+    headline: @Composable () -> Unit,
+    supporting: @Composable () -> Unit,
+    actionLabel: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = headline,
+        supportingContent = supporting,
+        modifier = modifier.clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick).testTag(tag),
+    )
 }
 
 @Composable
@@ -220,8 +336,10 @@ private fun ProfileHeader(name: String?, email: String?, initial: String?, loadi
         horizontalArrangement = Arrangement.spacedBy(Spacing.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Grows with the font scale (never below AVATAR_SIZE) so the titleLarge initial is not clipped by the circle.
+        val avatarSize = maxOf(AVATAR_SIZE, with(LocalDensity.current) { AVATAR_SIZE.value.sp.toDp() })
         Box(
-            modifier = Modifier.size(AVATAR_SIZE).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            modifier = Modifier.size(avatarSize).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (loading) {
@@ -242,8 +360,18 @@ private fun CreditsRow(state: CreditsState, onRetry: () -> Unit) {
     val balance = state.balance
     val error = state.error.takeIf { balance == null }
     ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_credits)) },
-        supportingContent = error?.let { { Text(accountErrorText(it), color = MaterialTheme.colorScheme.error) } },
+        // The live region sits under the headline, not in supportingContent, so a loaded balance keeps a one-line row.
+        headlineContent = {
+            Column {
+                Text(stringResource(R.string.settings_credits))
+                LiveRegionText(
+                    error?.let { accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
         trailingContent = {
             when {
                 balance != null -> Text(
@@ -292,3 +420,70 @@ internal fun accountErrorText(error: AccountCallError): String = stringResource(
 )
 
 private val AVATAR_SIZE = 56.dp
+
+private val PREVIEW_PROFILE = AccountProfile(
+    displayName = "Ada Lovelace",
+    email = "ada@example.com",
+    pushPreferences = mapOf(NotificationCategory.CHAT_COMPLETED to false),
+)
+
+@Composable
+private fun SettingsPreview(
+    state: SettingsState,
+    credits: CreditsState,
+    systemAllowsNotifications: Boolean = true,
+    busyBlocks: BusyBlockBriefState = BusyBlockBriefState(isLoaded = true),
+    offersVoices: Boolean = false,
+) {
+    B4MTheme {
+        SettingsScreen(
+            state = state,
+            credits = credits,
+            busyBlocks = busyBlocks,
+            systemAllowsNotifications = systemAllowsNotifications,
+            serverUrl = "https://app.example.com",
+            offersVoices = offersVoices,
+            voiceName = null,
+            onBack = {},
+            onRetryLoad = {},
+            onCategoryChange = { _, _ -> },
+            onRetryCredits = {},
+            onOpenSystemNotifications = {},
+            onBusyBlocksChange = {},
+            onOpenAppSettings = {},
+            onSignOut = {},
+            onDeleteAccount = {},
+            onPickVoice = {},
+        )
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsLoadedPreview() {
+    SettingsPreview(
+        state = SettingsState(loading = false, profile = PREVIEW_PROFILE),
+        credits = CreditsState(loading = false, balance = BigDecimal("1250.5")),
+        busyBlocks = BusyBlockBriefState(isEnabled = true, isLoaded = true),
+        offersVoices = true,
+    )
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsLoadingPreview() {
+    SettingsPreview(state = SettingsState(), credits = CreditsState(), busyBlocks = BusyBlockBriefState())
+}
+
+@Preview(name = "Errors", showBackground = true)
+@Preview(name = "Errors, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsErrorPreview() {
+    SettingsPreview(
+        state = SettingsState(loading = false, loadError = AccountCallError.OFFLINE),
+        credits = CreditsState(loading = false, error = AccountCallError.SERVER),
+        systemAllowsNotifications = false,
+    )
+}

@@ -119,6 +119,41 @@ describe('queuedMailer on a hosted stage', () => {
     expect(message).toContain('bus unreachable');
   });
 
+  it('puts List-Unsubscribe headers on the event', async () => {
+    const headers = {
+      'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=t>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' as const,
+    };
+    await queuedMailer.sendEmail('a@example.org', { ...mail, headers });
+    expect(mocks.publish).toHaveBeenCalledWith(expect.objectContaining({ headers }));
+  });
+
+  it('refuses headers outside the allowed set without publishing', async () => {
+    const headers = { 'List-Unsubscribe': '<https://x.test/a>', Bcc: 'b@example.org' } as never;
+    await expect(queuedMailer.sendEmail('a@example.org', { ...mail, headers })).resolves.toBe(false);
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('puts a campaign From and Reply-To on the event', async () => {
+    await queuedMailer.sendEmail('a@example.org', {
+      ...mail,
+      from: '"News" <news@example.org>',
+      replyTo: 'hello@example.org',
+    });
+    expect(mocks.publish).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '"News" <news@example.org>', replyTo: 'hello@example.org' })
+    );
+  });
+
+  it.each([
+    ['a From', { from: 'news@example.org\r\nBcc: x@example.org' }],
+    ['a Reply-To', { replyTo: 'hello@example.org\nBcc: x@example.org' }],
+    ['an empty From', { from: '' }],
+  ])('refuses %s with a line break or no value without publishing', async (_label, sender) => {
+    await expect(queuedMailer.sendEmail('a@example.org', { ...mail, ...sender })).resolves.toBe(false);
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
   it('describes a thrown non-Error value', async () => {
     mocks.publish.mockRejectedValue('plain string failure');
 

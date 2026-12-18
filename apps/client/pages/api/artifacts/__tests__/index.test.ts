@@ -151,6 +151,30 @@ describe('GET /api/artifacts identifier filter', () => {
   });
 });
 
+describe('GET /api/artifacts includePages', () => {
+  const includePagesArg = () => (mockRefs.listArgs?.[1] as { includePages?: unknown } | undefined)?.includePages;
+
+  it.each([
+    [{ includePages: 'true' }, true],
+    [{ includePages: 'false' }, false],
+    [{}, false],
+  ])('hands the service includePages for %j', async (query, expected) => {
+    const { req, res } = invokeGet(query);
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(includePagesArg()).toBe(expected);
+  });
+
+  it('wires the merged library query into the service', async () => {
+    const { req, res } = invokeGet({ includePages: 'true' });
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(mockRefs.listArgs?.[2]).toHaveProperty('library.listLibrary');
+  });
+});
+
 /**
  * The artifact opt-out has to hold at the route, not just in the browser: chat mode parses the
  * finished quest client-side and posts the rows itself, so a caller that skips the client check
@@ -345,6 +369,42 @@ describe('POST /api/artifacts API key scope posture', () => {
     const { req, res } = postWithKey(apiKeyInfo);
     await expect(Promise.resolve(mockRefs.postHandler!(req, res))).rejects.toMatchObject({ statusCode: 403 });
     expect(mockRefs.createArgs).toBeUndefined();
+  });
+});
+
+describe('POST /api/artifacts exposure ceiling', () => {
+  const postAs = (body: Record<string, unknown>, exposureCeiling?: 'private' | 'organization' | 'public') => {
+    const { req, res } = invokePost({ type: 'html', title: 'Page', content: '<html></html>', ...body });
+    Object.assign(req, { apiKeyInfo: { scopes: ['notebooks:write'], ...(exposureCeiling && { exposureCeiling }) } });
+    return Promise.resolve(mockRefs.postHandler!(req, res));
+  };
+
+  beforeEach(() => {
+    mockRefs.createArgs = undefined;
+    mockRefs.settings = { EnableArtifacts: true, EnableArtifactsDefault: true };
+  });
+
+  it.each([
+    [{ visibility: 'public' }, 'public'],
+    [{ permissions: { isPublic: true } }, 'public'],
+    [{ visibility: 'organization' }, 'organization'],
+    [{ permissions: { canRead: ['someone-else'] } }, 'organization'],
+  ])('refuses %j from a private-ceiling key and creates nothing', async (body, audience) => {
+    await expect(postAs(body, 'private')).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'exposure_ceiling_exceeded', exposure_ceiling: 'private', audience },
+    });
+    expect(mockRefs.createArgs).toBeUndefined();
+  });
+
+  it('creates a private artifact for a private-ceiling key', async () => {
+    await postAs({ permissions: { canRead: ['user-1'] } }, 'private');
+    expect(mockRefs.createArgs).toBeDefined();
+  });
+
+  it.each([[undefined], ['public' as const]])('creates a public artifact for a key with ceiling %s', async ceiling => {
+    await postAs({ visibility: 'public' }, ceiling);
+    expect(mockRefs.createArgs).toBeDefined();
   });
 });
 

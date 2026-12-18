@@ -1,6 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
-import type { Annotation as AnnotationData } from '@bike4mind/common';
+import { ANNOTATION_ANCHOR_TEXT_MAX, type Annotation as AnnotationData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -33,6 +33,7 @@ const AnchorSubSchema = new Schema(
     y: { type: Number, min: 0, max: 1 },
     selector: { type: String, maxlength: 1024 },
     scrollSection: { type: String, maxlength: 256 },
+    elementText: { type: String, maxlength: ANNOTATION_ANCHOR_TEXT_MAX },
   },
   { _id: false }
 );
@@ -82,6 +83,8 @@ const AnnotationSchema = new Schema(
 // Indexes (all declared here per MongoDB Index Guidelines).
 // Render a thread: every non-deleted annotation on an artifact, oldest first.
 AnnotationSchema.index({ publicId: 1, deletedAt: 1, createdAt: 1 });
+// Owner comment inbox across pages: { publicId: { $in } } paged by updated time, so `since` catches edits.
+AnnotationSchema.index({ publicId: 1, deletedAt: 1, updatedAt: 1, _id: 1 });
 // Filter an artifact's annotations by kind (comments vs approvals vs signatures).
 AnnotationSchema.index({ publicId: 1, kind: 1, deletedAt: 1 });
 // A user's authored annotations, recency-ordered - backs the per-author

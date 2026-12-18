@@ -4,6 +4,7 @@ import {
   ImageModels,
   ModelBackend,
   REFUSAL_FALLBACK_MODELS,
+  isModelDeprecated,
   resolveApiSurface,
   seedDescribes,
   toModelRecord,
@@ -896,6 +897,22 @@ describe('mergeCatalog: a non-operator lifecycle only moves toward sunset', () =
     ];
     expect(lifecycleOf(rows)).toEqual({ status: 'active' });
     expect(mergeCatalog([seed], rows, NO_KEYS)[0].deprecationDate).toBeUndefined();
+  });
+
+  it('drops a model from the picker on the date an operator lifecycle row adds', () => {
+    const seed = seedModel();
+    const rows = [
+      lifecycleRow(
+        seed.id,
+        'operator',
+        { status: 'deprecated', deprecationDate: '2026-12-16' },
+        new Date('2026-12-15T00:00:00Z')
+      ),
+    ];
+    const [merged] = mergeCatalog([seed], rows, NO_KEYS);
+    expect(merged.deprecationDate).toBe('2026-12-16');
+    expect(isModelDeprecated(merged, new Date('2026-12-15T23:59:59Z'))).toBe(false);
+    expect(isModelDeprecated(merged, new Date('2026-12-16T00:00:00Z'))).toBe(true);
   });
 
   it('still promotes a catalog-only record: seed discovered, discovery active', () => {

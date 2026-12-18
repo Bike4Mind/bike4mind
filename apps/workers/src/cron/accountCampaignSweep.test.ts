@@ -8,7 +8,9 @@ const {
   getSettingsMap,
   sweepDeviceLinks,
   gradeStaleSignupBursts,
+  sweepFastKeyFarming,
 } = vi.hoisted(() => ({
+  sweepFastKeyFarming: vi.fn(),
   sweepDeviceLinks: vi.fn(),
   loadCampaignScanAccounts: vi.fn(),
   findSignupFingerprintClusters: vi.fn(),
@@ -35,6 +37,10 @@ vi.mock('@workers/security/autoContainment/deviceLink', () => ({
   sweepDeviceLinks,
   liveDeviceLinkDeps: () => ({}),
   DeviceLinkAssessError: class DeviceLinkAssessError extends Error {},
+}));
+vi.mock('@workers/security/fastKeyFarming', () => ({
+  sweepFastKeyFarming,
+  liveFastKeyFarmingDeps: () => ({}),
 }));
 vi.mock('@workers/security/shadowDetectionAutoGrade', () => ({
   gradeStaleSignupBursts,
@@ -82,6 +88,7 @@ beforeEach(() => {
   recordCampaignGroup.mockResolvedValue('created');
   getSettingsMap.mockResolvedValue({});
   sweepDeviceLinks.mockResolvedValue({ status: 'done', failed: 0, assessFailed: 0 });
+  sweepFastKeyFarming.mockResolvedValue({ status: 'success', checked: 0, recorded: 0, failed: 0 });
   gradeStaleSignupBursts.mockReset().mockResolvedValue({ considered: 0 });
 });
 
@@ -155,6 +162,13 @@ describe('handler', () => {
 
     expect(recordCampaignGroup).toHaveBeenCalledTimes(1);
     expect(sweepDeviceLinks).toHaveBeenCalledTimes(1);
+    expect(sweepFastKeyFarming).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails the invocation when a fast-key farming detection failed', async () => {
+    sweepFastKeyFarming.mockResolvedValue({ status: 'success', checked: 3, recorded: 0, failed: 2 });
+
+    await expect(handler({}, context)).rejects.toThrow('Fast-key farming sweep failed for 2 account(s)');
   });
 
   it('fails the invocation when a device-link detection failed to record', async () => {
@@ -205,6 +219,7 @@ describe('handler', () => {
     expect(loadCampaignScanAccounts).not.toHaveBeenCalled();
     expect(recordCampaignGroup).not.toHaveBeenCalled();
     expect(sweepDeviceLinks).not.toHaveBeenCalled();
+    expect(sweepFastKeyFarming).not.toHaveBeenCalled();
     expect(gradeStaleSignupBursts).toHaveBeenCalledTimes(1);
   });
 

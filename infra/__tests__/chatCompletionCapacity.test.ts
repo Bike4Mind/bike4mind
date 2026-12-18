@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { chatCompletionCapacity } from '../chatCompletionCapacity';
+import { chatCompletionCapacity, subscriberFanoutScaling } from '../chatCompletionCapacity';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Strip block comments so a commented-out entry cannot satisfy the assertions below.
@@ -45,5 +45,27 @@ describe('subscriberFanoutV2 service capacity', () => {
   it('takes its capacity from isPreviewStage', () => {
     const service = cut(readInfra('subscriberFanout.ts'), "new sst.aws.Service('subscriberFanoutV2'", '\n});');
     expect(service).toContain('capacity: chatCompletionCapacity(isPreviewStage),');
+  });
+});
+
+describe('subscriberFanoutScaling', () => {
+  it('pins previews to one task with CPU and memory target tracking off', () => {
+    expect(subscriberFanoutScaling(true)).toEqual({
+      min: 1,
+      max: 1,
+      cpuUtilization: false,
+      memoryUtilization: false,
+    });
+  });
+
+  it('leaves non-preview stages on the SST Service default', () => {
+    expect(subscriberFanoutScaling(false)).toBeUndefined();
+  });
+});
+
+describe('subscriberFanoutV2 service scaling', () => {
+  it('takes its scaling from isPreviewStage', () => {
+    const service = cut(readInfra('subscriberFanout.ts'), "new sst.aws.Service('subscriberFanoutV2'", '\n});');
+    expect(service).toContain('scaling: subscriberFanoutScaling(isPreviewStage),');
   });
 });

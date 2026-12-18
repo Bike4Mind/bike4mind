@@ -45,7 +45,7 @@ describe('sessionCapabilities', () => {
 
   it('turns off every control without a protocol path for a remote session', () => {
     const capabilities = sessionCapabilities({ hostId: 'devbox' }, [
-      remote(['terminals', 'browserTools', 'localModels', 'loops']),
+      remote(['terminals', 'browserTools', 'localModels']),
     ]);
     expect(capabilities).toEqual({
       desktopChat: false,
@@ -105,6 +105,14 @@ describe('sessionCapabilities', () => {
     expect(offered(remote(['backgroundProcesses']))).toBe(false);
     expect(offered(remote(['backgroundControl'], true, 5))).toBe(false);
     expect(offered(remote(['backgroundControl'], false))).toBe(false);
+  });
+
+  it('offers loops on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).loops;
+    expect(offered(remote(['loops']))).toBe(true);
+    expect(offered(remote(['loops'], true, 5))).toBe(false);
+    expect(offered(remote(['loops'], false))).toBe(false);
+    expect(offered(remote(['queue']))).toBe(false);
   });
 
   it('offers the skill picker on a remote host only with the capability at 1.6 or later', () => {

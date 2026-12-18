@@ -1,6 +1,6 @@
 import { Resource } from 'sst';
 import { buildLinkHosts } from '@bike4mind/common/status';
-import { isUnconfiguredSecret } from '@bike4mind/common';
+import { bedrockClientCredentials, isUnconfiguredSecret, type ModelBackend } from '@bike4mind/common';
 import {
   adminSettingsRepository,
   IntegrationHealthCheck,
@@ -13,6 +13,7 @@ import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { createS3BreakGlassSource } from './breakglass/s3Source';
+import { createS3ExternalStore } from './externalWatch';
 import type { BreakGlassSource } from './breakglass/reconcile';
 import { statusSiteConfigured, statusSiteOrigin } from './config';
 import { readAgentQueueDepth } from './probes/agentQueue';
@@ -20,7 +21,10 @@ import { listFilesProbePrefix } from './probes/filesStorage';
 import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
 import { STATUS_AGENT_QUEUE_URL_ENV, STATUS_FILES_BUCKET_ENV, STATUS_REALTIME_ALARMS_ENV } from './probes/probeTargets';
+import { PROVIDER_KEY_CHECKS } from './probes/providerKey';
 import { readAlarmStates } from './probes/realtimeAlarms';
+import { createBedrockControlPlane } from '../modelDiscovery/bedrockControlPlane';
+import { getEffectiveApiKeyByBackend } from '../services/operationsModelService';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
@@ -36,6 +40,7 @@ import {
   type IntegrationHealthRow,
   type MailProbeTarget,
   type ProbeContext,
+  type ProviderKeyProbeTarget,
   type ServerStatusValue,
   type SiteKey,
   type SiteProbeTarget,
@@ -57,7 +62,6 @@ export interface ProbeEnvironment {
   appHealthUrl: string | null;
   chatCompletionBaseUrl: string | null;
   wsGatewayHealthUrl: string | null;
-  external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: ProbeContext['generationJobs'];
   files: FilesProbeTarget | null;
@@ -65,6 +69,7 @@ export interface ProbeEnvironment {
   realtimeAlarms: AlarmProbeTarget | null;
   sites: ProbeContext['sites'];
   oidcDiscoveryUrl: string | null;
+  providerKeys: ProviderKeyProbeTarget | null;
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
 
@@ -82,6 +87,8 @@ export interface StatusEnvironment {
   publishers(): StatusPublisher[];
   /** Null when no status site is configured, so break-glass reconcile stays inert. */
   breakGlassSource(): BreakGlassSource | null;
+  /** The off-app watcher's external.json; absent where no watcher runs, and throws on a read failure. */
+  readExternal?(): Promise<ExternalCheckFile | null>;
   publishRuntime(): Promise<PublishRuntime>;
 }
 
@@ -165,6 +172,29 @@ function mailTarget(): MailProbeTarget | null {
   };
 }
 
+/**
+ * Resolves the platform key (admin setting, else the self-host env) per check and returns only the
+ * status code; the key and the response body never leave this closure.
+ */
+export function providerKeyTarget(fetchImpl: typeof fetch = fetch): ProviderKeyProbeTarget {
+  return {
+    async check(backend, signal) {
+      if (backend === 'bedrock') {
+        if (bedrockClientCredentials() === null) return null;
+        await createBedrockControlPlane().listFoundationModels(signal ?? new AbortController().signal);
+        return { status: 200 };
+      }
+      const entry = PROVIDER_KEY_CHECKS[backend];
+      if (!entry) return null;
+      const key = await getEffectiveApiKeyByBackend('system', backend as ModelBackend);
+      if (!key || isUnconfiguredSecret(key)) return null;
+      const response = await fetchImpl(entry.url, { headers: entry.headers(key), redirect: 'manual', signal });
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status };
+    },
+  };
+}
+
 /** The stage names these only where the tick holds the matching read grant (infra/statusProbeAccess.ts). */
 export function filesTarget(env: NodeJS.ProcessEnv = process.env): FilesProbeTarget | null {
   const bucket = env[STATUS_FILES_BUCKET_ENV]?.trim();
@@ -240,9 +270,40 @@ export function breakGlassSource(env: NodeJS.ProcessEnv = process.env): BreakGla
   return createS3BreakGlassSource({ snapshotBucket, privateBucket, region });
 }
 
+const EXTERNAL_READ_TIMEOUT_MS = 2_000;
+
+/** Same gate as s3Publishers plus STATUS_EXTERNAL_WATCH_REGION, which is set only where the watcher is deployed. */
+export function externalCheckReader(
+  env: NodeJS.ProcessEnv = process.env,
+  client?: Parameters<typeof createS3ExternalStore>[1]
+): (() => Promise<ExternalCheckFile | null>) | null {
+  const bucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  const watchRegion = env.STATUS_EXTERNAL_WATCH_REGION?.trim();
+  if (!bucket || !region || !watchRegion || !statusSiteConfigured(env)) return null;
+  const store = createS3ExternalStore({ bucket, region, unlisted: true }, client);
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('external read timed out')), EXTERNAL_READ_TIMEOUT_MS);
+    });
+    try {
+      const raw = await Promise.race([store.read(), timeout]);
+      if (raw === null) return null;
+      const parsed: unknown = JSON.parse(raw);
+      return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as ExternalCheckFile)
+        : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
 export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
   const selfHost = process.env.B4M_SELF_HOST === 'true';
+  const readExternal = externalCheckReader() ?? undefined;
   const page = () =>
     buildPageConfig(process.env, {
       appUrl: options.appUrl,
@@ -301,7 +362,6 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         appHealthUrl: joinUrl(appBase, '/api/health'),
         chatCompletionBaseUrl: chatCompletionBase(selfHost),
         wsGatewayHealthUrl: selfHost ? joinUrl(process.env.WEBSOCKET_MANAGEMENT_ENDPOINT, '/health') : null,
-        external: null,
         mail: mailTarget(),
         generationJobs: { counts: readGenerationJobCounts },
         files: filesTarget(),
@@ -309,8 +369,11 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         realtimeAlarms: realtimeAlarmsTarget(),
         sites: { website: siteTarget('website'), docs: siteTarget('docs') },
         oidcDiscoveryUrl: oidcDiscoveryUrl(selfHost, options.appUrl),
+        providerKeys: providerKeyTarget(),
         async latestIntegrationHealth(name) {
-          const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
+          const integration = INTEGRATION_HEALTH_INTEGRATIONS.find(known => known === name);
+          if (!integration) return null;
+          const row = await IntegrationHealthCheck.findOne({ integration }).sort({ checkedAt: -1 }).lean();
           return row
             ? {
                 id: String(row._id),
@@ -329,6 +392,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
     page,
     publishers: () => [createMongoPublisher(), ...s3Publishers()],
     breakGlassSource: () => breakGlassSource(),
+    ...(readExternal ? { readExternal } : {}),
 
     async publishRuntime() {
       return {

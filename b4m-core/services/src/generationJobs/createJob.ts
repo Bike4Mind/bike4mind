@@ -16,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { holdCredits, releaseCreditHold, type CreditHold, type CreditHoldAdapters } from '../creditService/creditHold';
+import { assertKeyMonthlySpendWithinCap, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { checkNewAccountSpendCap } from '../creditService/newAccountSpendCap';
@@ -29,6 +30,8 @@ import type { RunBudgetAdapters } from './types';
 export type CreateGenerationJobDeps = {
   repository: IGenerationJobRepository;
   credits: CreditHoldAdapters;
+  /** Refuses a key over its monthly cap before anything is held (billing/keyMonthlySpendCap.ts). */
+  keySpend?: KeySpendMeterDb;
   enqueue(jobId: string, delaySeconds: number): Promise<void>;
   engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
   logger: Logger;
@@ -123,8 +126,9 @@ type HoldJobCreditsParams = {
  */
 export async function holdJobCredits(
   params: HoldJobCreditsParams,
-  deps: Pick<CreateGenerationJobDeps, 'credits' | 'logger' | 'runBudget'>
+  deps: Pick<CreateGenerationJobDeps, 'credits' | 'logger' | 'runBudget' | 'keySpend'>
 ): Promise<HeldJobCredits | InsufficientCredits> {
+  if (deps.keySpend) await assertKeyMonthlySpendWithinCap(params.apiKeyId, deps.keySpend);
   if (!params.enforceCredits) {
     // holdCredits checks the freeze itself, so only the credits-off path needs it here.
     const subject = spendFreezeSubjectForHold({

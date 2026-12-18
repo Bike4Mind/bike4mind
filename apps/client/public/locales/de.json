@@ -447,9 +447,14 @@
     "pending": "Ausstehend"
   },
   "notebooks": {
-    "view_info": "Notizbuchinformationen anzeigen",
+    "view_info": "Info",
     "clone": "Notizbuch klonen",
-    "download": "Notizbuch herunterladen",
+    "edit_name": "Namen bearbeiten",
+    "export": "Exportieren",
+    "export_plain_text": "Nur Text (.txt)",
+    "clone_to": "Klonen nach",
+    "move_to": "Verschieben nach",
+    "ai_tools": "KI-Werkzeuge",
     "summarize": "Notizbuch zusammenfassen",
     "delete": "Notizbuch löschen",
     "delete_confirm": "Sind Sie sicher, dass Sie \"{{ name }}\" dauerhaft löschen möchten? Dieser Vorgang kann nicht rückgängig gemacht werden.",

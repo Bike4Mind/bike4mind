@@ -276,6 +276,7 @@ export class GeminiBackend implements ICompletionBackend {
         logoFile: 'Google_logo.png',
         rank: 4,
         releaseDate: '2026-10-13',
+        deprecationDate: '2026-12-15',
         description: "Google's Gemini 4 Argon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
       },
       // Gemini 3.8

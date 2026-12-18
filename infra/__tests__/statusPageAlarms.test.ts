@@ -31,6 +31,7 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_BUCKET: 'snapshots',
   STATUS_PRIVATE_BUCKET: 'private',
   STATUS_SNAPSHOT_REGION: 'us-east-2',
+  STATUS_EXTERNAL_WATCH_REGION: 'us-west-2',
 };
 
 async function load(stage: string, env: Record<string, string | undefined>) {
@@ -89,7 +90,11 @@ describe('status page alarms', () => {
 
   it('adds the email dead-man and the impairment alarm on production only with the status URL, even with the flag off', async () => {
     await load('production', SITE_ENV);
-    expect(names()).toEqual(['statusPagePublishStalledEmail', 'statusPageUnacknowledgedImpairment']);
+    expect(names()).toEqual([
+      'statusPagePublishStalledEmail',
+      'statusPageUnacknowledgedImpairment',
+      'statusPageExternalCheckStale',
+    ]);
     expect(args('statusPagePublishStalledEmail')).toMatchObject({
       metricName: 'PublishSucceeded',
       treatMissingData: 'breaching',
@@ -105,10 +110,30 @@ describe('status page alarms', () => {
       threshold: 1,
       alarmActions: ['slack-topic', 'email-topic'],
     });
+    expect(args('statusPageExternalCheckStale')).toMatchObject({
+      namespace: 'Lumina5/StatusPage',
+      metricName: 'ExternalCheckAgeSeconds',
+      statistic: 'Minimum',
+      period: 60,
+      evaluationPeriods: 5,
+      comparisonOperator: 'GreaterThanThreshold',
+      threshold: 300,
+      treatMissingData: 'notBreaching',
+      alarmActions: ['slack-topic'],
+    });
   });
 
   it('keeps a single dead-man on production when the flag is on and the URL is set', async () => {
     await load('production', { ...SITE_ENV, STATUS_PAGE_ENABLED: 'true' });
+    expect(names()).toEqual([
+      'statusPagePublishStalledEmail',
+      'statusPageUnacknowledgedImpairment',
+      'statusPageExternalCheckStale',
+    ]);
+  });
+
+  it('creates no external check alarm on a status site with no watch region', async () => {
+    await load('production', { ...SITE_ENV, STATUS_EXTERNAL_WATCH_REGION: undefined });
     expect(names()).toEqual(['statusPagePublishStalledEmail', 'statusPageUnacknowledgedImpairment']);
   });
 

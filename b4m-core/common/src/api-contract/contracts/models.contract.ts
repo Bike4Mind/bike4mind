@@ -41,10 +41,11 @@ export const listModelsContract = defineEndpoint({
     'is cached for up to a minute per caller. Cursor-paginated (see the pagination convention): pass ' +
     '`next_cursor` back as `cursor` until it is `null`. Sorted by `id` ascending. ' +
     'Authenticate with an API key (`b4m_live_`) ' +
-    'carrying `ai:chat` or `ai:generate`, or a JWT.',
+    'carrying `me:read`, `ai:chat` or `ai:generate`, or a JWT. `me:read` permits this read-only catalog lookup; ' +
+    'it does not authorize generation.',
   tags: ['Models'],
   auth: 'apiKeyOrJwt',
-  scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+  scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
   queryParams: ListModelsQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {

@@ -21,7 +21,7 @@
 # NOTE: the internal working-docs tree (top-level docs/, formerly export-ignored
 # here) and rawScreenshots/ were moved OUT of the repo entirely for the freeze —
 # archived to the private cpo repo (cpo/lumina5-archive/), along with
-# the OptiHashi overlay's {VISION,IDEATION,EXTRACTION,BUILD_PLAN}.md and two stray
+# one premium overlay's {VISION,IDEATION,EXTRACTION,BUILD_PLAN}.md and two stray
 # internal plan docs. Physically absent, so no export-ignore entry is needed.
 
 # -- docs-site: the public docs site (docs.bike4mind.com) --
@@ -82,10 +82,6 @@ CLAUDE.md export-ignore
 .github/scripts/fork-sync/** export-ignore
 .github/workflows/fork-sync.yml export-ignore
 .github/workflows/sre-autofix*.yml export-ignore
-# Customer-fork-only workflow: sets SST secrets for a customer fork, gated by a
-# repository-name check so it's inert on the public repo anyway. Its only content is
-# that customer fork name — drop it from the snapshot.
-.github/workflows/set-sst-secrets.yml export-ignore
 for-env export-ignore
 get-cloudfront-id.sh export-ignore
 go-groktool.sh export-ignore

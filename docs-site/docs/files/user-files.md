@@ -1,6 +1,7 @@
 ---
 sidebar_position: 1
 title: "User Files"
+description: "How Bike4Mind handles user files: supported types, upload, storage and viewing."
 content_type: ["conceptual", "how-to"]
 feature_status: stable
 audience: ["end-users", "developers"]
@@ -120,50 +121,9 @@ All file types are integrated into the Knowledge Viewer, which provides:
 - Layout options (vertical, horizontal, picture-in-picture)
 - Search and filtering capabilities
 
-## XLSX Support (Planned)
+## XLSX Support
 
-The application will soon support Microsoft Excel files (XLSX) with the following features:
-
-### Upload Support
-- Direct upload of XLSX files
-- URL-based upload of XLSX files
-- File size limits appropriate for spreadsheets
-- Validation of spreadsheet integrity
-
-### Processing Pipeline
-1. **Initial Processing**
-   - File validation
-   - Basic metadata extraction
-   - Storage in S3 buckets
-
-2. **Advanced Processing**
-   - Data extraction for search indexing
-   - Formula validation
-   - Chart and image extraction
-   - Sheet metadata generation
-
-### XLSX Viewer Features
-The XLSX viewer will provide:
-- Sheet navigation and switching
-- Cell formatting preservation
-- Formula support
-- Chart rendering
-- Data filtering and sorting
-- Export capabilities
-- Print support
-
-### Technical Implementation
-The XLSX support will be implemented using:
-- `xlsx` library for file processing
-- Custom React components for the viewer
-- Integration with the Knowledge Viewer
-- Specialized processing queues for spreadsheets
-
-### Security Considerations
-- Formula validation to prevent malicious content
-- Data sanitization
-- Access control for sensitive data
-- Audit logging for spreadsheet access
+Excel files (XLSX/XLS) with multi-sheet support are supported as files. See [Knowledge Management](../features/knowledge-management.md).
 
 ## Security
 

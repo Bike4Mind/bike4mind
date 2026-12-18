@@ -40,7 +40,7 @@ beforeAll(async () => {
   mongoServer = await createMongoServer();
   await mongoose.connect(mongoServer.getUri());
   // Seeded before the first settings read, since the settings map is cached per process.
-  await AdminSettings.create([
+  await AdminSettings.insertMany([
     { settingName: 'enforceCredits', settingValue: true },
     { settingName: 'freeTierDailySpendCapCredits', settingValue: 0 },
     { settingName: 'freeTierDailySystemCostCapUsd', settingValue: 0.1 },

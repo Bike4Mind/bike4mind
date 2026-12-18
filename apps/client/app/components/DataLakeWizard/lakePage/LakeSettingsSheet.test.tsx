@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import LakeSettingsSheet from './LakeSettingsSheet';
+import type { LakeSettingsSheetTab } from './lakePageSearch';
 import type { EditableLake } from './useLakeSettingsForm';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
@@ -83,7 +84,11 @@ const routeGet = (url: string) => {
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderSheet = (lake: EditableLake | null = LAKE, onReviewProposals?: () => void) => {
+const renderSheet = (
+  lake: EditableLake | null = LAKE,
+  onReviewProposals?: () => void,
+  initialTab?: LakeSettingsSheetTab
+) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
   const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -91,10 +96,11 @@ const renderSheet = (lake: EditableLake | null = LAKE, onReviewProposals?: () =>
       <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
     </QueryClientProvider>
   );
-  render(<LakeSettingsSheet lake={lake} onClose={onClose} onReviewProposals={onReviewProposals} />, {
-    wrapper: Wrapper,
-  });
-  return { onClose };
+  const view = render(
+    <LakeSettingsSheet lake={lake} onClose={onClose} onReviewProposals={onReviewProposals} initialTab={initialTab} />,
+    { wrapper: Wrapper }
+  );
+  return { onClose, view };
 };
 
 const typeIn = async (user: ReturnType<typeof userEvent.setup>, el: Element, text: string) => {
@@ -115,6 +121,26 @@ describe('LakeSettingsSheet', () => {
     expect(screen.queryByTestId('lake-settings-sheet-tablist')).toBeNull();
     expect(h.get).not.toHaveBeenCalled();
     expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('opens on the initialTab when one is given', async () => {
+    renderSheet(LAKE, undefined, 'research');
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-research')).toHaveAttribute('aria-selected', 'true')
+    );
+    expect(screen.getByTestId('lake-settings-sheet-tab-settings')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('lands on a different initialTab when it is reopened with one', async () => {
+    const { view } = renderSheet(LAKE, undefined, 'research');
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-research')).toHaveAttribute('aria-selected', 'true')
+    );
+    view.rerender(<LakeSettingsSheet lake={null} onClose={vi.fn()} initialTab="research" />);
+    view.rerender(<LakeSettingsSheet lake={LAKE} onClose={vi.fn()} initialTab="history" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-history')).toHaveAttribute('aria-selected', 'true')
+    );
   });
 
   it('opens on Settings with every manager tab, and reads no tab data until a tab is opened', () => {
@@ -161,6 +187,29 @@ describe('LakeSettingsSheet', () => {
     expect(h.post).toHaveBeenCalledWith('/api/data-lakes/lake-2/visibility', expect.anything());
     expect(h.put).toHaveBeenCalledTimes(1);
     expect(h.post.mock.invocationCallOrder[0]).toBeLessThan(h.put.mock.invocationCallOrder[0]);
+  });
+
+  it('shows no visibility or gate fields on a platform lake', () => {
+    renderSheet({ ...LAKE, ownerKind: 'platform' });
+    expect(screen.getByTestId('datalake-settings-name')).toBeInTheDocument();
+    for (const id of ['datalake-settings-visibility', 'datalake-settings-usertag', 'datalake-settings-entitlement']) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+  });
+
+  it('saves a platform lake without any visibility or gate change', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { onClose } = renderSheet({ ...LAKE, ownerKind: 'platform', requiredUserTag: 'Staff' });
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(h.put).toHaveBeenCalledTimes(1);
+    const body = h.put.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).toMatchObject({ name: 'Open Lake renamed' });
+    expect(body).not.toHaveProperty('requiredUserTag');
+    expect(body).not.toHaveProperty('requiredEntitlement');
+    expect(h.post).not.toHaveBeenCalledWith(expect.stringContaining('/visibility'), expect.anything());
   });
 
   it('asks before closing with unsaved settings', async () => {

@@ -22,9 +22,11 @@ import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-setti
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
+import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
 import type { LocalCopyReason } from './webLinkedChat';
+import { parseLocalModelId } from '@bike4mind/local-models/model-settings';
 
 export {
   localModelId,
@@ -217,11 +219,10 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
-   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
-   * stop (`floor`), the approval judge's own verdict (`judge`), or a judge that could not or would
-   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   * Set with `approvalId` when a step beyond the approval mode raised the card, named by the step
+   * that decided (`ChatApprovalWhyBy`). `reason` is one sentence, ready to display.
    */
-  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
+  approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
@@ -257,6 +258,8 @@ export interface ChatToolCall {
   approvalProjectRules?: string[];
   /** Set with `approvalProjectRules`: the project folder they are saved for. */
   approvalProject?: string;
+  /** Set on an `app_launch` card: the folder and command that "Allow in this project" would remember. */
+  approvalLaunch?: RememberedLaunch;
   /**
    * Set with `approvalId` on a shell call where only some sub-commands need a decision: those, as
    * written, each with why. The rest are already allowed, and the card's answers cover only these.
@@ -326,7 +329,7 @@ export interface ChatToolCall {
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
 export type ChatApprovalSystemReason = 'stopped' | 'conversation-deleted' | 'app-quit' | 'moved-on' | 'error';
 
-/** The approval judge's rating of a call; approvalJudge.ts parses its replies into these. */
+/** The rating carried by a `judge` decision on a log entry. */
 export type ChatJudgeRisk = 'low' | 'medium' | 'high';
 export type ChatJudgeAuthorization = 'explicit' | 'implied' | 'none';
 
@@ -345,16 +348,22 @@ export type ChatApprovalDecidedBy =
       everywhere?: true;
       /** With answer 'always': the derived prefix rules were also saved for every session in the project. */
       project?: true;
+      /** With answer 'once': the launch was also remembered for its project. */
+      launch?: RememberedLaunch;
     }
   /** A saved permission rule; `source` names where it lives (desktop or Claude Code settings). */
   | { kind: 'rule'; rule: string; source?: string }
   /** An "Allow in this chat" given on an earlier card in this conversation. */
   | { kind: 'chat-allowance' }
+  /** An app launch the user approved earlier for this project, so no card was shown. */
+  | ({ kind: 'remembered-launch' } & RememberedLaunch)
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
+  | { kind: 'named-site'; host: string }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
-  /** Let through unasked by the approval judge (main/chat/permissions/approvalJudge.ts), with its verdict. */
+  /** Read-only kind: renders a `judge` entry already in the approval log, with its verdict. Nothing writes it. */
   | {
       kind: 'judge';
       model: string;
@@ -364,16 +373,14 @@ export type ChatApprovalDecidedBy =
       /** Wall clock of the judge call, 0 for a cached verdict. */
       ms: number;
       cached: boolean;
-      /**
-       * The rules the card's "Always allow" would have saved for this call, so the chat's
-       * "Approved for you" list can save them as ask rules instead. Absent when there are none.
-       */
+      /** The rules the card's "Always allow" would have saved for this call. */
       rules?: string[];
     }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
-  outcome: 'allowed' | 'denied';
+  /** `refused`: stopped inside the tool before any approval step (a path outside the shared folders); never asked. */
+  outcome: 'allowed' | 'denied' | 'refused';
   decidedBy: ChatApprovalDecidedBy;
   /** Whether a card was shown for this call. */
   asked: boolean;
@@ -483,15 +490,14 @@ export interface ChatApprovalAnswer {
    * every later session. Main saves the rules it derived itself; this only says yes to them.
    */
   everywhere?: boolean;
+  /** The rule chosen when a card offers more than one user-wide permission. */
+  everywhereRule?: string;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
+  /** With decision 'once' on a card that offers `approvalLaunch`: also remember that launch for its project. */
+  rememberLaunch?: true;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
-  /**
-   * Set by a batched card on every answer one footer click sent, the same id on each, so the
-   * judge breaker counts that click as one denial rather than one per call.
-   */
-  batch?: string;
 }
 
 /**
@@ -637,6 +643,57 @@ export interface ChatArtifact extends ChatArtifactView {
   /** The `type` attribute verbatim, so the markup can be rebuilt for the next turn. */
   mimeType: string;
   language?: string;
+  /** A mirrored web reply still streaming this artifact: its body is not here yet. */
+  writing?: true;
+}
+
+/**
+ * A file the user attached to a prompt on the web, by its web file id. The sync carries the id only;
+ * name, size and a local copy of an image are filled in when the message is first viewed
+ * (main/claudeImport/webParts.ts), so a long history never pulls its files at sync time.
+ */
+export interface ChatWebFile {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  byteSize?: number;
+  /** The web no longer has the file. */
+  missing?: true;
+  /** `b4m-media://` copy of an attached image, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+}
+
+/** A file a web reply generated, by its generated-bucket key. Resolved as lazily as ChatWebFile. */
+export interface ChatWebMedia {
+  key: string;
+  /** 'file' is anything the thread cannot play inline (a spreadsheet, a video): a tile with Download. */
+  kind: 'image' | 'audio' | 'file';
+  mimeType: string;
+  /** `b4m-media://` copy of an image or clip, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+  /** Size of the downloaded copy. */
+  byteLength?: number;
+}
+
+/**
+ * The parts of a web chat message that stay on the web until viewed. The quest id is what the
+ * files route and the media signer are asked about.
+ */
+export interface ChatWebParts {
+  questId: string;
+  files?: ChatWebFile[];
+  media?: ChatWebMedia[];
+}
+
+/**
+ * What resolving a message's web parts came to: the parts as they now stand (null when the message
+ * is not a web one), the file ids and media keys that could not be read, and whether the web was
+ * unreachable, in which case nothing was read.
+ */
+export interface ChatWebPartsResult {
+  web: ChatWebParts | null;
+  failed: string[];
+  offline: boolean;
 }
 
 /**
@@ -662,21 +719,102 @@ export interface ChatArtifactSummary {
   currentVersion?: number;
   /** The local session a desktop artifact was made in, from `metadata.desktopSessionId`. */
   desktopSessionId?: string;
+  /** Its newest live published page, or null when nothing is published. Absent on a server that predates it. */
+  live?: ChatArtifactLive | null;
+  /** The notebook or project it was made in, or null for one made through the API. Absent on a server that predates it. */
+  source?: ChatArtifactSource | null;
+}
+
+/** Where an artifact came from, as the list row reports it. A notebook wins over a project. */
+export interface ChatArtifactSource {
+  kind: 'notebook' | 'project';
+  /** False when the notebook or project has since been deleted. */
+  exists: boolean;
+  /** Null when the server withholds it (the caller cannot open the source). */
+  name: string | null;
 }
 
 export type ChatArtifactOrigin = 'desktop' | 'web';
 
-export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+/**
+ * Who can open a live page. A gate outranks visibility: a passphrase-gated public page is
+ * `passphrase`. Mirrors `ArtifactAccessLevel` in `@bike4mind/common`, kept here because this
+ * file stays free of core imports.
+ */
+export type ChatArtifactAccessLevel = 'public' | 'organization' | 'project' | 'private' | 'passphrase' | 'domain';
+
+/** `live`: at least one live page links back to the artifact. Mirrors `ArtifactLiveStatusFilter`. */
+export type ChatArtifactLiveStatus = 'live' | 'notPublished';
+
+/** The newest live page of an artifact. Mirrors `ArtifactLiveState`, with an absolute `url`. */
+export interface ChatArtifactLive {
+  /** The page's id on the publish routes, which change a live page in place. */
+  publicId: string;
+  /** Absolute, shareable. */
+  url: string;
+  visibility: ChatArtifactAccessLevel;
+  /** A gate on the page that Desktop cannot edit, or null. */
+  gateKind: 'passphrase' | 'domain' | null;
+  access: ChatArtifactAccessLevel;
+  viewCount: number;
+  /** Views on each of the last 7 UTC days, oldest first; zeros from a server that predates it. */
+  viewsLast7Days: number[];
+  /** ISO time of the last counted view; null when none was recorded or the server predates it. */
+  lastViewedAt: string | null;
+  /** Whether `readArtifactThumbnail` has a picture to ask for. The signed link itself stays in main. */
+  hasThumbnail?: boolean;
+  /** How many live pages link back to the artifact (one may be published under several slugs). */
+  liveCount: number;
+  publishedAt?: string;
+}
+
+/**
+ * The types the Artifacts place offers as filters, and the ones its sidebar counts. The server's
+ * `types` route lists its registry but no per-type counts, so this is the short list people
+ * actually make; a type not listed still shows under "All types".
+ */
+export const ARTIFACT_FILTER_TYPES: readonly string[] = [
+  'html',
+  'react',
+  'mermaid',
+  'recharts',
+  'code',
+  'python',
+  'svg',
+];
+
+/** Change who can open a live page in place, keeping its link. `clearGate` drops a passphrase or domain gate. */
+export interface ChatArtifactAccessChange {
+  publicId: string;
+  visibility: ChatArtifactPublishVisibility;
+  clearGate: boolean;
+}
+
+/** Counts for the sidebar's Status and Access rows. Mirrors `ArtifactListFacets`. */
+export interface ChatArtifactFacets {
+  all: number;
+  live: number;
+  notPublished: number;
+  byAccess: Record<ChatArtifactAccessLevel, number>;
+}
+
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title' | 'type';
 
 /** One page of the account's artifacts; every field is optional and narrows the server query. */
 export interface ChatArtifactListQuery {
   offset?: number;
   limit?: number;
   search?: string;
-  type?: string;
+  /** Several match any of them. */
+  type?: string | string[];
   origin?: ChatArtifactOrigin;
   sortBy?: ChatArtifactSortBy;
   sortOrder?: 'asc' | 'desc';
+  liveStatus?: ChatArtifactLiveStatus;
+  /** Several match any of them. */
+  access?: ChatArtifactAccessLevel | ChatArtifactAccessLevel[];
+  /** Ask for `facets` on the answer. The renderer sets it on the first page of a query only. */
+  facets?: boolean;
 }
 
 /**
@@ -693,6 +831,8 @@ export interface ChatArtifactLibrary {
   total: number;
   /** Whether a later page exists past this one. */
   hasMore: boolean;
+  /** Present when the query asked for `facets`. */
+  facets?: ChatArtifactFacets;
   error?: string;
 }
 
@@ -701,8 +841,28 @@ export interface ChatArtifactCounts {
   all: number;
   desktop: number;
   web: number;
+  /** Per server artifact type, under the origin the query named. Absent types had a count of zero. */
+  types?: Record<string, number>;
   error?: string;
 }
+
+/** What `artifactCounts` narrows its type counts by. */
+export interface ChatArtifactCountsQuery {
+  origin?: ChatArtifactOrigin;
+}
+
+/**
+ * The outcome of an action on a library artifact. Failures are values, never rejections, so the
+ * place can say what went wrong next to the thing the user clicked.
+ */
+export type ChatArtifactActionResult = { ok: true } | { ok: false; error: string };
+
+/** `unpublishArtifact`'s outcome: how many live pages came down. */
+export type ChatArtifactUnpublishResult = { ok: true; unpublished: number } | { ok: false; error: string };
+
+/** `downloadArtifact`'s outcome. `canceled` is the user closing the save dialog, not a failure. */
+export type ChatArtifactDownloadResult =
+  { status: 'saved'; path: string } | { status: 'canceled' } | { status: 'failed'; error: string };
 
 export interface ChatArtifactVersionSummary {
   version: number;
@@ -770,6 +930,8 @@ export interface ChatArtifactPublish {
   /** What the server actually resolved, which may be stricter than what was asked for. */
   visibility?: ChatArtifactPublishVisibility;
   publishedAt?: string;
+  /** The page's stable identifier from finalize, so access can be changed before any list refresh. */
+  publicId?: string;
   /** Plain-language account of a non-'published' outcome. */
   reason?: string;
   /**
@@ -906,7 +1068,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
@@ -992,6 +1154,12 @@ export interface ChatMessage {
    */
   seed?: true;
   /**
+   * What the person typed in this app's composer, without any quote above it; set only by the user-message
+   * build in ChatService.acceptTurn. A named site is read from this alone, so a message stored without it
+   * names none.
+   */
+  typedText?: string;
+  /**
    * What the THREAD shows in place of `content`, on messages the app wrote rather than either
    * speaker.
    *
@@ -1032,6 +1200,8 @@ export interface ChatMessage {
    * its own artifact on a follow-up while the body is stored exactly once.
    */
   artifacts?: ChatArtifact[];
+  /** Set on a message mirrored from a Bike4Mind web chat; see ChatWebParts. */
+  web?: ChatWebParts;
   /**
    * Set on the one message that marks a context boundary. See ChatContextBoundary.
    *
@@ -1092,6 +1262,18 @@ export interface ChatContextBoundary {
   kind: 'clear' | 'compact';
   /** Set when the conversation compacted itself at its context limit rather than on `/compact`. */
   automatic?: boolean;
+  /**
+   * Compact only: the first of the latest turns kept verbatim instead of summarised. Those turns
+   * sit just before this marker in the message list and are sent right after it - see
+   * messagesSinceBoundary. Absent when nothing was kept.
+   */
+  keptFrom?: string;
+  /**
+   * Compact only: what the user typed before this point, verbatim and oldest first, carried
+   * forward from every earlier compaction. Written by the app, never by the summariser, so a
+   * standing instruction cannot be paraphrased away. See compaction.carriedUserMessages.
+   */
+  userMessages?: string[];
 }
 
 /** Index of the most recent boundary marker, or -1 when the conversation has none. */
@@ -1109,10 +1291,18 @@ export function lastBoundaryIndex(messages: readonly ChatMessage[]): number {
  * The marker is INCLUSIVE and a later boundary supersedes an earlier one, which is what makes
  * compacting a compacted conversation work without any bookkeeping: the scan only ever finds
  * the last marker, and everything the previous summary stood for is already behind it.
+ *
+ * A compaction that kept its latest turns (boundary.keptFrom) moves them to just after the
+ * marker: they come after the summary in time, and the summary does not cover them.
  */
 export function messagesSinceBoundary(messages: readonly ChatMessage[]): readonly ChatMessage[] {
   const index = lastBoundaryIndex(messages);
-  return index < 0 ? messages : messages.slice(index);
+  if (index < 0) return messages;
+  const marker = messages[index]!;
+  const keptFrom = marker.boundary?.keptFrom;
+  const kept = keptFrom === undefined ? -1 : messages.findIndex(message => message.id === keptFrom);
+  if (kept < 0 || kept >= index) return messages.slice(index);
+  return [marker, ...messages.slice(kept, index), ...messages.slice(index + 1)];
 }
 
 /** Which skill a user turn ran. See ChatMessage.skill. */
@@ -1235,6 +1425,12 @@ export function isLocalBackend(model: { backend?: string }): boolean {
 
 export function localBackend(runtimeId: string): string {
   return `local-${runtimeId}`;
+}
+
+/** The engine a turn on `model` runs on, or undefined for a hosted model, whose engine is its catalog provider. */
+export function sessionEngineOf(model: string): string | undefined {
+  const runtimeId = parseLocalModelId(model)?.runtimeId;
+  return runtimeId ? localBackend(runtimeId) : undefined;
 }
 
 /**
@@ -1507,6 +1703,15 @@ export interface ChatReplyStats {
 export type ChatSessionMode = 'chat' | 'code' | 'studio';
 
 /**
+ * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
+ * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
+ * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
+ * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
+ * `mode` step; permissions/approvalWhy.ts checks the values against both.
+ */
+export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
+
+/**
  * How much the user has agreed to be asked before a tool that runs code or changes a file
  * goes ahead.
  *
@@ -1527,10 +1732,26 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
-/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+/** The Settings switch for running shell commands in the sandbox; `available` is false where neither Seatbelt (macOS) nor bubblewrap (Linux) works. */
 export interface ShellSandboxSetting {
   enabled: boolean;
+  /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */
+  explicit: boolean;
   available: boolean;
+}
+
+export type SandboxNetworkListScope = 'user' | 'project';
+
+/** The Settings > Sandbox network section: the shipped defaults (read-only) and the user's additions. */
+export interface SandboxNetworkSettings {
+  /** The `sandboxNetwork` preference: the user's choice, else on in prerelease builds and off on stable. */
+  enabled: boolean;
+  explicit: boolean;
+  defaults: string[];
+  /** Hosts added for every project. */
+  user: string[];
+  /** Hosts added for one project, keyed by its path. */
+  projects: { project: string; hosts: string[] }[];
 }
 
 /**
@@ -1614,6 +1835,8 @@ export interface ChatSessionOrigin {
 }
 
 interface ChatSessionMeta {
+  /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
+  engine?: string;
   orchestrationPolicy?: RootPolicy;
   workerSelection?: ModelSelection;
   workerTask?: WorkerTask;
@@ -1707,8 +1930,18 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is
+   * deleted once the user leaves it (and on the next launch or quit). Write-once, at creation.
+   */
+  temporary?: true;
+  /**
+   * The Studio production this session directs (the Direct button). Every turn offers the production tools and
+   * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
+   */
+  productionId?: string;
 }
 
 /** A session without its messages - what the sidebar needs, so a long thread is not loaded to list it. */
@@ -1732,6 +1965,8 @@ export interface ChatSessionSummary extends ChatSessionMeta {
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
+  /** The model the last assistant reply ran on; absent when it has none. It differs from `model` after a switch or a resume. */
+  lastModel?: string;
   /** How the last assistant turn ended; absent when the session has no assistant message. */
   lastOutcome?: ChildOutcome;
   /** One-line excerpt of the last assistant message; absent when it has no text. */
@@ -1770,6 +2005,25 @@ export interface ChatSession extends ChatSessionMeta {
    */
   eventCursor?: EventCursor;
 }
+
+/** The formats a conversation can be exported as, in the order the Export menu lists them. */
+export const CHAT_SESSION_EXPORT_FORMATS = ['docx', 'html', 'md', 'txt', 'json'] as const;
+export type ChatSessionExportFormat = (typeof CHAT_SESSION_EXPORT_FORMATS)[number];
+
+/** The name of each format in the Export menu. */
+export const CHAT_SESSION_EXPORT_FORMAT_LABELS: Record<ChatSessionExportFormat, string> = {
+  docx: 'Word',
+  html: 'HTML',
+  md: 'Markdown',
+  txt: 'Plain text',
+  json: 'JSON',
+};
+
+/** The format as it reads mid-sentence, as in the failure message. */
+export const CHAT_SESSION_EXPORT_FORMAT_NOUNS: Record<ChatSessionExportFormat, string> = {
+  ...CHAT_SESSION_EXPORT_FORMAT_LABELS,
+  txt: 'plain text',
+};
 
 /** What exporting a conversation did; `saved` is false when the user dismissed the save dialog. */
 export interface ChatSessionExportResult {
@@ -1872,6 +2126,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       content: string;
+      /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
+      model?: string;
       stopReason?: string;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
@@ -1979,7 +2235,8 @@ export interface ChatSessionStatusEvent {
   preparing?: SessionSetupStep;
   /**
    * Background commands the agent started that are still running and will wake it when they end.
-   * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
+   * Absent when there are none. A 'done' session can still be waiting on them, which holds an
+   * unread reply back from 'needs-action' until they end.
    */
   background?: SessionBackgroundJobs;
   /**
@@ -2030,6 +2287,12 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
+  /**
+   * What the person typed in the composer, without any quote above it. Sent only where a person typed the
+   * text and pressed send; absent, the stored message counts as nothing the person typed (a named signed-in
+   * site is read from it). Never set by app-written prompts, replays, edits or regenerates.
+   */
+  typedText?: string;
 }
 
 /**
@@ -2056,6 +2319,8 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /** The composer's own words in this entry, when every line of it came from the composer. */
+  typedText?: string;
   /**
    * Set when another conversation sent this rather than the user typing it. A relay never
    * merges with what the user is typing and never goes back to their composer; see

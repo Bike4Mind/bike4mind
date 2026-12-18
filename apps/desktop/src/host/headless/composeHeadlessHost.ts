@@ -30,6 +30,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'folderCreate',
   'history',
   'backgroundControl',
+  'loops',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
@@ -59,7 +60,6 @@ const noWindowSink: HostEventSink = {
   sessionStatus: () => undefined,
   queueChanged: () => undefined,
   taskDecisions: () => undefined,
-  loopChanged: () => undefined,
 };
 
 /**
@@ -92,6 +92,7 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     homeDirectory,
     appName: 'Bike4Mind Host',
     platform: process.platform,
+    appVersion: options.version,
   };
   const host = composeHost({
     environment,
@@ -124,11 +125,12 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     models: { local: { models: async () => [] } },
     events: noWindowSink,
     optional: {
-      history: changed =>
+      history: (changed, messagesEnabled) =>
         new LocalHistory(
           join(dataDirectory, 'local-history.sqlite'),
           () => sessionScopeKeyForChat(auth.getState()),
-          changed
+          changed,
+          messagesEnabled
         ),
     },
   });

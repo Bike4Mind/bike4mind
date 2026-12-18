@@ -1,4 +1,6 @@
+import { realPx } from '@client/app/utils/pxToRem';
 import NotebookSplash from '@client/app/components/Session/NotebookSplash';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userCanReadDoc, canShowConversation } from '@client/app/utils/userPermission';
@@ -46,6 +48,7 @@ import { useStreamingMessageMerge } from './hooks/useStreamingMessageMerge';
 import { shouldShowEmptySessionSplash } from './emptySessionSplashGate';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { buildChatHistory } from './buildChatHistory';
+import { isUserTemporaryChat } from './TemporaryChatPill';
 import { useReplyChoices, type NewestTurn } from '@client/app/hooks/useReplyChoices';
 import { useSessionReconnectProbe } from './AgentExecution/useSessionReconnectProbe';
 import { useLatestReplySideEffectReplay } from './hooks/useLatestReplySideEffectReplay';
@@ -77,7 +80,10 @@ const ScrollToBottomButton = memo(
           // Hangs down into the composer's status line (its empty middle) and stops 16px above the
           // composer box. That line is 36px tall, 44px on phones (ComposerStatusLine) - keep in sync.
           // Account notes above the line push this pane's bottom up by their height, so add it back.
-          bottom: { xs: `${-28 - composerNotesHeight}px`, sm: `${-20 - composerNotesHeight}px` },
+          bottom: {
+            xs: `calc(-28px - ${realPx(composerNotesHeight)})`,
+            sm: `calc(-20px - ${realPx(composerNotesHeight)})`,
+          },
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 1100,
@@ -154,7 +160,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const mode = theme.palette.mode;
   const { settings } = useUserSettings();
   const { chatCompletion, setChatCompletion } = useChatCompletionContext();
-  const { search, showPinnedOnly } = useNotebookSearch();
+  const { showPinnedOnly } = useNotebookSearch();
   const isMobile = useIsMobile();
   const { currentUser } = useUser();
   const canRead = userCanReadDoc(currentUser, currentSession as ISessionDocument);
@@ -400,13 +406,18 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const voicePhase = useConversationalVoiceStore(s => s.phase);
   const voiceMode = useConversationalVoiceStore(s => s.mode);
 
-  // Filter chat history based on the search term and pinned filter.
+  // Filter chat history by the pinned-only toggle.
   // The streaming quest stays in the array (replaced with merged streaming data)
   // so the same MessageContent instance persists across the streaming -> completed
   // transition - no DOM remount, no flicker.
   const filteredChatHistory = useMemo(
-    () => buildChatHistory(flattenQuests, { search, showPinnedOnly, activeStreamingQuestId, streamingMessageData }),
-    [flattenQuests, search, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
+    () =>
+      buildChatHistory(flattenQuests, {
+        showPinnedOnly,
+        activeStreamingQuestId,
+        streamingMessageData,
+      }),
+    [flattenQuests, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
   );
 
   // Clear the pending-first-message overlay once real data is available.
@@ -436,6 +447,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // first WebSocket chunk arrives - that was the perceived delay, and why the
   // "Running..." loading indicator was never scrolled into view.
   const hasActiveQuest = isStreaming || showOptimisticSpinner;
+  // A realtime call adds its exchanges as they are said, with no streaming quest to follow.
+  const realtimeCallLive = useRealtimeVoiceStore(s => s.phase === 'connected');
   const {
     virtuosoRef,
     firstItemIndex,
@@ -449,7 +462,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
     filteredChatHistory,
     hasNextPage: !!hasNextPage,
     fetchNextPage,
-    isActive: hasActiveQuest,
+    isActive: hasActiveQuest || realtimeCallLive,
   });
 
   return (
@@ -512,7 +525,6 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
               onDelete={onDelete}
               onPinToggle={handlePinToggle}
               onSendMessage={sendMessage}
-              search={search}
               model={model}
               canUseAdminTools={canUseAdminTools}
               virtuosoRef={virtuosoRef}
@@ -521,6 +533,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
               onAtBottomStateChange={setIsAtBottom}
               scrollbarWidth={settings.scrollbarWidth}
               contentMaxWidth={isFullWidth ? undefined : '950px'}
+              temporaryChat={isUserTemporaryChat(currentSession)}
               scrollerRef={handleScrollerRef}
               footer={
                 <>

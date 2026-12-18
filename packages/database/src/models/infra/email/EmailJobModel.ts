@@ -7,6 +7,7 @@ import {
   EmailJobOverallStatus,
   EmailCategory,
   IEmailJob,
+  EMAIL_AUDIENCE_SEGMENTS,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -18,6 +19,8 @@ const EmailRecipientFilterSchema = new Schema(
     all: { type: Boolean },
     allUsers: { type: Boolean },
     allSubscribers: { type: Boolean },
+    // Mirrors EmailRecipientFilterSchema in @bike4mind/common, which validates it before it reaches here.
+    segment: { type: String, enum: [...EMAIL_AUDIENCE_SEGMENTS] },
     userIds: [{ type: String }],
     subscriberIds: [{ type: String }],
     specificEmails: [{ type: String }],
@@ -53,6 +56,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
     scheduledAt: { type: Date },
+    confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
     completedAt: { type: Date },
     // Cumulative counters across all sends
@@ -176,7 +180,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     return this.model.findOneAndUpdate(
       { _id: id, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -188,8 +192,56 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     return this.model.findOneAndUpdate(
       { _id: id, status: EmailJobStatus.DRAFT },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
+  }
+
+  /**
+   * Atomically move a DRAFT job to SCHEDULED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Matching the timestamp (not the filter subdocument) is immune to key order and catches any
+   * concurrent edit. Returns null when nothing matched.
+   */
+  async claimForSchedule(
+    id: string,
+    expectedUpdatedAt: Date,
+    updates: Partial<IEmailJob>
+  ): Promise<IEmailJobDocument | null> {
+    return this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.DRAFT, updatedAt: expectedUpdatedAt },
+      { $set: { status: EmailJobStatus.SCHEDULED, ...updates } },
+      { returnDocument: 'after', runValidators: true }
+    );
+  }
+
+  /**
+   * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
+   */
+  async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
+      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return doc ? doc.toJSON() : null;
+  }
+
+  /**
+   * Moves a job from one status to another only while it is still in `from` (and, when given, unwritten
+   * since `expectedUpdatedAt`); returns whether it matched.
+   */
+  async transitionStatus(
+    id: string,
+    from: EmailJobStatus,
+    to: EmailJobStatus,
+    expectedUpdatedAt?: Date
+  ): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, status: from, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
+      { $set: { status: to } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
   }
 
   /**

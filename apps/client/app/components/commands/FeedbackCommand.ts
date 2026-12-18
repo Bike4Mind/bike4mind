@@ -120,7 +120,7 @@ export async function handleFeedbackCommand(args: FeedbackCommandArgs) {
       type: FeedbackType.FEEDBACK,
       status: FeedbackStatus.New,
       content,
-      clientContext: buildFeedbackClientContext(queryClient),
+      clientContext: buildFeedbackClientContext(),
       ...(currentSession
         ? {
             sessionId: currentSession.id,

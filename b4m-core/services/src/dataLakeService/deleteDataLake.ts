@@ -10,6 +10,7 @@ import type {
 } from '@bike4mind/common';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, type ManageActor } from './manageRule';
+import { isPlatformLake } from './assertLakeAccess';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -85,7 +86,8 @@ export const deleteDataLake = async (
   // Loaded once and reused for the audit event's manage rung: the gate and the recorded rung must
   // agree on one grant set, not two reads that could disagree.
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  // A curator passes canManageLake, but a platform lake is pulled by an admin only.
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to delete this data lake');
   }
   // Only short-circuit on the terminal state. A lake stuck in transitional 'deleting'

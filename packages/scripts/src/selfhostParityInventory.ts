@@ -115,6 +115,11 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'sst.aws.Nextjs', reason: 'Web app and Pages-API surface.' },
   { shape: 'sst.aws.Router', reason: 'CDN routing to the web surface; .route() adds no background work.' },
   { shape: 'aws.cloudfront.OriginRequestPolicy', reason: 'CDN request-header forwarding, no background work.' },
+  { shape: 'aws.cloudfront.ResponseHeadersPolicy', reason: 'CDN response-header rewrite, no background work.' },
+  {
+    shape: 'aws.cloudfront.Function',
+    reason: 'Viewer-response edge function on the status site CDN, no background work.',
+  },
   { shape: 'sst.aws.StaticSite', reason: 'Static web surface (the hosted status site), no background work.' },
   { shape: 'aws.cloudfront.OriginAccessControl', reason: 'CDN read access to a bucket origin, no compute.' },
   { shape: 'sst.aws.ApiGatewayWebSocket', reason: 'Interactive socket routes (.route()), request/response only.' },
@@ -180,6 +185,7 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.ec2.Subnet', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTable', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTableAssociation', reason: 'Network plumbing.' },
+  { shape: 'aws.ec2.DefaultNetworkAcl', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.SecurityGroupRule', reason: 'Network plumbing.' },
   {
     shape: 'aws.ec2.VpcEndpoint',

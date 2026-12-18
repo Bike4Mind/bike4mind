@@ -30,6 +30,11 @@ export const CONTENT_TYPE: Record<PublicFileKind, string> = {
   ecosystemProduct: JSON_CONTENT_TYPE,
   feedAtom: 'application/atom+xml; charset=utf-8',
   feedRss: 'application/rss+xml; charset=utf-8',
+  ecosystemFeedAtom: 'application/atom+xml; charset=utf-8',
+  ecosystemFeedRss: 'application/rss+xml; charset=utf-8',
+  ecosystemBadge: 'image/svg+xml',
+  ecosystemBadgeUnknown: 'image/svg+xml',
+  ecosystemUnfurl: 'text/html; charset=utf-8',
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -43,10 +48,20 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   ecosystemProduct: `public, max-age=60, ${STALE_IF_ERROR}`,
   feedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
   feedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemFeedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemFeedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
+  // No stale-if-error: an outage must let a badge age into unknown rather than keep the last state.
+  ecosystemBadge: 'public, max-age=60',
+  ecosystemBadgeUnknown: 'public, max-age=60',
+  ecosystemUnfurl: `public, max-age=300, ${STALE_IF_ERROR}`,
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
 const WRITE_RANK: Record<PublicFileKind, number> = {
+  // Badges point at nothing, and the unknown badge must exist before a stale badge redirects to it.
+  ecosystemBadgeUnknown: -4,
+  ecosystemBadge: -3,
+  ecosystemUnfurl: -3,
   // The hub files never point at the ecosystem files; only the index points at the product summaries.
   ecosystemProduct: -2,
   ecosystemIndex: -1,
@@ -56,10 +71,15 @@ const WRITE_RANK: Record<PublicFileKind, number> = {
   // Feed entries link to incident pages, which read the per-incident files written above.
   feedAtom: 3,
   feedRss: 3,
+  ecosystemFeedAtom: 3,
+  ecosystemFeedRss: 3,
   uptime: 4,
   summary: 5,
   statusJson: 6,
 };
+
+const SLUG_SOURCE = PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '');
+const productKeyPattern = (extension: string) => new RegExp(`^ecosystem/products/${SLUG_SOURCE}\\.${extension}$`);
 
 const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   summary: /^summary\.json$/,
@@ -69,9 +89,14 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   archive: /^archive\/\d{4}\.json$/,
   uptime: /^uptime\.json$/,
   ecosystemIndex: /^ecosystem\/index\.json$/,
-  ecosystemProduct: new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`),
+  ecosystemProduct: productKeyPattern('json'),
   feedAtom: /^feed\.atom$/,
   feedRss: /^feed\.rss$/,
+  ecosystemFeedAtom: productKeyPattern('atom'),
+  ecosystemFeedRss: productKeyPattern('rss'),
+  ecosystemBadge: new RegExp(`^ecosystem/badges/${SLUG_SOURCE}\\.svg$`),
+  ecosystemBadgeUnknown: /^ecosystem\/badges\/_unknown\.svg$/,
+  ecosystemUnfurl: new RegExp(`^ecosystem/unfurl/${SLUG_SOURCE}\\.html$`),
 };
 
 export class PublishKeyRefusedError extends Error {
@@ -84,7 +109,15 @@ export class PublishKeyRefusedError extends Error {
 const isSafeKey = (key: string): boolean =>
   key.length > 0 && !key.startsWith('/') && key.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 
-const DELETABLE: readonly PublicFileKind[] = ['incident', 'archive', 'ecosystemProduct'];
+const DELETABLE: readonly PublicFileKind[] = [
+  'incident',
+  'archive',
+  'ecosystemProduct',
+  'ecosystemFeedAtom',
+  'ecosystemFeedRss',
+  'ecosystemBadge',
+  'ecosystemUnfurl',
+];
 
 function assertKnownKey(kind: PublicFileKind | undefined, key: string): PublicFileKind {
   const kinds = kind ? [kind] : DELETABLE;
@@ -187,6 +220,15 @@ export function createS3Publisher(options: S3PublisherOptions): StatusPublisher 
               Body: body,
               ContentType: CONTENT_TYPE[file.kind],
               CacheControl: CACHE_CONTROL[file.kind],
+              // The status site's edge function (badgeEdgeResponse) reads these back as x-amz-meta-* headers.
+              ...(file.kind === 'ecosystemBadge'
+                ? {
+                    Metadata: {
+                      'generated-at': file.data.generatedAt,
+                      'hard-stale-after-seconds': String(file.data.hardStaleAfterSeconds),
+                    },
+                  }
+                : {}),
             })
           );
           outcome.written += 1;

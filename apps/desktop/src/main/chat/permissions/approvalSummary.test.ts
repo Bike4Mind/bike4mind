@@ -207,6 +207,16 @@ describe('readApprovalLog', () => {
     expect(read.map(item => item.ts)).toEqual(['a', 'b']);
   });
 
+  it('in strict mode still skips a missing file but rejects on any other read error', async () => {
+    const current = join(directory, 'approval-log.jsonl');
+    await writeFile(current, `${JSON.stringify(entry({ ts: 'b' }))}\n`);
+    const strictRead = await readApprovalLog([join(directory, 'missing.jsonl'), current], { strict: true });
+    expect(strictRead.map(item => item.ts)).toEqual(['b']);
+    // A directory in place of a file fails with EISDIR, which is not a missing file.
+    await expect(readApprovalLog([directory], { strict: true })).rejects.toThrow();
+    expect(await readApprovalLog([directory])).toEqual([]);
+  });
+
   it('skips a line whose askedFor or reasonCodes is not a list of strings, and keeps the rest', async () => {
     const file = join(directory, 'approval-log.jsonl');
     const lines = [
@@ -220,5 +230,22 @@ describe('readApprovalLog', () => {
     const read = await readApprovalLog([file]);
     expect(read.map(item => item.ts)).toEqual(['ok', 'none']);
     expect(() => summarizeApprovals(read)).not.toThrow();
+  });
+
+  it('reads a line that records a judge decision, and names that decider in the summary', async () => {
+    const file = join(directory, 'approval-log.jsonl');
+    const decidedBy = {
+      kind: 'judge',
+      model: 'a-model',
+      risk: 'low',
+      authorized: 'implied',
+      reason: 'Part of the task.',
+      ms: 800,
+      cached: false,
+    } as const;
+    await writeFile(file, JSON.stringify(entry({ approval: { decidedBy } })));
+    const read = await readApprovalLog([file]);
+    expect(read).toHaveLength(1);
+    expect(summarizeApprovals(read).deciders).toEqual([{ decider: 'judge: low/implied', count: 1 }]);
   });
 });

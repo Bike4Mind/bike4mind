@@ -36,9 +36,13 @@ export const caseBriefAccountAction = (brief: DetectionCaseBrief): CaseBriefAcco
 
 const accounts = (count: number) => `${count.toLocaleString()} account${count === 1 ? '' : 's'}`;
 
+/** Shared with the Detections page's bulk suspend (DetectionBulkSuspend.tsx). */
+export const confirmAndSuspendLabel = (accountCount: number): string =>
+  `Confirm abuse and suspend ${accounts(accountCount)}`;
+
 export const caseBriefActionLabel = (action: CaseBriefAccountAction): string =>
   action.kind === 'suspend'
-    ? `Confirm abuse and suspend ${accounts(action.userIds.length)}`
+    ? confirmAndSuspendLabel(action.userIds.length)
     : `Confirm abuse, block ${action.domain} and contain ${accounts(action.userIds.length)}`;
 
 /** The button in the brief; the caller owns the dialog so a re-keyed review form cannot close it. */
@@ -63,8 +67,8 @@ export const CaseBriefActionButton: React.FC<{
       )}
     </AdminPermissionAction>
     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-      Opens a dry run of the accounts it changes. Once the action runs (after approval, if it needs one), this
-      detection is graded confirmed abuse; undoing the action removes that grade.
+      Opens a dry run of the accounts it changes. Once the action runs (after approval, if it needs one), this detection
+      is graded confirmed abuse; undoing the action removes that grade.
     </Typography>
   </Stack>
 );

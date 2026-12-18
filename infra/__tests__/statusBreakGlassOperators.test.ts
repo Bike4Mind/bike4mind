@@ -16,6 +16,7 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_BUCKET: 'snapshots',
   STATUS_PRIVATE_BUCKET: 'private',
   STATUS_SNAPSHOT_REGION: 'us-east-2',
+  STATUS_EXTERNAL_WATCH_REGION: 'us-west-2',
 };
 
 // Resources are typed as Outputs; the stubbed $interpolate below makes them plain strings at runtime.

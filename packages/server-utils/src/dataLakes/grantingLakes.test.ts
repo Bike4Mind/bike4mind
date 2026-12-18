@@ -25,7 +25,7 @@ const dynamicLake = {
 const fileWith = (tagNames: string[]) => ({ tags: tagNames.map(name => ({ name })) }) as unknown as IFabFileDocument;
 
 describe('isFileInAccessibleLake (single-file lake authorization gate)', () => {
-  it('grants a file carrying a static lake OPEN prefix (curated OptiHashi case)', () => {
+  it('grants a file carrying a static lake OPEN prefix (curated opti-knowledge case)', () => {
     expect(isFileInAccessibleLake([staticLake], fileWith(['opti:family:scheduling']))).toBe(true);
   });
 

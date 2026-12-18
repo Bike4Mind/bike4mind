@@ -55,6 +55,87 @@ describe('SessionActivity background jobs', () => {
     expect(activity.snapshot()).toEqual([]);
   });
 
+  it('keeps an unread reply that ended on its own running job out of needs-action until the job ends', () => {
+    const { activity, events } = trackChanges();
+    activity.replyStarted('a');
+    activity.backgroundChanged('a', { running: 1, label: 'pnpm verify' });
+    activity.replyEnded('a', true);
+
+    expect(activity.statusOf('a')).toBe('done');
+    expect(events.at(-1)?.event).toEqual({
+      sessionId: 'a',
+      status: 'done',
+      background: { running: 1, label: 'pnpm verify' },
+      settledTurns: 1,
+    });
+
+    activity.backgroundChanged('a', undefined);
+    expect(activity.statusOf('a')).toBe('needs-action');
+    expect(events.at(-1)).toEqual({
+      event: { sessionId: 'a', status: 'needs-action', unreadReply: true, settledTurns: 1 },
+      statusChanged: true,
+    });
+  });
+
+  it('lets the wake turn take over an unread reply without ever asking the user', () => {
+    const { activity, events } = trackChanges();
+    activity.backgroundChanged('a', { running: 1, label: 'pnpm verify' });
+    activity.replyEnded('a', true);
+    activity.replyStarted('a');
+    activity.backgroundChanged('a', undefined);
+
+    expect(events.map(({ event }) => event.status)).not.toContain('needs-action');
+    expect(activity.statusOf('a')).toBe('processing');
+  });
+
+  it('still asks for the user after a failed turn while a job runs, and drops that when it is viewed', () => {
+    const { activity } = trackChanges();
+    activity.backgroundChanged('a', { running: 1, label: 'pnpm verify' });
+    activity.replyStarted('a');
+    activity.replyEnded('a', true, true);
+
+    expect(activity.statusOf('a')).toBe('needs-action');
+    expect(activity.snapshot()).toEqual([
+      {
+        sessionId: 'a',
+        status: 'needs-action',
+        unreadReply: true,
+        background: { running: 1, label: 'pnpm verify' },
+        settledTurns: 1,
+      },
+    ]);
+
+    activity.viewed('a');
+    expect(activity.statusOf('a')).toBe('done');
+  });
+
+  it('snapshots an unread reply held back by a job, and viewing it while the job runs clears the unread', () => {
+    const { activity } = trackChanges();
+    activity.backgroundChanged('a', { running: 1, label: 'pnpm verify' });
+    activity.replyEnded('a', true);
+    expect(activity.snapshot()).toEqual([
+      { sessionId: 'a', status: 'done', background: { running: 1, label: 'pnpm verify' }, settledTurns: 1 },
+    ]);
+
+    activity.viewed('a');
+    activity.backgroundChanged('a', undefined);
+    expect(activity.statusOf('a')).toBe('done');
+  });
+
+  it('still asks for an approval, held message or decision while jobs run', () => {
+    const { activity } = trackChanges();
+    activity.backgroundChanged('a', { running: 1, label: 'pnpm verify' });
+    activity.approvalRequested('a');
+    expect(activity.statusOf('a')).toBe('needs-action');
+    activity.approvalSettled('a');
+    activity.heldChanged('a', true);
+    expect(activity.statusOf('a')).toBe('needs-action');
+    activity.heldChanged('a', false);
+    activity.decisionChanged('a', true);
+    expect(activity.statusOf('a')).toBe('needs-action');
+    expect(activity.waitingReason('a')).toBe('decision');
+  });
+
   it('treats a zero count as none', () => {
     const { activity, events } = trackChanges();
     activity.backgroundChanged('a', { running: 0, label: 'x' });

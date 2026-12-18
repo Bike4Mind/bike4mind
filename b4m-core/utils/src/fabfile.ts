@@ -62,8 +62,9 @@ export const getFileContent = async (
         // untransferable allocation pool, so pdf.js threw DataCloneError for any PDF under half the
         // pool size (and was handed the whole pool, not just this file's bytes).
         const pdf = await getDocumentProxy(new Uint8Array(data));
-        const { text } = await extractText(pdf, { mergePages: true });
-        content = text as string;
+        // mergePages would collapse all whitespace, erasing the line breaks pdf.js reports.
+        const { text } = await extractText(pdf);
+        content = text.join('\n\n');
       } catch (error) {
         if (isPasswordProtectedPdfError(error)) {
           throw new PasswordProtectedFileError();

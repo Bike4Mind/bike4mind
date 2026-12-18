@@ -614,6 +614,61 @@ describe('AgentExecutionRepository', () => {
       expect((updated?.checkpoint as { iteration: number }).iteration).toBe(3);
     });
 
+    it('returns true when the write lands', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+
+      const written = await agentExecutionRepository.setWaitingOnChild(
+        exec.id,
+        {
+          childExecutionId: new mongoose.Types.ObjectId().toString(),
+          agentName: 'researcher',
+          toolUse: { id: 'toolu_ok', name: 'delegate_to_agent', arguments: '{}' },
+          dispatchedAt: new Date(),
+        },
+        {}
+      );
+
+      expect(written).toBe(true);
+    });
+
+    it('returns false and writes nothing when abortedAt is already set', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+
+      const written = await agentExecutionRepository.setWaitingOnChild(
+        exec.id,
+        {
+          childExecutionId: new mongoose.Types.ObjectId().toString(),
+          agentName: 'researcher',
+          toolUse: { id: 'toolu_aborted', name: 'delegate_to_agent', arguments: '{}' },
+          dispatchedAt: new Date(),
+        },
+        { iteration: 4 }
+      );
+
+      expect(written).toBe(false);
+      const updated = await agentExecutionRepository.findById(exec.id);
+      expect(updated?.status).toBe('running');
+      expect(updated?.waitingOnChild).toBeUndefined();
+      expect(updated?.checkpoint).toBeUndefined();
+    });
+
+    it('markAbortedIfStatus aborts a child still in the read status and leaves one that moved on', async () => {
+      const parked = await agentExecutionRepository.create(makeBaseExecution({ status: 'pending' }));
+      const finished = await agentExecutionRepository.create(makeBaseExecution({ status: 'completed' }));
+
+      expect(await agentExecutionRepository.markAbortedIfStatus(parked.id, ['pending'])).toBe(true);
+      expect(await agentExecutionRepository.markAbortedIfStatus(finished.id, ['pending'])).toBe(false);
+
+      const parkedAfter = await agentExecutionRepository.findById(parked.id);
+      expect(parkedAfter?.status).toBe('aborted');
+      expect(parkedAfter?.abortedAt).toBeInstanceOf(Date);
+      expect(parkedAfter?.completedAt).toBeInstanceOf(Date);
+      const finishedAfter = await agentExecutionRepository.findById(finished.id);
+      expect(finishedAfter?.status).toBe('completed');
+      expect(finishedAfter?.abortedAt).toBeUndefined();
+    });
+
     it('clears waitingOnChild and resets status to running', async () => {
       const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
 
@@ -663,6 +718,20 @@ describe('AgentExecutionRepository', () => {
       expect(updated?.status).toBe('aborted'); // preserved, not resurrected
       // waitingOnChild stays set when we skip - caller bails, doesn't resume.
       expect(updated?.waitingOnChild).toBeDefined();
+    });
+  });
+
+  describe('setAbortFlag', () => {
+    it('flags an active run', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(true);
+    });
+
+    it.each(['completed', 'failed', 'aborted'] as const)('leaves a %s run unflagged', async status => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(false);
     });
   });
 
@@ -965,6 +1034,35 @@ describe('AgentExecutionRepository', () => {
       expect(updated?.waitingOnDagChildren?.toolUseId).toBe('tool_use_xyz');
     });
 
+    it('returns true when the write lands', async () => {
+      const parent = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+
+      const written = await agentExecutionRepository.setWaitingOnDagChildren(parent.id, {
+        pendingNodeIds: ['n1'],
+        toolUseId: 'tu_ok',
+        dispatchedAt: new Date(),
+      });
+
+      expect(written).toBe(true);
+    });
+
+    it('returns false and writes nothing when abortedAt is already set', async () => {
+      const parent = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(parent.id);
+
+      const written = await agentExecutionRepository.setWaitingOnDagChildren(
+        parent.id,
+        { pendingNodeIds: ['n1'], toolUseId: 'tu_aborted', dispatchedAt: new Date() },
+        { iteration: 2 }
+      );
+
+      expect(written).toBe(false);
+      const updated = await agentExecutionRepository.findById(parent.id);
+      expect(updated?.status).toBe('running');
+      expect(updated?.waitingOnDagChildren).toBeUndefined();
+      expect(updated?.checkpoint).toBeUndefined();
+    });
+
     it('clearWaitingOnDagChildren transitions back to running and unsets the marker', async () => {
       const parent = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
       await agentExecutionRepository.setWaitingOnDagChildren(parent.id, {
@@ -1098,6 +1196,19 @@ describe('AgentExecutionRepository', () => {
       }
     });
 
+    it('returns the linked quest id and the updatedAt from before the sweep wrote', async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const created = await agentExecutionRepository.create(
+        makeBaseExecution({ userId, status: 'running', linkedQuestId: 'real-quest-1' })
+      );
+      const before = (await AgentExecutionModel.findById(created.id))!.updatedAt;
+
+      const [swept] = await agentExecutionRepository.markAbandoned([created.id]);
+
+      expect(swept.linkedQuestId).toBe('real-quest-1');
+      expect(swept.lastUpdatedAt).toEqual(before);
+    });
+
     it('refuses to clobber an execution that has already reached a terminal state', async () => {
       const userId = new mongoose.Types.ObjectId().toString();
       const completed = await agentExecutionRepository.create(makeBaseExecution({ userId, status: 'completed' }));
@@ -1200,7 +1311,7 @@ describe('AgentExecutionRepository', () => {
       // guarded write - the only place this race can happen.
       const realUpdateMany = AgentExecutionModel.updateMany.bind(AgentExecutionModel);
       const spy = vi.spyOn(AgentExecutionModel, 'updateMany').mockImplementation((async (
-        filter: mongoose.FilterQuery<unknown>,
+        filter: mongoose.QueryFilter<unknown>,
         update: mongoose.UpdateQuery<unknown>
       ) => {
         await AgentExecutionModel.collection.updateOne(

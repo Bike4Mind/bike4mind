@@ -95,6 +95,7 @@ else
   check_with_base provider-call-inventory node scripts/check-provider-call-inventory.mjs --base "$base"
 fi
 check user-lookup-projection node scripts/check-user-lookup-projection.mjs
+check no-mongo-timeoutms bash scripts/check-no-mongo-timeoutms.sh
 check no-overlay-literals bash scripts/check-no-overlay-literals.sh
 # Mirrors the husky pre-commit guard so a `--no-verify` bypass is still caught.
 check_with_base no-control-bytes bash scripts/check-no-control-bytes.sh --changed "$base"

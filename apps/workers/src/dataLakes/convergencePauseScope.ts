@@ -43,6 +43,7 @@ import {
   IDataLakeDocument,
   IScopedSetting,
   IScopedSettingsRepository,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   SettingScopeLevel,
   WorkOrigin,
 } from '@bike4mind/common';
@@ -61,7 +62,7 @@ import type { ChunkScanConvergencePause } from '@workers/s3/chunkScan';
  */
 export type PausableLake = Pick<
   IDataLakeDocument,
-  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId'
+  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'ownerKind' | 'organizationId'
 >;
 
 /**
@@ -69,7 +70,7 @@ export type PausableLake = Pick<
  * `id` coming off the `_id` lean virtual. Lives here so the shape and the query that produces it
  * cannot drift apart.
  */
-export const PAUSABLE_LAKE_FIELDS = '_id datalakeTag fileTagPrefix createdByUserId organizationId';
+export const PAUSABLE_LAKE_FIELDS = '_id datalakeTag fileTagPrefix createdByUserId ownerKind organizationId';
 
 /** One lake the override set can reach, with its EFFECTIVE pause value. */
 export interface GradedLake {
@@ -172,6 +173,8 @@ export function buildScopedLakeFilter(
   if (lakeIds.size > 0) arms.push({ _id: { $in: [...lakeIds] } });
   if (principalIds.size > 0) {
     arms.push({ createdByUserId: { $in: [...principalIds] } }, { organizationId: { $in: [...principalIds] } });
+    // A platform lake's owner rung is the platform principal, which no lake stores as its creator.
+    if (principalIds.has(PLATFORM_LAKES_SYSTEM_USER_ID)) arms.push({ ownerKind: 'platform' });
   }
   return arms.length > 0 ? { $or: arms } : null;
 }

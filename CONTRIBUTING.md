@@ -121,7 +121,7 @@ To change a dependency for real from an overlay-hydrated tree, empty `packages/p
 
 - **Git**
 - **Node.js 24.x** (see `.nvmrc` — use `nvm use`)
-- **pnpm** (`npm install -g pnpm`)
+- **pnpm 10+** (`npm install -g pnpm`)
 - **Docker** (for running MongoDB locally via `compose.yaml`)
 - **Gitleaks** (`brew install gitleaks` / your package manager) — used by the pre-commit hook
 
@@ -150,7 +150,7 @@ pnpm lint:check        # ESLint, error severity only (mirrors the CI gate)
 
 If all three pass on a clean checkout, you're ready. **Most contributions can be fully developed and validated with just typecheck + tests + lint** — you do not need AWS access or a running full stack to fix a bug in the engine, adapters, or data models.
 
-To run the application locally (needed for UI work), see the [README](./README.md) local development setup and the self-hosting documentation. `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
+To run the application locally (needed for UI work), see the [self-hosting documentation](https://docs.bike4mind.com/self-host). `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
 
 The MongoDB version tests run against is pinned in the root `package.json` (`config.mongodbMemoryServer.version`); the CI binary cache follows it and `compose.yaml` tags the same major.minor. Change them together, on purpose (`packages/scripts/src/mongodbVersionPin.test.ts` enforces it). `MONGOMS_VERSION=<x.y.z>` overrides the pin for a one-off local run. If your local `./data/db` was created by the untagged `mongo` image at 8.1 or newer, `mongo:8.0` will not start on it: remove `./data/db` (or dump and restore) before `docker compose up db`.
 
@@ -159,7 +159,7 @@ The MongoDB version tests run against is pinned in the root `package.json` (`con
 | Task | Command | Notes |
 |---|---|---|
 | Verify a branch | `pnpm verify` | Typecheck, tests and lint for what your branch changed only, plus CI's repo guards (all but actionlint) and repo-scan tests |
-| Typecheck | `pnpm turbo:typecheck` | TypeScript 7 as `tsgo`, as CI gates; `pnpm turbo:typecheck:tsc` is pure tsc 5.9 (nightly) |
+| Typecheck | `pnpm turbo:typecheck` | TypeScript 7 as `tsgo`, as CI gates; `pnpm turbo:typecheck:tsc` is pure tsc 6.0 (nightly) |
 | Run all tests | `pnpm turbo:test` | Parallel across packages |
 | Test one package | `pnpm --filter <package> test` | e.g. `pnpm --filter @bike4mind/agents test` |
 | Lint | `pnpm lint:check` | Mirrors CI |
@@ -176,18 +176,20 @@ If you see unexpected type errors after pulling from `main`, rebuild: `pnpm i -r
 ├── apps/
 │   ├── client/              # Next.js app — SPA (Tanstack Router) + API routes (Next.js pages API)
 │   │   └── server/          # Backend service code behind the API routes
-│   ├── cli/                 # B4M CLI — edge agent
-│   └── subscriber-fanout/   # Real-time WebSocket fanout
+│   └── workers/             # Background workers (EventBridge, cron, queue handlers)
 ├── b4m-core/@bike4mind/*    # The core engine — published npm packages
 │   ├── agents/ services/ utils/ common/   # Agent framework
 │   ├── llm-adapters/        # Anthropic, OpenAI, Gemini, X.ai, Ollama adapters
-│   └── mcp/ slack/ voice/ optihashi/ ...    # Capabilities
+│   └── mcp/ slack/ voice/ ...              # Capabilities
 ├── packages/
+│   ├── cli/                 # Interactive CLI + ReAct agent (@bike4mind/cli)
 │   ├── database/            # Mongoose models & migrations
 │   └── typescript-config/   # Shared tsconfig
 ├── docs-site/               # Docusaurus documentation site
 └── infra/                   # SST/AWS infrastructure for the hosted service
 ```
+
+Realtime WebSocket fanout ships as a separate `@bike4mind/subscriber-fanout` image.
 
 Build order for core packages: `common → utils → agents → services → slack` (handled automatically by `pnpm turbo:core:build`).
 
@@ -261,6 +263,8 @@ When the PR adds or changes a security control (a rate limit, WAF rule, bot chal
 - Reproduction inputs: payloads, bypass spellings, header names or exact thresholds paired with the route they protect, commands against production.
 - Names of surfaces that are still unprotected, including "X still holds" or "Y is left for a follow-up" notes.
 - Quoted text or titles from private issues, and teammate names in commit messages or trailers. Thank reviewers in the PR conversation instead.
+
+The same list applies to every file you commit, including design docs, READMEs and code comments. Document how a control works and how to configure it: setting names and where they live are fine, per-route values are not. Operations runbooks, incident notes and rollout status lists for a control belong in the private repo, not here.
 
 ### Scope hygiene
 

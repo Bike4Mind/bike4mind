@@ -179,6 +179,7 @@ describePosix('the built b4m-host program', () => {
       'folderCreate',
       'history',
       'backgroundControl',
+      'loops',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
@@ -529,7 +530,7 @@ describePosix('the built b4m-host program', () => {
       driver.request('session/compact', { sessionId, focus: 'the greeting' })
     );
     expect(compacted).toMatchObject({ ok: true });
-    expect(compacted.session?.messages.at(-1)?.boundary).toEqual({ kind: 'compact' });
+    expect(compacted.session?.messages.at(-1)?.boundary).toEqual({ kind: 'compact', userMessages: ['Second'] });
     const afterCompact = await agree('equal transcripts after the compact');
     expect(afterCompact.at(-1)?.content).toBe('Hello there.');
     expect(view.resyncs()).toBe(0);
@@ -614,7 +615,7 @@ describePosix('the built b4m-host program', () => {
     client.child.kill('SIGKILL');
   }, 60_000);
 
-  it('indexes an opted-in session, tells every client, and forgets it on opt-out and clear', async () => {
+  it('indexes messages once message search is on, tells every client, and forgets them when off and on clear', async () => {
     const first = connect();
     const second = connect();
     await initialize(first);
@@ -627,34 +628,50 @@ describePosix('the built b4m-host program', () => {
     await finishTurn(first, sessionId, sent.messageId);
     expect(await result(first.request('history/state'))).toEqual({ state: { entries: 0 } });
 
-    const enabled = await result<{ summary: { id: string; historyEnabled?: boolean } | null }>(
-      first.request('history/setForSession', { sessionId, enabled: true })
+    type Hits = { messages: Array<{ sessionId: string; kind: string }>; pages: unknown[] };
+    const searchFrom = (connection: Connection) =>
+      result<Hits>(connection.request('history/searchMessages', { query: 'zeppelin', mode: 'chat', limit: 5 }));
+    // A search starts the backfill when one is owed, so poll by searching.
+    const untilFound = async (connection: Connection, what: string) => {
+      let hits: Hits = { messages: [], pages: [] };
+      const deadline = Date.now() + 20_000;
+      while (!hits.messages.length && Date.now() < deadline) {
+        hits = await searchFrom(connection);
+        if (!hits.messages.length) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!hits.messages.length) await until(() => false, what);
+      return hits;
+    };
+
+    const on = await result<{ state: { enabled: boolean } }>(
+      first.request('history/setMessageSearch', { enabled: true })
     );
-    expect(enabled.summary).toMatchObject({ id: sessionId, historyEnabled: true });
+    expect(on.state.enabled).toBe(true);
+    await until(
+      () => second.notifications.some(n => n.method === 'history/messageSearchChanged'),
+      'the message search change on the second client'
+    );
     await until(
       () => second.notifications.some(n => n.method === 'history/changed'),
       'the index change on the second client'
     );
-    const found = await result<{ results: Array<{ sessionId: string; kind: string }> }>(
-      second.request('history/search', { query: 'zeppelin', limit: 5 })
-    );
-    expect(found.results).toEqual([expect.objectContaining({ sessionId, kind: 'session' })]);
-    expect(
-      (await result<{ state: { entries: number } }>(first.request('history/state'))).state.entries
-    ).toBeGreaterThan(0);
+    const found = await untilFound(second, 'the indexed chat on the second client');
+    expect(found.messages).toEqual([expect.objectContaining({ sessionId, kind: 'session' })]);
 
-    await result(first.request('history/setForSession', { sessionId, enabled: false }));
-    expect(await result(first.request('history/search', { query: 'zeppelin' }))).toEqual({ results: [] });
-    await result(first.request('history/setForSession', { sessionId, enabled: true }));
+    await result(first.request('history/setMessageSearch', { enabled: false }));
+    expect((await searchFrom(first)).messages).toEqual([]);
+    await result(first.request('history/setMessageSearch', { enabled: true }));
+    await untilFound(first, 'the chat indexed again after message search came back on');
     expect(await result(first.request('history/clear'))).toEqual({ state: { entries: 0 } });
-    expect(await result(first.request('history/search', { query: 'zeppelin' }))).toEqual({ results: [] });
+    // Clearing while message search stays on re-indexes the chats on the next search.
+    await untilFound(first, 'the chat indexed again after a clear');
 
     expect(
       await result(first.request('history/setForSession', { sessionId: 'no-such-session', enabled: true }))
     ).toEqual({
       summary: null,
     });
-    expect(await first.request('history/search', { query: 'x', limit: 101 })).toMatchObject({
+    expect(await first.request('history/searchMessages', { query: 'x', mode: 'chat', limit: 101 })).toMatchObject({
       error: { code: HOST_ERROR_CODES.invalidParams },
     });
     first.child.kill('SIGKILL');

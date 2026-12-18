@@ -42,12 +42,13 @@ export function layoutShots(shots: readonly StudioShot[]): { slots: ShotSlot[]; 
   return { slots, totalMs: cursor };
 }
 
-/** What a shot shows on the timeline: its animated clip, else its chosen still. */
-export const shotPicture = (shot: StudioShot): string | undefined => shot.clipFileId ?? shot.chosenFileId;
+/** What a shot shows on the timeline: its animated clip, else its chosen still; the still first when clips are off. */
+export const shotPicture = (shot: StudioShot, clipsOn = true): string | undefined =>
+  clipsOn ? (shot.clipFileId ?? shot.chosenFileId) : (shot.chosenFileId ?? shot.clipFileId);
 
-export function buildVideoClips(slots: readonly ShotSlot[]): StudioVideoClip[] {
+export function buildVideoClips(slots: readonly ShotSlot[], clipsOn = true): StudioVideoClip[] {
   return slots.flatMap(({ shot, startMs, durationMs }) => {
-    const fileId = shotPicture(shot);
+    const fileId = shotPicture(shot, clipsOn);
     if (!fileId) return [];
     // The music and voiceover carry the sound, so a generated clip's own audio is muted.
     return [

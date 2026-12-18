@@ -186,13 +186,14 @@ describe('provider-reported spend alarms', () => {
     });
   });
 
-  it('warns on any poller Lambda error in the hour', async () => {
+  it('warns when the poller Lambda errors in 2 consecutive hours, and posts when it recovers', async () => {
     await load();
     expect(resources.alarm).toHaveBeenCalledWith('providerUsagePollErrors', {
       name: 'test-app-production-provider-usage-poll-errors',
       alarmDescription: expect.any(String),
       comparisonOperator: 'GreaterThanOrEqualToThreshold',
-      evaluationPeriods: 1,
+      evaluationPeriods: 2,
+      datapointsToAlarm: 2,
       metricName: 'Errors',
       namespace: 'AWS/Lambda',
       period: 3600,
@@ -201,6 +202,7 @@ describe('provider-reported spend alarms', () => {
       treatMissingData: 'notBreaching',
       dimensions: { FunctionName: 'poller-function' },
       alarmActions: ['alarm-topic'],
+      okActions: ['alarm-topic'],
       tags: { Application: 'LLMSpend', Severity: 'Medium' },
     });
   });
@@ -382,14 +384,14 @@ describe('provider spend dashboard', () => {
 });
 
 describe('provider spend stage gating', () => {
-  it.each(['dev', 'production'])('creates resources on %s', async stage => {
+  it.each(['production'])('creates resources on %s', async stage => {
     await load(stage);
     expect(resources.alarm).toHaveBeenCalledTimes(12);
     expect(resources.dashboard).toHaveBeenCalledTimes(1);
   });
 
-  it('creates nothing on an unmonitored stage', async () => {
-    await load('preview');
+  it.each(['preview', 'dev'])('creates nothing on the unmonitored stage %s', async stage => {
+    await load(stage);
     expect(resources.alarm).not.toHaveBeenCalled();
     expect(resources.dashboard).not.toHaveBeenCalled();
   });
