@@ -127,8 +127,8 @@ fun LakeFileViewerRoute(graph: AppGraph, lakeId: String, file: LakeFile, onBack:
     DisposableEffect(drawnCopy) { onDispose { drawnCopy?.takeIf { it !in handedOff }?.delete() } }
 
     LakeFileViewerScreen(
-        fileName = file.fileName,
         state = state,
+        fileName = file.fileName,
         onBack = onBack,
         onRetry = { attempt++ },
         onOpenExternally = openExternally,
@@ -145,8 +145,8 @@ fun LakeFileViewerRoute(graph: AppGraph, lakeId: String, file: LakeFile, onBack:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LakeFileViewerScreen(
-    fileName: String,
     state: LakeViewerState,
+    fileName: String,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenExternally: (File) -> Unit,
@@ -445,7 +445,7 @@ private const val MAX_PAGE_ASPECT = 20f
 @Composable
 private fun LakeFileViewerPreview(state: LakeViewerState, fileName: String = "Onboarding guide.md") {
     B4MTheme {
-        LakeFileViewerScreen(fileName = fileName, state = state, onBack = {}, onRetry = {}, onOpenExternally = {}, onPdfUnreadable = {})
+        LakeFileViewerScreen(state = state, fileName = fileName, onBack = {}, onRetry = {}, onOpenExternally = {}, onPdfUnreadable = {})
     }
 }
 
