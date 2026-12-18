@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
+import { musicGenerator } from './audio/MusicGenerator';
+import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
 import { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } from './registry';
 
 const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): LocalGenerator => ({
@@ -10,10 +12,12 @@ const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): L
 });
 
 describe('local generator registry', () => {
-  it('ships the HyperFrames clips and Kokoro voiceover generators', () => {
+  it('ships the full combined generator list', () => {
     expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([
       ['hyperframes-clips', 'clips'],
       ['kokoro-voiceover', 'voiceover'],
+      [musicGenerator.id, 'music'],
+      [soundEffectsGenerator.id, 'soundEffects'],
     ]);
   });
 
