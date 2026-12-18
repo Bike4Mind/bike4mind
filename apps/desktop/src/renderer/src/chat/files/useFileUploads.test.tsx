@@ -80,7 +80,8 @@ describe('useFileUploads', () => {
     api.upload.mockImplementationOnce(
       inputs =>
         new Promise(resolve => {
-          release = () => resolve({ ok: true, uploads: inputs.map((_, n) => ({ uploadId: `old${n}`, name: 'x' })) });
+          release = () =>
+            resolve({ ok: true, uploads: inputs.map((_: unknown, n: number) => ({ uploadId: `old${n}`, name: 'x' })) });
         })
     );
     const result = render(api);
