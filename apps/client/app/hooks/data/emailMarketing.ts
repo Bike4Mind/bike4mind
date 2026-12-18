@@ -635,3 +635,32 @@ export const useFetchWhatsNewContent = () => {
     },
   });
 };
+
+// ================== AUDIENCE CENSUS ==================
+
+/** Response of GET /api/admin/email/census (packages/server-utils/src/email/audienceCensus.ts). */
+export interface AudienceCensus {
+  total: number;
+  buckets: {
+    noEmail: number;
+    banned: number;
+    syntheticOrSystem: number;
+    internal: number;
+    clientOrg: number;
+    neverLoggedIn: number;
+    loggedIn: number;
+  };
+  activeUsers: number;
+  mailable: number;
+  category: EmailCategory;
+}
+
+export const useAudienceCensus = (category: EmailCategory = EmailCategory.PRODUCT_UPDATE) => {
+  return useQuery<AudienceCensus>({
+    queryKey: ['email-audience-census', category],
+    queryFn: async () => {
+      const response = await api.get('/api/admin/email/census', { params: { category } });
+      return response.data;
+    },
+  });
+};

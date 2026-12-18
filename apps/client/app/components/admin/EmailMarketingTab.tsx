@@ -5,10 +5,12 @@ import { AdminPageHeader, ViewTabs, type ViewTab } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import EmailTemplatesPanel from './email/EmailTemplatesPanel';
 import EmailJobsPanel from './email/EmailJobsPanel';
+import AudienceCensusCard from './email/AudienceCensusCard';
 
 const VIEWS: readonly ViewTab[] = [
   { id: 'templates', label: 'Templates' },
   { id: 'campaigns', label: 'Campaigns' },
+  { id: 'audience', label: 'Audience' },
 ];
 
 export default function EmailMarketingTab() {
@@ -28,7 +30,9 @@ export default function EmailMarketingTab() {
         aria-label="Email marketing views"
         data-testid="email-marketing-views"
       />
-      {activeView === 'templates' ? <EmailTemplatesPanel /> : <EmailJobsPanel />}
+      {activeView === 'templates' && <EmailTemplatesPanel />}
+      {activeView === 'campaigns' && <EmailJobsPanel />}
+      {activeView === 'audience' && <AudienceCensusCard />}
     </Stack>
   );
 }

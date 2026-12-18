@@ -5,6 +5,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 vi.mock('./email/EmailTemplatesPanel', () => ({ default: () => <div data-testid="email-templates-panel-stub" /> }));
 vi.mock('./email/EmailJobsPanel', () => ({ default: () => <div data-testid="email-campaigns-panel-stub" /> }));
+vi.mock('./email/AudienceCensusCard', () => ({ default: () => <div data-testid="email-audience-panel-stub" /> }));
 
 import EmailMarketingTab from './EmailMarketingTab';
 
@@ -44,5 +45,15 @@ describe('EmailMarketingTab', () => {
 
     fireEvent.click(templates);
     expect(screen.getByTestId('email-templates-panel-stub')).toBeInTheDocument();
+  });
+
+  it('shows the audience census only on the audience view', () => {
+    renderTab();
+    expect(screen.queryByTestId('email-audience-panel-stub')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('email-marketing-views-audience-btn'));
+    expect(screen.getByTestId('email-audience-panel-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('email-templates-panel-stub')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-campaigns-panel-stub')).not.toBeInTheDocument();
   });
 });
