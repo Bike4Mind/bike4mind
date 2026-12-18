@@ -19,17 +19,17 @@ describe('MCP connector metadata', () => {
     expect(metadata.scopes_supported).not.toContain('admin:*');
   });
 
-  it('advertises Client ID Metadata Documents, iss in responses and no registration endpoint (RFC 8414)', () => {
+  it('advertises Client ID Metadata Documents, dynamic registration and iss in responses (RFC 8414)', () => {
     const metadata = getAuthorizationServerMetadata();
     expect(metadata).toMatchObject({
       issuer: APP_URL,
       authorization_endpoint: `${APP_URL}/oauth/authorize`,
       token_endpoint: `${APP_URL}/api/oauth/token`,
+      registration_endpoint: `${APP_URL}/api/oauth/register`,
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
       code_challenge_methods_supported: ['S256'],
     });
-    expect(metadata).not.toHaveProperty('registration_endpoint');
     expect(metadata.token_endpoint_auth_methods_supported).toContain('none');
   });
 

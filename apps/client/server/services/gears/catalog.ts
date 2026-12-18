@@ -64,6 +64,17 @@ export const GEAR_CREDITS_SCALE = (() => {
 
 export const gearTxId = (userId: string, key: GearKey) => `gear-unlock:${userId}:${key}`;
 
+/** Account age in days, falling back to the ObjectId timestamp. Mirrors accountCreatedMs in userApiKeyService/trust.ts. */
+export function accountAgeInDays(userId: string, createdAt: Date | undefined | null): number {
+  const createdAtMs = createdAt ? new Date(createdAt).getTime() : NaN;
+  const createdMs = Number.isFinite(createdAtMs)
+    ? createdAtMs
+    : /^[0-9a-f]{24}$/i.test(userId)
+      ? parseInt(userId.slice(0, 8), 16) * 1000
+      : NaN;
+  return Number.isFinite(createdMs) ? (Date.now() - createdMs) / (1000 * 60 * 60 * 24) : 0;
+}
+
 /** Facts gathered once per request and shared by every gear check - keeps the
  *  endpoint at a handful of indexed queries no matter how many gears exist. */
 interface GearFacts {
@@ -94,20 +105,12 @@ async function gatherFacts(userId: string): Promise<GearFacts> {
       'signupGrant.unlockForfeited': 1,
     }).lean() as Promise<({ createdAt?: Date; emailVerified?: boolean } & RewardPartyFields) | null>,
   ]);
-  // Mirrors accountCreatedMs in userApiKeyService/trust.ts.
-  const createdAtMs = user?.createdAt ? new Date(user.createdAt).getTime() : NaN;
-  const createdMs = Number.isFinite(createdAtMs)
-    ? createdAtMs
-    : /^[0-9a-f]{24}$/i.test(userId)
-      ? parseInt(userId.slice(0, 8), 16) * 1000
-      : NaN;
-  const accountAgeInDays = Number.isFinite(createdMs) ? (Date.now() - createdMs) / (1000 * 60 * 60 * 24) : 0;
   return {
     userId,
     usageFeatures: new Set(usageFeatures),
     chatModelCount: chatModels.length,
     stamps,
-    accountAgeInDays,
+    accountAgeInDays: accountAgeInDays(userId, user?.createdAt),
     emailVerified: user?.emailVerified ?? false,
     rewardBlocked: !user || isRewardRecipientBlocked(user),
   };
