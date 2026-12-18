@@ -162,6 +162,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
+| `/api/admin/email/weekly-slot` | GET, PUT | jwt | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
 | `/api/admin/embedding-limits` | GET | jwt+key | `admin:*` | GET: `settings:manage` | no | - | 1: `components/admin/EmbeddingProviderLimits.tsx` |
 | `/api/admin/emergency-login` | POST | handler | - | - | no | - | 1: `routes/admin-emergency.tsx` |
