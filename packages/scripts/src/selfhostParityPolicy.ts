@@ -488,6 +488,15 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/emailMarketing.ts:emailJobQueueDLQ',
     '6d6a3df0afbdc622c4cac46865a7875da157e26a9f0d4295a491faf9ec1d2968'
   ),
+  hostedOnly(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueue',
+    '5806f5379b6c0e29117e53e9f3119767aa7bcc42c2acce79fd2a7472985fa452',
+    'Filled only by SES bounce and complaint events through an SNS topic, which self-host has no equivalent of. Listed as unreachable in b4m-core/resource/src/manifestCoverage.repo.test.ts.'
+  ),
+  broker(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueueDLQ',
+    '4fd7bd40b3335a15ad57eea32050ba6b67d1ed89bf8472cad843fea16c688e27'
+  ),
   broker(
     'queue:infra/eventBus.ts:billingEventsDLQ',
     '26fa49be8bc393fcf3f9a55544b329a8cd750d920cade399bac04c8f662adc5f'
@@ -1453,6 +1462,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'snsSubscription:infra/serviceHealthAlarms.ts:ServiceHealthAlarmTopic',
     '236d9e12c4b910de67db48aac7c6cd3b3d208f78b378c167a33f48c9f90c63d0',
     ['ssm:GetParameter']
+  ),
+  hostedOnly(
+    'snsSubscription:infra/sesFeedback.ts:SesFeedbackQueueSubscription',
+    'ac42ba99a7608d30c369fe2a5913f40a569f1003f1f1a49444bea18000f502fe',
+    'Delivers SES bounce and complaint events to sesFeedbackQueue; self-host sends no mail through SES.'
   ),
   gap(
     'snsSubscription:infra/waf.ts:WafAlarmSlackHandlerSubscription',
