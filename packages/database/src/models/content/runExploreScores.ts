@@ -13,7 +13,8 @@ export async function runExploreScores(
   options: { now?: Date; publicIds?: readonly string[] } = {}
 ): Promise<{ updated: number }> {
   const now = options.now ?? new Date();
-  const filter: Record<string, unknown> = { listedInExplore: true, deletedAt: null };
+  // Must imply the partial Explore indexes' filter, or every run scans the whole collection.
+  const filter: Record<string, unknown> = { listedInExplore: true, visibility: 'public', deletedAt: null };
   if (options.publicIds) filter.publicId = { $in: [...options.publicIds] };
 
   const cursor = PublishedArtifact.find(filter)

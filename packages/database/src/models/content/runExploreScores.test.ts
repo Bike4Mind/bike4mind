@@ -56,12 +56,14 @@ describe('runExploreScores', () => {
     });
   });
 
-  it('skips unlisted and deleted pages', async () => {
+  it('skips unlisted, non-public and deleted pages', async () => {
     const unlisted = await make({ listedInExplore: false });
+    const nonPublic = await make({ visibility: 'private' });
     const deleted = await make({ deletedAt: new Date() });
 
     expect(await runExploreScores({ now: NOW })).toEqual({ updated: 0 });
     expect(await statsOf(unlisted.publicId)).toBeUndefined();
+    expect(await statsOf(nonPublic.publicId)).toBeUndefined();
     expect(await statsOf(deleted.publicId)).toBeUndefined();
   });
 
