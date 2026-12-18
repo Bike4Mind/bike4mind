@@ -88,7 +88,7 @@ const seedPromotion = (overrides: Record<string, unknown> = {}) =>
     poolCredits: 250_000,
     startsAt: new Date(Date.now() - DAY_MS),
     endsAt: new Date(Date.now() + 6 * DAY_MS),
-    emailJobId: JOB_ID,
+    campaignRef: { channel: 'email', id: JOB_ID },
     params: { minConnectedSeconds: 30 },
     status: 'active',
     ...overrides,
@@ -205,8 +205,11 @@ describe('POST /api/gears/claim with a promotion', () => {
     const bounced = await seedUser();
     await sendTo(bounced.id, { status: 'bounced' });
     await voiceCall(bounced.id);
+    const otherCampaign = await seedUser();
+    await sendTo(otherCampaign.id, { jobId: 'job-other' });
+    await voiceCall(otherCampaign.id);
 
-    for (const user of [stranger, testOnly, bounced]) {
+    for (const user of [stranger, testOnly, bounced, otherCampaign]) {
       expect(await claim(user.id)).toEqual({ status: 403, body: { error: 'not_eligible' } });
       expect(await balanceOf(user.id)).toBe(0);
     }
@@ -284,6 +287,14 @@ describe('POST /api/gears/claim with a promotion', () => {
       status: 202,
       body: { key: 'voice', promotion: 'voice-dec18', queued: true },
     });
+  });
+});
+
+describe('GearPromotion campaignRef', () => {
+  it('accepts only channels that have a recipient lookup', async () => {
+    await expect(seedPromotion({ campaignRef: { channel: 'carrier-pigeon', id: 'x' } })).rejects.toThrow(
+      /campaignRef.channel/
+    );
   });
 });
 

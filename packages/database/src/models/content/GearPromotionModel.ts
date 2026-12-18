@@ -4,9 +4,20 @@ import BaseRepository from '@bike4mind/db-core';
 
 export type GearPromotionStatus = 'draft' | 'active' | 'paused' | 'ended';
 
+/** Channels a promotion's campaign can run on. Each needs a recipient lookup (promotions.ts). */
+export const CAMPAIGN_CHANNELS = ['email'] as const;
+export type CampaignChannel = (typeof CAMPAIGN_CHANNELS)[number];
+
+/** The campaign whose recipients can earn a promotion: a channel and that channel's own id. */
+export interface CampaignRef {
+  channel: CampaignChannel;
+  /** For `email`, the EmailJob id. */
+  id: string;
+}
+
 /**
  * GearPromotion - a time-boxed credit bonus on top of one gear, earned by recipients of one
- * email campaign who complete the gear's action inside the window. Paid once per person
+ * campaign (on any channel, see CampaignRef) who complete the gear's action inside the window. Paid once per person
  * (ledger transactionId `gear-promo:<key>:<userId>`) and never past `poolCredits` in total.
  *
  * `grantedCredits` is the running total reserved by claims; the claim route raises it in the
@@ -27,7 +38,7 @@ export interface IGearPromotionDocument extends Document {
   startsAt: Date;
   endsAt: Date;
   /** The campaign whose recipients can earn it. */
-  emailJobId: string;
+  campaignRef: CampaignRef;
   /** Per-action knobs, e.g. `{ minConnectedSeconds: 30 }` for voice. */
   params: Record<string, unknown>;
   status: GearPromotionStatus;
@@ -49,7 +60,16 @@ const GearPromotionSchema = new Schema(
     grantedCredits: { type: Number, required: true, default: 0, min: 0 },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
-    emailJobId: { type: String, required: true },
+    campaignRef: {
+      type: new Schema(
+        {
+          channel: { type: String, required: true, enum: [...CAMPAIGN_CHANNELS] },
+          id: { type: String, required: true },
+        },
+        { _id: false }
+      ),
+      required: true,
+    },
     params: { type: Schema.Types.Mixed, default: {} },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
@@ -67,7 +87,7 @@ const GearPromotionSchema = new Schema(
 
 GearPromotionSchema.index({ key: 1 }, { unique: true });
 GearPromotionSchema.index({ status: 1, startsAt: 1, endsAt: 1 });
-GearPromotionSchema.index({ emailJobId: 1 });
+GearPromotionSchema.index({ 'campaignRef.channel': 1, 'campaignRef.id': 1 });
 
 export const GearPromotion: Model<IGearPromotionDocument> =
   (mongoose.models.GearPromotion as mongoose.Model<IGearPromotionDocument>) ||

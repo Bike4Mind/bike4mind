@@ -6,6 +6,8 @@ import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/H
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import {
   gearPromotionRepository,
+  type CampaignChannel,
+  type CampaignRef,
   type IGearPromotionDocument,
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { isRewardRecipientBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
@@ -13,8 +15,8 @@ import type { GearPromotionState, GearPromotionView } from '@client/lib/gears/pr
 import { accountAgeInDays, loadGearMinAccountAgeDays, type GearKey } from './catalog';
 
 /**
- * Gear promotions: a time-boxed bonus on top of one gear, for the recipients of one email
- * campaign who complete the gear's action inside the window. Shared by GET /api/gears/status
+ * Gear promotions: a time-boxed bonus on top of one gear, for the recipients of one campaign
+ * who complete the gear's action inside the window. Shared by GET /api/gears/status
  * and POST /api/gears/claim, so the state a user sees and the payout it allows are decided by
  * the same code. The model is packages/database/src/models/content/GearPromotionModel.ts.
  *
@@ -65,6 +67,24 @@ const PROMOTION_ACTIONS: Partial<Record<GearKey, PromotionAction>> = {
     },
   },
 };
+
+/**
+ * Who a campaign reached, per channel. A promotion names its campaign by CampaignRef, so a new
+ * channel (in-app notice, push, Slack) needs only an entry here and in CAMPAIGN_CHANNELS
+ * (GearPromotionModel.ts). An entry must answer from the channel's own delivery records.
+ */
+interface CampaignRecipients {
+  wasDeliveredTo(campaignId: string, userId: string): Promise<boolean>;
+}
+
+const CAMPAIGN_RECIPIENTS: Record<CampaignChannel, CampaignRecipients> = {
+  email: {
+    wasDeliveredTo: (jobId, userId) => emailSendAttemptRepository.wasSentToUser(jobId, userId),
+  },
+};
+
+export const isCampaignRecipient = (campaignRef: CampaignRef, userId: string): Promise<boolean> =>
+  CAMPAIGN_RECIPIENTS[campaignRef.channel].wasDeliveredTo(campaignRef.id, userId);
 
 export const isPromotableGear = (key: string): key is GearKey => Object.hasOwn(PROMOTION_ACTIONS, key);
 
@@ -137,7 +157,7 @@ export async function evaluatePromotion(
   if (promotion.status !== 'active' || now < promotion.startsAt || now >= promotion.endsAt) return 'ended';
   const action = isPromotableGear(promotion.gearKey) ? PROMOTION_ACTIONS[promotion.gearKey] : undefined;
   if (!context.accountEligible || !action) return 'not_available';
-  if (!(await emailSendAttemptRepository.wasSentToUser(promotion.emailJobId, userId))) return 'not_available';
+  if (!(await isCampaignRecipient(promotion.campaignRef, userId))) return 'not_available';
   if (promotion.grantedCredits + promotion.credits > promotion.poolCredits) return 'exhausted';
 
   const done = await action.completedBetween(userId, promotion.startsAt, now, promotion.params ?? {});

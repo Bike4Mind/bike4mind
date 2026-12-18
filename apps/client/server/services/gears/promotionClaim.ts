@@ -105,7 +105,12 @@ async function payGearAndBonus(
       source: 'gear_promotion',
       reason: `gear promotion: ${promotion.key}`,
       description: `Gear promotion bonus: ${promotion.key}`,
-      metadata: { promotionKey: promotion.key, gearKey, emailJobId: promotion.emailJobId },
+      metadata: {
+        promotionKey: promotion.key,
+        gearKey,
+        campaignChannel: promotion.campaignRef.channel,
+        campaignId: promotion.campaignRef.id,
+      },
     },
     adapters
   );
