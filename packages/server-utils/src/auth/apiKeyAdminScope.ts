@@ -1,4 +1,10 @@
-import { ApiKeyScope, attachOrgApiKeyReach, orgApiKeyReachOf } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  attachOrgApiKeyReach,
+  hasAdminPermission,
+  orgApiKeyReachOf,
+  type AdminPermissionId,
+} from '@bike4mind/common';
 
 const PERSISTED_ADMIN_ROLE = Symbol('persistedAdminRole');
 
@@ -18,6 +24,20 @@ export function apiKeyGrantsAdmin(scopes: readonly string[] | undefined): boolea
   return !!scopes?.includes(ApiKeyScope.ADMIN);
 }
 
+/**
+ * Narrow admin scopes and the one admin permission each lets its key act with, when the key's owner holds it. A key
+ * without `admin:*` otherwise acts with no admin permission at all (withholdAdminRole). adminApi admits such a key
+ * only on routes whose requiredScopes name its scope, and the route's permission check then sees only these.
+ */
+export const API_KEY_SCOPE_ADMIN_PERMISSIONS: Readonly<Partial<Record<string, readonly AdminPermissionId[]>>> = {
+  [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE]: ['email:manage'],
+};
+
+/** The admin permissions a key without `admin:*` passes through from its owner (before the owner check). */
+export function adminPermissionsForKeyScopes(scopes: readonly string[] | undefined): AdminPermissionId[] {
+  return [...new Set((scopes ?? []).flatMap(scope => API_KEY_SCOPE_ADMIN_PERMISSIONS[scope] ?? []))];
+}
+
 /** Any admin access as this request sees it: the admin flag, direct permissions, or an admin role. */
 export function holdsAdminAccess(user: AdminFlagged): boolean {
   return (
@@ -34,15 +54,27 @@ export function holdsAdminAccess(user: AdminFlagged): boolean {
  * (auth/adminRoles.ts) were resolved first. They are own accessors, so `save()`, `get(...)` and
  * `toJSON()` still see the stored values and nothing is written back. Assign a new array to change
  * permissions; an in-place push is lost.
+ *
  */
 export function withholdAdminRole<T extends AdminFlagged>(user: T): T {
+  return withholdAdminRoleExcept(user, []);
+}
+
+/**
+ * withholdAdminRole, but `keep` names permissions left visible, as direct `adminPermissions`, when the user holds
+ * them now (a full admin holds all); the admin flag, roles and every other permission stay withheld. Resolve roles
+ * first, or a permission held only through a role is not kept. For apiKeyAuth's narrow admin scopes
+ * (API_KEY_SCOPE_ADMIN_PERMISSIONS).
+ */
+export function withholdAdminRoleExcept<T extends AdminFlagged>(user: T, keep: readonly AdminPermissionId[]): T {
   if (!holdsAdminAccess(user)) return user;
+  const kept = keep.filter(permission => hasAdminPermission(user, permission));
   Object.defineProperty(user, PERSISTED_ADMIN_ROLE, { value: !!user.isAdmin, configurable: true });
   for (const path of ['adminPermissions', 'adminRoleIds'] as const) {
     Object.defineProperty(user, path, {
       configurable: true,
       enumerable: true,
-      get: () => [],
+      get: () => (path === 'adminPermissions' ? [...kept] : []),
       set: (value: unknown) => {
         const doc = user as T & { set?: (path: string, value: unknown) => unknown };
         if (typeof doc.set === 'function') doc.set(path, value);

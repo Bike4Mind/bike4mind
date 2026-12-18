@@ -1459,7 +1459,7 @@
   },
   "apps/client/pages/api/admin/email/jobs/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 1
+      "count": 2
     }
   },
   "apps/client/pages/api/admin/email/templates/[id].ts": {
