@@ -15,5 +15,10 @@ const subscribe = (onChange: () => void) => {
  * send itself reports.
  */
 export function useOnline(): boolean {
-  return useSyncExternalStore(subscribe, () => navigator.onLine);
+  return useSyncExternalStore(
+    subscribe,
+    () => navigator.onLine,
+    // Static markup has no connection to read; assume online, as the first client render does.
+    () => true
+  );
 }

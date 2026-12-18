@@ -113,8 +113,10 @@ export const OPERATIONS = {
   createImageJob: { method: 'POST', path: '/api/v1/image-jobs', sdkOperationId: 'createImageJob' },
   getImageJob: { method: 'GET', path: '/api/v1/image-jobs/{id}', sdkOperationId: 'getImageJob' },
   cancelImageJob: { method: 'POST', path: '/api/v1/image-jobs/{id}/cancel', sdkOperationId: 'cancelImageJob' },
-  // send_message and the `chat_reply` job kind.
+  // send_message and the `chat_reply` job kind. Stdio starts the turn with createSessionTurn, hosted with sendChatMessage.
   sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
+  createSessionTurn: { method: 'POST', path: '/api/v1/turns', sdkOperationId: 'createSessionTurn' },
+  getClientConfig: { method: 'GET', path: '/api/v1/client-config', sdkOperationId: 'getClientConfig' },
   getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
   stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
   listMySkills: { method: 'GET', path: '/api/v1/skills/mine', sdkOperationId: 'listMySkills' },
