@@ -233,6 +233,8 @@ export default function UnsubscribePage() {
                     <Box>
                       <Typography
                         level="title-sm"
+                        // A div, not the default p: the chip renders a div, which a p cannot hold.
+                        component="div"
                         endDecorator={
                           category === data.category ? (
                             <Chip size="sm" variant="soft" color="primary" data-testid="unsubscribe-this-email-chip">
