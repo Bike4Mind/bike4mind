@@ -246,9 +246,8 @@ export function useDirectLauncher({
         setError(result.error.message);
         return;
       }
-      // The session exists now; its first send is shown beside the button if it fails, not behind a spinner.
+      // Close once the session exists, while keeping the submit guard through the first send.
       setDialog({ status: 'closed' });
-      setStarting(false);
       await onDirected(result.value.sessionId, result.value.prompt);
     } catch (cause) {
       setError(errorText(cause));
