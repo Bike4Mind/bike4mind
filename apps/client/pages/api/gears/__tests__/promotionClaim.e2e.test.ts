@@ -1,0 +1,314 @@
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { createMocks } from 'node-mocks-http';
+import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
+import {
+  createMongoReplSet,
+  settleAutoIndexBuilds,
+  MONGO_TEST_TIMEOUT_MS,
+} from '../../../../../../packages/database/src/__test__/createMongoServer';
+import {
+  User,
+  CreditTransaction,
+  AdminSettings,
+  UsageEvent,
+  EmailSendAttempt,
+  GearPromotion,
+} from '@bike4mind/database';
+import { promotionsByGear } from '@server/services/gears/promotions';
+
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+
+// Gear promotion claims against a real replica set: the gear reward, the bonus and the pool
+// reservation move in one transaction, so concurrent claims pay once and never pass the pool.
+// Only baseApi is mocked, to reach the handler.
+
+type Handler = (req: unknown, res: unknown) => Promise<unknown>;
+const mockRefs = vi.hoisted(() => ({ postHandler: null as null | Handler }));
+
+vi.mock('@server/middlewares/baseApi', () => {
+  const chain = {
+    post: (fn: Handler) => {
+      mockRefs.postHandler = fn;
+      return chain;
+    },
+  };
+  return { baseApi: () => chain };
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const JOB_ID = 'job-newsletter-1';
+
+let replSet: MongoMemoryReplSet;
+let post: Handler;
+
+beforeAll(async () => {
+  replSet = await createMongoReplSet();
+  await mongoose.connect(replSet.getUri(), { autoIndex: false });
+  await import('../claim');
+  await settleAutoIndexBuilds(mongoose);
+  post = mockRefs.postHandler!;
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  await replSet?.stop();
+});
+
+beforeEach(async () => {
+  // dropDatabase removes the unique transactionId index that stops a second payout.
+  await CreditTransaction.createIndexes();
+  await GearPromotion.createIndexes();
+  await AdminSettings.create({ settingName: 'signupGrantTricklePoolDaily', settingValue: '1000000000' });
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await mongoose.connection.dropDatabase();
+});
+
+const seedUser = async (email = `user-${randomUUID()}@example.com`) =>
+  User.create({
+    name: 'Recipient',
+    username: `recipient-${randomUUID().slice(0, 8)}`,
+    email,
+    password: null,
+    hasUsablePassword: false,
+    currentCredits: 0,
+    emailVerified: true,
+    createdAt: new Date(Date.now() - 30 * DAY_MS),
+  });
+
+const seedPromotion = (overrides: Record<string, unknown> = {}) =>
+  GearPromotion.create({
+    key: 'voice-dec18',
+    gearKey: 'voice',
+    credits: 250,
+    poolCredits: 250_000,
+    startsAt: new Date(Date.now() - DAY_MS),
+    endsAt: new Date(Date.now() + 6 * DAY_MS),
+    emailJobId: JOB_ID,
+    params: { minConnectedSeconds: 30 },
+    status: 'active',
+    ...overrides,
+  });
+
+const sendTo = (userId: string, overrides: Record<string, unknown> = {}) =>
+  EmailSendAttempt.create({
+    jobId: JOB_ID,
+    recipientId: userId,
+    recipientType: 'user',
+    recipientEmail: 'recipient@example.com',
+    trackingToken: randomUUID(),
+    status: 'delivered',
+    ...overrides,
+  });
+
+// Raw inserts: the model's write validator wants a full billing record, and the completion
+// check reads only these fields (settleVoiceHold.ts and voiceSessionEnded.ts write them).
+const voiceCall = (userId: string, overrides: Record<string, unknown> = {}) =>
+  UsageEvent.collection.insertOne({
+    userId,
+    feature: 'voice',
+    provider: 'elevenlabs',
+    model: 'conversational',
+    units: 45,
+    creditsCharged: 20,
+    status: 'ok',
+    createdAt: new Date(),
+    ...overrides,
+  });
+
+/** A recipient who finished a 45-second voice call inside the window. */
+const seedReadyRecipient = async () => {
+  const user = await seedUser();
+  await sendTo(user.id);
+  await voiceCall(user.id);
+  return user;
+};
+
+const claim = async (userId: string, body: Record<string, unknown> = { key: 'voice', promotion: 'voice-dec18' }) => {
+  const { req, res } = createMocks({ method: 'POST', body });
+  (req as unknown as { user: { id: string } }).user = { id: userId };
+  await post(req, res);
+  return { status: res._getStatusCode(), body: res._getJSONData() };
+};
+
+const balanceOf = async (userId: string) => (await User.findById(userId).lean())?.currentCredits;
+const granted = async () => (await GearPromotion.findOne({ key: 'voice-dec18' }).lean())?.grantedCredits;
+const bonusRows = (userId: string) =>
+  CreditTransaction.countDocuments({ transactionId: `gear-promo:voice-dec18:${userId}` });
+
+describe('POST /api/gears/claim with a promotion', () => {
+  it('pays the gear and the bonus together, once', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+    });
+    expect(await balanceOf(user.id)).toBe(500);
+    expect(await bonusRows(user.id)).toBe(1);
+    expect(await granted()).toBe(250);
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true },
+    });
+    expect(await balanceOf(user.id)).toBe(500);
+    expect(await granted()).toBe(250);
+  });
+
+  it('pays only the bonus when the gear was claimed before', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    expect((await claim(user.id, { key: 'voice' })).body).toEqual({ key: 'voice', creditsAwarded: 250 });
+
+    expect((await claim(user.id)).body).toEqual({ key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250 });
+    expect(await balanceOf(user.id)).toBe(500);
+  });
+
+  it('pays concurrent claims from one user exactly once', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => claim(user.id)));
+
+    expect(results.filter(r => r.body.creditsAwarded !== undefined)).toHaveLength(1);
+    expect(results.every(r => r.status === 200)).toBe(true);
+    expect(await bonusRows(user.id)).toBe(1);
+    expect(await balanceOf(user.id)).toBe(500);
+    expect(await granted()).toBe(250);
+  });
+
+  it('never reserves past the pool, even under concurrent claims', async () => {
+    await seedPromotion({ poolCredits: 500 });
+    const users = await Promise.all(Array.from({ length: 4 }, () => seedReadyRecipient()));
+
+    const results = await Promise.all(users.map(user => claim(user.id)));
+
+    expect(results.filter(r => r.body.creditsAwarded === 500)).toHaveLength(2);
+    expect(results.filter(r => r.status === 409 && r.body.error === 'pool_exhausted')).toHaveLength(2);
+    expect(await granted()).toBe(500);
+    expect(await CreditTransaction.countDocuments({ transactionId: /^gear-promo:/ })).toBe(2);
+  });
+
+  it('refuses a person the campaign did not reach', async () => {
+    await seedPromotion();
+    const stranger = await seedUser();
+    await voiceCall(stranger.id);
+    const testOnly = await seedUser();
+    await sendTo(testOnly.id, { isTestEmail: true });
+    await voiceCall(testOnly.id);
+    const bounced = await seedUser();
+    await sendTo(bounced.id, { status: 'bounced' });
+    await voiceCall(bounced.id);
+
+    for (const user of [stranger, testOnly, bounced]) {
+      expect(await claim(user.id)).toEqual({ status: 403, body: { error: 'not_eligible' } });
+      expect(await balanceOf(user.id)).toBe(0);
+    }
+  });
+
+  // Staff-domain matching itself is covered by isInternalActor's own tests: vitest compiles
+  // process.env in source to {}, so a domain list cannot be stubbed in from here.
+  it('refuses internal, unverified and too-new accounts', async () => {
+    await seedPromotion();
+    const staff = await seedUser();
+    await User.updateOne({ _id: staff.id }, { isInternal: true });
+    const unverified = await seedUser();
+    await User.updateOne({ _id: unverified.id }, { emailVerified: false });
+    const fresh = await seedUser();
+    // Raw: Mongoose drops writes to the immutable createdAt.
+    await User.collection.updateOne({ _id: fresh._id }, { $set: { createdAt: new Date() } });
+
+    for (const [label, user] of Object.entries({ staff, unverified, fresh })) {
+      await sendTo(user.id);
+      await voiceCall(user.id);
+      expect({ label, ...(await claim(user.id)) }).toEqual({ label, status: 403, body: { error: 'not_eligible' } });
+    }
+    expect(await granted()).toBe(0);
+  });
+
+  it('needs a long enough, charged call inside the window, from either voice path', async () => {
+    await seedPromotion();
+    const early = await seedUser();
+    await sendTo(early.id);
+    await voiceCall(early.id, { createdAt: new Date(Date.now() - 2 * DAY_MS) });
+    const short = await seedUser();
+    await sendTo(short.id);
+    await voiceCall(short.id, { units: 10 });
+    const free = await seedUser();
+    await sendTo(free.id);
+    await voiceCall(free.id, { creditsCharged: 0 });
+    const realtime = await seedUser();
+    await sendTo(realtime.id);
+    await voiceCall(realtime.id, { provider: 'openai', units: undefined, latencyMs: 40_000 });
+
+    for (const user of [early, short, free]) {
+      expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
+    }
+    expect((await claim(realtime.id)).body.creditsAwarded).toBe(500);
+  });
+
+  it('refuses an ended or paused promotion and hides a draft or another gear', async () => {
+    const user = await seedReadyRecipient();
+
+    await seedPromotion({ endsAt: new Date(Date.now() - 1000) });
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { endsAt: new Date(Date.now() + DAY_MS), status: 'paused' });
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'draft' });
+    expect((await claim(user.id)).status).toBe(404);
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'active' });
+    expect((await claim(user.id, { key: 'image', promotion: 'voice-dec18' })).status).toBe(404);
+    expect(await balanceOf(user.id)).toBe(0);
+  });
+
+  it('queues the bonus when the daily reward budget is dry, still holding its pool share', async () => {
+    await AdminSettings.updateOne({ settingName: 'signupGrantTricklePoolDaily' }, { settingValue: '0' });
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+
+    const result = await claim(user.id);
+
+    expect(result).toEqual({ status: 202, body: { key: 'voice', promotion: 'voice-dec18', queued: true } });
+    expect(await balanceOf(user.id)).toBe(0);
+    expect(await granted()).toBe(250);
+    expect(await claim(user.id)).toEqual({
+      status: 202,
+      body: { key: 'voice', promotion: 'voice-dec18', queued: true },
+    });
+  });
+});
+
+describe('promotionsByGear', () => {
+  it('shows a promotion the user can act on, and an ended one only when its link was followed', async () => {
+    await seedPromotion();
+    const user = await seedUser();
+    await sendTo(user.id);
+
+    const listed = await promotionsByGear(user.id);
+    expect(listed.get('voice')).toMatchObject({ key: 'voice-dec18', credits: 250, state: 'not_done' });
+
+    await voiceCall(user.id);
+    expect((await promotionsByGear(user.id)).get('voice')?.state).toBe('ready');
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'ended' });
+    expect((await promotionsByGear(user.id)).get('voice')).toBeUndefined();
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.state).toBe('ended');
+  });
+
+  it('marks a followed link as not available for a non-recipient, and never lists it otherwise', async () => {
+    await seedPromotion();
+    const stranger = await seedUser();
+
+    expect((await promotionsByGear(stranger.id)).get('voice')).toBeUndefined();
+    expect((await promotionsByGear(stranger.id, 'voice-dec18')).get('voice')?.state).toBe('not_available');
+  });
+});

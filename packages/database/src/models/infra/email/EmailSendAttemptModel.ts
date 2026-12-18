@@ -99,6 +99,21 @@ export class EmailSendAttemptRepository
     return delivered !== null;
   }
 
+  /**
+   * Whether the job's real (non-test) email reached this signed-in user: left the transport and
+   * did not bounce. Gear promotions use it to pay only the campaign's recipients.
+   */
+  async wasSentToUser(jobId: string, userId: string): Promise<boolean> {
+    const sent = await this.model.exists({
+      jobId,
+      recipientId: userId,
+      recipientType: 'user',
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+    });
+    return sent !== null;
+  }
+
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
     const result = await this.model.findOne({ trackingToken: token });
     return result?.toJSON() ?? null;

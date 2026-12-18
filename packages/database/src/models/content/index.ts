@@ -47,6 +47,7 @@ export * from './TavernQuestModel';
 export * from './TavernWorldModel';
 export * from './GearStampModel';
 export * from './GearOverrideModel';
+export * from './GearPromotionModel';
 export * from './purgeOwnerPublishedArtifacts';
 export * from './recordPublishedArtifactView';
 export * from './listSearchListedPublishedArtifacts';
