@@ -366,6 +366,15 @@ describe('sessionExportIpc', () => {
       expect(ctx.deps.logError).toHaveBeenCalledOnce();
     });
 
+    it('logs a store read or save dialog that throws before anything is written', async () => {
+      ctx.deps.sessions.get.mockRejectedValueOnce(new Error('store unreadable'));
+      await expect(ctx.exportReply('session-2', 'r1')).rejects.toThrow('store unreadable');
+      ctx.deps.pickSavePath.mockRejectedValueOnce(new Error('no window'));
+      await expect(ctx.exportReply('session-2', 'r1')).rejects.toThrow('no window');
+      expect(ctx.deps.logError).toHaveBeenCalledTimes(2);
+      expect(ctx.deps.writeFile).not.toHaveBeenCalled();
+    });
+
     it('offers Markdown then Word under a reply name in Downloads', async () => {
       await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false });
       expect(ctx.deps.writeFile).not.toHaveBeenCalled();
