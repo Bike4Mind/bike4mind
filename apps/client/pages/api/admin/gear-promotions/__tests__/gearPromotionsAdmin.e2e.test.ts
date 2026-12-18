@@ -384,6 +384,31 @@ describe('computed max spend and campaign totals', () => {
     expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(2_000);
     expect((await list(campaign)).summary.recipients).toBe(3);
   });
+
+  it('never raises a running bonus above the max spend confirmed at activation', async () => {
+    mocks.audience = 2;
+    const campaign = await seedCampaign();
+    const running = await createDraft(campaign);
+    const draft = await createDraft(campaign, { key: 'image-dec20' });
+    expect((await activate(running.id, 1_000)).status).toBe(200);
+    // The send reached more people than the estimate the admin confirmed.
+    await EmailSendAttempt.insertMany(
+      Array.from({ length: 5 }, () => ({
+        jobId: campaign.id,
+        recipientId: randomUUID(),
+        recipientType: 'user',
+        recipientEmail: `${randomUUID()}@example.com`,
+        trackingToken: randomUUID(),
+        status: 'delivered',
+      }))
+    );
+
+    await recomputeCampaignPools(campaign);
+    expect((await GearPromotion.findById(running.id).lean())?.pool).toMatchObject({ recipients: 5, maxCredits: 1_000 });
+    // A draft follows the delivered count; activating it confirms the new number.
+    expect((await GearPromotion.findById(draft.id).lean())?.pool).toMatchObject({ recipients: 5, maxCredits: 2_500 });
+    expect((await activate(draft.id, 2_500)).status).toBe(200);
+  });
 });
 
 describe('per-person ceiling', () => {
@@ -503,6 +528,11 @@ describe('state transitions', () => {
     const tooLow = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 5 } });
     expect(tooLow.status).toBe(400);
     expect(tooLow.body.error).toBe("Can't be lower than the 6 people who already claimed it.");
+    // Raising the cap commits more than was confirmed, so email:manage alone cannot.
+    const managerRaise = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 }, as: MANAGER });
+    expect(managerRaise.status).toBe(403);
+    expect(managerRaise.body.required_any_of).toEqual(['settings:manage', 'email:send']);
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
     const raised = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
     expect(raised.body.maxSpend).toBe(20 * 500);
     expect(mocks.audit).toHaveBeenLastCalledWith(

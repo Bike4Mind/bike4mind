@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { withTransaction } from '@bike4mind/db-core';
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@bike4mind/common';
+import {
+  BadRequestError,
+  ConflictError,
+  EMAIL_CAMPAIGNS_BROAD_SEND,
+  ForbiddenError,
+  NotFoundError,
+} from '@bike4mind/common';
 import {
   CAMPAIGN_CHANNELS,
   GearPromotionRewardSchema,
@@ -21,7 +27,7 @@ import {
   configuredInternalStaffDomains,
   resolveEligibleRecipients,
 } from '@bike4mind/server-utils/email/emailRecipients';
-import type { CampaignSendActor } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import type { CampaignSendActor, CampaignSender } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { poolMaxCreditsFor } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { DEFAULT_MIN_CONNECTED_SECONDS, gearPromoTxId, promotionActionEntries, promotionGearKey } from './promotions';
 
@@ -230,7 +236,15 @@ const EDITABLE_FIELDS: Record<GearPromotionStatus, ReadonlySet<keyof UpdateGearP
 
 export type PromotionChange = { before: IGearPromotionDocument; after: IGearPromotionDocument };
 
-export async function updateGearPromotion(id: string, patch: UpdateGearPromotionInput): Promise<PromotionChange> {
+/**
+ * `sender`: who edits. Raising a running bonus's max spend commits more credits than were confirmed at
+ * activation, so it needs the same person-with-email:send that activation does.
+ */
+export async function updateGearPromotion(
+  id: string,
+  patch: UpdateGearPromotionInput,
+  sender: CampaignSender
+): Promise<PromotionChange> {
   const before = await findPromotion(id);
   const editable = EDITABLE_FIELDS[before.status];
   const locked = (Object.keys(patch) as (keyof UpdateGearPromotionInput)[]).filter(field => !editable.has(field));
@@ -278,7 +292,15 @@ export async function updateGearPromotion(id: string, patch: UpdateGearPromotion
     };
     const recipients = running ? (before.pool.recipients ?? 0) : await campaignRecipientCount(before.campaignRef);
     const maxCredits = Math.max(poolMaxCreditsFor(next, recipients), before.granted.credits);
-    if (running) assertWithinSafetyCeiling(maxCredits, limits.maxPool);
+    if (running && maxCredits > (before.pool.maxCredits ?? 0)) {
+      if (sender.actor !== 'session' || !sender.mayBroadSend) {
+        throw new ForbiddenError(
+          `Raising this running bonus's max spend to ${maxCredits} credits needs the email:send permission.`,
+          { field: 'firstN', required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND] }
+        );
+      }
+      assertWithinSafetyCeiling(maxCredits, limits.maxPool);
+    }
     set['pool.recipients'] = recipients;
     set['pool.maxCredits'] = maxCredits;
   }
