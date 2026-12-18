@@ -50,3 +50,4 @@ export * from './purgeOwnerPublishedArtifacts';
 export * from './recordPublishedArtifactView';
 export * from './listSearchListedPublishedArtifacts';
 export * from './exploreListedFilter';
+export * from './runExploreScores';

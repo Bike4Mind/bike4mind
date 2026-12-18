@@ -93,7 +93,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
     // Use payload recipientFilter if provided, otherwise fall back to job's recipientFilter
     const effectiveRecipientFilter = payloadRecipientFilter || job.recipientFilter;
-    // An empty list makes the internal_staff segment throw, which fails the job loudly below.
+    // An empty list makes either segment throw, which fails the job loudly below.
     const staffDomains = configuredInternalStaffDomains();
 
     // Option 0: Audience-free test - every test address gets one email rendered with its own details

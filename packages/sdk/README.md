@@ -42,7 +42,7 @@ const project = await b4m.call('getProject', { params: { id: projectId } });
 await b4m.call('deleteProject', { params: { id: projectId } }); // 204: resolves undefined
 ```
 
-`call` returns the parsed JSON body. A non-JSON 2xx body (for example the default binary audio from `synthesizeSpeech`) throws; use `raw`, `completions` or the `tts`/`music`/`soundEffects` helpers. For a binary or streamed body, `raw(operationId, args)` returns the 2xx `Response` itself. `operations` maps each id to its `{ method, path }`.
+`call` returns the parsed JSON body. A non-JSON 2xx body (for example the default binary audio from `synthesizeSpeech`) throws; use `raw`, `completions`, `turns` or the `tts`/`music`/`soundEffects` helpers. For a binary or streamed body, `raw(operationId, args)` returns the 2xx `Response` itself. `operations` maps each id to its `{ method, path }`.
 
 ## Stream a completion
 
@@ -60,16 +60,17 @@ The endpoint opens the stream only when it calls the model, so an invalid body, 
 
 ## Chat turns
 
-Create a session once, then stream each turn in it. The key needs `ai:chat`, plus `notebooks:write` or `ai:generate` to create the session:
+Stream each turn with `turns`. The key needs `ai:chat` or `ai:generate`. Pass `session_id` to continue a notebook, or `new_session: true` to start one:
 
 ```ts
-const session = await b4m.call('createSession', { body: { name: 'My session' } });
-const response = await b4m.raw('createSessionTurn', {
-  body: { session_id: session.id, message: 'Hello', model: 'claude-sonnet-5-5' },
-});
+for await (const event of b4m.turns({ new_session: true, message: 'Hello', model: 'claude-sonnet-5-5' })) {
+  if (event.type === 'turn') console.log(event.session_id, event.quest_id);
+  if (event.type === 'delta') process.stdout.write(event.text);
+  if (event.type === 'error') throw new Error(event.message);
+}
 ```
 
-`response.body` is a Server-Sent Events stream. [Reading the stream](https://docs.bike4mind.com/api/migrate-chat-to-turns#reading-the-stream) describes its events.
+A non-2xx before the stream is a thrown `B4mApiError`. A failure after it opens arrives as a yielded `{ type: 'error' }` event. A stream that ends without `[DONE]` and without an error event throws `B4mStreamEndedError`; the turn may already be running, so check the notebook before sending the message again. Breaking out of the loop cancels the body, which the server treats as a detach: the turn keeps running and its reply is read from the quest. For the raw `Response`, use `b4m.raw('createSessionTurn', { body })`. [Reading the stream](https://docs.bike4mind.com/api/migrate-chat-to-turns#reading-the-stream) describes its events.
 
 `chat` (the quest-based `POST /api/chat`) is deprecated, with a sunset date of 2027-06-30. It returns a handle whose `poll()` waits for the turn to finish. The [migration guide](https://docs.bike4mind.com/api/migrate-chat-to-turns) maps its fields onto turns and lists the ones with no equivalent.
 

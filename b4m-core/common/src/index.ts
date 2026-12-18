@@ -137,6 +137,7 @@ export * from './mcp/pendingAction';
 export * from './schemas/artifacts';
 export * from './schemas/artifactList';
 export * from './schemas/publishedArtifact';
+export * from './schemas/explore';
 export * from './schemas/embedKey';
 export * from './schemas/annotation';
 export * from './schemas/adminModels';

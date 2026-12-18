@@ -867,6 +867,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/entitlements` | GET | jwt+key | - | - | no | - | 1: `hooks/data/entitlements.ts` |
 
+### explore
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/explore` | GET | jwt | - | - | no | - | 0 |
+
 ### external-image
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |

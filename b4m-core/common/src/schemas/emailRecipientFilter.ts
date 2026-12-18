@@ -3,9 +3,13 @@ import { isInternalStaffEmail } from '../utils/internalStaffDomains';
 
 /**
  * Rule-based audiences an email campaign can target, resolved by the email job orchestrator at send
- * time. An enum so later segments are additive.
+ * time. An enum so later segments are additive. Each segment's rule lives in the shared recipient
+ * resolver (packages/server-utils/src/email/emailRecipients.ts).
+ * - `internal_staff`: live users on a staff domain.
+ * - `logged_in_users`: real users outside the staff domains who got at least one chat answer ("Active
+ *   users" in the admin UI; the newsletter audience).
  */
-export const EMAIL_AUDIENCE_SEGMENTS = ['internal_staff'] as const;
+export const EMAIL_AUDIENCE_SEGMENTS = ['internal_staff', 'logged_in_users'] as const;
 export const EmailAudienceSegmentSchema = z.enum(EMAIL_AUDIENCE_SEGMENTS);
 export type EmailAudienceSegment = z.infer<typeof EmailAudienceSegmentSchema>;
 

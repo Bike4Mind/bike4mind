@@ -32,6 +32,7 @@ import PersonIcon from '@mui/icons-material/Person';
 import GroupIcon from '@mui/icons-material/Group';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import BadgeIcon from '@mui/icons-material/Badge';
+import HowToRegIcon from '@mui/icons-material/HowToReg';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import StopIcon from '@mui/icons-material/Stop';
@@ -56,7 +57,7 @@ import {
   useSendEmailJob,
   useTestSendEmailJob,
   useCancelPendingEmails,
-  useInternalStaffAudienceCount,
+  useAudienceSegmentCount,
 } from '@client/app/hooks/data/emailMarketing';
 import {
   EmailJobStatus,
@@ -87,7 +88,8 @@ interface EmailAttempt {
   isTestSend?: boolean;
 }
 
-type RecipientType = 'internal_staff' | 'all_users' | 'all_subscribers' | 'both' | 'specific_emails';
+type RecipientType =
+  'internal_staff' | 'logged_in_users' | 'all_users' | 'all_subscribers' | 'both' | 'specific_emails';
 
 interface JobFormData {
   name: string;
@@ -117,6 +119,11 @@ const RECIPIENT_TYPE_INFO: Record<RecipientType, { label: string; description: s
     label: 'Internal staff',
     description: 'Everyone with an email on a staff domain',
     icon: <BadgeIcon />,
+  },
+  logged_in_users: {
+    label: 'Active users',
+    description: 'People outside the team who got at least one chat answer, minus banned, test and partner accounts',
+    icon: <HowToRegIcon />,
   },
   all_users: {
     label: 'All Users',
@@ -156,6 +163,7 @@ const getRecipientId = (r: RecipientPreview) => r.email;
 /** Maps a stored filter back to the picker; null when it holds no audience the picker offers. */
 const recipientTypeOf = (filter: EmailRecipientFilter | undefined): RecipientType | null => {
   if (filter?.segment === 'internal_staff') return 'internal_staff';
+  if (filter?.segment === 'logged_in_users') return 'logged_in_users';
   if (filter?.specificEmails?.length) return 'specific_emails';
   if (filter?.allUsers && filter?.allSubscribers) return 'both';
   if (filter?.allSubscribers || filter?.all) return 'all_subscribers';
@@ -294,6 +302,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     switch (formData.recipientType) {
       case 'internal_staff':
         return { segment: 'internal_staff' };
+      case 'logged_in_users':
+        return { segment: 'logged_in_users' };
       case 'all_users':
         return { allUsers: true };
       case 'all_subscribers':
@@ -552,11 +562,15 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     void run();
   };
 
-  const internalStaffCount = useInternalStaffAudienceCount(selectedTemplate?.category);
+  const segmentCounts = {
+    internal_staff: useAudienceSegmentCount('internal_staff', selectedTemplate?.category),
+    logged_in_users: useAudienceSegmentCount('logged_in_users', selectedTemplate?.category),
+  };
   const recipientTypeLabel = (value: RecipientType, label: string) => {
-    if (value !== 'internal_staff') return label;
-    if (internalStaffCount.isError) return `${label} (unavailable)`;
-    return internalStaffCount.data ? `${label} (${internalStaffCount.data.eligibleCount})` : label;
+    if (value !== 'internal_staff' && value !== 'logged_in_users') return label;
+    const count = segmentCounts[value];
+    if (count.isError) return `${label} (unavailable)`;
+    return count.data ? `${label} (${count.data.eligibleCount})` : label;
   };
 
   if (isEditing && isLoadingJob) {
