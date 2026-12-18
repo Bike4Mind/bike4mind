@@ -444,7 +444,7 @@ const DLQ_REGISTRY = [
     replay: 'safe',
     replayNote: 'Idempotent: a replayed event finds the address already suppressed and the send already marked.',
     owner: 'Email marketing',
-    describe: entityAt('SES message', 'mail.messageId'),
+    describe: entityAt('SES message', 'detail.mail.messageId'),
   },
   {
     label: 'tavern-heartbeat',

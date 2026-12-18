@@ -1,9 +1,9 @@
 /**
  * @vitest-environment node
  *
- * Guard for the SES bounce/complaint pipeline (infra/sesFeedback.ts): SES -> SNS -> SQS (+DLQ) ->
- * the sesFeedback worker, with the DLQ alarmed and replayable, and the event destination added to
- * the shared configuration set only where it is meant to be.
+ * Guard for the SES bounce/complaint pipeline (infra/sesFeedback.ts): SES -> default EventBridge bus
+ * -> rule -> SQS (+DLQ) -> the sesFeedback worker, with the DLQ alarmed and replayable, and every
+ * resource created only on stages that send campaign mail (never on a preview).
  *
  * Text-matched, not executed: infra/ is an SST program and does not load outside `sst`.
  */
@@ -16,34 +16,47 @@ const sesFeedback = read('infra/sesFeedback.ts');
 const contract = JSON.parse(read('infra/deploy-contract.json')) as { deployEnv: string[] };
 
 describe('SES feedback pipeline wiring', () => {
-  it('publishes only bounces and complaints to the topic', () => {
+  it('publishes only bounces and complaints, to the default EventBridge bus (no SNS topic)', () => {
     expect(sesFeedback).toContain("matchingEventTypes: ['BOUNCE', 'COMPLAINT']");
-    expect(sesFeedback).toContain('snsDestination: { topicArn: sesFeedbackTopic.arn }');
+    expect(sesFeedback).toContain(
+      "eventBridgeDestination: { eventBusArn: aws.cloudwatch.getEventBusOutput({ name: 'default' }).arn }"
+    );
+    expect(sesFeedback).not.toMatch(/aws\.sns\.|snsDestination/);
   });
 
-  it('lets only SES in this account publish, and only the topic send to the queue', () => {
-    expect(sesFeedback).toContain("Principal: { Service: 'ses.amazonaws.com' }");
-    expect(sesFeedback).toContain("StringEquals: { 'AWS:SourceAccount': account }");
-    expect(sesFeedback).toContain("Condition: { ArnEquals: { 'aws:SourceArn': topicArn } }");
+  it("routes only this stage's SES bounces and complaints to the queue, and lets only the rule send", () => {
+    expect(sesFeedback).toContain("source: ['aws.ses']");
+    expect(sesFeedback).toContain("eventType: ['Bounce', 'Complaint']");
+    expect(sesFeedback).toContain("mail: { tags: { 'ses:configuration-set': [sesConfigurationSet] } }");
+    expect(sesFeedback).toContain("Principal: { Service: 'events.amazonaws.com' }");
+    expect(sesFeedback).toContain("Condition: { ArnEquals: { 'aws:SourceArn': sourceArn } }");
+    expect(sesFeedback).toContain("allowRuleToSend('SesFeedbackQueuePolicy', sesFeedbackQueue, rule.arn)");
+    expect(sesFeedback).toContain("allowRuleToSend('SesFeedbackQueueDLQPolicy', sesFeedbackQueueDLQ, rule.arn)");
   });
 
-  it('delivers raw SES events to a queue with a DLQ, consumed by the worker', () => {
-    expect(sesFeedback).toContain("protocol: 'sqs'");
-    expect(sesFeedback).toContain('rawMessageDelivery: true');
+  it('delivers to a queue with a DLQ on both sides, consumed by the worker', () => {
     expect(sesFeedback).toMatch(/dlq: \{\s*queue: sesFeedbackQueueDLQ\.arn,\s*retry: 3,/);
+    expect(sesFeedback).toContain('deadLetterConfig: { arn: sesFeedbackQueueDLQ.arn }');
     expect(sesFeedback).toContain("handler: 'apps/workers/src/queueHandlers/sesFeedback.dispatch'");
     expect(sesFeedback).toContain('batch: { partialResponses: true }');
   });
 
-  it('adds the event destination only on production SES stages unless overridden', () => {
+  it('creates every resource only on campaign-mail stages, never on a preview', () => {
+    expect(sesFeedback).toMatch(/sesFeedbackEnabled =\s*!isPreviewStage &&/);
     expect(sesFeedback).toContain("PRODUCTION_STAGES.includes($app.stage) && mailTransport === 'ses'");
     expect(sesFeedback).toContain("sesFeedbackEventsSetting === 'true'");
+    expect(sesFeedback).toContain("sesFeedbackEnabled ? new sst.aws.Queue('sesFeedbackQueueDLQ'");
+    expect(sesFeedback).toContain("sesFeedbackQueueDLQ\n  ? new sst.aws.Queue('sesFeedbackQueue'");
+    expect(sesFeedback).toContain('sesFeedbackQueue?.subscribe(');
+    expect(sesFeedback).toContain('if (sesFeedbackQueue && sesFeedbackQueueDLQ && sesConfigurationSet) {');
     expect(contract.deployEnv).toContain('SES_FEEDBACK_EVENTS');
   });
 
-  it('registers the DLQ for alarms, the replay console and the registry', () => {
-    expect(read('infra/dlqAlarms.ts')).toMatch(/label: 'ses-feedback',[\s\S]*?queue: sesFeedbackQueueDLQ,/);
-    expect(read('infra/web.ts')).toContain("'ses-feedback': sesFeedbackQueueDLQ.url");
+  it('registers the DLQ for alarms (monitored stages only), the replay console and the registry', () => {
+    const dlqAlarms = read('infra/dlqAlarms.ts');
+    expect(dlqAlarms).toMatch(/if \(sesFeedbackQueueDLQ\) \{\s*createDlqAlarms\(\{\s*label: 'ses-feedback',/);
+    expect(dlqAlarms.indexOf("label: 'ses-feedback'")).toBeGreaterThan(dlqAlarms.indexOf('if (isMonitoredStage) {'));
+    expect(read('infra/web.ts')).toContain("...(sesFeedbackQueueDLQ && { 'ses-feedback': sesFeedbackQueueDLQ.url })");
     expect(read('packages/server-utils/src/utils/dlqRegistry.ts')).toContain("sourceQueue: 'sesFeedbackQueue'");
   });
 });

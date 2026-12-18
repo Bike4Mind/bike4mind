@@ -91,9 +91,20 @@ describe('processSesFeedback', () => {
     expect(mocks.reconcileEmailJob).toHaveBeenCalledWith('job-1');
   });
 
-  it('reads an SNS envelope as well as raw delivery', async () => {
-    const envelope = JSON.stringify({ Type: 'Notification', MessageId: 'sns-1', Message: complaintEvent });
+  it('reads the EventBridge envelope the rule delivers, as well as a bare SES event', async () => {
+    const envelope = JSON.stringify({
+      version: '0',
+      'detail-type': 'Email Complaint Received',
+      source: 'aws.ses',
+      detail: JSON.parse(complaintEvent),
+    });
     await expect(processSesFeedback(envelope, logger, now)).resolves.toMatchObject({ kind: 'complaint' });
+  });
+
+  it('drops an EventBridge event from another source as malformed', async () => {
+    const envelope = JSON.stringify({ source: 'aws.s3', detail: JSON.parse(complaintEvent) });
+    await expect(processSesFeedback(envelope, logger, now)).resolves.toEqual({ result: 'malformed' });
+    expect(mocks.suppress).not.toHaveBeenCalled();
   });
 
   it('on a duplicate delivery writes no new status but recounts the job again (idempotent)', async () => {

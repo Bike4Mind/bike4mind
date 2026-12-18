@@ -266,7 +266,7 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'email-analysis': emailAnalysisQueueDLQ.url,
       'email-batch': emailBatchQueueDLQ.url,
       'email-job': emailJobQueueDLQ.url,
-      'ses-feedback': sesFeedbackQueueDLQ.url,
+      ...(sesFeedbackQueueDLQ && { 'ses-feedback': sesFeedbackQueueDLQ.url }),
       'tavern-heartbeat': tavernHeartbeatQueueDLQ.url,
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,

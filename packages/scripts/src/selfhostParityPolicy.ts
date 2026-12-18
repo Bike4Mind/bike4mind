@@ -349,6 +349,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '2b68b75cf6843e937ae8e8686a3eb7d2a5b68a5f3ff785b117d5cab8364b0a2f'
   ),
   hostedOnly(
+    'eventRule:infra/sesFeedback.ts:SesFeedbackRule',
+    '1a731154ea70939351dadb641eb4827e79923470ebf53bcec3b1b062cae8959a',
+    'Delivers SES bounce and complaint events to sesFeedbackQueue; self-host sends no mail through SES.'
+  ),
+  hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyChangeRule',
     '1b17cab0a6a5e409dd326026ecab80393a3ff6848949d797f4ad3662abc4e5d9',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
@@ -490,12 +495,12 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'queue:infra/sesFeedback.ts:sesFeedbackQueue',
-    '5806f5379b6c0e29117e53e9f3119767aa7bcc42c2acce79fd2a7472985fa452',
-    'Filled only by SES bounce and complaint events through an SNS topic, which self-host has no equivalent of. Listed as unreachable in b4m-core/resource/src/manifestCoverage.repo.test.ts.'
+    'a518fdf0a7e040679a0b64ac165707bb8a6a19985031e3cab1292edb1ef0c045',
+    'Filled only by SES bounce and complaint events through an EventBridge rule, which self-host has no equivalent of. Listed as unreachable in b4m-core/resource/src/manifestCoverage.repo.test.ts.'
   ),
   broker(
     'queue:infra/sesFeedback.ts:sesFeedbackQueueDLQ',
-    '4fd7bd40b3335a15ad57eea32050ba6b67d1ed89bf8472cad843fea16c688e27'
+    '00769f0f44b563cd14c455322a10300b8db7d734354194050a43b67a8d767884'
   ),
   broker(
     'queue:infra/eventBus.ts:billingEventsDLQ',
@@ -1462,11 +1467,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'snsSubscription:infra/serviceHealthAlarms.ts:ServiceHealthAlarmTopic',
     '236d9e12c4b910de67db48aac7c6cd3b3d208f78b378c167a33f48c9f90c63d0',
     ['ssm:GetParameter']
-  ),
-  hostedOnly(
-    'snsSubscription:infra/sesFeedback.ts:SesFeedbackQueueSubscription',
-    'ac42ba99a7608d30c369fe2a5913f40a569f1003f1f1a49444bea18000f502fe',
-    'Delivers SES bounce and complaint events to sesFeedbackQueue; self-host sends no mail through SES.'
   ),
   gap(
     'snsSubscription:infra/waf.ts:WafAlarmSlackHandlerSubscription',

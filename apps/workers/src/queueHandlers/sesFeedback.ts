@@ -6,8 +6,8 @@ import type { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
 /**
- * Consumes SES bounce and complaint events (SES configuration set -> SNS -> sesFeedbackQueue, see
- * infra/sesFeedback.ts). A permanent bounce or any complaint stops all campaign mail to the address
+ * Consumes SES bounce and complaint events (SES configuration set -> EventBridge -> sesFeedbackQueue,
+ * see infra/sesFeedback.ts). A permanent bounce or any complaint stops all campaign mail to the address
  * (EmailPreferences suppress) and marks the campaign attempt sent as that message BOUNCED or
  * COMPLAINED; a transient or undetermined bounce is only recorded on the attempt. Every write is
  * idempotent, so a redelivered event changes nothing. Recipient addresses are never logged.
@@ -39,8 +39,9 @@ const SesFeedbackEvent = z.object({
     .optional(),
 });
 
-// Present when the SNS subscription is not raw delivery: the SES event is then the envelope's Message.
-const SnsEnvelope = z.object({ Type: z.literal('Notification'), Message: z.string() });
+// The EventBridge rule delivers the whole event; the SES event is its detail. A bare SES event is
+// read too, for a hand-replayed record.
+const EventBridgeEnvelope = z.object({ source: z.literal('aws.ses'), detail: z.unknown() });
 
 export type SesFeedbackOutcome =
   | { result: 'malformed' }
@@ -57,8 +58,8 @@ type FeedbackLogger = { info: (msg: string) => void; warn: (msg: string) => void
 function parseEvent(body: string): z.infer<typeof SesFeedbackEvent> | null {
   try {
     const json: unknown = JSON.parse(body);
-    const envelope = SnsEnvelope.safeParse(json);
-    const event = SesFeedbackEvent.safeParse(envelope.success ? JSON.parse(envelope.data.Message) : json);
+    const envelope = EventBridgeEnvelope.safeParse(json);
+    const event = SesFeedbackEvent.safeParse(envelope.success ? envelope.data.detail : json);
     return event.success ? event.data : null;
   } catch {
     return null;
