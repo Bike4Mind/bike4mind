@@ -60,10 +60,11 @@ vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({
   default: { sendEmail: sendMocks.smtpSendEmail },
 }));
 
-// The global sender is an admin setting; the template's own fields are checked by the real resolveCampaignSender.
+// The sending policy comes from admin settings; the template's own fields are checked by the real resolveCampaignSender.
+const resolveSendingPolicy = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>()),
-  resolveMailSender: vi.fn().mockResolvedValue({ from: 'Example <noreply@example.com>', source: 'setting' }),
+  resolveSendingPolicy,
 }));
 
 const mockLogger = {
@@ -74,6 +75,7 @@ const mockLogger = {
   updateMetadata: vi.fn(),
 } as never;
 
+import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { dispatch, renderTemplate } from './emailBatch';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
@@ -162,6 +164,7 @@ describe('emailBatch delivery through the event bus', () => {
     vi.stubEnv('APP_URL', 'https://app.example.com');
     vi.stubEnv('B4M_SELF_HOST', 'false');
     vi.spyOn(Logger, 'error').mockImplementation(() => {});
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('Example <noreply@example.com>'));
     mockCountAttempts.mockResolvedValue(0);
     mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {} });
     mockFindTemplateById.mockResolvedValue({
@@ -243,6 +246,37 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).toHaveBeenCalledWith(
       expect.objectContaining({ from: '"Product team" <news@example.com>', replyTo: 'hello@example.com' })
     );
+  });
+
+  it('drops a template address whose domain was removed from the sending domains since it was saved', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@example.org',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
+  });
+
+  it('sends from a template address on a configured sending domain', async () => {
+    resolveSendingPolicy.mockResolvedValue(
+      buildSendingPolicy('Example <noreply@example.com>', { allowed: ['example.org'] })
+    );
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@example.org',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: 'news@example.org' }));
   });
 
   it('falls back to the global sender when the template address is off the sending domain', async () => {

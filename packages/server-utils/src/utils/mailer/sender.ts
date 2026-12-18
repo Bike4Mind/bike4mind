@@ -1,5 +1,5 @@
 import addressparser from 'nodemailer/lib/addressparser';
-import { MAIL_FROM_SETTING_MAX_LENGTH } from '@bike4mind/common';
+import { MAIL_FROM_SETTING_MAX_LENGTH, emailDomainOf, isDomainInDomains, partitionDomainList } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { Config } from '../config';
@@ -100,12 +100,72 @@ export function formatMailbox(name: string | undefined, address: string): string
 /** The address part of a mailbox the caller already validated with parseMailSender. */
 const addressOf = (mailbox: string) => parseMailSender(mailbox);
 
+/** The domains a campaign may send from, as the admin settings stand now. */
+export interface SendingPolicy {
+  /** The global sender (resolveMailSender). */
+  sendingFrom: string;
+  /** The global sender's domain plus the campaignSenderDomains setting; matched exactly, not by subdomain. */
+  allowedDomains: ReadonlySet<string>;
+  /** The campaignBlockedSenderDomains setting; a domain also blocks its subdomains, and wins over allowedDomains. */
+  blockedDomains: ReadonlySet<string>;
+}
+
+/** A policy from already-read values; invalid list entries are dropped. */
+export function buildSendingPolicy(
+  sendingFrom: string,
+  { allowed, blocked }: { allowed?: unknown; blocked?: unknown } = {}
+): SendingPolicy {
+  const globalAddress = addressOf(sendingFrom);
+  const globalDomain = globalAddress ? emailDomainOf(globalAddress) : null;
+  return {
+    sendingFrom,
+    allowedDomains: new Set([...(globalDomain ? [globalDomain] : []), ...partitionDomainList(allowed).valid]),
+    blockedDomains: new Set(partitionDomainList(blocked).valid),
+  };
+}
+
+const settingValueOf = async (settingName: string): Promise<unknown> =>
+  (await adminSettingsRepository.findOne({ settingName }))?.settingValue;
+
 /**
- * Why a template's sender fields cannot be saved, or undefined when they can. The from-address must use the
- * domain of `sendingFrom` (the global sender, see resolveMailSender), so a campaign cannot claim another domain;
+ * The sending policy as the admin settings stand now. When the domain lists cannot be read, only the global
+ * sender's domain is allowed, the one domain the stage is known to send from.
+ */
+export async function resolveSendingPolicy(): Promise<SendingPolicy> {
+  const [{ from }, lists] = await Promise.all([
+    resolveMailSender(),
+    Promise.all([settingValueOf('campaignSenderDomains'), settingValueOf('campaignBlockedSenderDomains')]).then(
+      ([allowed, blocked]) => ({ allowed, blocked }),
+      error => {
+        Logger.warn(
+          `Could not read the campaign sending domain settings, allowing only the global sender's domain: ${error instanceof Error ? error.message : String(error)}`
+        );
+        return {};
+      }
+    ),
+  ]);
+  return buildSendingPolicy(from, lists);
+}
+
+/** Why a from address cannot be used under the policy, or undefined when it can. */
+function sendingDomainProblem(address: string, policy: SendingPolicy): string | undefined {
+  const domain = emailDomainOf(address) ?? '';
+  if (isDomainInDomains(domain, policy.blockedDomains)) {
+    return `Campaigns cannot send from ${domain}; it is a blocked sending domain.`;
+  }
+  if (policy.allowedDomains.has(domain)) return undefined;
+  if (policy.allowedDomains.size === 0) {
+    return 'The global sender is not configured, so a campaign cannot set its own address.';
+  }
+  return `The from address must use a verified sending domain (${[...policy.allowedDomains].join(', ')}).`;
+}
+
+/**
+ * Why a template's sender fields cannot be saved, or undefined when they can. The from-address must use an
+ * allowed, unblocked domain of `policy`, so a campaign cannot claim a domain the stage does not send from;
  * the reply-to may be any single address, since replies do not speak for the sending domain.
  */
-export function campaignSenderProblem(fields: CampaignSenderFields, sendingFrom: string): string | undefined {
+export function campaignSenderProblem(fields: CampaignSenderFields, policy: SendingPolicy): string | undefined {
   const fromName = fields.fromName?.trim() ?? '';
   const fromAddress = fields.fromAddress?.trim() ?? '';
   const replyTo = fields.replyTo?.trim() ?? '';
@@ -115,11 +175,8 @@ export function campaignSenderProblem(fields: CampaignSenderFields, sendingFrom:
   if (/[\r\n<>@]/.test(fromName)) return 'The from name cannot contain line breaks, <, > or @.';
   if (fromAddress) {
     if (parseMailSender(fromAddress) !== fromAddress) return 'Enter the from address as one plain address.';
-    const sendingAddress = addressOf(sendingFrom);
-    if (!sendingAddress) return 'The global sender is not configured, so a campaign cannot set its own address.';
-    if (domainOf(fromAddress) !== domainOf(sendingAddress)) {
-      return `The from address must use the sending domain (${domainOf(sendingAddress)}).`;
-    }
+    const problem = sendingDomainProblem(fromAddress, policy);
+    if (problem) return problem;
   }
   if (replyTo && parseMailSender(replyTo) !== replyTo) return 'Enter the reply-to as one plain address.';
   return undefined;
@@ -128,22 +185,22 @@ export function campaignSenderProblem(fields: CampaignSenderFields, sendingFrom:
 /**
  * The From and Reply-To for a campaign email: the template's fields where they are set and valid, the global
  * sender otherwise. A name alone keeps the global address under the new name. Invalid fields (saved before a
- * domain change, say) are ignored with a warning rather than failing the send.
+ * domain was removed from the list, say) are ignored with a warning rather than failing the send.
  */
 export function resolveCampaignSender(
   fields: CampaignSenderFields,
-  sendingFrom: string
+  policy: SendingPolicy
 ): { from?: string; replyTo?: string } {
   const fromName = fields.fromName?.trim() || undefined;
   const fromAddress = fields.fromAddress?.trim() || undefined;
   const replyTo = fields.replyTo?.trim() || undefined;
   if (!fromName && !fromAddress && !replyTo) return {};
-  const problem = campaignSenderProblem(fields, sendingFrom);
+  const problem = campaignSenderProblem(fields, policy);
   if (problem) {
     Logger.warn(`Campaign sender ignored, sending from the global sender: ${problem}`);
     return {};
   }
-  const address = fromAddress ?? addressOf(sendingFrom);
+  const address = fromAddress ?? addressOf(policy.sendingFrom);
   return {
     ...((fromName || fromAddress) && address && { from: formatMailbox(fromName, address) }),
     ...(replyTo && { replyTo }),
@@ -151,20 +208,20 @@ export function resolveCampaignSender(
 }
 
 /**
- * The From a send uses: `requested` when it is one mailbox on the global sender's domain, `globalFrom` otherwise.
- * The last check before the transport, so a queued event cannot send as another domain whatever its producer did.
+ * The From a send uses: `requested` when it is one mailbox on an allowed, unblocked domain of `policy`, the
+ * global sender otherwise. The last check before the transport, so a queued event cannot send as another domain
+ * whatever its producer did.
  */
-export function enforceSendingDomain(requested: string | undefined, globalFrom: string): string {
-  if (requested === undefined) return globalFrom;
+export function enforceSendingDomain(requested: string | undefined, policy: SendingPolicy): string {
+  if (requested === undefined) return policy.sendingFrom;
   const address = parseMailSender(requested);
-  const globalAddress = parseMailSender(globalFrom);
-  if (address && globalAddress && domainOf(address) === domainOf(globalAddress)) return requested;
-  Logger.warn('A requested From is not one mailbox on the sending domain; sending from the global sender instead.');
-  return globalFrom;
+  if (address && !sendingDomainProblem(address, policy)) return requested;
+  Logger.warn('A requested From is not one mailbox on an allowed sending domain; sending from the global sender instead.');
+  return policy.sendingFrom;
 }
 
-/** campaignSenderProblem against the global sender as it stands now, for the template save routes. */
+/** campaignSenderProblem against the settings as they stand now, for the template save routes. */
 export async function campaignSenderSaveProblem(fields: CampaignSenderFields): Promise<string | undefined> {
-  const sendingFrom = fields.fromAddress?.trim() ? (await resolveMailSender()).from : '';
-  return campaignSenderProblem(fields, sendingFrom);
+  const policy = fields.fromAddress?.trim() ? await resolveSendingPolicy() : buildSendingPolicy('');
+  return campaignSenderProblem(fields, policy);
 }

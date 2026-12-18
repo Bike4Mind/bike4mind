@@ -10,6 +10,7 @@ vi.mock('@bike4mind/observability', () => ({ Logger: { warn: vi.fn(), info: vi.f
 
 import { Logger } from '@bike4mind/observability';
 import {
+  buildSendingPolicy,
   campaignSenderProblem,
   campaignSenderSaveProblem,
   enforceSendingDomain,
@@ -19,10 +20,17 @@ import {
   parseMailSender,
   resolveCampaignSender,
   resolveMailSender,
+  resolveSendingPolicy,
 } from './sender';
 
 const storeSetting = (settingValue: unknown) =>
   findSetting.mockResolvedValue({ settingName: 'mailFrom', settingValue });
+
+/** Answers each findOne by settingName, so the sender and the two domain lists can differ. */
+const storeSettings = (values: Record<string, unknown>) =>
+  findSetting.mockImplementation(async ({ settingName }: { settingName: string }) =>
+    settingName in values ? { settingName, settingValue: values[settingName] } : null
+  );
 
 describe('parseMailSender', () => {
   it.each([
@@ -183,7 +191,7 @@ describe('formatMailbox', () => {
 });
 
 describe('campaignSenderProblem', () => {
-  const sendingFrom = 'Example <noreply@example.com>';
+  const sendingFrom = buildSendingPolicy('Example <noreply@example.com>');
 
   it('accepts no fields, a name alone, and an address on the sending domain in any case', () => {
     expect(campaignSenderProblem({}, sendingFrom)).toBeUndefined();
@@ -197,7 +205,7 @@ describe('campaignSenderProblem', () => {
     ['a lookalike suffix', 'news@notexample.com'],
   ])('rejects a from address on %s', (_label, fromAddress) => {
     expect(campaignSenderProblem({ fromAddress }, sendingFrom)).toBe(
-      'The from address must use the sending domain (example.com).'
+      'The from address must use a verified sending domain (example.com).'
     );
   });
 
@@ -222,13 +230,37 @@ describe('campaignSenderProblem', () => {
     );
   });
 
+  it('accepts a configured sending domain, exactly, and lists every allowed domain when refusing', () => {
+    const policy = buildSendingPolicy('Example <noreply@example.com>', { allowed: ['Example.org', 'not a domain', 7] });
+    expect(campaignSenderProblem({ fromAddress: 'news@example.org' }, policy)).toBeUndefined();
+    expect(campaignSenderProblem({ fromAddress: 'news@mail.example.org' }, policy)).toBe(
+      'The from address must use a verified sending domain (example.com, example.org).'
+    );
+  });
+
+  it('refuses a blocked domain and its subdomains, even when listed or the global domain', () => {
+    const policy = buildSendingPolicy('noreply@example.com', {
+      allowed: ['example.org', 'mail.example.net'],
+      blocked: ['example.org', 'example.net', 'example.com'],
+    });
+    for (const fromAddress of ['news@example.org', 'news@mail.example.net', 'news@example.com']) {
+      expect(campaignSenderProblem({ fromAddress }, policy)).toMatch(/is a blocked sending domain/);
+    }
+  });
+
+  it('ignores a stored list that is not an array', () => {
+    const policy = buildSendingPolicy('noreply@example.com', { allowed: 'example.org', blocked: { a: 1 } });
+    expect([...policy.allowedDomains]).toEqual(['example.com']);
+    expect(policy.blockedDomains.size).toBe(0);
+  });
+
   it('refuses a from address when the global sender is not configured', () => {
-    expect(campaignSenderProblem({ fromAddress: 'news@example.com' }, 'not-configured')).toMatch(/not configured/);
+    expect(campaignSenderProblem({ fromAddress: 'news@example.com' }, buildSendingPolicy('not-configured'))).toMatch(/not configured/);
   });
 });
 
 describe('resolveCampaignSender', () => {
-  const sendingFrom = 'Example <noreply@example.com>';
+  const sendingFrom = buildSendingPolicy('Example <noreply@example.com>');
 
   it('falls back to the global sender when nothing is set', () => {
     expect(resolveCampaignSender({ fromName: ' ', fromAddress: '', replyTo: undefined }, sendingFrom)).toEqual({});
@@ -255,6 +287,20 @@ describe('resolveCampaignSender', () => {
     });
   });
 
+  it('drops an address whose domain was removed from the list or blocked since it was saved', () => {
+    const fields = { fromName: 'News', fromAddress: 'news@example.org' };
+    expect(resolveCampaignSender(fields, buildSendingPolicy('noreply@example.com', { allowed: ['example.org'] }))).toEqual({
+      from: '"News" <news@example.org>',
+    });
+    expect(resolveCampaignSender(fields, sendingFrom)).toEqual({});
+    expect(
+      resolveCampaignSender(
+        fields,
+        buildSendingPolicy('noreply@example.com', { allowed: ['example.org'], blocked: ['example.org'] })
+      )
+    ).toEqual({});
+  });
+
   it('ignores fields that no longer validate, with a warning, instead of failing the send', () => {
     expect(resolveCampaignSender({ fromAddress: 'news@old-domain.test' }, sendingFrom)).toEqual({});
     expect(Logger.warn).toHaveBeenCalledWith(expect.stringContaining('Campaign sender ignored'));
@@ -262,20 +308,27 @@ describe('resolveCampaignSender', () => {
 });
 
 describe('enforceSendingDomain', () => {
-  it('keeps a requested From on the sending domain', () => {
-    expect(enforceSendingDomain('"News" <news@example.com>', 'noreply@example.com')).toBe('"News" <news@example.com>');
+  const policy = buildSendingPolicy('noreply@example.com', { allowed: ['example.org'], blocked: ['example.net'] });
+
+  it('keeps a requested From on the global or a configured sending domain', () => {
+    expect(enforceSendingDomain('"News" <news@example.com>', policy)).toBe('"News" <news@example.com>');
+    expect(enforceSendingDomain('news@example.org', policy)).toBe('news@example.org');
   });
 
   it('uses the global sender when nothing is requested', () => {
-    expect(enforceSendingDomain(undefined, 'noreply@example.com')).toBe('noreply@example.com');
+    expect(enforceSendingDomain(undefined, policy)).toBe('noreply@example.com');
   });
 
-  it.each([['news@attacker.test'], ['a@example.com, b@example.com'], ['garbage']])(
+  it.each([['news@attacker.test'], ['news@mail.example.org'], ['a@example.com, b@example.com'], ['garbage']])(
     'replaces %j with the global sender',
     requested => {
-      expect(enforceSendingDomain(requested, 'noreply@example.com')).toBe('noreply@example.com');
+      expect(enforceSendingDomain(requested, policy)).toBe('noreply@example.com');
     }
   );
+
+  it('replaces a From on a blocked domain', () => {
+    expect(enforceSendingDomain('news@example.net', policy)).toBe('noreply@example.com');
+  });
 });
 
 describe('campaignSenderSaveProblem', () => {
@@ -288,12 +341,51 @@ describe('campaignSenderSaveProblem', () => {
     storeSetting('Example <hello@example.org>');
     await expect(campaignSenderSaveProblem({ fromAddress: 'news@example.org' })).resolves.toBeUndefined();
     await expect(campaignSenderSaveProblem({ fromAddress: 'news@example.com' })).resolves.toBe(
-      'The from address must use the sending domain (example.org).'
+      'The from address must use a verified sending domain (example.org).'
     );
+  });
+
+  it('checks the from address against the configured domain lists', async () => {
+    storeSettings({ campaignSenderDomains: ['example.net'], campaignBlockedSenderDomains: ['example.org'] });
+    await expect(campaignSenderSaveProblem({ fromAddress: 'news@example.net' })).resolves.toBeUndefined();
+    configValues.MAIL_FROM = 'noreply@example.org';
+    await expect(campaignSenderSaveProblem({ fromAddress: 'news@example.org' })).resolves.toMatch(/blocked/);
   });
 
   it('does not read the setting when no from address is set', async () => {
     await expect(campaignSenderSaveProblem({ fromName: 'News' })).resolves.toBeUndefined();
     expect(findSetting).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveSendingPolicy', () => {
+  beforeEach(() => {
+    findSetting.mockReset();
+    configValues.MAIL_FROM = 'noreply@example.com';
+  });
+
+  it('allows only the global sender domain by default', async () => {
+    storeSettings({});
+    const policy = await resolveSendingPolicy();
+    expect(policy.sendingFrom).toBe('noreply@example.com');
+    expect([...policy.allowedDomains]).toEqual(['example.com']);
+    expect(policy.blockedDomains.size).toBe(0);
+  });
+
+  it('adds the configured domains, normalized, and reads the blocked list', async () => {
+    storeSettings({ campaignSenderDomains: [' Example.ORG ', 'bad domain'], campaignBlockedSenderDomains: ['example.net'] });
+    const policy = await resolveSendingPolicy();
+    expect([...policy.allowedDomains]).toEqual(['example.com', 'example.org']);
+    expect([...policy.blockedDomains]).toEqual(['example.net']);
+  });
+
+  it('falls back to the global sender domain alone when the lists cannot be read', async () => {
+    findSetting.mockImplementation(async ({ settingName }: { settingName: string }) => {
+      if (settingName === 'mailFrom') return null;
+      throw new Error('db down');
+    });
+    const policy = await resolveSendingPolicy();
+    expect([...policy.allowedDomains]).toEqual(['example.com']);
+    expect(Logger.warn).toHaveBeenCalledWith(expect.stringContaining('campaign sending domain settings'));
   });
 });
