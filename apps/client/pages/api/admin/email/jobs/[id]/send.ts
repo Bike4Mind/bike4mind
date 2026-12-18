@@ -1,22 +1,15 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EmailRecipientFilterSchema } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
-
-const RecipientFilterSchema = z
-  .object({
-    all: z.boolean().optional(),
-    allUsers: z.boolean().optional(),
-    allSubscribers: z.boolean().optional(),
-    userIds: z.array(z.string()).optional(),
-    subscriberIds: z.array(z.string()).optional(),
-    specificEmails: z.array(z.email()).optional(),
-  })
-  .optional();
+import {
+  assertCampaignSendAllowed,
+  ConfirmRecipientCountSchema,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 // The worker only enters test mode when the enqueued list is non-empty, so stored addresses must be merged in.
 const getTestRecipients = (requested?: string[], stored?: string[]) => [
@@ -26,25 +19,51 @@ const getTestRecipients = (requested?: string[], stored?: string[]) => [
 /**
  * POST /api/admin/email/jobs/:id/send
  *
- * Send emails for a campaign. Can be called multiple times (reusable campaigns).
- * Unlike /start, this endpoint:
- * - Allows sending even if job has been sent before
+ * Send emails for a campaign. Unlike /start, this endpoint:
+ * - Allows sending again while the campaign has not delivered to real recipients (e.g. after test sends)
  * - Supports partial sends (specific users only)
  * - Supports test mode (redirect to test recipients)
+ * A send to anyone outside the staff domains needs `confirmRecipientCount` (see campaignSendSafeguards).
  */
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
-  const { userIds, testMode, testRecipients, testSubjectIndicator } = req.body;
+  const { testMode, testRecipients, testSubjectIndicator } = req.body;
 
-  // Validate recipientFilter with Zod schema
-  const recipientFilterResult = RecipientFilterSchema.safeParse(req.body.recipientFilter);
+  const recipientFilterResult = EmailRecipientFilterSchema.optional().safeParse(req.body.recipientFilter);
   if (!recipientFilterResult.success) {
     throw new BadRequestError(`Invalid recipientFilter: ${recipientFilterResult.error.message}`);
   }
   const recipientFilter = recipientFilterResult.data;
+
+  const userIdsResult = z.array(z.string()).optional().safeParse(req.body.userIds);
+  if (!userIdsResult.success) {
+    throw new BadRequestError('userIds must be a list of user ids');
+  }
+  const userIds = userIdsResult.data;
+
+  const confirmResult = ConfirmRecipientCountSchema.safeParse(req.body.confirmRecipientCount);
+  if (!confirmResult.success) {
+    throw new BadRequestError('confirmRecipientCount must be a whole number');
+  }
+
+  const existingJob = await emailJobRepository.findById(id);
+  if (!existingJob) {
+    throw new NotFoundError('Job not found');
+  }
+
+  // Resolved before the claim so the transaction never waits on recipient resolution.
+  const sendCheck = await assertCampaignSendAllowed({
+    jobId: id,
+    category: existingJob.category,
+    // Same precedence as the orchestrator: the form's filter wins over the stored one.
+    filter: recipientFilter || existingJob.recipientFilter,
+    userIds,
+    testMode: Boolean(testMode),
+    confirmRecipientCount: confirmResult.data,
+  });
 
   const actingUserId = req.user.id;
 
@@ -77,22 +96,24 @@ const handler = adminApi({
               all: recipientFilter.all ?? false,
               allUsers: recipientFilter.allUsers ?? false,
               allSubscribers: recipientFilter.allSubscribers ?? false,
+              segment: recipientFilter.segment ?? null,
               userIdCount: recipientFilter.userIds?.length ?? 0,
               subscriberIdCount: recipientFilter.subscriberIds?.length ?? 0,
               specificEmailCount: recipientFilter.specificEmails?.length ?? 0,
             }
           : null,
-        userIdCount: Array.isArray(userIds) ? userIds.length : null,
+        userIdCount: userIds ? userIds.length : null,
         testRecipientCount: testMode ? getTestRecipients(testRecipients, claimed.testEmailAddresses).length : 0,
+        recipientCount: sendCheck.recipientCount,
+        internalOnly: sendCheck.internalOnly,
       },
     });
 
     return claimed;
   });
   if (!job) {
-    // Either job doesn't exist or is already sending
-    const existingJob = await emailJobRepository.findById(id);
-    if (!existingJob) {
+    // Either job was deleted meanwhile or is already sending
+    if (!(await emailJobRepository.findById(id))) {
       throw new NotFoundError('Job not found');
     }
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');

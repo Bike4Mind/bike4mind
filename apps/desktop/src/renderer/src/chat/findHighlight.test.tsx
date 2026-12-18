@@ -8,7 +8,9 @@ import {
   paintMatches,
   scopeRanges,
 } from './findHighlight';
-import { findPattern } from './threadFind';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ReplyMarkdown } from './markdown/ReplyMarkdown';
+import { countOccurrences, findPattern } from './threadFind';
 
 const html = (markup: string) => {
   const root = document.createElement('div');
@@ -60,6 +62,17 @@ describe('scopeRanges', () => {
         '<span class="katex-html">x</span></span></div>'
     );
     expect(scopeRanges(root.firstElementChild!, findPattern('x', false)!)).toHaveLength(1);
+  });
+});
+
+describe('find over a rendered reply', () => {
+  it('matches a typed space against the non-breaking one drawn before a citation marker', () => {
+    const text = 'see item [2] here';
+    const root = html(`<div data-find-scope="r">${renderToStaticMarkup(<ReplyMarkdown text={text} />)}</div>`);
+    expect(root.textContent).toContain('item\u00a0[2]');
+    const pattern = findPattern('item [2]', false)!;
+    expect(countOccurrences(text, pattern)).toBe(1);
+    expect(scopeRanges(root.firstElementChild!, pattern).map(range => range.toString())).toEqual(['item\u00a0[2]']);
   });
 });
 
