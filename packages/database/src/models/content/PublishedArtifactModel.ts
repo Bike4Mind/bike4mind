@@ -1,6 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
-import type { PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
+import type { ExploreStats, PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -36,8 +36,8 @@ export interface PublishedArtifactAccessGate {
  * Owner-only screenshot of a bundle's current version, rendered off the request path by the
  * publish-thumbnail worker (apps/workers/src/queueHandlers/publishThumbnail.ts). `key` lives in
  * the private published-artifacts bucket under PUBLISH_THUMBNAIL_PREFIX and is only ever handed
- * out as a short-lived presigned GET on the owner's own management listing - never on a serve,
- * share or meta surface. Declared host-side only, like accessGate.
+ * out as a short-lived presigned GET on the owner's own management listing, or in Explore once the
+ * owner lists the page there - never on a serve, share or meta surface. Declared host-side only, like accessGate.
  */
 export interface PublishedArtifactThumbnail {
   key: string;
@@ -59,6 +59,8 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
   v1ArtifactId?: string | null;
   verifiedExternalViewCount?: number;
   reviewedReportCount?: number;
+  /** Written by runExploreScores; absent until the page is first scored. */
+  exploreStats?: ExploreStats;
   softDelete(deletedBy?: string): Promise<IPublishedArtifactDocument>;
   restore(): Promise<IPublishedArtifactDocument>;
 }
@@ -142,6 +144,30 @@ const DailyViewSubSchema = new Schema(
     /** `YYYY-MM-DD`, UTC. */
     day: { type: String, required: true },
     count: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
+const ExplorePeriodStatsSubSchema = new Schema(
+  {
+    views: { type: Number, default: 0 },
+    score: { type: Number, default: 0 },
+    hot: { type: Number, default: 0 },
+    useful: { type: Number, default: 0 },
+    beautiful: { type: Number, default: 0 },
+    mindblown: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
+/** See ExploreStats in @bike4mind/common. */
+const ExploreStatsSubSchema = new Schema(
+  {
+    computedAt: { type: Date, required: true },
+    previousWeekViews: { type: Number, default: 0 },
+    day: { type: ExplorePeriodStatsSubSchema, required: true },
+    week: { type: ExplorePeriodStatsSubSchema, required: true },
+    month: { type: ExplorePeriodStatsSubSchema, required: true },
   },
   { _id: false }
 );
@@ -244,6 +270,7 @@ const PublishedArtifactSchema = new Schema(
      *  `discoverable`, and like it only true while the page is open-public: every write that leaves
      *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
     listedInExplore: { type: Boolean, default: false },
+    exploreStats: { type: ExploreStatsSubSchema, default: undefined },
 
     /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
     agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },
@@ -387,6 +414,13 @@ PublishedArtifactSchema.index(
   { listedInExplore: 1, publishedAt: -1, publicId: 1 },
   { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
 ); // Explore listing, newest first
+// Explore's Trending tab, one per period. Most viewed and the reaction lenses sort the listed set in memory.
+for (const period of ['day', 'week', 'month'] as const) {
+  PublishedArtifactSchema.index(
+    { [`exploreStats.${period}.score`]: -1, publishedAt: -1, publicId: 1 },
+    { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
+  );
+}
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
