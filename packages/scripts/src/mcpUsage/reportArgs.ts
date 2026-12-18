@@ -1,0 +1,60 @@
+import { parseArgs } from 'node:util';
+import { SMOKE_MCP_CLIENT, type MetricsWindow } from './mcpUsageMetrics';
+
+export const HELP_TEXT = `report:mcp-usage - hosted MCP usage metrics (read-only)
+
+Usage: MONGODB_URI=<read-only uri> pnpm --filter @bike4mind/scripts report:mcp-usage [flags]
+
+  --days <n>        Window ending now (default 28). Ignored when --from is given.
+  --from <date>     Window start, YYYY-MM-DD (UTC).
+  --to <date>       Window end, exclusive, YYYY-MM-DD (UTC; default now).
+  --include-smoke   Keep the keys smoke:mcp-release used (left out by default).
+  --json            Print the report as JSON.
+  --print-query     Print the aggregation pipelines and exit; needs no database.
+  --help            This text.
+
+Weekly active users, calls per day and latency count hosted /mcp tool calls only. Confirmation rates
+cover at most about a week: McpConfirmation rows are purged 7 days after they expire.`;
+
+export interface ReportArgs {
+  help: boolean;
+  json: boolean;
+  printQuery: boolean;
+  window: MetricsWindow;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function utcDate(flag: string, value: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`--${flag} must be YYYY-MM-DD, got "${value}"`);
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) throw new Error(`--${flag} is not a real date: "${value}"`);
+  return date;
+}
+
+export function parseReportArgs(argv: string[], now = new Date()): ReportArgs {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      days: { type: 'string', default: '28' },
+      from: { type: 'string' },
+      to: { type: 'string' },
+      'include-smoke': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+      'print-query': { type: 'boolean', default: false },
+      help: { type: 'boolean', default: false },
+    },
+    strict: true,
+  });
+  const days = Number(values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('--days must be a whole number from 1 to 90');
+  const to = values.to ? utcDate('to', values.to) : now;
+  const from = values.from ? utcDate('from', values.from) : new Date(to.getTime() - days * DAY_MS);
+  if (from >= to) throw new Error('--from must be before --to');
+  return {
+    help: values.help,
+    json: values.json,
+    printQuery: values['print-query'],
+    window: { from, to, excludeMcpClients: values['include-smoke'] ? [] : [SMOKE_MCP_CLIENT] },
+  };
+}
