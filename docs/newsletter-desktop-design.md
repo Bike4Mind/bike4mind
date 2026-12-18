@@ -52,9 +52,8 @@ Read from `apps/desktop/src` (`D/` below):
   (`D/main/auth/AuthService.ts`), which the server already reads (`resolveClientSurface`,
   `b4m-core/common/src/types/analytics.ts`). The model never sees the token: tools run in the main
   process.
-- **Consequence.** Under #10708, `campaignSenderOf(req)` classifies a Desktop call as `session`, the
-  same as a person clicking in the admin console. A Desktop tool calling the send route would pass
-  the human-only gate. This design closes that (see Actor model).
+- **Consequence.** Desktop calls are classified as the `desktop` agent actor, internal-only sends
+  (see Actor model).
 - **Tools.** Desktop runs its own agent loop (`D/main/chat/ChatService.ts`) with a local registry
   (`D/main/chat/tools/registry.ts`): file read/write, grep, glob, shell (through which `gh` runs),
   media, productions and more. It is an MCP client for servers the user configures, but it does not
@@ -117,22 +116,24 @@ good behaviour:
 | API key | `apiKey` | `req.apiKeyInfo` (as today) |
 | Hosted MCP in-process dispatch | `mcp` | `markInProcessDispatch(req)` / `b4m-mcp/` user agent |
 | Web chat tool dispatch | `chat` | set by the chat tool adapter, never by the client |
-| `X-B4M-Client: b4m-desktop/*` | `desktop` (new) | the client header, already parsed by `resolveClientSurface` |
+| `X-B4M-Client: b4m-desktop/*` | `desktop` (new) | the client header, via `resolveClientSurface` |
+| `User-Agent: b4m-cli/*` | `cli` (new) | the user agent, via `resolveClientSurface` |
 | Anything else | `session` | a person in the web admin console |
 
-`desktop` is treated like the other agent actors: internal-only sends, masked audience samples,
-redacted attempts (`campaignRedaction.ts`), and `assertMayChangeLiveCampaignContent` refuses it.
-Desktop has no human Send button by design, so this costs nothing, and it means a Desktop tool can
-never reach a broad send even if a model asks for one. Dropping the header only makes the request
-look like the admin console, which needs the same person's own rights; the rule protects against
-agents, not against an admin.
+`resolveClientSurface` is a classifier, not an authorization signal, so it is only used to narrow a
+sender's rights, never to widen them. The admin's own permissions still apply to every actor.
 
-Two in-flight gaps this design closes in the same PR:
+`desktop` and `cli` are treated like the other agent actors: internal-only sends, masked audience samples,
+redacted attempts (`campaignRedaction.ts`), and `assertMayChangeLiveCampaignContent` refuses it.
+Desktop has no human Send button by design, so this costs nothing: a Desktop tool only sends tests
+to internal staff, even if a model asks for more.
+
+Two scope changes in the same PR:
 
 - `MCP_ROUTE_SCOPES` admits `email-campaigns:write` through an explicit family rule (the scope stays
   confined: a key holding it holds nothing else).
-- The #10716 assets route is `jwtOnly`. It accepts the confined scope too, so the hosted MCP tool can
-  upload images. Desktop and web chat already use a JWT or in-process dispatch.
+- The assets route is `jwtOnly` in #10716. This design makes it also accept the confined scope, so
+  the hosted MCP tool can upload images. Desktop and web chat already use a JWT or in-process dispatch.
 
 ### 3. One toolset, three adapters
 
@@ -150,7 +151,7 @@ The tools are defined once as an `email` toolset in `b4m-core/mcp-server/src/too
 | `newsletter_render` | Issue JSON in; subject, preheader, HTML, text and `problems[]` out. No write. | `POST /api/admin/email/newsletter/render` (new) | read (`EMAIL_CAMPAIGNS_READ`) | none |
 | `newsletter_save_draft` | Render, run the image preflight, upsert the template (keyed by issue id) and create or update a draft campaign with a named audience segment. Refuses a campaign that is not a draft. | `POST /api/admin/email/newsletter/draft` (new) | manage (`EMAIL_CAMPAIGNS_MANAGE`) | yes |
 | `campaign_preview` | Exact render for the caller or a sample recipient, through `renderCampaign`. | `GET jobs/:id/preview-for-user` | read | none |
-| `campaign_audience_count` | Count only for the campaign's audience; no addresses. | `POST jobs/preview-recipients` (counts and masked samples) | manage | none |
+| `campaign_audience_count` | Count only for the campaign's audience; the tool drops the route's `recipients` samples, so no addresses. | `POST jobs/preview-recipients` | manage | none |
 | `campaign_test_send` | Audience-free test to the caller or listed staff addresses. | `POST jobs/:id/test-send` | manage; internal-only by actor | yes |
 | `campaign_list`, `campaign_get` | Status, counts, admin URL. Redacted for agents. | `GET jobs`, `GET jobs/:id`, `summary` | read | none |
 | `email_upload_image` | Upload a local or generated image; returns URL and size. Permanent. | `POST /api/admin/email/assets` (#10716) | manage | yes |
@@ -160,7 +161,8 @@ The tools are defined once as an `email` toolset in `b4m-core/mcp-server/src/too
 There is no send, start or schedule tool on any surface. Every tool description states that and
 names the hand-off.
 
-Visibility: the tools are only offered to a user who holds `email:manage` (or full admin). Desktop
+Visibility: on Desktop the tools are only offered to a user who holds `email:manage` (or full admin);
+web chat is full admin only (see section 6). Desktop
 learns this from one call at sign-in and on account switch (the existing `/api/v1/me` response gains
 the caller's admin permissions, or a small `GET /api/admin/email/capabilities`); a 403 hides the
 toolset rather than failing a turn.
@@ -253,11 +255,12 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 
 ### 6. What the web chat gets
 
-- The same tools through the admin-assistant surface, offered only to admins with `email:manage`.
+- The same tools through the admin-assistant surface, offered only to full admins, because that
+  gate opens for admins only. Extending it to `email:manage` is a later decision.
 - The same skill from `/api/skills`.
-- No local reads, file writes or shell: sources come from the chat itself, attached files, the
-  data lake and the web tools available to that surface. Note: the admin-assistant gate denies other
-  built-in tools today, so a composing turn there is narrower than a normal chat. The first version
+- No local reads, file writes or shell: sources come from the chat itself and attached files.
+  The admin-assistant gate withholds other built-in tools and MCP servers today, so a composing turn
+  there is narrower than a normal chat. The first version
   accepts that; widening it is a later decision.
 - Preview: the tool result renders as an HTML artifact in the chat, plus a link to the admin preview.
   The same hand-off link to admin for the real send.
@@ -267,7 +270,7 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 | # | PR | Depends on |
 | --- | --- | --- |
 | 1 | Shared newsletter renderer: Zod issue schema, `renderNewsletterIssue`, readiness checks, ported tests with a sanitized sample issue, `POST /api/admin/email/newsletter/render` | #10711 |
-| 2 | Agent actors: `desktop`, `mcp` and `chat` derived in `campaignSenderOf`; the MCP route admits the confined scope; the assets route accepts it | #10708, #10716 |
+| 2 | Agent actors: `desktop`, `cli`, `mcp` and `chat` derived in `campaignSenderOf`; the MCP route admits the confined scope; the assets route accepts it | #10708, #10716 |
 | 3 | Save draft route: render, image preflight, template upsert by issue id, draft campaign with a named audience | 1 |
 | 4 | `email` MCP toolset: render, save draft, preview, audience count, test send, list and get, upload image, hand-off | 2, 3 |
 | 5 | Desktop: register the email toolset over the authenticated client, permission-based visibility, approval rules | 4 |
@@ -281,8 +284,8 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 - Renderer: the ported unit tests, plus a golden test that the sanitized sample issue renders the
   same HTML as the private script did (normalised whitespace), and a parity test that
   `renderNewsletterIssue` then `renderCampaign` equals the worker output for one recipient.
-- Actors: route tests that a request with `X-B4M-Client: b4m-desktop/*`, an in-process MCP dispatch
-  and a chat dispatch each get `internal_only_for_agents` on a non-internal send, and that the admin
+- Actors: route tests that a request with `X-B4M-Client: b4m-desktop/*`, a `b4m-cli/*` user agent, an
+  in-process MCP dispatch and a chat dispatch each get `internal_only_for_agents` on a non-internal send, and that the admin
   console still can send. `campaignSendGate.repo.test.ts` keeps covering every queue producer.
 - MCP: `mcpOperationScopeGate.test.ts` runs every new operation through its real middleware.
 - Desktop: tool registration and approval tests per `apps/desktop` conventions; card tests with
@@ -291,7 +294,7 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 
 ## Open questions
 
-1. Treat every `b4m-desktop` request on the admin email routes as an agent (internal-only)?
+1. Treat every `b4m-desktop` and `b4m-cli` request on the admin email routes as an agent (internal-only)?
    Recommended: yes, with the hand-off as the only path to a real send.
 2. Ship the skill as an organization account skill rather than bundled? Recommended: yes; the
    content is private.
