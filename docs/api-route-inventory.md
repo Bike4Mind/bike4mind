@@ -1839,7 +1839,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/users/counterLogs` | GET | jwt+key | `admin:*` | - | no | - | 1: `utils/userAPICalls.tsx` |
 | `/api/users/me/data-export` | POST | jwt | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/data-export/[jobId]` | GET | jwt | - | - | no | - | 1: `hooks/data/user.ts` |
-| `/api/users/me/email-preferences` | GET, PATCH | jwt | - | - | no | - | 0 |
+| `/api/users/me/email-preferences` | GET, PATCH | jwt | - | - | no | - | 1: `hooks/data/emailPreferences.ts` |
 | `/api/users/me/sessions` | GET, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/sessions/revoke-others` | POST | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/storage-breakdown` | GET | jwt | - | - | no | - | 1: `hooks/data/storageBreakdown.ts` |
