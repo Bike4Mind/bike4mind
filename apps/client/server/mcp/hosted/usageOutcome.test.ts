@@ -10,6 +10,8 @@ describe('causeOf', () => {
   it.each([
     [{ status: 403, json: { required_scopes: ['me:read'] } }, 'missing_scope'],
     [{ status: 403, json: { also_required_scopes: ['artifacts:publish'] } }, 'missing_scope'],
+    [{ status: 403, json: { code: 'missing_scope', error: 'no' } }, 'missing_scope'],
+    [{ status: 403, json: { code: 'forbidden' } }, 'unauthorized'],
     [{ status: 403, json: { error: 'no' } }, 'unauthorized'],
     [{ status: 401 }, 'unauthorized'],
     [{ status: 404 }, 'not_found'],

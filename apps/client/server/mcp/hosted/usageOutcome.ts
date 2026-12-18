@@ -41,9 +41,12 @@ export function traceDispatch(
 export function causeOf(failure: DispatchFailure): McpErrorCause {
   if ('aborted' in failure) return 'upstream';
   const { status, json } = failure;
-  if (status === 403 && (hasKey(json, 'required_scopes') || hasKey(json, 'also_required_scopes'))) {
-    return 'missing_scope';
-  }
+  // The host gate names the scopes; an add-on route's own refusal says `code: missing_scope` (mcp-server bob/shared.ts).
+  const scopeRefusal =
+    hasKey(json, 'required_scopes') ||
+    hasKey(json, 'also_required_scopes') ||
+    (hasKey(json, 'code') && json.code === 'missing_scope');
+  if (status === 403 && scopeRefusal) return 'missing_scope';
   if (status === 401 || status === 403) return 'unauthorized';
   if (status === 404 || status === 410) return 'not_found';
   if (status === 409 || status === 412) return 'conflict';

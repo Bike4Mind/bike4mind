@@ -152,25 +152,39 @@ describe('connectorGrantAuth', () => {
     expect(h.touchLastUsed).not.toHaveBeenCalled();
   });
 
-  it('logs a usage row under the grant id when the MCP response finishes, and none for a dispatched route', async () => {
+  it('logs a usage row under the grant id when the MCP response finishes, with the fields the route set', async () => {
     const res = response();
-    const req = Object.assign(request(`Bearer ${TOKEN}`), {
-      method: 'POST',
-      mcpTool: 'whoami',
-      mcpOutcome: 'ok',
-    }) as Request;
+    const req = request(`Bearer ${TOKEN}`);
     await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req, res);
+    // The hosted route sets these while handling, after the middleware ran.
+    Object.assign(req, {
+      method: 'POST',
+      mcpTool: 'get_live_artifact',
+      mcpOutcome: 'tool_error',
+      mcpErrorCause: 'not_found',
+      mcpPage: 'aB3dE5gH7jK9',
+    });
     expect(h.logUsage).not.toHaveBeenCalled();
     res.emit('finish');
     expect(h.logUsage).toHaveBeenCalledWith(
-      expect.objectContaining({ keyId: grant().grantId, userId: 'u1', mcpTool: 'whoami', mcpOutcome: 'ok' })
+      expect.objectContaining({
+        keyId: grant().grantId,
+        userId: 'u1',
+        mcpTool: 'get_live_artifact',
+        mcpOutcome: 'tool_error',
+        mcpErrorCause: 'not_found',
+        mcpPage: 'aB3dE5gH7jK9',
+      })
     );
+  });
 
-    h.logUsage.mockClear();
+  it('logs no usage row on a route that does not accept connector tokens, though it admits the dispatch', async () => {
     const dispatched = request(`Bearer ${TOKEN}`);
     markInProcessDispatch(dispatched);
     const inner = response();
-    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched, inner);
+    expect(await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched, inner)).toEqual({
+      nexted: true,
+    });
     inner.emit('finish');
     expect(h.logUsage).not.toHaveBeenCalled();
   });
