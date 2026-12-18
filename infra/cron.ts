@@ -908,6 +908,28 @@ const sreStaleDispatchCron = runsScheduledJobs
     })
   : undefined;
 
+// Explore Scores - recomputes ranking stats on published pages their owners listed in Explore.
+// Self-host twin: apps/workers/src/selfhost/exploreScores.ts; keep the schedules in step.
+// Overlapping runs are safe: each run rewrites stats from the stored daily views.
+const exploreScoresCron = runsScheduledJobs
+  ? new sst.aws.Cron('ExploreScoresCron', {
+      schedule: 'rate(15 minutes)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/exploreScores.handler',
+        runtime: 'nodejs24.x',
+        link: [...allSecrets],
+        timeout: '2 minutes',
+        environment: {
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+        logging: {
+          retention: '1 week',
+        },
+      },
+    })
+  : undefined;
+
 /**
  * Active Defense — Attack Simulation
  *
@@ -1813,6 +1835,7 @@ export {
   creditHoldSweepCron,
   referralRewardReleaseCron,
   sreStaleDispatchCron,
+  exploreScoresCron,
   attackSimulationFunction,
   attackSimulationCron,
   modelDiscoveryFunction,

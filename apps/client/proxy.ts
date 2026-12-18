@@ -231,6 +231,9 @@ export function proxy(request: NextRequest) {
   // Source chip favicons: google.com/s2/favicons redirects to a t*.gstatic.com host and CSP checks
   // each redirect hop. connect-src too, for the service worker's re-fetch (see mapTileHost).
   const gstaticHost = ' https://*.gstatic.com';
+  // Newsletter images are hosted on the marketing site. The admin Email Marketing previews render the
+  // email in a srcdoc iframe, which inherits this policy, so the host has to be in img-src here.
+  const newsletterAssetHost = ' https://bike4mind.com';
   // With a status site the in-app status page and banner fetch its /data/v1 files.
   const statusSiteOrigin = resolveStatusSiteOrigin(process.env.NEXT_PUBLIC_STATUS_PAGE_URL);
   const statusSiteHost = statusSiteOrigin ? ` ${statusSiteOrigin}` : '';
@@ -239,7 +242,7 @@ export function proxy(request: NextRequest) {
     default-src 'self';
     script-src ${scriptSrcPolicy}${pyodideHost};
     style-src ${styleSrcPolicy};
-    img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
+    img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${newsletterAssetHost}${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
     font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com data:;
     connect-src 'self' https://*.amazonaws.com wss://*.amazonaws.com https://*.googleapis.com https://*.google.com https://api.bigdatacloud.net https://*.anthropic.com https://*.mail.anthropic.com https://*.stripe.com ws://localhost:* wss://localhost:* http://127.0.0.1:48732 http://localhost:48732 https://*.openai.com https://*.cloudfront.net${filesHost}${blogHost} https://cdn.jsdelivr.net${pyodideHost} https://*.google-analytics.com https://pixel-config.reddit.com https://alb.reddit.com https://www.facebook.com https://challenges.cloudflare.com${elevenLabsHost} wss://*.elevenlabs.io https://*.livekit.cloud wss://*.livekit.cloud${desktopReleasesApiHost}${mapTileHost}${gstaticHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost}${statusSiteHost};
     frame-src 'self' blob: https://challenges.cloudflare.com https://accounts.google.com https://js.stripe.com https://hooks.stripe.com https://docs.google.com https://drive.google.com https://sheets.google.com https://slides.google.com https://forms.google.com https://www.youtube-nocookie.com;

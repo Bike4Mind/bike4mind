@@ -16,7 +16,7 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
-import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
+import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import {
   campaignUnsubscribeHeaders,
   campaignUnsubscribePageUrl,
@@ -78,8 +78,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
-      // Read once per record: the global sender is an admin setting, and the template's fields fall back to it.
-      const sender = resolveCampaignSender(template, (await resolveMailSender()).from);
+      // Read once per record: the global sender and the campaign domain lists are admin settings.
+      const sender = resolveCampaignSender(template, await resolveSendingPolicy());
 
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));

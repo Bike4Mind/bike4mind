@@ -26,6 +26,7 @@ describe('resolveProxyTarget', () => {
     ['tavern-sounds/defaults/slot.mp3', 'tavern-sounds/defaults/slot.mp3'],
     ['tavern-icons/pack/bg/1.png', 'tavern-icons/pack/bg/1.png'],
     ['app-config/public-settings.json', 'app-config/public-settings.json'],
+    ['email-assets/newsletters/2026-12/a.png', 'email-assets/newsletters/2026-12/a.png'],
   ])('passes through %s unchanged to appFiles', (input, expectedKey) => {
     expect(resolveProxyTarget(input)).toEqual({ bucket: 'appFiles', key: expectedKey });
   });

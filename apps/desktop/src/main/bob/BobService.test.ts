@@ -33,14 +33,14 @@ describe('BobService', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it('starts a run billed to the selected account and watches it', async () => {
+  it('starts a run billed to the selected account and leaves watching to the view', async () => {
     const startRun = vi.fn().mockResolvedValue(undefined);
     const { service, poller } = serviceWith({ startRun }, { key: 'srv|u1' });
     const result = await service.start({ url: 'acme.io' });
     if (!result.ok) throw new Error(result.error);
     expect(result.runId).toMatch(/^[0-9a-f-]{36}$/);
     expect(startRun).toHaveBeenCalledWith({ url: 'acme.io', runId: result.runId, organizationId: 'org1' });
-    expect(poller.watch).toHaveBeenCalledWith(result.runId, expect.anything());
+    expect(poller.watch).not.toHaveBeenCalled();
   });
 
   it('answers a refusal as a result and does not watch', async () => {
@@ -61,6 +61,10 @@ describe('BobService', () => {
     expect((await service.read('not-a-uuid')).ok).toBe(false);
     expect((await service.start({ url: 'acme.io', extra: 1 })).ok).toBe(false);
     expect((await service.screenshot({ runId: RUN_ID, view: 'tablet' })).ok).toBe(false);
+    expect((await service.report('nope')).ok).toBe(false);
+    expect((await service.rechecks('nope')).ok).toBe(false);
+    expect((await service.recheck({ runId: RUN_ID, checkId: 'x', token: 't' })).ok).toBe(false);
+    expect((await service.recheck({ runId: RUN_ID, checkId: 'x', batchId: 'not-a-uuid' })).ok).toBe(false);
     expect(getRun).not.toHaveBeenCalled();
     expect(getScreenshot).not.toHaveBeenCalled();
   });

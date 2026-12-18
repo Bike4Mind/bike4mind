@@ -11,15 +11,19 @@ import type { ChatSessionMode } from '@shared/chat';
  *
  * Agents is a board, not a list: every session waiting on the user, whatever place it lives in.
  * It has no sidebar of its own, and opening an entry takes the user to that session's place.
+ *
+ * Bob reads a website and reports on it. It is optional: the rail shows it only when the server
+ * serves Bob (see chat/bob/useBobAvailability.ts).
  */
-export type Place = 'chat' | 'code' | 'studio' | 'artifacts' | 'agents' | 'library';
+export type Place = 'chat' | 'code' | 'studio' | 'artifacts' | 'agents' | 'library' | 'bob';
 
 /** The session modes a sidebar lists and New starts. */
 export type SessionPlace = Exclude<ChatSessionMode, 'studio'>;
 
 export type StudioArea = 'create' | 'productions' | 'library';
 
-export const PLACES: readonly { place: Place; label: string; digit: number }[] = [
+/** `optional` places show on the rail only when the shell lists them as available. */
+export const PLACES: readonly { place: Place; label: string; digit: number; optional?: true }[] = [
   { place: 'chat', label: 'Chat', digit: 1 },
   { place: 'code', label: 'Code', digit: 2 },
   { place: 'studio', label: 'Studio', digit: 3 },
@@ -27,6 +31,7 @@ export const PLACES: readonly { place: Place; label: string; digit: number }[] =
   { place: 'agents', label: 'Agents', digit: 5 },
   // The id stays 'library': an unknown id makes readPlaceMemory drop the whole saved memory.
   { place: 'library', label: 'Files', digit: 6 },
+  { place: 'bob', label: 'Bob', digit: 7, optional: true },
 ];
 
 export const placeLabel = (place: Place) => PLACES.find(entry => entry.place === place)?.label ?? place;
@@ -37,7 +42,7 @@ export function isSessionPlace(place: Place): place is SessionPlace {
 
 /** Whether the place has a sidebar beside it, which its active rail icon shows and hides. */
 export function placeHasSidebar(place: Place): boolean {
-  return place !== 'agents';
+  return place !== 'agents' && place !== 'bob';
 }
 
 /**

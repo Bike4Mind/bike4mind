@@ -143,26 +143,28 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
-| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |
-| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
-| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/assets` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
+| `/api/admin/email/image-preflight` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
+| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
+| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
+| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
 | `/api/admin/embedding-limits` | GET | jwt+key | `admin:*` | GET: `settings:manage` | no | - | 1: `components/admin/EmbeddingProviderLimits.tsx` |
 | `/api/admin/emergency-login` | POST | handler | - | - | no | - | 1: `routes/admin-emergency.tsx` |
 | `/api/admin/event-metrics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/hooks/useEventMetrics.ts` |
@@ -867,6 +869,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/entitlements` | GET | jwt+key | - | - | no | - | 1: `hooks/data/entitlements.ts` |
 
+### explore
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/explore` | GET | jwt | - | - | no | - | 0 |
+
 ### external-image
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1423,6 +1431,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/artifact/upload-url` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/artifacts` | GET, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 2: `components/artifacts/library/ArtifactManageAccessModal.tsx`, `utils/publishApi.ts` |
 | `/api/publish/artifacts/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts/[id]/reactions/[type]` | PUT, DELETE | jwt | - | - | no | - | 0 |
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |

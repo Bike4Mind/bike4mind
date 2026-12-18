@@ -5,7 +5,15 @@ import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import { stateJoyColor } from '../orchestrator/statePalette';
-import { RailAgentsIcon, RailArtifactsIcon, RailChatIcon, RailCodeIcon, RailFilesIcon, RailStudioIcon } from '../icons';
+import {
+  RailAgentsIcon,
+  RailArtifactsIcon,
+  RailBobIcon,
+  RailChatIcon,
+  RailCodeIcon,
+  RailFilesIcon,
+  RailStudioIcon,
+} from '../icons';
 import { hiddenScrollbarSx } from '../layout';
 import { PLACES, placeHasSidebar, type Place } from './places';
 import { placeShortcutLabel, sidebarShortcutLabel } from './shortcuts';
@@ -34,6 +42,7 @@ const ICONS: Record<Place, () => ReactNode> = {
   artifacts: RailArtifactsIcon,
   agents: RailAgentsIcon,
   library: RailFilesIcon,
+  bob: RailBobIcon,
 };
 
 /** A tooltip's label with its shortcut beside it, dimmer, so the label is read first. */
@@ -83,6 +92,7 @@ export function PlaceRail({
   needsYou = 0,
   filesIntro = false,
   account,
+  optionalPlaces = [],
 }: {
   /** Null on a screen outside the places (Settings), where no icon is current. */
   place: Place | null;
@@ -94,6 +104,8 @@ export function PlaceRail({
   filesIntro?: boolean;
   /** The avatar slot at the foot of the rail. */
   account?: ReactNode;
+  /** The optional places (see PLACES) this server offers; the rest stay off the rail. */
+  optionalPlaces?: readonly Place[];
 }) {
   return (
     <Stack
@@ -129,59 +141,61 @@ export function PlaceRail({
         }}
         data-testid="rail-places"
       >
-        {PLACES.map(({ place: value, label, digit }) => {
-          const Icon = ICONS[value];
-          const active = place === value;
-          const badge = value === 'agents' ? needsYou : 0;
-          return (
-            <Tooltip
-              key={value}
-              title={
-                active && placeHasSidebar(value) ? (
-                  <RailTooltipTitle
-                    label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-                    shortcut={sidebarShortcutLabel()}
-                  />
-                ) : (
-                  <RailTooltipTitle
-                    label={label}
-                    shortcut={placeShortcutLabel(digit)}
-                    note={value === 'library' && filesIntro ? 'Library is here now' : undefined}
-                  />
-                )
-              }
-              placement="right"
-              size="sm"
-              variant="outlined"
-              enterDelay={400}
-            >
-              <IconButton
-                variant="plain"
-                aria-label={badge > 0 ? `${label}, ${badge} ${badge === 1 ? 'needs' : 'need'} you` : label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onSelect(value)}
-                sx={railButtonSx(active)}
-                data-testid={`place-rail-${value}-btn`}
+        {PLACES.filter(entry => !entry.optional || optionalPlaces.includes(entry.place)).map(
+          ({ place: value, label, digit }) => {
+            const Icon = ICONS[value];
+            const active = place === value;
+            const badge = value === 'agents' ? needsYou : 0;
+            return (
+              <Tooltip
+                key={value}
+                title={
+                  active && placeHasSidebar(value) ? (
+                    <RailTooltipTitle
+                      label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+                      shortcut={sidebarShortcutLabel()}
+                    />
+                  ) : (
+                    <RailTooltipTitle
+                      label={label}
+                      shortcut={placeShortcutLabel(digit)}
+                      note={value === 'library' && filesIntro ? 'Library is here now' : undefined}
+                    />
+                  )
+                }
+                placement="right"
+                size="sm"
+                variant="outlined"
+                enterDelay={400}
               >
-                {badge > 0 ? (
-                  <Badge
-                    badgeContent={badge}
-                    max={99}
-                    size="sm"
-                    color={stateJoyColor('needs-you')}
-                    badgeInset="-2px -4px auto auto"
-                    slotProps={{ badge: { 'aria-hidden': true, 'data-testid': `place-rail-${value}-badge` } }}
-                    sx={{ '--Badge-minHeight': '15px', '--Badge-paddingX': '3px' }}
-                  >
+                <IconButton
+                  variant="plain"
+                  aria-label={badge > 0 ? `${label}, ${badge} ${badge === 1 ? 'needs' : 'need'} you` : label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onSelect(value)}
+                  sx={railButtonSx(active)}
+                  data-testid={`place-rail-${value}-btn`}
+                >
+                  {badge > 0 ? (
+                    <Badge
+                      badgeContent={badge}
+                      max={99}
+                      size="sm"
+                      color={stateJoyColor('needs-you')}
+                      badgeInset="-2px -4px auto auto"
+                      slotProps={{ badge: { 'aria-hidden': true, 'data-testid': `place-rail-${value}-badge` } }}
+                      sx={{ '--Badge-minHeight': '15px', '--Badge-paddingX': '3px' }}
+                    >
+                      <Icon />
+                    </Badge>
+                  ) : (
                     <Icon />
-                  </Badge>
-                ) : (
-                  <Icon />
-                )}
-              </IconButton>
-            </Tooltip>
-          );
-        })}
+                  )}
+                </IconButton>
+              </Tooltip>
+            );
+          }
+        )}
       </Stack>
       <Stack sx={{ alignItems: 'center', gap: 0.5, flexShrink: 0 }} data-testid="rail-foot">
         {account}

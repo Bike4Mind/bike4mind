@@ -103,6 +103,7 @@ import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pul
 import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
 import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
+import type { LocalImageEndpointResult } from './localImageEndpoint';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
@@ -258,6 +259,9 @@ export const IPC_CHANNELS = {
   bobRead: 'bob:read',
   bobQuota: 'bob:quota',
   bobScreenshot: 'bob:screenshot',
+  bobReport: 'bob:report',
+  bobRechecks: 'bob:rechecks',
+  bobRecheck: 'bob:recheck',
   bobWatch: 'bob:watch',
   bobUnwatch: 'bob:unwatch',
   /** main -> renderer push of a watched run's progress. */
@@ -282,6 +286,9 @@ export const IPC_CHANNELS = {
   productionsAddContext: 'productions:add-context',
   productionsClearLinkedFolder: 'productions:clear-linked-folder',
   productionsLinkedFolder: 'productions:linked-folder',
+  productionsProjectScan: 'productions:project-scan',
+  productionsImportProject: 'productions:import-project',
+  productionsProjectScreens: 'productions:project-screens',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
@@ -326,6 +333,9 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
+  chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
+  chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
   /** Where a suggested session starts (SpawnLocation); main pushes `chatSpawnLocation` when it changes. */
   chatGetSpawnLocation: 'chat:get-spawn-location',
   chatSetSpawnLocation: 'chat:set-spawn-location',
@@ -1131,6 +1141,10 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    /** The local image server for Direct key frames, or null when unset. */
+    getLocalImageEndpoint(): Promise<string | null>;
+    /** Empty clears it; a refused URL keeps the old one and says why in `error`. */
+    setLocalImageEndpoint(endpoint: string): Promise<LocalImageEndpointResult>;
     /** Where a suggested session starts; see @shared/spawnLocation. */
     getSpawnLocation(): Promise<SpawnLocation>;
     setSpawnLocation(location: SpawnLocation): Promise<SpawnLocation>;

@@ -1,9 +1,7 @@
 import {
-  ANDROID_OAUTH_CLIENT_ID,
   DESKTOP_DEVICE_CLIENT_ID,
   HOST_DEVICE_CLIENT_ID,
-  NATIVE_DEV_OAUTH_CLIENT_ID,
-  NATIVE_OAUTH_CLIENT_ID,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
   type RelayTicketRole,
 } from '@bike4mind/common';
 import { remoteAccessError } from './remoteAccessErrors';
@@ -13,12 +11,10 @@ import { remoteAccessError } from './remoteAccessErrors';
  * caller's auth session (`req.user.clientId`, read from the session row, never from the request).
  * Browser sessions, API keys and sid-less tokens carry no client id and are refused everywhere.
  */
-const PHONE_CLIENT_IDS = [NATIVE_OAUTH_CLIENT_ID, NATIVE_DEV_OAUTH_CLIENT_ID, ANDROID_OAUTH_CLIENT_ID] as const;
-
 export const REMOTE_ACCESS_CLIENTS = {
   /** Only the daemon describes its own machine. */
   registerHost: [HOST_DEVICE_CLIENT_ID],
-  listHosts: [DESKTOP_DEVICE_CLIENT_ID, ...PHONE_CLIENT_IDS],
+  listHosts: [DESKTOP_DEVICE_CLIENT_ID, ...NATIVE_APP_OAUTH_CLIENT_IDS],
   deleteHost: [DESKTOP_DEVICE_CLIENT_ID],
   /** Desktop records a removal; a headless host removes devices from its own command line. */
   revokeDevice: [DESKTOP_DEVICE_CLIENT_ID, HOST_DEVICE_CLIENT_ID],
@@ -29,9 +25,9 @@ export type RemoteAccessAction = keyof typeof REMOTE_ACCESS_CLIENTS;
 
 export const RELAY_TICKET_CLIENTS = {
   host: [HOST_DEVICE_CLIENT_ID],
-  client: [DESKTOP_DEVICE_CLIENT_ID, ...PHONE_CLIENT_IDS],
+  client: [DESKTOP_DEVICE_CLIENT_ID, ...NATIVE_APP_OAUTH_CLIENT_IDS],
   /** Desktop shows the code, a phone or another Desktop scans it, a headless host plays Desktop's part. */
-  pair: [DESKTOP_DEVICE_CLIENT_ID, HOST_DEVICE_CLIENT_ID, ...PHONE_CLIENT_IDS],
+  pair: [DESKTOP_DEVICE_CLIENT_ID, HOST_DEVICE_CLIENT_ID, ...NATIVE_APP_OAUTH_CLIENT_IDS],
 } as const satisfies Record<RelayTicketRole, readonly string[]>;
 
 export type RemoteAccessCaller = {
