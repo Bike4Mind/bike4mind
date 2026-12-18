@@ -831,7 +831,7 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -6022,12 +6022,18 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const directVoice =
+        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+          ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
+          : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
               compositionId: productionId,
               client: new ProductionsClient(api),
-              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+              ...(localSteps.length > 0
+                ? { local: localProductionContext(api, directModes, undefined, directVoice) }
+                : {}),
             }
           : undefined;
       if (productionId && !production) {
