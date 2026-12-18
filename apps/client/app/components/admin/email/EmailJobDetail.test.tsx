@@ -540,6 +540,10 @@ describe('EmailJobDetail', () => {
   describe('audience and send confirmation', () => {
     const typedInput = () => screen.getByTestId('email-job-send-confirm-dialog-typed-input');
     const confirmButton = () => screen.getByTestId('email-job-send-confirm-dialog-confirm-btn');
+    const previewOf = (count: number) =>
+      m.preview.mockResolvedValue(
+        previewResult({ totalCount: count, eligibleCount: count, excludedCount: 0, recipients: makeRecipients(count) })
+      );
 
     beforeEach(() => {
       m.update.mockResolvedValue({});
@@ -604,29 +608,85 @@ describe('EmailJobDetail', () => {
       expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull();
     });
 
-    it('asks for the typed recipient count before a send outside the staff domains', async () => {
+    it.each([
+      [1, '1 recipient', 'Send to 1 recipient'],
+      [2, '2 recipients', 'Send to 2 recipients'],
+      [49, '49 recipients', 'Send to 49 recipients'],
+    ])('confirms a send to %i recipients with a plain button and no typed count', async (count, body, label) => {
+      previewOf(count);
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
-      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
+      const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(dialog).toHaveTextContent(`emails ${body}, including`);
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+      expect(confirmButton()).not.toBeDisabled();
+      expect(confirmButton()).toHaveTextContent(label);
+      expect(m.send).not.toHaveBeenCalled();
+
+      fireEvent.click(confirmButton());
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: count }))
+      );
+    });
+
+    it('requires the typed count at exactly 50 recipients', async () => {
+      previewOf(50);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(typedInput()).toBeInTheDocument();
+      expect(confirmButton()).toBeDisabled();
+      expect(confirmButton()).toHaveTextContent('Send to 50 recipients');
+    });
+
+    it('uses the singular in the schedule confirmation below the threshold', async () => {
+      previewOf(1);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+
+      const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(dialog).toHaveTextContent('schedules an email to 1 recipient, including');
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(confirmButton()).toHaveTextContent('Schedule for 1 recipient');
+      expect(confirmButton()).not.toBeDisabled();
+    });
+
+    it('asks for the typed recipient count before a send outside the staff domains', async () => {
+      previewOf(50);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('50 recipients');
       expect(m.send).not.toHaveBeenCalled();
       expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
       expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
-      fireEvent.change(typedInput(), { target: { value: '29' } });
+      fireEvent.change(typedInput(), { target: { value: '49' } });
       expect(confirmButton()).toBeDisabled();
 
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      fireEvent.change(typedInput(), { target: { value: '50' } });
       fireEvent.click(confirmButton());
 
-      await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: 30 })));
+      await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: 50 })));
       await waitFor(() => expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull());
     });
 
     it('asks for the typed recipient count before scheduling outside the staff domains', async () => {
+      previewOf(50);
       renderDetail('job1');
-      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+      await screen.findByRole('button', { name: 'View All 50 Recipients' });
 
       fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
       fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
@@ -635,11 +695,11 @@ describe('EmailJobDetail', () => {
       await screen.findByTestId('email-job-send-confirm-dialog');
       expect(m.schedule).not.toHaveBeenCalled();
       expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      fireEvent.change(typedInput(), { target: { value: '50' } });
       fireEvent.click(confirmButton());
 
       await waitFor(() =>
-        expect(m.schedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'job1', confirmRecipientCount: 30 }))
+        expect(m.schedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'job1', confirmRecipientCount: 50 }))
       );
     });
 

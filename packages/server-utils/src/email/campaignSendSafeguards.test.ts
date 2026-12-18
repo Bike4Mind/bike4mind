@@ -20,6 +20,9 @@ import { InternalStaffDomainsNotConfiguredError } from './emailRecipients';
 
 const recipients = (...emails: string[]) => emails.map((email, index) => ({ id: `r${index}`, type: 'user', email }));
 
+const manyOffStaff = (count: number) =>
+  recipients('a@staff.example', ...Array.from({ length: count - 1 }, (_, i) => `u${i}@other.example`));
+
 const baseInput = {
   jobId: 'job-1',
   category: EmailCategory.NEWSLETTER,
@@ -47,34 +50,43 @@ describe('assertCampaignSendAllowed', () => {
     });
   });
 
-  it('requires the typed count for a non-internal audience', async () => {
-    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example', 'd@other.example'));
+  it('requires the typed count for a non-internal audience of 50 or more', async () => {
+    resolveEligibleRecipients.mockResolvedValue(manyOffStaff(50));
 
     await expect(assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true } })).rejects.toThrow(
-      'This audience has 3 recipients'
+      'This audience has 50 recipients'
     );
     await expect(
-      assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true }, confirmRecipientCount: 2 })
-    ).rejects.toThrow('This audience has 3 recipients');
+      assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true }, confirmRecipientCount: 49 })
+    ).rejects.toThrow('This audience has 50 recipients');
     await expect(
-      assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true }, confirmRecipientCount: 3 })
-    ).resolves.toEqual({ recipientCount: 3, internalOnly: false });
+      assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true }, confirmRecipientCount: 50 })
+    ).resolves.toEqual({ recipientCount: 50, internalOnly: false });
+  });
+
+  it('sends to a non-internal audience of 49 without a typed count', async () => {
+    resolveEligibleRecipients.mockResolvedValue(manyOffStaff(49));
+
+    await expect(assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true } })).resolves.toEqual({
+      recipientCount: 49,
+      internalOnly: false,
+    });
   });
 
   it('treats hand-picked addresses off the staff domains as non-internal', async () => {
-    resolveEligibleRecipients.mockResolvedValue(recipients('c@other.example'));
+    resolveEligibleRecipients.mockResolvedValue(manyOffStaff(50));
 
     await expect(
       assertCampaignSendAllowed({ ...baseInput, filter: { specificEmails: ['c@other.example'] } })
-    ).rejects.toThrow('This audience has 1 recipients');
+    ).rejects.toThrow('This audience has 50 recipients');
   });
 
   it('judges explicit user ids by the addresses they resolve to', async () => {
-    resolveEligibleRecipients.mockResolvedValue(recipients('c@other.example'));
+    resolveEligibleRecipients.mockResolvedValue(manyOffStaff(50));
 
     await expect(
       assertCampaignSendAllowed({ ...baseInput, filter: { segment: 'internal_staff' }, userIds: ['u1'] })
-    ).rejects.toThrow('This audience has 1 recipients');
+    ).rejects.toThrow('This audience has 50 recipients');
     expect(resolveEligibleRecipients).toHaveBeenCalledWith(expect.objectContaining({ userIds: ['u1'] }));
   });
 
@@ -146,6 +158,18 @@ describe('assertScheduledCampaignSendAllowed', () => {
         confirmedRecipientCount: 2,
       })
     ).resolves.toEqual({ recipientCount: 3, internalOnly: false });
+  });
+
+  it('refuses an audience that grew past the typed-count threshold after it was confirmed below it', async () => {
+    resolveEligibleRecipients.mockResolvedValue(manyOffStaff(50));
+
+    await expect(
+      assertScheduledCampaignSendAllowed({
+        ...scheduledJob,
+        recipientFilter: { allUsers: true },
+        confirmedRecipientCount: 49,
+      })
+    ).rejects.toThrow('grown to 50 recipients');
   });
 
   it('refuses a campaign that already delivered, and an empty audience', async () => {

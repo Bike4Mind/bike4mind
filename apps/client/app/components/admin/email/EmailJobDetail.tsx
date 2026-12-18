@@ -58,6 +58,7 @@ import {
   EmailJobOverallStatus,
   type EmailRecipientFilter,
   IEmailTemplateDocument,
+  TYPED_CONFIRM_RECIPIENT_THRESHOLD,
 } from '@bike4mind/common';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
@@ -146,6 +147,8 @@ const recipientColumns: DataColumn<RecipientPreview>[] = [
   { id: 'email', label: 'Email', width: '60%', render: r => r.email },
   { id: 'name', label: 'Name', width: '40%', render: r => r.name || '-' },
 ];
+const recipientsLabel = (count: number) => `${count} ${count === 1 ? 'recipient' : 'recipients'}`;
+
 const getRecipientId = (r: RecipientPreview) => r.email;
 
 /** Maps a stored filter back to the picker; null when it holds no audience the picker offers. */
@@ -536,15 +539,16 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       ? 'This audience has no eligible recipients.'
       : null;
 
-  // A send outside the staff domains is confirmed by typing its recipient count; test sends go only to
-  // the typed test addresses. The server enforces the same rule (campaignSendSafeguards).
+  // A send outside the staff domains is confirmed in a dialog, and by typing the count from
+  // TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; test sends go only to the typed test addresses.
+  // The server enforces the same rule (campaignSendSafeguards).
   const requestConfirmed = (kind: ConfirmAction['kind'], run: () => Promise<void>) => {
     // Both buttons wait for the preview, so the count to type is always the resolved one.
     if (!recipientPreviewData) return;
     // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
     const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
-    const needsTypedCount = !testMode && !recipientPreviewData.internalOnly;
-    if (needsTypedCount) {
+    const needsConfirm = !testMode && !recipientPreviewData.internalOnly;
+    if (needsConfirm) {
       setConfirmAction({ kind, recipientCount: recipientPreviewData.eligibleCount });
       return;
     }
@@ -948,7 +952,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                             startDecorator={<PeopleIcon />}
                             onClick={() => setViewUsersModalOpen(true)}
                           >
-                            View All {filteredViewUsersRecipients.length} Recipients
+                            View All {filteredViewUsersRecipients.length}{' '}
+                            {filteredViewUsersRecipients.length === 1 ? 'Recipient' : 'Recipients'}
                           </Button>
                         </Box>
                       )}
@@ -1194,7 +1199,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     <Alert color="primary" variant="soft">
                       {formData.isTestMode
                         ? `Will send ${Math.min(recipientPreviewData.eligibleCount, parseTestEmails().length)} test email(s) (one per test address)`
-                        : `Will send to ${recipientPreviewData.eligibleCount} recipients`}
+                        : `Will send to ${recipientsLabel(recipientPreviewData.eligibleCount)}`}
                     </Alert>
                   )}
 
@@ -1426,18 +1431,18 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         title={confirmAction?.kind === 'schedule' ? 'Schedule campaign' : 'Send campaign'}
         description={
           confirmAction &&
-          `This ${confirmAction.kind === 'schedule' ? 'schedules an email to' : 'emails'} ${confirmAction.recipientCount} recipients, including people outside the team.`
+          `This ${confirmAction.kind === 'schedule' ? 'schedules an email to' : 'emails'} ${recipientsLabel(confirmAction.recipientCount)}, including people outside the team.`
         }
         reasonPresets={[]}
         reasonRequired={false}
         confirmLabel={
           confirmAction?.kind === 'schedule'
-            ? `Schedule for ${confirmAction.recipientCount} recipients`
-            : `Send to ${confirmAction?.recipientCount ?? 0} recipients`
+            ? `Schedule for ${recipientsLabel(confirmAction.recipientCount)}`
+            : `Send to ${recipientsLabel(confirmAction?.recipientCount ?? 0)}`
         }
         tone="danger"
         typedConfirm={
-          confirmAction
+          confirmAction && confirmAction.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD
             ? {
                 expected: String(confirmAction.recipientCount),
                 noun: 'recipient count',
@@ -1483,7 +1488,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         <Stack gap={2}>
           {recipientPreviewData?.hasMore && (
             <Alert color="neutral" variant="soft">
-              Showing first {recipientPreviewData.recipients.length} of {recipientPreviewData.eligibleCount} recipients
+              Showing first {recipientPreviewData.recipients.length} of{' '}
+              {recipientsLabel(recipientPreviewData.eligibleCount)}
               for preview.
             </Alert>
           )}
