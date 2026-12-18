@@ -55,6 +55,7 @@ export class BobService {
     }
   }
 
+  /** Starts the read only: the view that shows the run owns its poll, so leaving mid-start leaves none behind. */
   async start(raw: unknown): Promise<BobResult<{ runId: string }>> {
     const request = bobStartRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
@@ -67,7 +68,6 @@ export class BobService {
     } catch (error) {
       return failureOf(error, 'Starting the read');
     }
-    void this.deps.poller.watch(runId, client);
     return { ok: true, runId };
   }
 

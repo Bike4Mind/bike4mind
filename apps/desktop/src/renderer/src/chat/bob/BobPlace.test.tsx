@@ -206,6 +206,25 @@ describe('the Bob place', () => {
     expect(api.watch).toHaveBeenCalledTimes(2);
   });
 
+  it('watches nothing when the place goes away mid-start, and resumes the accepted read on return', async () => {
+    let accept!: (value: { ok: true; runId: string }) => void;
+    const { api, listeners } = fakeApi({
+      start: vi.fn<BobApi['start']>(() => new Promise(resolve => (accept = resolve))),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await start();
+    act(() => root?.unmount());
+    host?.remove();
+    await act(async () => accept({ ok: true, runId: RUN_ID }));
+    expect(api.watch).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    expect(byTestId('bob-reading')).not.toBeNull();
+    expect(api.watch).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+  });
+
   it('keeps each account to its own read', async () => {
     const { api, listeners } = fakeApi();
     await mount(<BobMain api={api} accountKey="a" />);
