@@ -143,9 +143,9 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/assets` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
-| `/api/admin/email/image-preflight` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
+| `/api/admin/email/image-preflight` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
 | `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
