@@ -223,6 +223,20 @@ describe('send_message on stdio', () => {
     expect(res.structuredContent).toMatchObject({ status: 'done' });
   });
 
+  it('leaves organization_id out of later sends once the key turned out to bill its organization', async () => {
+    const mismatch = json(403, { error: 'x', errorCode: 'billing_organization_mismatch' });
+    const transport = mockTransport(async (op, args) => {
+      if (op !== 'createSessionTurn') return doneQuest;
+      return args?.body && 'organization_id' in args.body ? mismatch : turnAck;
+    });
+    await stdio({ model: 'm' }, transport);
+    await stdio({ model: 'm' }, transport);
+    expect(turnBody(transport, 0)).toHaveProperty('organization_id', null);
+    expect(turnBody(transport, 1)).not.toHaveProperty('organization_id');
+    expect(turnBody(transport, 2)).not.toHaveProperty('organization_id');
+    expect(transport.call.mock.calls.filter(([op]) => op === 'createSessionTurn')).toHaveLength(3);
+  });
+
   it('resends only once when the retry is refused the same way', async () => {
     const mismatch = json(403, { error: 'x', errorCode: 'billing_organization_mismatch' });
     const transport = mockTransport(async () => mismatch);

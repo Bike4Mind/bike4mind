@@ -72,6 +72,10 @@ async function pickModel(ctx: ToolContext): Promise<string | CallToolResult> {
   return picked ?? fail('No text model is available to this account. Pass a model id from list_public_models.');
 }
 
+// Transports whose key bills its own organization. The refused first try still costs a rate-limit hit,
+// so later sends skip it for the life of the process.
+const orgBilledTransports = new WeakSet<ToolContext['transport']>();
+
 async function startTurn({ message, notebook_id, model, enable_tools }: StartArgs, ctx: ToolContext): Promise<Started> {
   const modelId = model ?? (await pickModel(ctx));
   if (typeof modelId !== 'string') return modelId;
@@ -82,12 +86,17 @@ async function startTurn({ message, notebook_id, model, enable_tools }: StartArg
     tool_mode: enable_tools ? 'smart' : 'fast',
     skip_auto_offers: true,
   };
-  let res = await ctx.transport.call('createSessionTurn', { body: { ...body, organization_id: null } });
+  const orgBilled = orgBilledTransports.has(ctx.transport);
+  let res = await ctx.transport.call('createSessionTurn', {
+    body: orgBilled ? body : { ...body, organization_id: null },
+  });
   // An org-billed key refuses a named payer before any turn exists, so one resend cannot duplicate the message.
   if (
+    !orgBilled &&
     res.status === 403 &&
     (res.json as { errorCode?: unknown } | undefined)?.errorCode === 'billing_organization_mismatch'
   ) {
+    orgBilledTransports.add(ctx.transport);
     res = await ctx.transport.call('createSessionTurn', { body });
   }
   if (res.status !== 200) return startRefusal(res, ctx, 'send the message');
