@@ -706,7 +706,7 @@ const AssistantTurn = memo(function AssistantTurn({
               testId="chat-message-assistant-copy-btn"
             />
           )}
-          {message.content.trim().length > 0 && onExportReply && (
+          {message.content.trim().length > 0 && !message.error && onExportReply && (
             <ExportReplyButton onExport={() => onExportReply(message.id)} />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
