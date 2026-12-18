@@ -26,7 +26,7 @@ const DESCRIPTION = 'Sent to the AI with every message in this chat. They stay u
 /**
  * The notebook's files on the composer's status line (ComposerStatusLine), where the toolbar used
  * to carry a files button. Desktop opens the files panel as a menu; phones open the existing
- * Session Files modal (SessionBottomModals). Renders nothing while the notebook has no files.
+ * files modal (SessionBottomModals). Renders nothing while the notebook has no files.
  */
 const NotebookFilesChip: FC<NotebookFilesChipProps> = ({
   totalFilesCount,

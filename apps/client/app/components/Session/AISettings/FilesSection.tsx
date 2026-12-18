@@ -609,7 +609,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
         </Box>
       )}
 
-      {/* Session Files Section */}
+      {/* Notebook files section */}
       {workBenchFiles.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           {renameDuplicateFiles(workBenchFiles).map((file, index) => {

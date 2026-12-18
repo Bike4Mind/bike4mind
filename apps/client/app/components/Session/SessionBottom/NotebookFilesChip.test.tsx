@@ -58,7 +58,7 @@ describe('NotebookFilesChip', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/with every message in this chat/);
   });
 
-  it('opens the Session Files modal on a phone', () => {
+  it('opens the files modal on a phone', () => {
     render(<Harness count={3} isMobile />);
     fireEvent.click(screen.getByTestId('session-files-btn'));
     expect(hoisted.setSessionFilesOpen).toHaveBeenCalledWith(true);

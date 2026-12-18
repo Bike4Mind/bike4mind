@@ -78,7 +78,7 @@ export function SessionBottomModals({
         />
       )}
 
-      {/* Mobile Session Files Modal */}
+      {/* Mobile files modal */}
       <Modal open={sessionFilesOpen} onClose={() => setSessionFilesOpen(false)}>
         <ModalDialog
           sx={{
