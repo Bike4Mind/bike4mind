@@ -391,6 +391,12 @@ private fun StepUpEmailPreview() {
     StepUpPreview(StepUpState(phase = StepUpPhase.Ready, methods = PREVIEW_METHODS, selected = StepUpMethod.EMAIL))
 }
 
+@Preview(name = "Step-up, emailed code sent", showBackground = true)
+@Composable
+private fun StepUpEmailSentPreview() {
+    StepUpPreview(StepUpState(phase = StepUpPhase.Ready, methods = PREVIEW_METHODS, selected = StepUpMethod.EMAIL, pendingToken = "preview"))
+}
+
 @Preview(name = "Step-up, code rejected", showBackground = true)
 @Composable
 private fun StepUpRejectedPreview() {
