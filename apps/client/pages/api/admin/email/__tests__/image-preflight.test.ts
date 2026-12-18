@@ -31,9 +31,19 @@ describe('POST /api/admin/email/image-preflight', () => {
   });
 
   it('is POST-only, requires settings:manage, and bounds the body', () => {
-    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: 'settings:manage' } });
+    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: 'settings:manage' }, auth: 'jwtOnly' });
     expect(Object.keys((h.adminOptions as { adminPermissions: object }).adminPermissions)).toEqual(['POST']);
-    expect(config.api.bodyParser.sizeLimit).toBe('600kb');
+  });
+
+  it('lets the largest multibyte html through the body parser so the schema decides', async () => {
+    const html = '\u4e00'.repeat(MAX_PREFLIGHT_HTML_CHARS);
+    const limitKb = /^(\d+)kb$/.exec(config.api.bodyParser.sizeLimit)?.[1];
+    expect(limitKb).toBeDefined();
+    expect(Buffer.byteLength(JSON.stringify({ html }), 'utf8')).toBeLessThanOrEqual(Number(limitKb) * 1024);
+
+    h.preflight.mockResolvedValue({ ok: true, results: [] });
+    await call({ html });
+    expect(h.preflight).toHaveBeenCalledWith(html);
   });
 
   it('returns the preflight result for the submitted html', async () => {

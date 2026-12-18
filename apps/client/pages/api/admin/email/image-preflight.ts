@@ -5,12 +5,15 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { preflightEmailImages } from '@server/email/emailImagePreflight';
 
 export const MAX_PREFLIGHT_HTML_CHARS = 500_000;
+// Must stay above the JSON body of MAX_PREFLIGHT_HTML_CHARS three-byte UTF-8 characters, or Next's 413 fires
+// before the schema's 400 for multibyte HTML under the character limit.
 
 const bodySchema = z.object({ html: z.string().min(1).max(MAX_PREFLIGHT_HTML_CHARS) });
 
-/** Checks that every image in an email body is reachable on this deployment's CDN before it is sent. */
+/** Checks that every image in an email body is reachable on this deployment's CDN or app host before it is sent. */
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
+  auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
   const parsed = bodySchema.safeParse(req.body);
@@ -21,6 +24,6 @@ const handler = adminApi({
   return res.json(result);
 });
 
-export const config = { api: { externalResolver: true, bodyParser: { sizeLimit: '600kb' } } };
+export const config = { api: { externalResolver: true, bodyParser: { sizeLimit: '1600kb' } } };
 
 export default handler;

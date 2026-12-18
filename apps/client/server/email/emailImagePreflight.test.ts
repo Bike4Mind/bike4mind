@@ -59,6 +59,8 @@ describe('preflightEmailImages', () => {
     ['/email-assets/a.png', 'not-https'],
     ['https://example.com/missing.png', 'host-not-allowed'],
     ['https://cdn.example.com.evil.test/a.png', 'host-not-allowed'],
+    ['https://cdn.example.com:8443/a.png', 'host-not-allowed'],
+    ['https://app.example.com:22/a.png', 'host-not-allowed'],
     ['https://cdn.example.com/{{logo}}', 'unresolved-variable'],
     ['{{imageUrl}}', 'unresolved-variable'],
   ])('rejects %s as %s without fetching', async (src, reason) => {
@@ -69,16 +71,28 @@ describe('preflightEmailImages', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('blocks a redirect to a host outside the allowed list', async () => {
-    const fetcher = vi.fn(
-      async (_url: string, _init: RequestInit, opts?: { assertRedirectAllowed?: (t: URL) => void }) => {
-        opts?.assertRedirectAllowed?.(new URL('https://evil.test/x.png'));
-        return respond(200, 'image/png');
-      }
-    ) as unknown as EmailImageFetcher;
-    const result = await preflightEmailImages(img(GOOD), { fetcher, allowedHosts: HOSTS });
-    expect(result.results[0]).toMatchObject({ ok: false, reason: 'blocked' });
+  it('accepts an explicit default https port', async () => {
+    const fetcher = fetcherOf(() => respond(200, 'image/png'));
+    const result = await preflightEmailImages(img('https://cdn.example.com:443/a.png'), {
+      fetcher,
+      allowedHosts: HOSTS,
+    });
+    expect(result.ok).toBe(true);
   });
+
+  it.each(['https://evil.test/x.png', 'https://cdn.example.com:8443/x.png', 'http://cdn.example.com/x.png'])(
+    'blocks a redirect to %s',
+    async target => {
+      const fetcher = vi.fn(
+        async (_url: string, _init: RequestInit, opts?: { assertRedirectAllowed?: (t: URL) => void }) => {
+          opts?.assertRedirectAllowed?.(new URL(target));
+          return respond(200, 'image/png');
+        }
+      ) as unknown as EmailImageFetcher;
+      const result = await preflightEmailImages(img(GOOD), { fetcher, allowedHosts: HOSTS });
+      expect(result.results[0]).toMatchObject({ ok: false, reason: 'blocked' });
+    }
+  );
 
   it('allows a redirect that stays on an allowed host', async () => {
     const fetcher = vi.fn(

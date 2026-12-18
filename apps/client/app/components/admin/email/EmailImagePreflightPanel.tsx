@@ -19,7 +19,7 @@ interface PreflightResponse {
 
 const REASON_TEXT: Record<string, string> = {
   'not-https': 'Not an https URL',
-  'host-not-allowed': "Not hosted on this site's CDN",
+  'host-not-allowed': "Not hosted on this site's CDN or app host",
   'unresolved-variable': 'Contains a template variable',
   'not-2xx': 'Not reachable',
   'not-image': 'Not an image',

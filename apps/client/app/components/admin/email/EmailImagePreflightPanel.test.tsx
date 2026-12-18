@@ -39,7 +39,9 @@ describe('EmailImagePreflightPanel', () => {
     expect(m.post).toHaveBeenCalledWith('/api/admin/email/image-preflight', { html });
     expect(screen.getByTestId('email-image-preflight-result-0')).toHaveTextContent('OK');
     expect(screen.getByTestId('email-image-preflight-result-1')).toHaveTextContent(BAD);
-    expect(screen.getByTestId('email-image-preflight-result-1')).toHaveTextContent("Not hosted on this site's CDN");
+    expect(screen.getByTestId('email-image-preflight-result-1')).toHaveTextContent(
+      "Not hosted on this site's CDN or app host"
+    );
   });
 
   it('shows an all-good summary', async () => {

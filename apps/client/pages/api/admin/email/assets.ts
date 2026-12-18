@@ -30,6 +30,7 @@ function publicUrl(key: string): string {
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
+  auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
   maxBodySize: MAX_EMAIL_IMAGE_BYTES,
 }).post(

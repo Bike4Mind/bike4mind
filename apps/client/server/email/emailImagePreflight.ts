@@ -66,6 +66,11 @@ export function extractEmailImageSources(html: string): string[] {
   return [...new Set(sources.map(s => s.trim()))];
 }
 
+// Default https port only, so the check cannot be pointed at other ports on an allowed host.
+function isAllowedImageUrl(url: URL, allowedHosts: Set<string>): boolean {
+  return url.protocol === 'https:' && url.port === '' && allowedHosts.has(url.hostname.toLowerCase());
+}
+
 async function checkOne(src: string, allowedHosts: Set<string>, fetcher: EmailImageFetcher): Promise<EmailImageResult> {
   if (src.includes('{{') || src.includes('}}')) return { src, ok: false, reason: 'unresolved-variable' };
 
@@ -76,7 +81,7 @@ async function checkOne(src: string, allowedHosts: Set<string>, fetcher: EmailIm
     return { src, ok: false, reason: 'not-https' };
   }
   if (url.protocol !== 'https:') return { src, ok: false, reason: 'not-https' };
-  if (!allowedHosts.has(url.hostname.toLowerCase())) return { src, ok: false, reason: 'host-not-allowed' };
+  if (!isAllowedImageUrl(url, allowedHosts)) return { src, ok: false, reason: 'host-not-allowed' };
 
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,7 +99,7 @@ async function checkOne(src: string, allowedHosts: Set<string>, fetcher: EmailIm
         { method: 'HEAD', signal: controller.signal },
         {
           assertRedirectAllowed: target => {
-            if (!allowedHosts.has(target.hostname.toLowerCase())) {
+            if (!isAllowedImageUrl(target, allowedHosts)) {
               throw new SsrfError('redirect leaves the allowed image hosts');
             }
           },

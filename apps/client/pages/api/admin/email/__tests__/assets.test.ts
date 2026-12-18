@@ -61,7 +61,7 @@ describe('POST /api/admin/email/assets', () => {
   });
 
   it('is POST-only and requires settings:manage', () => {
-    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: 'settings:manage' } });
+    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: 'settings:manage' }, auth: 'jwtOnly' });
     expect(Object.keys((h.adminOptions as { adminPermissions: object }).adminPermissions)).toEqual(['POST']);
   });
 

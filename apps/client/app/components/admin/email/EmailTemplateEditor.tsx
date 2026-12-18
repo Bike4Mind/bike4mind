@@ -228,7 +228,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   };
 
   const handleFieldChange = (field: keyof TemplateFormData, value: any) => {
-    setFormData({ ...formData, [field]: value });
+    setFormData(prev => ({ ...prev, [field]: value }));
     setHasUnsavedChanges(true);
   };
 
@@ -276,12 +276,21 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     setPreviewHtml(html);
   };
 
+  // Runs after an awaited upload from an earlier render, so it must not read that render's formData:
+  // the controlled textarea holds the latest HTML, and the updater keeps fields edited meanwhile.
   const handleImageUploaded = (url: string) => {
-    const current = formData.htmlContent;
     const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
-    const caret = htmlContentRef.current?.selectionStart ?? current.length;
+    const textarea = htmlContentRef.current;
+    if (!textarea) {
+      setFormData(prev => ({ ...prev, htmlContent: prev.htmlContent + tag }));
+      setHasUnsavedChanges(true);
+      return;
+    }
+    const current = textarea.value;
+    const caret = textarea.selectionStart ?? current.length;
     const next = current.slice(0, caret) + tag + current.slice(caret);
-    handleFieldChange('htmlContent', next);
+    setFormData(prev => ({ ...prev, htmlContent: next }));
+    setHasUnsavedChanges(true);
     updatePreview(next);
   };
 
@@ -557,7 +566,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               </Stack>
               <FormHelperText>
                 Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
-                own CDN pass.
+                own CDN or app host pass.
               </FormHelperText>
             </FormControl>
 

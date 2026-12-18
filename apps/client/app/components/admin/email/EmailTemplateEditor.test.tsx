@@ -108,4 +108,30 @@ describe('EmailTemplateEditor', () => {
     expect((textarea as HTMLTextAreaElement).value).toContain('<p>Hello {{userName}}</p>');
     expect(screen.getByTestId('email-image-preflight-btn')).toBeInTheDocument();
   });
+
+  it('keeps edits made while an upload is in flight', async () => {
+    const url = 'https://cdn.example.com/email-assets/newsletters/2026-12/b.png';
+    let finishUpload: (value: { data: { key: string; url: string } }) => void = () => undefined;
+    vi.mocked(api.post).mockReturnValueOnce(
+      new Promise(resolve => {
+        finishUpload = resolve;
+      }) as ReturnType<typeof api.post>
+    );
+    renderEditor();
+    const file = new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' });
+    fireEvent.change(screen.getByTestId('email-image-upload-input'), { target: { files: [file] } });
+
+    const subject = screen.getByPlaceholderText("What's New at {{appName}} - {{date}}") as HTMLInputElement;
+    const textarea = screen.getByPlaceholderText(
+      '<html><body>Your email content here...</body></html>'
+    ) as HTMLTextAreaElement;
+    fireEvent.change(subject, { target: { value: 'Edited subject' } });
+    fireEvent.change(textarea, { target: { value: '<p>Edited body</p>' } });
+
+    finishUpload({ data: { key: 'k', url } });
+    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    await waitFor(() => expect(textarea.value).toContain(tag));
+    expect(textarea.value).toContain('<p>Edited body</p>');
+    expect(subject.value).toBe('Edited subject');
+  });
 });
