@@ -24,15 +24,26 @@ interface UpstreamScore {
   bestMatch?: { snippet?: unknown };
 }
 
-function searchFailure(status: number, body: { errorCode?: unknown; error?: unknown }): string {
+/**
+ * The message for a failed searchSessions call, shared with `search` (toolsets/searchFetch). `alternative` is the
+ * caller's free fallback, offered after the fix, e.g. "omit query to list recent notebooks".
+ */
+export function searchFailure(
+  status: number,
+  body: { errorCode?: unknown; error?: unknown },
+  alternative?: string
+): string {
+  const or = alternative ? `, or ${alternative}` : '';
   if (status === 403) return `${NOTEBOOKS_FORBIDDEN} Or AI features or spending are off on the account.`;
   if (status === 422 && body.errorCode === 'insufficient_credits')
-    return 'Not enough credits for a notebook search. Add credits in Bike4Mind, or omit query to list recent notebooks.';
+    return `Not enough credits for a notebook search. Add credits in Bike4Mind${or}.`;
   if (status === 422 && body.errorCode === 'spend_cap_exceeded' && typeof body.error === 'string')
-    return `${body.error} Omit query to list recent notebooks.`;
+    return alternative ? `${body.error} ${alternative[0].toUpperCase()}${alternative.slice(1)}.` : body.error;
   if (status === 429) return 'Too many requests for this key. Wait a minute, then retry.';
-  return `Searching notebooks failed with HTTP ${status}. Try again shortly, or omit query to list recent notebooks.`;
+  return `Searching notebooks failed with HTTP ${status}. Try again shortly${or}.`;
 }
+
+const LIST_INSTEAD = 'omit query to list recent notebooks';
 
 export const searchNotebooks = defineTool({
   name: 'search_notebooks',
@@ -116,7 +127,9 @@ export const searchNotebooks = defineTool({
       body: { query, topK: limit, ...(min_similarity !== undefined ? { minSimilarity: min_similarity } : {}) },
     });
     if (res.status !== 200)
-      return fail(searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }));
+      return fail(
+        searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }, LIST_INSTEAD)
+      );
     const body = (res.json ?? {}) as { sessionIds?: unknown[]; scores?: UpstreamScore[]; partial?: unknown };
     const scores = new Map((body.scores ?? []).map(s => [String(s.sessionId ?? ''), s]));
     return ok({

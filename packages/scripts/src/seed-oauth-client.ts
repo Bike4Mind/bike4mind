@@ -58,7 +58,13 @@ import {
   postLogoutRedirectUrisSchema,
   type OAuthFederatedIdpInput,
 } from '@bike4mind/common';
-import { addOAuthClientOptInScopes, createOAuthClient, mongoose, OAuthClientModel } from '@bike4mind/database';
+import {
+  addOAuthClientOptInScopes,
+  createOAuthClient,
+  mongoose,
+  NOT_DYNAMICALLY_REGISTERED,
+  OAuthClientModel,
+} from '@bike4mind/database';
 import { ZodError } from 'zod';
 import { isDirectInvocation } from '../utils/isDirectInvocation.js';
 
@@ -207,7 +213,7 @@ export async function runSeed(env: NodeJS.ProcessEnv = process.env): Promise<See
           'Rerun with TARGET_CLIENT_ID=<its client_id> to grant it.'
       );
     }
-    const existing = await OAuthClientModel.findOne({ name: clientName.trim() }).exec();
+    const existing = await OAuthClientModel.findOne({ name: clientName.trim(), ...NOT_DYNAMICALLY_REGISTERED }).exec();
     return { status: 'exists', name: clientName.trim(), clientId: existing?.clientId };
   } finally {
     await mongoose.disconnect();
