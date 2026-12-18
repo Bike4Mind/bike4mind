@@ -30,8 +30,16 @@ export const useEmailTemplates = (params: ListTemplatesParams = {}) => {
   });
 };
 
+/** The From and Reply-To a campaign using the template sends with; mirrors server-utils mailer/sender.ts. */
+export interface ResolvedCampaignSender {
+  from: string;
+  replyTo?: string;
+  source: 'template' | 'global';
+  ignoredReason?: string;
+}
+
 export const useEmailTemplate = (id: string) => {
-  return useQuery<IEmailTemplateDocument>({
+  return useQuery<IEmailTemplateDocument & { resolvedSender?: ResolvedCampaignSender }>({
     queryKey: ['email-template', id],
     queryFn: async () => {
       const response = await api.get(`/api/admin/email/templates/${id}`);

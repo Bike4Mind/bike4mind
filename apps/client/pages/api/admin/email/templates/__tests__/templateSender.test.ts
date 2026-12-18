@@ -146,3 +146,37 @@ describe('template sender fields', () => {
     );
   });
 });
+
+describe('template GET resolved sender', () => {
+  const get = async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'tpl-1' } });
+    await (idHandler as unknown as Handler)(req, res);
+    return res._getJSONData();
+  };
+
+  it("returns the template with the sender a campaign will use", async () => {
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromName: 'News', fromAddress: 'news@example.com' });
+
+    expect(await get()).toMatchObject({
+      id: 'tpl-1',
+      fromAddress: 'news@example.com',
+      resolvedSender: { from: '"News" <news@example.com>', source: 'template' },
+    });
+  });
+
+  it('falls back to the global sender when the template sets none', async () => {
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter' });
+
+    expect((await get()).resolvedSender).toEqual({ from: 'Example <noreply@example.com>', source: 'global' });
+  });
+
+  it('reports a saved sender the send would ignore', async () => {
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromAddress: 'news@example.org' });
+
+    expect((await get()).resolvedSender).toEqual({
+      from: 'Example <noreply@example.com>',
+      source: 'global',
+      ignoredReason: 'The from address must use a verified sending domain (example.com).',
+    });
+  });
+});

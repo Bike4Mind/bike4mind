@@ -56,6 +56,7 @@ import { getErrorMessage } from '@client/app/utils/error';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
+import EmailCampaignSenderSummary from './EmailCampaignSenderSummary';
 import { parseTestEmailAddresses } from './parseTestEmailAddresses';
 import { AdminDialog } from '../shared/AdminDialog';
 import { DataTable, type DataColumn } from '../shared/DataTable';
@@ -683,6 +684,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                         ))}
                     </Select>
                   </FormControl>
+
+                  <EmailCampaignSenderSummary resolvedSender={selectedTemplateData?.resolvedSender} />
 
                   <FormControl>
                     <FormLabel>Subject Override (Optional)</FormLabel>

@@ -13,6 +13,7 @@ import {
   buildSendingPolicy,
   campaignSenderProblem,
   campaignSenderSaveProblem,
+  describeCampaignSender,
   enforceSendingDomain,
   formatMailbox,
   loadMailConfigStatus,
@@ -387,5 +388,43 @@ describe('resolveSendingPolicy', () => {
     const policy = await resolveSendingPolicy();
     expect([...policy.allowedDomains]).toEqual(['example.com']);
     expect(Logger.warn).toHaveBeenCalledWith(expect.stringContaining('campaign sending domain settings'));
+  });
+});
+
+describe('describeCampaignSender', () => {
+  const policy = buildSendingPolicy('Example <noreply@example.com>', { allowed: ['example.org'] });
+
+  it('describes the global sender when the template sets nothing', () => {
+    expect(describeCampaignSender({}, policy)).toEqual({ from: 'Example <noreply@example.com>', source: 'global' });
+  });
+
+  it("describes the template's address and reply-to", () => {
+    expect(
+      describeCampaignSender({ fromName: 'News', fromAddress: 'news@example.org', replyTo: 'hi@example.net' }, policy)
+    ).toEqual({ from: '"News" <news@example.org>', replyTo: 'hi@example.net', source: 'template' });
+  });
+
+  it('keeps the global address under a name set alone, and reports a reply-to alone as the global sender', () => {
+    expect(describeCampaignSender({ fromName: 'News' }, policy)).toEqual({
+      from: '"News" <noreply@example.com>',
+      source: 'template',
+    });
+    expect(describeCampaignSender({ replyTo: 'hi@example.net' }, policy)).toEqual({
+      from: 'Example <noreply@example.com>',
+      replyTo: 'hi@example.net',
+      source: 'global',
+    });
+  });
+
+  it('falls back to the global sender and says why when the saved sender no longer validates', () => {
+    expect(describeCampaignSender({ fromAddress: 'news@example.net', replyTo: 'hi@example.net' }, policy)).toEqual({
+      from: 'Example <noreply@example.com>',
+      source: 'global',
+      ignoredReason: 'The from address must use a verified sending domain (example.com, example.org).',
+    });
+  });
+
+  it('reports an empty From when no global sender is configured', () => {
+    expect(describeCampaignSender({}, buildSendingPolicy(''))).toEqual({ from: '', source: 'global' });
   });
 });

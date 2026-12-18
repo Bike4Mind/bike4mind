@@ -41,7 +41,14 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
   useEmailTemplates: () => ({ data: { data: [{ id: 't1', name: 'Template one', category: 'marketing' }] } }),
   useEmailTemplate: (id: string) => ({
-    data: id ? { id, subject: 'Hi {{userName}}', htmlContent: '<p>Hello {{userName}}</p>' } : undefined,
+    data: id
+      ? {
+          id,
+          subject: 'Hi {{userName}}',
+          htmlContent: '<p>Hello {{userName}}</p>',
+          resolvedSender: { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
+        }
+      : undefined,
   }),
   useCreateEmailJob: () => mutation(m.create),
   useUpdateEmailJob: () => mutation(m.update),
@@ -125,6 +132,17 @@ describe('EmailJobDetail', () => {
     expect(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024')).toHaveValue('');
     expect(screen.queryByTestId('status-summary-stub')).toBeNull();
     expect(m.preview).not.toHaveBeenCalled();
+  });
+
+  it("shows the template's resolved From and Reply-to, and nothing before a template is chosen", async () => {
+    const { unmount } = renderDetail('job1');
+    expect((await screen.findByTestId('email-job-sender-from')).textContent).toBe('"News" <news@example.org>');
+    expect(screen.getByTestId('email-job-sender-replyto').textContent).toBe('hello@example.net');
+    unmount();
+
+    m.job = undefined;
+    renderDetail();
+    expect(screen.queryByTestId('email-job-sender')).toBeNull();
   });
 
   it('loads the job into the form and fetches the recipient preview', async () => {

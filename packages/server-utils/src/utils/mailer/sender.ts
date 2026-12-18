@@ -225,3 +225,22 @@ export async function campaignSenderSaveProblem(fields: CampaignSenderFields): P
   const policy = fields.fromAddress?.trim() ? await resolveSendingPolicy() : buildSendingPolicy('');
   return campaignSenderProblem(fields, policy);
 }
+
+/** The sender a campaign will use, for display; mirrors what resolveCampaignSender sends. */
+export interface ResolvedCampaignSender {
+  /** Empty when no global sender is configured. */
+  from: string;
+  replyTo?: string;
+  source: 'template' | 'global';
+  /** Set when the template has sender fields that the send would ignore. */
+  ignoredReason?: string;
+}
+
+export function describeCampaignSender(fields: CampaignSenderFields, policy: SendingPolicy): ResolvedCampaignSender {
+  const globalFrom = isUnsetMailValue(policy.sendingFrom) ? '' : policy.sendingFrom;
+  const hasFields = [fields.fromName, fields.fromAddress, fields.replyTo].some(value => value?.trim());
+  const ignoredReason = hasFields ? campaignSenderProblem(fields, policy) : undefined;
+  if (ignoredReason) return { from: globalFrom, source: 'global', ignoredReason };
+  const { from, replyTo } = resolveCampaignSender(fields, policy);
+  return { from: from ?? globalFrom, ...(replyTo && { replyTo }), source: from ? 'template' : 'global' };
+}
