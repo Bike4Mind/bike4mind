@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
+import { musicGenerator } from './audio/MusicGenerator';
+import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
 
 const findHyperframes = vi.fn();
 vi.mock('./hyperframesCli', () => ({
@@ -75,12 +77,14 @@ describe('local generator registry', () => {
 });
 
 describe('key-frame backend selection', () => {
-  it('ships diffusion ahead of rendered frames for images, then the clips and voiceover generators', () => {
+  it('ships diffusion ahead of rendered frames for images, then the full combined generator list', () => {
     expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([
       [LOCAL_DIFFUSION_ID, 'images'],
       [RENDERED_FRAMES_ID, 'images'],
       ['hyperframes-clips', 'clips'],
       ['kokoro-voiceover', 'voiceover'],
+      [musicGenerator.id, 'music'],
+      [soundEffectsGenerator.id, 'soundEffects'],
     ]);
   });
 

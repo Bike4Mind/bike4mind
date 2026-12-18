@@ -176,4 +176,13 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     label: 'Approve self-grants',
     description: 'Approve credits another admin adds to their own account. Super Admins hold it.',
   },
+  'email:manage': {
+    label: 'Manage email campaigns',
+    description:
+      'Create and edit email templates and campaigns, preview audiences, send tests and send to internal staff. An email campaigns API key acts with this permission.',
+  },
+  'email:send': {
+    label: 'Send email campaigns',
+    description: 'Send email campaigns to any audience, after typing the recipient count to confirm.',
+  },
 };

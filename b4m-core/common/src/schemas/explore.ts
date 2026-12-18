@@ -1,0 +1,164 @@
+import { z } from 'zod';
+import { utcDayKey, type DailyViewBucket } from './publishedArtifact';
+
+/**
+ * Explore: the in-app gallery of published pages their owners chose to list (`listedInExplore`).
+ * The contract `GET /api/explore` answers with, and the stats the ranking job stores on each listed
+ * page (packages/database/src/models/content/runExploreScores.ts).
+ */
+
+export const ExploreReactionTypeSchema = z.enum(['hot', 'useful', 'beautiful', 'mindblown']);
+export type ExploreReactionType = z.infer<typeof ExploreReactionTypeSchema>;
+export const EXPLORE_REACTION_TYPES = ExploreReactionTypeSchema.options;
+
+export const ExplorePeriodSchema = z.enum(['day', 'week', 'month']);
+export type ExplorePeriod = z.infer<typeof ExplorePeriodSchema>;
+
+export const ExploreTabSchema = z.enum(['trending', 'new', 'views']);
+export type ExploreTab = z.infer<typeof ExploreTabSchema>;
+
+/** UTC days each period covers, today included. "Today" also counts yesterday, so it is not empty after midnight. */
+export const EXPLORE_PERIOD_DAYS: Record<ExplorePeriod, number> = { day: 2, week: 7, month: 30 };
+/** A reaction weighs this many views in the Trending score. */
+export const EXPLORE_REACTION_WEIGHT = 5;
+export const EXPLORE_PAGE_MAX = 48;
+export const EXPLORE_SEARCH_MAX_LENGTH = 100;
+
+export type ExploreReactionCounts = Record<ExploreReactionType, number>;
+export type ExplorePeriodStats = { views: number; score: number } & ExploreReactionCounts;
+export type ExploreStats = {
+  computedAt: Date;
+  /** Views in the 7 days before this week, for the tag rail's week-over-week growth. */
+  previousWeekViews: number;
+} & Record<ExplorePeriod, ExplorePeriodStats>;
+
+const DAY_MS = 86_400_000;
+
+function startOfUtcDay(date: Date, daysAgo: number): Date {
+  return new Date(`${utcDayKey(new Date(date.getTime() - daysAgo * DAY_MS))}T00:00:00.000Z`);
+}
+
+function viewsBetween(byDay: Map<string, number>, now: Date, fromDaysAgo: number, toDaysAgo: number): number {
+  let total = 0;
+  for (let offset = fromDaysAgo; offset <= toDaysAgo; offset += 1) {
+    total += byDay.get(utcDayKey(new Date(now.getTime() - offset * DAY_MS))) ?? 0;
+  }
+  return total;
+}
+
+/** A listed page's views, reactions and Trending score for each period, as of `now`. Pure. */
+export function computeExploreStats(input: {
+  dailyViews: readonly DailyViewBucket[] | null | undefined;
+  reactions: ReadonlyArray<{ type: ExploreReactionType; createdAt: Date }>;
+  now: Date;
+}): ExploreStats {
+  const { now } = input;
+  const byDay = new Map((input.dailyViews ?? []).map(bucket => [bucket.day, bucket.count]));
+  const forPeriod = (period: ExplorePeriod): ExplorePeriodStats => {
+    const days = EXPLORE_PERIOD_DAYS[period];
+    const since = startOfUtcDay(now, days - 1).getTime();
+    const counts: ExploreReactionCounts = { hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
+    for (const reaction of input.reactions) {
+      if (reaction.createdAt.getTime() >= since) counts[reaction.type] += 1;
+    }
+    const views = viewsBetween(byDay, now, 0, days - 1);
+    const reactions = EXPLORE_REACTION_TYPES.reduce((sum, type) => sum + counts[type], 0);
+    return { views, score: views + EXPLORE_REACTION_WEIGHT * reactions, ...counts };
+  };
+  return {
+    computedAt: now,
+    previousWeekViews: viewsBetween(byDay, now, 7, 13),
+    day: forPeriod('day'),
+    week: forPeriod('week'),
+    month: forPeriod('month'),
+  };
+}
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform(value => value || undefined);
+
+export const ExploreQuerySchema = z.object({
+  tab: ExploreTabSchema.default('trending'),
+  period: ExplorePeriodSchema.default('day'),
+  lens: ExploreReactionTypeSchema.optional(),
+  tag: optionalText(60),
+  q: optionalText(EXPLORE_SEARCH_MAX_LENGTH),
+  limit: z.coerce.number().int().min(1).max(EXPLORE_PAGE_MAX).default(24),
+  skip: z.coerce.number().int().min(0).max(10_000).default(0),
+});
+export type ExploreQuery = z.infer<typeof ExploreQuerySchema>;
+
+/** Who a card credits. An organization byline is reserved for official org publishing. */
+export const ExplorePublisherSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('user'),
+    id: z.string(),
+    displayName: z.string(),
+    avatarUrl: z.string().nullable(),
+  }),
+  z.object({
+    type: z.literal('organization'),
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+    logoUrl: z.string().nullable(),
+    verified: z.literal(true),
+    author: z.object({ id: z.string(), displayName: z.string() }).optional(),
+  }),
+]);
+export type ExplorePublisher = z.infer<typeof ExplorePublisherSchema>;
+
+const ReactionCountsSchema = z.object({
+  hot: z.number().int().nonnegative(),
+  useful: z.number().int().nonnegative(),
+  beautiful: z.number().int().nonnegative(),
+  mindblown: z.number().int().nonnegative(),
+});
+
+export const ExploreItemSchema = z.object({
+  publicId: z.string(),
+  url: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  tags: z.array(z.string()),
+  kind: z.enum(['page', 'reply', 'file']),
+  publishedAt: z.string(),
+  viewCount: z.number().int().nonnegative(),
+  /** Views in the requested period, as ranked. */
+  periodViews: z.number().int().nonnegative(),
+  /** Views per day for the last 7 UTC days, oldest first. */
+  dailyViews: z.array(z.number().int().nonnegative()),
+  reactionCounts: ReactionCountsSchema,
+  myReactions: z.array(ExploreReactionTypeSchema),
+  isOwn: z.boolean(),
+  publisher: ExplorePublisherSchema,
+  thumbnailUrl: z.string().optional(),
+});
+export type ExploreItem = z.infer<typeof ExploreItemSchema>;
+
+export const ExploreRailSchema = z.object({
+  creators: z.array(
+    z.object({
+      publisher: ExplorePublisherSchema,
+      pageCount: z.number().int().nonnegative(),
+      periodViews: z.number().int().nonnegative(),
+    })
+  ),
+  /** `growthPercent` is null when the tag had no views the week before. */
+  tags: z.array(z.object({ tag: z.string(), growthPercent: z.number().int().nullable() })),
+});
+export type ExploreRail = z.infer<typeof ExploreRailSchema>;
+
+export const ExploreResponseSchema = z.object({
+  items: z.array(ExploreItemSchema),
+  /** Skip value of the next page, or null on the last one. */
+  nextSkip: z.number().int().nullable(),
+  /** First page only. */
+  rail: ExploreRailSchema.optional(),
+});
+export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;

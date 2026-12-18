@@ -1,5 +1,11 @@
 import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
-import { EmailJobStatus, EmailJobOverallStatus, EmailSendStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
+import {
+  EmailJobStatus,
+  EmailJobOverallStatus,
+  EmailSendStatus,
+  EmailRecipientFilterSchema,
+  isInternalStaffEmail,
+} from '@bike4mind/common';
 import {
   configuredInternalStaffDomains,
   filterUnsubscribed,
@@ -24,6 +30,9 @@ const JobStartPayload = z.object({
   // Test send that ignores the audience: each test address is rendered as itself (see /test-send).
   audienceFreeTest: z.boolean().optional(),
   triggeredBy: z.string().optional(),
+  // The route or scheduler authorized an internal-only send, so every final recipient must be on a staff
+  // domain; the audience could have changed between that check and this read.
+  staffOnly: z.boolean().optional(),
   // Recipient filter override (uses current form state instead of stale job data)
   recipientFilter: EmailRecipientFilterSchema.optional(),
 });
@@ -51,6 +60,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     testSubjectIndicator,
     audienceFreeTest,
     triggeredBy,
+    staffOnly,
     recipientFilter: payloadRecipientFilter,
   } = payload;
 
@@ -91,7 +101,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
     // Use payload recipientFilter if provided, otherwise fall back to job's recipientFilter
     const effectiveRecipientFilter = payloadRecipientFilter || job.recipientFilter;
-    // An empty list makes the internal_staff segment throw, which fails the job loudly below.
+    // An empty list makes either segment throw, which fails the job loudly below.
     const staffDomains = configuredInternalStaffDomains();
 
     // Option 0: Audience-free test - every test address gets one email rendered with its own details
@@ -132,6 +142,22 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     } else {
       eligibleRecipients = await filterUnsubscribed(recipients, job.category);
       logger.info(`${eligibleRecipients.length} eligible recipients after filtering unsubscribes`);
+    }
+
+    if (staffOnly) {
+      const outside = eligibleRecipients.filter(recipient => !isInternalStaffEmail(recipient.email, staffDomains));
+      if (outside.length > 0) {
+        // Deterministic, so retrying cannot help: fail the run and return instead of throwing.
+        logger.error(
+          `Refusing an internal-only send: ${outside.length} final recipient(s) are outside the staff domains`
+        );
+        await emailJobRepository.update({
+          id: jobId,
+          status: EmailJobStatus.FAILED,
+          overallStatus: EmailJobOverallStatus.FAILED,
+        });
+        return;
+      }
     }
 
     if (eligibleRecipients.length === 0) {

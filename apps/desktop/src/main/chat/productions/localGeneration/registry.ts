@@ -4,6 +4,8 @@ import { kokoroVoiceoverGenerator } from './kokoroVoiceoverGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
 import { localDiffusionGenerator } from './localDiffusionGenerator';
 import { renderedFrameGenerator } from './renderedFrameGenerator';
+import { musicGenerator } from './audio/MusicGenerator';
+import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
 
 /**
  * The shipped local generators; for a step, the first whose probe is available is used. Each generator adds one
@@ -14,6 +16,8 @@ export const localGenerators: LocalGenerator[] = [
   renderedFrameGenerator,
   hyperframesClipGenerator,
   kokoroVoiceoverGenerator,
+  musicGenerator,
+  soundEffectsGenerator,
 ];
 
 export const LOCAL_STEP_KEYS: readonly LocalStepKey[] = ['images', 'clips', 'voiceover', 'music', 'soundEffects'];
