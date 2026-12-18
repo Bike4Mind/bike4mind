@@ -88,6 +88,8 @@ export function useActiveTools(currentSession: ISessionDocument | null) {
   const isThinkingActive = isThinkingShownActive(thinking, info);
   const toolsLive = toolMode !== 'fast' && (info ? !!info.supportsTools : true);
   const activeToolsCount = toolsLive ? activePrimaryTools.length + iconedMcpCount + otherActiveToolsCount : 0;
+  // What DeepResearchIndicator reads: Deep Research is picked AND this send would carry it.
+  const isDeepResearchLive = toolsLive && displayTools.includes('deep_research');
 
   return {
     tools,
@@ -100,5 +102,6 @@ export function useActiveTools(currentSession: ISessionDocument | null) {
     otherActiveToolsCount,
     /** Every tool and integration the Tools button would show, as one number. */
     activeToolsCount,
+    isDeepResearchLive,
   };
 }

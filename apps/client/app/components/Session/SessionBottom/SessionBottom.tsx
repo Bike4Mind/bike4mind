@@ -100,6 +100,7 @@ import ComposerStatusLine from './ComposerStatusLine';
 import NotebookFilesChip from './NotebookFilesChip';
 import CreditBalanceChip from '@client/app/components/Session/CreditButton';
 import ResearchModeIndicator from '@client/app/components/Session/AISettings/ResearchModeIndicator';
+import DeepResearchIndicator from '@client/app/components/Session/AISettings/DeepResearchIndicator';
 import { pickerAttachedAgents } from './resolveDispatchAgent';
 import { SlashCommandSuggestions } from '@client/app/components/common/CommandSuggestions';
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
@@ -703,6 +704,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
                 setOpen={setFilesDropdownOpen}
               />
               <ResearchModeIndicator />
+              <DeepResearchIndicator />
             </>
           }
           right={
