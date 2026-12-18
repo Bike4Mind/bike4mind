@@ -198,6 +198,9 @@ describe('FilesService', () => {
     expect(sanitizeFileName('a\u0000b:c.txt')).toBe('a_b_c.txt');
     expect(sanitizeFileName('..')).toBe('file');
     expect(sanitizeFileName('notes.txt. .')).toBe('notes.txt');
+    const started = performance.now();
+    expect(sanitizeFileName(`a${'.'.repeat(50_000)}b`)).toHaveLength(200);
+    expect(performance.now() - started).toBeLessThan(100);
     const { service } = setup({
       files: {
         x: fileBody('x', { file_name: '../escape.pdf' }),

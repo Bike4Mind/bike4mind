@@ -129,14 +129,20 @@ export function canOpenFile(name: string, mimeType: string): boolean {
 // eslint-disable-next-line no-control-regex -- control bytes are exactly what this strips
 const UNSAFE_NAME_CHARACTERS = /[\u0000-\u001f\u007f<>:"|?*]/g;
 
+/**
+ * Windows drops trailing dots and spaces, so two names differing only there would collide. A scan, not
+ * /[.\s]+$/, which backtracks quadratically on a long run of dots that is not at the end.
+ */
+function trimTrailingDotsAndSpaces(name: string): string {
+  let end = name.length;
+  while (end > 0 && /[.\s]/.test(name[end - 1])) end--;
+  return name.slice(0, end);
+}
+
 /** A server-supplied name made safe to write: last path segment only, no separators or control bytes. */
 export function sanitizeFileName(name: string): string {
   const last = name.split(/[\\/]/).pop() ?? '';
-  const cleaned = last
-    .replace(UNSAFE_NAME_CHARACTERS, '_')
-    .replace(/^[.\s]+/, '')
-    // Windows drops trailing dots and spaces, so two names differing only there would collide.
-    .replace(/[.\s]+$/, '');
+  const cleaned = trimTrailingDotsAndSpaces(last.replace(UNSAFE_NAME_CHARACTERS, '_').replace(/^[.\s]+/, ''));
   if (!cleaned) return 'file';
   if (cleaned.length <= 200) return cleaned;
   const extension = extname(cleaned).slice(0, 20);
