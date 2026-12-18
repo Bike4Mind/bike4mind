@@ -77,6 +77,8 @@ EmailSendAttemptSchema.index({ jobId: 1, isTestEmail: 1 });
 EmailSendAttemptSchema.index({ recipientEmail: 1 });
 EmailSendAttemptSchema.index({ createdAt: -1 });
 EmailSendAttemptSchema.index({ jobId: 1, createdAt: -1 });
+// wasSentToUser: the gear promotion recipient check, run on every Gears status load.
+EmailSendAttemptSchema.index({ jobId: 1, recipientId: 1 });
 
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
@@ -97,6 +99,21 @@ export class EmailSendAttemptRepository
       status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
     });
     return delivered !== null;
+  }
+
+  /**
+   * Whether the job's real (non-test) email reached this signed-in user: left the transport and
+   * did not bounce. Gear promotions use it to pay only the campaign's recipients.
+   */
+  async wasSentToUser(jobId: string, userId: string): Promise<boolean> {
+    const sent = await this.model.exists({
+      jobId,
+      recipientId: userId,
+      recipientType: 'user',
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+    });
+    return sent !== null;
   }
 
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
