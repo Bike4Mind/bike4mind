@@ -344,6 +344,11 @@ describe('GearPromotion schema', () => {
     );
   });
 
+  it('stores a computed cap for a large audience', async () => {
+    const promotion = await seedPromotion({ pool: { maxCredits: 1_000_000_000 } });
+    expect(promotion.pool.maxCredits).toBe(1_000_000_000);
+  });
+
   it('rejects a trigger or reward kind it does not know, and a credits reward without a pool', async () => {
     await expect(seedPromotion({ trigger: { kind: 'telepathy' } })).rejects.toThrow();
     await expect(seedPromotion({ reward: { kind: 'credits', amount: 0 } })).rejects.toThrow();

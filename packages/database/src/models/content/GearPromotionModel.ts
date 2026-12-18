@@ -41,10 +41,29 @@ export const GearPromotionRewardSchema = z.discriminatedUnion('kind', [
 ]);
 export type GearPromotionReward = z.infer<typeof GearPromotionRewardSchema>;
 
-/** Ceilings on everything the promotion pays out. A credits reward requires `maxCredits`. */
+/**
+ * Ceilings on what the promotion pays out, enforced by reserve().
+ * - `maxClaims`: optional "limit to the first N people", for early-bird offers.
+ * - `maxCredits`: the computed cap (computePoolMaxCredits), stored so the guard holds even when
+ *   no N is set. Admins never type it; a credits reward requires it.
+ */
 export interface GearPromotionPool {
   maxCredits?: number | null;
   maxClaims?: number | null;
+}
+
+/**
+ * The credits cap a promotion stores: the bonus times everyone who could claim it, which is the
+ * campaign's recipients, or the first N people when that is fewer. No platform limit applies
+ * here; one, if wanted, belongs in an admin setting checked where promotions are written.
+ */
+export function computePoolMaxCredits(input: {
+  amount: number;
+  recipients: number;
+  maxClaims?: number | null;
+}): number {
+  const people = input.maxClaims == null ? input.recipients : Math.min(input.recipients, input.maxClaims);
+  return input.amount * Math.max(people, 1);
 }
 
 /** Running totals the claim route reserves against the pool (see reserve). */
@@ -88,7 +107,7 @@ const GearPromotionSchema = new Schema(
     trigger: { type: Schema.Types.Mixed, required: true },
     reward: { type: Schema.Types.Mixed, required: true },
     pool: {
-      maxCredits: { type: Number, default: null, min: 1, max: 100_000_000 },
+      maxCredits: { type: Number, default: null, min: 1 },
       maxClaims: { type: Number, default: null, min: 1 },
     },
     granted: {
