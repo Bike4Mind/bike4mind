@@ -235,7 +235,7 @@ fun AppRoot(
             }
             openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
                 BackHandler { openSettings = SETTINGS }
-                DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
+                DeleteAccountRoute(graph = graph, onBack = { openSettings = SETTINGS })
             }
             openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
                 BackHandler { openSettings = null }
