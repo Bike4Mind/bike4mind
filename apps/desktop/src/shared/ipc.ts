@@ -336,6 +336,7 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatExportReply: 'chat:export-reply',
   chatRevealExport: 'chat:reveal-export',
   chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',

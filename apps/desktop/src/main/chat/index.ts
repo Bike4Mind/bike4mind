@@ -1158,6 +1158,7 @@ export function registerChat(
       typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
     reveal: path => shell.showItemInFolder(path),
+    logError: (message, error) => logger.error(message, error),
   });
 
   registerLocalDataExportIpc(ipcMain, {

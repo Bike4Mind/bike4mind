@@ -80,7 +80,8 @@ import { isWebMirroredId } from '@shared/claudeImport';
 import { stripCitationMarkers } from '@shared/webCitations';
 import { numberTurnSources } from '@shared/webSearch';
 import { TurnSourcesContext } from './CitationChip';
-import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
+import { citedSources, withSourcesBlock } from '@shared/replySources';
+import { ReplySources } from './ReplySources';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
