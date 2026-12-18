@@ -95,6 +95,99 @@ async function addInternalStaff(list: RecipientList, staffDomains: readonly stri
   logger.info(`Found ${added} internal staff users`);
 }
 
+/**
+ * The fields the `logged_in_users` rule reads. Projected by its query and checked by
+ * isLoggedInUsersAudienceMember, so the query and the predicate read the same thing.
+ */
+export type LoggedInAudienceCandidate = {
+  email?: string | null;
+  deletedAt?: Date | null;
+  lastActiveAt?: Date | null;
+  isBanned?: boolean | null;
+  disputePending?: boolean | null;
+  isSynthetic?: boolean | null;
+  isSystem?: boolean | null;
+  isPersona?: boolean | null;
+  isInternal?: boolean | null;
+  accountSegment?: string | null;
+  moderation?: { status?: string | null } | null;
+  deletion?: { scheduledFor?: Date | null } | null;
+};
+
+const LOGGED_IN_AUDIENCE_PROJECTION = {
+  name: 1,
+  email: 1,
+  deletedAt: 1,
+  lastActiveAt: 1,
+  isBanned: 1,
+  disputePending: 1,
+  isSynthetic: 1,
+  isSystem: 1,
+  isPersona: 1,
+  isInternal: 1,
+  accountSegment: 1,
+  'moderation.status': 1,
+  'deletion.scheduledFor': 1,
+} as const;
+
+/**
+ * Whether a user is in the `logged_in_users` segment: a real person outside the team who has signed
+ * in and used the app. Unsubscribes are applied afterwards by filterUnsubscribed, like every audience.
+ *
+ * "Signed in" is `lastActiveAt`: it is stamped from an authenticated request or socket whatever the
+ * sign-in method (apps/client/server/users/recordUserActivity.ts), lives on the user row with no TTL,
+ * and is indexed. `loginRecords` is not a sign-in signal: only the email-code route and some
+ * sign-ups write it, so OAuth users never get one.
+ */
+export function isLoggedInUsersAudienceMember(
+  user: LoggedInAudienceCandidate,
+  staffDomains: readonly string[]
+): boolean {
+  if (!user.email || isInternalStaffEmail(user.email, staffDomains)) return false;
+  if (user.deletedAt || !user.lastActiveAt) return false;
+  if (user.isBanned || user.disputePending || user.moderation?.status === 'suspended') return false;
+  if (user.isSynthetic || user.isSystem || user.isPersona || user.isInternal) return false;
+  if (user.accountSegment === 'partner') return false;
+  // An account with a deletion scheduled has asked to leave.
+  if (user.deletion?.scheduledFor) return false;
+  return true;
+}
+
+/**
+ * Every user isLoggedInUsersAudienceMember accepts. Throws when no staff domain is configured, since
+ * the rule cannot then keep staff out of a customer send.
+ */
+async function addLoggedInUsers(list: RecipientList, staffDomains: readonly string[], logger: InfoLogger) {
+  const staffRegex = internalStaffEmailRegex([...staffDomains]);
+  if (!staffRegex) throw new InternalStaffDomainsNotConfiguredError();
+
+  const query = {
+    $and: [{ email: { $nin: [null, ''] } }, { email: { $not: staffRegex } }],
+    deletedAt: null,
+    lastActiveAt: { $ne: null },
+    isBanned: { $ne: true },
+    disputePending: { $ne: true },
+    'moderation.status': { $ne: 'suspended' },
+    isSynthetic: { $ne: true },
+    isSystem: { $ne: true },
+    isPersona: { $ne: true },
+    isInternal: { $ne: true },
+    accountSegment: { $ne: 'partner' },
+    'deletion.scheduledFor': { $not: { $type: 'date' } },
+  };
+
+  let added = 0;
+  await forEachPage(
+    options => userRepository.find(query, { ...options, sort: { _id: 1 }, ...LOGGED_IN_AUDIENCE_PROJECTION }),
+    user => {
+      // The query narrows; the predicate decides, so the two cannot drift apart.
+      if (!user.email || !isLoggedInUsersAudienceMember(user, staffDomains)) return;
+      if (list.add({ id: user.id, type: 'user', email: user.email, name: displayName(user.name, user.email) })) added++;
+    }
+  );
+  logger.info(`Found ${added} logged-in users`);
+}
+
 async function addUserIds(list: RecipientList, userIds: readonly string[]) {
   for (const userId of userIds) {
     const user = await userRepository.findById(userId);
@@ -174,6 +267,10 @@ export async function resolveRecipientsFromFilter(
 
   if (filter.segment === 'internal_staff') {
     await addInternalStaff(list, options.staffDomains, logger);
+  }
+
+  if (filter.segment === 'logged_in_users') {
+    await addLoggedInUsers(list, options.staffDomains, logger);
   }
 
   if (filter.userIds?.length) {

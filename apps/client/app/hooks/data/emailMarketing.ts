@@ -7,6 +7,7 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailAudienceSegment,
   type EmailRecipientFilter,
 } from '@bike4mind/common';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -580,14 +581,15 @@ export const usePreviewRecipients = () => {
 };
 
 /** Live count of the internal staff segment, for the audience picker. */
-export const useInternalStaffAudienceCount = (category?: string) => {
+/** A segment's live eligible count, from the same resolver and unsubscribe filter the send uses. */
+export const useAudienceSegmentCount = (segment: EmailAudienceSegment, category?: string) => {
   return useQuery<RecipientPreviewResponse, Error>({
-    queryKey: ['email-audience-count', 'internal_staff', category ?? null],
+    queryKey: ['email-audience-count', segment, category ?? null],
     // The preview drops the category's unsubscribes, so it needs one (a template) to count.
     enabled: Boolean(category),
     queryFn: async () => {
       const response = await api.post('/api/admin/email/jobs/preview-recipients', {
-        recipientFilter: { segment: 'internal_staff' },
+        recipientFilter: { segment },
         category,
       });
       return response.data;

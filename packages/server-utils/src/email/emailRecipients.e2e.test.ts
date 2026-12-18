@@ -7,6 +7,7 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/
 import {
   filterUnsubscribed,
   InternalStaffDomainsNotConfiguredError,
+  isLoggedInUsersAudienceMember,
   resolveEligibleRecipients,
   resolveRecipientsFromFilter,
 } from './emailRecipients';
@@ -32,9 +33,11 @@ afterEach(async () => {
 });
 
 // Raw inserts: the segment query only reads these fields, and the full User schema needs many more.
-// `username` is unique, so each seed gets its own.
-const seedUsers = (users: Array<{ email: string } & Record<string, unknown>>) =>
-  User.collection.insertMany(users.map(user => ({ deletedAt: null, username: user.email.toLowerCase(), ...user })));
+// `username` is only there for its unique index, which rejects a second missing value; the
+// logged_in_users tests also seed users with no email, so it cannot come from the address.
+let seededUserCount = 0;
+const seedUsers = (users: Array<Record<string, unknown>>) =>
+  User.collection.insertMany(users.map(user => ({ deletedAt: null, username: `user-${++seededUserCount}`, ...user })));
 
 const emailsOf = (recipients: Array<{ email: string }>) => recipients.map(r => r.email.toLowerCase()).sort();
 
@@ -73,6 +76,112 @@ describe('resolveRecipientsFromFilter - internal_staff segment', () => {
     );
 
     expect(emailsOf(recipients)).toEqual(['ann@staff.example', 'guest@other.example']);
+  });
+});
+
+describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
+  const active = new Date('2026-12-01T00:00:00Z');
+  const member = (email: string, extra: Record<string, unknown> = {}) => ({ email, lastActiveAt: active, ...extra });
+
+  it('keeps a live, signed-in customer', async () => {
+    await seedUsers([member('ann@other.example', { name: 'Ann' })]);
+
+    const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+    expect(recipients).toEqual([expect.objectContaining({ type: 'user', email: 'ann@other.example', name: 'Ann' })]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['has no email', { email: null }],
+    ['has an empty email', { email: '' }],
+    ['is deleted', { deletedAt: new Date() }],
+    ['never signed in', { lastActiveAt: null }],
+    ['is banned', { isBanned: true }],
+    ['has a payment dispute pending', { disputePending: true }],
+    ['is suspended by moderation', { moderation: { status: 'suspended' } }],
+    ['is synthetic', { isSynthetic: true }],
+    ['is a system account', { isSystem: true }],
+    ['is a persona', { isPersona: true }],
+    ['is flagged internal', { isInternal: true }],
+    ['is marked partner', { accountSegment: 'partner' }],
+    ['has a deletion scheduled', { deletion: { scheduledFor: new Date(), requestedAt: new Date() } }],
+    ['is on a staff domain', { email: 'Staffer@STAFF.example' }],
+    ['is on a second staff domain', { email: 'staffer@sister.example' }],
+  ])('excludes a user who %s', async (_reason, override) => {
+    await seedUsers([member('keep@other.example'), member('drop@other.example', override)]);
+
+    const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+    expect(emailsOf(recipients)).toEqual(['keep@other.example']);
+  });
+
+  it('keeps users whose optional flags are explicitly false or another value', async () => {
+    await seedUsers([
+      member('a@other.example', { isBanned: false, isSynthetic: false, isPersona: false, isInternal: false }),
+      member('b@other.example', { moderation: { status: 'throttled' }, disputePending: false }),
+      member('c@lookalike-staff.example'),
+    ]);
+
+    const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+    expect(emailsOf(recipients)).toEqual(['a@other.example', 'b@other.example', 'c@lookalike-staff.example']);
+  });
+
+  it('throws instead of sending to staff when no staff domain is configured', async () => {
+    await seedUsers([member('ann@other.example')]);
+
+    await expect(resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains: [] })).rejects.toThrow(
+      InternalStaffDomainsNotConfiguredError
+    );
+  });
+
+  it('counts the eligible audience after unsubscribes, the number the picker and send confirmation show', async () => {
+    await seedUsers([
+      member('ann@other.example'),
+      member('bob@other.example'),
+      member('cy@other.example'),
+      member('dee@other.example'),
+      member('staff@staff.example'),
+      { email: 'never@other.example' },
+    ]);
+    await EmailPreferences.collection.insertMany([
+      { email: 'ann@other.example', globalUnsubscribe: true, unsubscribedCategories: [], unsubscribeToken: 't1' },
+      {
+        email: 'bob@other.example',
+        globalUnsubscribe: false,
+        unsubscribedCategories: [EmailCategory.NEWSLETTER],
+        unsubscribeToken: 't2',
+      },
+    ]);
+
+    const eligible = await resolveEligibleRecipients({
+      filter: { segment: 'logged_in_users' },
+      category: EmailCategory.NEWSLETTER,
+      staffDomains,
+    });
+
+    expect(emailsOf(eligible)).toEqual(['cy@other.example', 'dee@other.example']);
+  });
+
+  it('pages through every member', async () => {
+    await seedUsers(Array.from({ length: 1001 }, (_, i) => member(`user${i}@other.example`)));
+
+    const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
+
+    expect(new Set(emailsOf(recipients)).size).toBe(1001);
+  });
+});
+
+describe('isLoggedInUsersAudienceMember', () => {
+  const base = { email: 'ann@other.example', lastActiveAt: new Date() };
+
+  it('accepts a signed-in customer and rejects one who never signed in', () => {
+    expect(isLoggedInUsersAudienceMember(base, staffDomains)).toBe(true);
+    expect(isLoggedInUsersAudienceMember({ ...base, lastActiveAt: null }, staffDomains)).toBe(false);
+  });
+
+  it('rejects staff-domain addresses case-insensitively', () => {
+    expect(isLoggedInUsersAudienceMember({ ...base, email: 'Ann@Staff.Example' }, staffDomains)).toBe(false);
   });
 });
 
