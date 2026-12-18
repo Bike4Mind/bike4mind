@@ -178,7 +178,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       await render(props([agentFixture('n', 'needs-you')]));
       expect(el(`${id}-bubble-n-label`).textContent).toBe('Needs you!');
       await act(async () => el(`${id}-bubble-n-approve`).click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'always' });
     });
 
     it('denies a parked call inline from the bubble', async () => {
@@ -211,7 +211,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       // One place to answer: the bubbles keep only their marker.
       expect(query(`${id}-bubble-n1-approve`)).toBeNull();
       await key(box, 'a');
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'always' });
       // The answered request leaves at once and the next comes forward.
       expect(el('scene-dialogue-name').textContent).toContain(personas.get('n2')?.label);
     });
@@ -265,7 +265,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       chat.getSession.mockImplementation(async (sessionId: string) => bash(sessionId));
       await renderAsking();
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`${id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 

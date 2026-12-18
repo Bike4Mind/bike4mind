@@ -66,6 +66,8 @@ const viewAgentSchema = z.strictObject({
   updatedAt: z.string(),
   /** What it is doing now, or how its last reply ended, as one line for display. */
   now: z.string().optional(),
+  /** Working on a command that checks work (tests, lint), decided from the call itself rather than `now`. */
+  verifying: z.boolean().optional(),
   /** The question it waits on the user for; present only while its state is 'needs-you'. */
   decision: viewDecisionSchema.optional(),
   /** The PR icon status the sidebar draws (shared/prAttention), so every view shows the same state. */

@@ -8,7 +8,7 @@ last_reviewed: 2026-12-16
 
 # Migrate from /api/chat to /api/v1/turns
 
-`POST /api/chat` is deprecated, with a sunset date of 2027-06-30: from that day it may stop being served. `POST /api/v1/turns` replaces it: you add a message to an existing session and read the reply as a Server-Sent Events (SSE) stream. This page maps the old request and response onto the new ones.
+`POST /api/chat` is deprecated, with a sunset date of 2027-06-30: from that day it may stop being served. `POST /api/v1/turns` replaces it: you add a message to a session, or start a new one with `new_session`, and read the reply as a Server-Sent Events (SSE) stream. This page maps the old request and response onto the new ones.
 
 ## What you will see on /api/chat
 

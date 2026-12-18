@@ -47,8 +47,10 @@ import {
   QUEST_FEATURE_THROTTLE_MAX,
   __resetQuestFeatureThrottle,
   forwardQuestFeature,
+  forwardQuestPage,
   hasRoundsAccess,
   questFeatureName,
+  questPageFeature,
 } from './questFeature';
 import { VISIT_COOKIE, mintVisitId } from './visitSession';
 
@@ -386,5 +388,130 @@ describe('forwardQuestFeature', () => {
     ).resolves.toBeUndefined();
     expect(mockEmitProductEvent).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('questPageFeature', () => {
+  it.each([
+    ['/', 'page_home'],
+    ['/lakes', 'page_lakes'],
+    ['/lakes/lake-42', 'page_lakes'],
+    ['/data-lakes', 'page_data_lakes'],
+    ['/integrations/slack/install', 'page_integrations'],
+    ['/notebooks/n1?tab=files#top', 'page_notebooks'],
+    ['/Agents/new', 'page_agents'],
+    ['/agent-executions/', 'page_agent_executions'],
+  ])('names %j %j', (path, feature) => {
+    expect(questPageFeature(path)).toBe(feature);
+  });
+
+  it('names a page by its first segment alone, so an id after it never reaches the name', () => {
+    expect(questPageFeature('/share/0123456789abcdef0123')).toBe('page_share');
+    expect(questPageFeature('/lakes/6650f1c2a9b3c4d5e6f70812')).toBe('page_lakes');
+  });
+
+  it('names nothing when the first segment is secret-shaped, which the cleaner replaces', () => {
+    expect(questPageFeature('/0123456789abcdef0123/x')).toBeUndefined();
+    expect(questPageFeature('/6650f1c2-a9b3-4c4d-8e6f-7081a2b3c4d5')).toBeUndefined();
+  });
+
+  it('names nothing for a path the cleaner refuses, or one with no page name', () => {
+    expect(questPageFeature('lakes')).toBeUndefined();
+    expect(questPageFeature('https://example.com/lakes')).toBeUndefined();
+    expect(questPageFeature('/people/someone@example.com')).toBeUndefined();
+    expect(questPageFeature('')).toBeUndefined();
+    expect(questPageFeature('//lakes')).toBeUndefined();
+    expect(questPageFeature('/---')).toBeUndefined();
+    expect(questPageFeature(42)).toBeUndefined();
+  });
+
+  it('names a first segment of up to 59 characters, the most a card feature takes after page_', () => {
+    // Not a run of `a`, which is hex and so secret-shaped to the cleaner.
+    expect(questPageFeature(`/${'x'.repeat(59)}`)).toBe(`page_${'x'.repeat(59)}`);
+    expect(questPageFeature(`/${'x'.repeat(60)}`)).toBeUndefined();
+  });
+
+  it('gives every name a card can take', () => {
+    for (const path of ['/', '/lakes/x', '/data-lakes', '/agent-executions']) {
+      const feature = questPageFeature(path);
+      expect(QUEST_FEATURE_METADATA_FIELDS.feature.safeParse(feature).success, path).toBe(true);
+    }
+  });
+});
+
+describe('forwardQuestPage', () => {
+  it("sends a Rounds player's page as quest_feature_used with the page's feature, the user and the visit", async () => {
+    const visitId = mintVisitId();
+
+    await forwardQuestPage(request(player, { cookie: `${VISIT_COOKIE}=${visitId}` }), '/lakes/lake-42', T0);
+
+    expect(mockEmitProductEvent).toHaveBeenCalledTimes(1);
+    expect(mockEmitProductEvent).toHaveBeenCalledWith({
+      productId: 'bike4mind',
+      event: 'quest_feature_used',
+      userId: 'user-1',
+      sessionId: visitId,
+      metadata: { feature: 'page_lakes', internal: true },
+      metadataFields: QUEST_FEATURE_METADATA_FIELDS,
+    });
+  });
+
+  it('sends the page of a staff member who plays through the staff grant alone', async () => {
+    await forwardQuestPage(request(staff), '/', T0);
+
+    expect(mockEmitProductEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'staff-1', metadata: { feature: 'page_home', internal: true } })
+    );
+  });
+
+  it('sends nothing for a user without Rounds access, an anonymous request or an API key', async () => {
+    await forwardQuestPage(request({ id: 'customer-1', tags: ['overwatch'] }), '/lakes', T0);
+    await forwardQuestPage(request(undefined), '/lakes', T0);
+    await forwardQuestPage(request(player, { apiKeyInfo: { id: 'key-1' } }), '/lakes', T0);
+    await forwardQuestPage(
+      request({ id: 'a1', isAdmin: true, tags: [] }, { apiKeyInfo: { id: 'key-2' } }),
+      '/lakes',
+      T0
+    );
+
+    expect(mockEmitProductEvent).not.toHaveBeenCalled();
+    expect(mockActiveSubscriptions).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for a path that names no page', async () => {
+    await forwardQuestPage(request(player), '/0123456789abcdef0123', T0);
+    await forwardQuestPage(request(player), 'https://example.com/', T0);
+
+    expect(mockEmitProductEvent).not.toHaveBeenCalled();
+  });
+
+  it('sends a page once per user per ten minutes, whatever comes after its first segment', async () => {
+    await forwardQuestPage(request(player), '/lakes/a', T0);
+    await forwardQuestPage(request(player), '/lakes/b', T0 + 1);
+    await forwardQuestPage(request(player), '/lakes', T0 + TEN_MINUTES - 1);
+    expect(mockEmitProductEvent).toHaveBeenCalledTimes(1);
+
+    await forwardQuestPage(request(player), '/agents', T0 + 1);
+    await forwardQuestPage(request({ ...player, id: 'user-2' }), '/lakes', T0 + 1);
+    expect(mockEmitProductEvent).toHaveBeenCalledTimes(3);
+
+    await forwardQuestPage(request(player), '/lakes/c', T0 + TEN_MINUTES);
+    expect(mockEmitProductEvent).toHaveBeenCalledTimes(4);
+  });
+
+  it('logs and swallows a failed emit', async () => {
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    mockEmitProductEvent.mockRejectedValueOnce(new Error('ingest down'));
+
+    await expect(forwardQuestPage(request(player), '/lakes', T0)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('[b4m-analytics] quest feature not forwarded', { error: 'ingest down' });
+  });
+
+  it('logs and swallows a failed entitlement read', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    mockActiveSubscriptions.mockRejectedValueOnce(new Error('database down'));
+
+    await expect(forwardQuestPage(request(staff), '/lakes', T0)).resolves.toBeUndefined();
+    expect(mockEmitProductEvent).not.toHaveBeenCalled();
   });
 });

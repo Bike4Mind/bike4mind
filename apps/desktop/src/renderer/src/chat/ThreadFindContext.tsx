@@ -4,7 +4,9 @@ import type { FindMatch } from './threadFind';
 /**
  * The match the find bar is on, for the parts of the thread that hide text until opened: the
  * window over older rounds, the section folded above a boundary, collapsed relay and automatic
- * turns, tool rows, and clipped output. Each one that holds the target opens itself.
+ * turns, tool rows, and clipped output. Each one that holds the target opens itself. A plain
+ * <details> that stays mounted while closed (a mermaid fence's Source) is opened by the painter
+ * instead, once per move (findHighlight's openToRange).
  *
  * `seq` changes on every move, so stepping back to a match the reader has since folded away
  * opens it again. Nothing closes on its own when the bar moves on or shuts, as in a browser.

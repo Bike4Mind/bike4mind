@@ -7,9 +7,10 @@ import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import { normalizeSectionName } from '@shared/sidebarSections';
 
-/** What the dialog is open for: a new section (optionally taking a session with it), or a rename. */
+/** What the dialog is open for: a new section (optionally taking one or more sessions with it), or a rename. */
 export type SectionNameRequest =
-  { kind: 'create'; sessionId?: string } | { kind: 'rename'; sectionId: string; currentName: string };
+  | { kind: 'create'; sessionId?: string; sessionIds?: string[] }
+  | { kind: 'rename'; sectionId: string; currentName: string };
 
 /** Mounted only while open, so each opening starts from the request's own name. */
 export function SectionNameDialog({

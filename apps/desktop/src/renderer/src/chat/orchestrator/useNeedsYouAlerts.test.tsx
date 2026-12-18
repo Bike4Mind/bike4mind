@@ -66,7 +66,13 @@ beforeEach(() => {
             content: '',
             createdAt: '2026-10-01T00:00:00.000Z',
             toolCalls: [
-              { id: 'c1', name: 'bash', input: { command: 'pnpm test' }, status: 'awaiting-approval', approvalId: 'a' },
+              {
+                id: 'c1',
+                name: 'bash_execute',
+                input: { command: 'pnpm test' },
+                status: 'awaiting-approval',
+                approvalId: 'a',
+              },
             ],
           },
         ],
@@ -104,7 +110,7 @@ describe('useNeedsYouAlerts', () => {
     await render({ child: 'needs-action' });
     expect(notify).toHaveBeenCalledTimes(1);
     const notice = notify.mock.calls[0][0];
-    expect(notice).toMatchObject({ sessionId: 'child', rootId: 'root', body: 'bash pnpm test' });
+    expect(notice).toMatchObject({ sessionId: 'child', rootId: 'root', body: 'Run pnpm test' });
     expect(notice.title).toMatch(/ needs you$/);
     expect(notice.title).not.toContain('Review the auth middleware');
 
@@ -156,7 +162,7 @@ describe('useNeedsYouAlerts', () => {
         sessionId: 'plain',
         rootId: 'plain',
         title: 'Plain needs you',
-        body: 'bash pnpm test',
+        body: 'Run pnpm test',
       });
       expect(setBadgeCount).toHaveBeenLastCalledWith(1);
     });
@@ -289,7 +295,7 @@ describe('useNeedsYouAlerts', () => {
         sessionId: 'root',
         rootId: 'root',
         title: 'Audit needs you',
-        body: 'bash pnpm test',
+        body: 'Run pnpm test',
       });
     });
   });

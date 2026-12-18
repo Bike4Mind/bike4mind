@@ -113,3 +113,12 @@ export function chatAllowLabel(call: Pick<ChatToolCall, 'name' | 'approvalWhy'>)
   const shell = call.name === 'bash_execute' || call.name === 'bash_background';
   return `Allow this exact ${shell ? 'command' : 'call'} in this chat`;
 }
+
+export function defaultsToChatApproval(call: ChatToolCall): boolean {
+  return (
+    !call.approvalIrreversible &&
+    !call.approvalOnceOnly &&
+    !(call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : [])).length &&
+    !call.name.startsWith('generate_')
+  );
+}

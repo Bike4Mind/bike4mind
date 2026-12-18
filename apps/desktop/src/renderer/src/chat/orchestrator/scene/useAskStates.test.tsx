@@ -44,7 +44,7 @@ describe('useAskStates', () => {
     await renderAs('needs-you');
     await report([['a', approval('a', 'first')]]);
     await act(async () => hook.onAnswered(approval('a', 'second'), 'approved'));
-    expect(hook.outcomes.get('a')).toMatchObject({ state: 'approved', ask: { what: 'bash_execute second' } });
+    expect(hook.outcomes.get('a')).toMatchObject({ state: 'approved', ask: { what: 'Run second' } });
   });
 
   it('keeps an answer from the box that settles after the request already left', async () => {

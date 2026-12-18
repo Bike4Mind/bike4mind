@@ -9,6 +9,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import CloseIcon from '@mui/icons-material/Close';
 import MinimizeIcon from '@mui/icons-material/Minimize';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
+import { realPx } from '@client/app/utils/pxToRem';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import ChatPanelControls from './ChatPanelControls';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
@@ -366,8 +367,8 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
           {...adminSurfaceExcludeProps}
           sx={theme => ({
             position: 'fixed',
-            width: localSize.width,
-            height: localSize.height,
+            width: realPx(localSize.width),
+            height: realPx(localSize.height),
             zIndex: theme.zIndex.modal,
             display: 'flex',
             flexDirection: 'column',

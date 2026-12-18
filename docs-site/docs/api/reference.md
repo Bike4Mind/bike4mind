@@ -29,6 +29,12 @@ curl "https://app.bike4mind.com/api/v1/agents?limit=50&cursor=<next_cursor>" \
 
 A cursor is opaque and works only on the endpoint that issued it. A malformed cursor, or a `limit` out of range, answers `422`. When you change a filter, start again without a cursor.
 
+To read the messages of a notebook, call `GET /api/v1/sessions/{id}/quests` and follow `next_cursor` until it is `null`.
+
+## Query parameters
+
+Percent-encode `[` and `]` in a query parameter name as `%5B` and `%5D`. A request whose query string has a literal bracket in a key is rejected with HTTP 400 before it reaches the API. Most HTTP clients encode the name for you when you pass parameters as a map instead of building the URL by hand.
+
 ## Bulk notebook actions
 
 `/api/sessions/bulk` is a web app endpoint and is not in the generated reference. A request to it acts on at most 100 notebooks, whether you call it with a JWT or an API key. `DELETE` reads the ids from `sessionIds` and returns `400` with `At most 100 sessions can be deleted per request` above that. `POST` also returns `400` past 100 ids; for the `favorite` action the limit counts the distinct ids in `add` and `remove` together. To act on more notebooks, split the ids into batches of 100 and send one request per batch.

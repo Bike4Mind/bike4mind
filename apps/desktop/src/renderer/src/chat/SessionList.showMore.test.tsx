@@ -95,9 +95,16 @@ function render({
           onToggleArchived={() => {}}
           onSetOrchestratorLabel={() => {}}
           onRename={() => {}}
-          onDownload={() => {}}
+          onExport={() => {}}
           userSections={userSections}
-          sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+          sectionActions={{
+            create: () => {},
+            rename: () => {},
+            remove: () => {},
+            move: () => {},
+            moveMany: async () => [],
+            createWith: async () => [],
+          }}
         />
       </CssVarsProvider>
     );
