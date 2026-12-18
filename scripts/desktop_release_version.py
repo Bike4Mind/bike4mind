@@ -111,9 +111,11 @@ def shared_note_inputs(ref):
 
 # Commit types that never change what users get, even when they touch app files.
 NON_SHIPPING = re.compile(r'(?:docs|test|ci|style|chore\(release\))(?:\(|:|!)')
-# Shared client packages whose changes Desktop users see or run (sign-in, chat transport, styling).
-# Server-heavy shared packages are left out: their changes ship with the next Desktop release.
-DESKTOP_CLIENT_PACKAGES = ('b4m-core/client-auth/', 'packages/design-tokens/')
+# Shared paths whose changes Desktop users see or run: sign-in and chat transport, styling, and the
+# model hub (the last three are also push triggers in .github/workflows/desktop-release.yml; keep
+# them in sync). Server-heavy shared packages are left out: their changes ship with the next release.
+DESKTOP_CLIENT_PATHS = ('b4m-core/client-auth/', 'packages/design-tokens/', 'b4m-core/local-models/',
+                        'catalog/model-hub/', 'b4m-core/common/src/schemas/modelHub.ts')
 
 
 def shipped_paths(sha):
@@ -128,7 +130,7 @@ def shipped_paths(sha):
 
 
 def app_path(path):
-    return (path.startswith(('apps/desktop/src/', 'apps/desktop/resources/', *DESKTOP_CLIENT_PACKAGES))
+    return (path.startswith(('apps/desktop/src/', 'apps/desktop/resources/', *DESKTOP_CLIENT_PATHS))
             or (path.startswith('apps/desktop/')
                 and not posixpath.basename(path).startswith(('test_', 'test.', 'vitest.'))))
 
@@ -138,7 +140,7 @@ def note_relevant(sha, shared):
 
 
 def desktop_change(sha, subject):
-    """A change Desktop users get: Desktop-scoped, or touching the app or DESKTOP_CLIENT_PACKAGES.
+    """A change Desktop users get: Desktop-scoped, or touching the app or DESKTOP_CLIENT_PATHS.
 
     The rule both for announcing a commit in What's new and for letting it start a release or a
     minor bump; any other commit that affects Desktop rides along as at most a patch.
@@ -148,10 +150,10 @@ def desktop_change(sha, subject):
     return bool(re.match(r'[a-z]+\(desktop\)', subject)) or any(app_path(path) for path in shipped_paths(sha))
 
 
-def release_level(sha, message):
+def release_level(message, is_desktop_change):
     """bump_level, capped at a patch for a commit desktop_change rejects."""
     level = bump_level(message)
-    return level if desktop_change(sha, message.splitlines()[0] if message else '') else min(level, 1)
+    return level if is_desktop_change else min(level, 1)
 
 
 def release_changes(previous, ref):
@@ -161,7 +163,8 @@ def release_changes(previous, ref):
     for sha in revisions.splitlines():
         if commit_affected(sha):
             message = git('show', '-s', '--format=%B', sha)
-            changes.append((sha, message.splitlines()[0], bump_level(message)))
+            subject = message.splitlines()[0]
+            changes.append((sha, subject, release_level(message, desktop_change(sha, subject))))
     return changes
 
 
@@ -185,8 +188,7 @@ def release_notes(version, previous, repository, destination):
     if previous:
         shared |= shared_note_inputs(previous)
     changes = release_changes(previous, 'HEAD')
-    level = max((release_level(sha, git('show', '-s', '--format=%B', sha)) for sha, _, _ in changes), default=0)
-    reason = ['no semantic bump', 'patch', 'minor', 'major'][level]
+    reason = ['no semantic bump', 'patch', 'minor', 'major'][max((c[2] for c in changes), default=0)]
     if version.startswith('0.') and reason == 'major':
         reason = 'minor (breaking beta change)'
     if not previous:
@@ -299,8 +301,9 @@ def select_version(releases, baseline, preview='', title='', run='', require_des
         for sha in git('rev-list', '--first-parent', revision_range).splitlines():
             if commit_affected(sha):
                 message = title if preview and sha == head else git('show', '-s', '--format=%B', sha)
-                desktop_changed = desktop_changed or desktop_change(sha, message.splitlines()[0] if message else '')
-                level = max(level, release_level(sha, message))
+                is_desktop_change = desktop_change(sha, message.splitlines()[0] if message else '')
+                desktop_changed = desktop_changed or is_desktop_change
+                level = max(level, release_level(message, is_desktop_change))
         if require_desktop_change and not preview and not desktop_changed:
             print('Only shared code changed since the last release; it ships with the next Desktop '
                   'release, or run this workflow manually to publish it now.')
