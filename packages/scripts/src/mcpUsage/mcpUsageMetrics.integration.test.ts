@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { Annotation, ApiKeyUsageLog, McpConfirmationModel } from '@bike4mind/database';
+import { Annotation, ApiKeyUsageLog, McpConfirmationModel, PublishedArtifact } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import { collectMcpUsage, SMOKE_MCP_CLIENT } from './mcpUsageMetrics';
 
@@ -22,6 +22,9 @@ beforeEach(async () => {
   await ApiKeyUsageLog.collection.deleteMany({});
   await Annotation.collection.deleteMany({});
   await McpConfirmationModel.collection.deleteMany({});
+  await PublishedArtifact.collection.deleteMany({});
+  for (const publicId of ['page1', 'page2']) await page(publicId);
+  await page('smoke-page');
 });
 
 const WINDOW = {
@@ -60,6 +63,9 @@ const comment = (fields: Record<string, unknown>) =>
     createdAt: at('2026-12-09T10:00:00Z'),
     ...fields,
   });
+
+// Only the fields the report reads; every test page is Alice's unless it says otherwise.
+const page = (publicId: string, ownerId = 'alice') => PublishedArtifact.collection.insertOne({ publicId, ownerId });
 
 const confirmation = (status: string, fields: Record<string, unknown> = {}) =>
   McpConfirmationModel.collection.insertOne({
@@ -231,6 +237,57 @@ describe('collectMcpUsage', () => {
     expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 0, rate: 0, notYetDue: 0 });
   });
 
+  it("treats an org manager working on someone else's page as a commenter, not an owner", async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    // Bob, an org manager, reads page1 through MCP (admitted by mayManagePublication), then comments on it.
+    await call({ userId: 'bob', keyId: 'k-bob', mcpTool: 'get_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    await comment({ publicId: 'page1' });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 0, rate: 0, notYetDue: 0 });
+  });
+
+  it("does not count a manager's republish as the owner's answer", async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    await comment({ publicId: 'page1', authorId: 'carol' });
+    await call({
+      userId: 'bob',
+      keyId: 'k-bob',
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'page1',
+      timestamp: at('2026-12-10T10:00:00Z'),
+    });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 0, rate: 0, notYetDue: 0 });
+  });
+
+  it('leaves out a page only a manager worked on through MCP', async () => {
+    await page('page3', 'dave');
+    await call({ userId: 'bob', keyId: 'k-bob', mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page3' });
+    await comment({ publicId: 'page3', authorId: 'carol' });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 0, followedByRepublish: 0, rate: 0, notYetDue: 0 });
+  });
+
+  it('counts a thread as one comment, not each reply', async () => {
+    await call({ mcpTool: 'publish_live_artifact', mcpOutcome: 'ok', mcpPage: 'page1' });
+    const root = await comment({ publicId: 'page1' });
+    await call({
+      mcpTool: 'publish_live_artifact',
+      mcpOutcome: 'ok',
+      mcpPage: 'page1',
+      timestamp: at('2026-12-10T10:00:00Z'),
+    });
+    // Bob thanks Alice after her republish; the reply needs no answer of its own.
+    await comment({ publicId: 'page1', threadRootId: String(root.insertedId), createdAt: at('2026-12-11T10:00:00Z') });
+
+    const { republishAfterComment } = await collect();
+    expect(republishAfterComment).toEqual({ comments: 1, followedByRepublish: 1, rate: 1, notYetDue: 0 });
+  });
+
   it('leaves comments on a smoke-run page out of the rate', async () => {
     await call({
       keyId: 'k-smoke',
@@ -270,6 +327,17 @@ describe('collectMcpUsage', () => {
     expect(report.p95LatencyByTool.map(r => r.tool)).toEqual(['generate_image']);
     expect(report.errorsByTool.map(r => r.tool)).toEqual(['generate_image']);
     expect(report.weeklyActiveUsers).toEqual([{ week: '2026-12-07', users: 1, partial: false }]);
+  });
+
+  it('marks a last week the window ends inside as partial', async () => {
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: at('2026-12-09T10:00:00Z') });
+    await call({ mcpTool: 'whoami', mcpOutcome: 'ok', timestamp: at('2026-12-15T10:00:00Z') });
+
+    const { weeklyActiveUsers } = await collect({ ...WINDOW, to: at('2026-12-17T00:00:00Z') });
+    expect(weeklyActiveUsers).toEqual([
+      { week: '2026-12-07', users: 1, partial: false },
+      { week: '2026-12-14', users: 1, partial: true },
+    ]);
   });
 
   it('marks a week the window covers only in part', async () => {

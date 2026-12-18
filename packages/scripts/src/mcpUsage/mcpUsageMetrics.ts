@@ -19,8 +19,9 @@ export interface MetricsWindow {
 }
 
 const ERROR_OUTCOMES = ['tool_error', 'protocol_error'];
-// Outcomes only the page's owner can reach: the live-artifact tools refuse anyone else before either.
-const OWNER_OUTCOMES = ['ok', 'needs_confirmation'];
+// Outcomes of a call the page's API let through. Org managers and full admins reach them on pages they do not own
+// (mayManagePublication), so ownership itself comes from the page record, never from these rows.
+const ADMITTED_OUTCOMES = ['ok', 'needs_confirmation'];
 // tasks/get and tasks/cancel poll a job a tool started; they are not tool calls.
 const NOT_TASK_POLL = { $not: { $regex: '^tasks/' } };
 // An owner's approve is final even when the approved action then fails or is still running.
@@ -144,7 +145,7 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
             ...rows,
             mcpTool: 'publish_live_artifact',
             mcpPage: { $exists: true },
-            mcpOutcome: { $in: OWNER_OUTCOMES },
+            mcpOutcome: { $in: ADMITTED_OUTCOMES },
             // A comment near the end of the window can still be answered up to REPUBLISH_WINDOW_DAYS later.
             timestamp: { $gte: window.from, $lt: addDays(window.to, REPUBLISH_WINDOW_DAYS) },
           },
@@ -152,8 +153,8 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
         { $project: { _id: 0, page: '$mcpPage', userId: 1, timestamp: 1 } },
       ] satisfies PipelineStage[],
     },
-    // Ownership from every owner-only outcome before the window ends, not just inside it: a page published before
-    // `from` whose comments go unanswered still counts. Bounded only by the collection's 90-day TTL.
+    // Pages their owner (PublishedArtifact.ownerId) worked on through MCP before the window ends, not just inside it:
+    // a page published before `from` whose comments go unanswered still counts. Bounded only by the log's 90-day TTL.
     mcpPages: {
       collection: 'apikeyusagelogs',
       pipeline: [
@@ -162,11 +163,21 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
             ...rows,
             timestamp: { $lt: window.to },
             mcpPage: { $exists: true },
-            mcpOutcome: { $in: OWNER_OUTCOMES },
+            mcpOutcome: { $in: ADMITTED_OUTCOMES },
           },
         },
-        { $group: { _id: { page: '$mcpPage', owner: '$userId' } } },
-        { $project: { _id: 0, page: '$_id.page', owner: '$_id.owner' } },
+        { $group: { _id: { page: '$mcpPage', user: '$userId' } } },
+        {
+          $lookup: {
+            from: 'published_artifacts',
+            localField: '_id.page',
+            foreignField: 'publicId',
+            pipeline: [{ $project: { _id: 0, ownerId: 1 } }],
+            as: 'record',
+          },
+        },
+        { $match: { $expr: { $eq: ['$_id.user', { $first: '$record.ownerId' }] } } },
+        { $project: { _id: 0, page: '$_id.page', owner: '$_id.user' } },
       ] satisfies PipelineStage[],
     },
     comments: (pages: string[]) => ({
@@ -176,6 +187,8 @@ export function buildQueries(window: MetricsWindow, excludeKeyIds: string[]) {
           $match: {
             publicId: { $in: pages },
             kind: 'comment',
+            // Thread roots only: a reply continues a comment the owner may already have answered.
+            threadRootId: null,
             deletedAt: null,
             createdAt: { $gte: window.from, $lt: window.to },
           },
@@ -243,8 +256,9 @@ export function confirmationRates(rows: { _id: string; count: number }[]) {
 }
 
 /**
- * Of the comments other people left on pages their owner works on through hosted MCP, the share the owner answered
- * with a publish_live_artifact on that page within REPUBLISH_WINDOW_DAYS. A comment whose answer window is still
+ * Of the comments (thread roots) other people left on pages their owner works on through hosted MCP, the share the
+ * owner answered with a publish_live_artifact on that page within REPUBLISH_WINDOW_DAYS. A manager's or admin's call on
+ * someone else's page neither makes them an owner nor answers a comment. A comment whose answer window is still
  * open at `now` is left out of the rate and counted in `notYetDue`.
  */
 export function republishAfterComment(

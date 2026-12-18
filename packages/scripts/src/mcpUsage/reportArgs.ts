@@ -15,9 +15,11 @@ Usage: MONGODB_URI=<read-only uri> pnpm --filter @bike4mind/scripts report:mcp-u
 
 Weekly active users, calls per day and latency count hosted /mcp tool calls, by API key or connector,
 and leave out tasks/* polling. A week the window covers only in part is marked partial. The
-republish-after-comment rate leaves out comments less than 7 days old, whose answer window is still
-open, and counts them as notYetDue. Confirmation rates cover at most about a week: McpConfirmation
-rows are purged 7 days after they expire.`;
+republish-after-comment rate counts other people's comments (thread roots, not replies) on pages
+whose owner (the page record's ownerId) works on them through MCP; only the owner's republish
+answers one, never an org manager's or admin's. It leaves out comments less than 7 days old, whose
+answer window is still open, and counts them as notYetDue. Confirmation rates cover at most about
+a week: McpConfirmation rows are purged 7 days after they expire.`;
 
 export interface ReportArgs {
   help: boolean;
