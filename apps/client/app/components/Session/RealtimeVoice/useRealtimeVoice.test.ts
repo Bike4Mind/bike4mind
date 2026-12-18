@@ -9,6 +9,7 @@ interface SessionCallbacks {
   onMessage: (props: { source: 'user' | 'ai'; message: string }) => void;
   onAgentResponseCorrection: (props: { original_agent_response: string; corrected_agent_response: string }) => void;
   onAgentSpeakerChange: (voiceId: string) => void;
+  clientTools: Record<string, (params: Record<string, unknown>) => Promise<string>>;
 }
 
 const h = vi.hoisted(() => ({
@@ -146,6 +147,27 @@ describe('useRealtimeVoiceStore', () => {
 
       await expect(callbacks().clientTools.web_search({ query: 'news' })).rejects.toThrow('Rate limit reached');
       expect(store.getState().phase).toBe('connecting');
+    });
+  });
+
+  describe('caller data tool', () => {
+    const MEMORY = '/api/voice/realtime/memory';
+
+    it("answers the agent from the caller's own data, run as the caller", async () => {
+      await store.getState().start('nb-1');
+      h.post.mockImplementation(async (url: string, body?: { query?: string }) =>
+        url === MEMORY && body?.query === 'my dog' ? { data: { facts: ['Has a dog called Rex'] } } : { data: {} }
+      );
+
+      const answer = await callbacks().clientTools.search_user_data({ query: 'my dog' });
+
+      expect(answer).toContain('Saved memory:\n- Has a dog called Rex');
+    });
+
+    it('fails the tool call the agent sees when it sends no query', async () => {
+      await store.getState().start('nb-1');
+
+      await expect(callbacks().clientTools.search_user_data({})).rejects.toThrow('A search query is required');
     });
   });
 

@@ -18,6 +18,7 @@ import {
   useRealtimeVoicePreference,
   voiceSwitchNote,
 } from './realtimeVoices';
+import { lookUpUserData } from './userDataLookup';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 
 interface SessionsResponse {
@@ -156,6 +157,8 @@ const clientTools = {
     if (!outcome.success) throw new Error(outcome.error);
     return outcome.result ?? '';
   },
+  search_user_data: (params: Record<string, unknown>): Promise<string> =>
+    lookUpUserData(typeof params.query === 'string' ? params.query : ''),
 };
 
 /** While held, the agent does not start speaking; a hang-up releases it. */
