@@ -52,6 +52,24 @@ export enum EmailCategory {
   TRANSACTIONAL = 'transactional',
 }
 
+/** One name per category, shared by the admin campaign screens and the recipient's unsubscribe page. */
+export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Marketing',
+  [EmailCategory.PRODUCT_UPDATE]: 'Product updates',
+  [EmailCategory.NEWSLETTER]: 'Newsletter',
+  [EmailCategory.ANNOUNCEMENT]: 'Announcements',
+  [EmailCategory.TRANSACTIONAL]: 'Account emails',
+};
+
+/** What a recipient gets in each category, as the unsubscribe page describes it. */
+export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Offers, events and promotions',
+  [EmailCategory.PRODUCT_UPDATE]: 'New features and changes to the product',
+  [EmailCategory.NEWSLETTER]: 'The newsletter: product news, tips and highlights',
+  [EmailCategory.ANNOUNCEMENT]: 'Service notices, such as planned maintenance or policy changes',
+  [EmailCategory.TRANSACTIONAL]: 'Sign-in codes, receipts and account notices',
+};
+
 // ================== EMAIL TEMPLATE ==================
 
 /**
