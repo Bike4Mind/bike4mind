@@ -16687,6 +16687,23 @@ describe('prompt moderation', () => {
       }
     );
 
+    it('continues a key turn whose openai flag is below the block floor without looking up the exception', async () => {
+      const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+      enableAdminFlags('ModerationEnabled');
+      vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+        this.checkPrompt = vi
+          .fn()
+          .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: 0.3 }));
+      } as never);
+      const find = keyWith(['violence']);
+
+      await service.process({ body: keyTurn, logger: mockLogger });
+
+      expect(completeModel).toHaveBeenCalledOnce();
+      expect(find).not.toHaveBeenCalled();
+      expect(applyModerationHit).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['one flagged category is outside the exception', ['violence', 'hate'], () => keyWith(['violence'])],
       [
